@@ -10,6 +10,8 @@ git 2.38+) unless the branch sits on the tip of the landing branch, and when an 
 index. It stages only the merge result, tracked changes and the generated ledger pages. It writes the archive ref after the
 squash commit (a failed landing leaves no ref), and a rerun after a failure past the commit skips the squash and only
 cleans up.
+`ready --pack` also prints a `warning:` line on stderr per standing-question class (fence overrun, a review against a
+default, a found defect or unrelated red check, a lab conflict) that a task's `Defaults:` does not answer; it never refuses.
 Not built here: the permission preflight of `ready` (plan D9).
 
 `land` refuses in a worker or topic session (AGENTS_SUP_TASK or AGENTS_SUP_TOPIC), emits `landed` when a profile is known (--profile or
@@ -517,6 +519,54 @@ def pack_problems(profile: str, pack: dict, hub: Path | None) -> list[str]:
     return out
 
 
+# The standing questions of agents-core:unattended-run step 3 for a fenced, reviewed pack: (label, words a Defaults line uses).
+# simplicity: a keyword match, not a parse of the rule; revisit when a pack with a real rule still gets the warning.
+DEFAULT_CLASSES = (
+    ("a fence overrun (a phase needs a file outside its `Files:`)", r"fence|outside\b.*\bfiles"),
+    ("a review that rejects a pre-answered default", r"review.*(default|reject|contradict)|(default|reject|contradict).*review"),
+    ("a found defect or an unrelated red check at the end", r"defect|unrelated|red check|already red|pre-?existing"),
+    ("a lab-resource conflict", r"resource|\blab\b|\bport\b|orphan"),
+)
+
+
+def _defaults_block(sec: list[str]) -> str:
+    """The `Defaults:` line and the lines under it up to the next `Key:` line, plus an `On shared resource:` line."""
+    out, inside = [], False
+    for ln in sec:
+        key = re.match(r"\s*(Checked|Authorised|Owner only|Defaults|Watch budget|Watch|At review cap|Lanes|On refusal|"
+                       r"On shared resource):", ln)
+        if key:
+            inside = key.group(1) == "Defaults"
+            if key.group(1) == "On shared resource":
+                out.append(ln)
+        if inside:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def pack_warnings(pack: dict, hub: Path | None) -> list[str]:
+    """One line per standing-question class that a task's effective `Defaults:` does not answer; the lab class only for a
+    task with a resource. Warns, never refuses: `start-pack` does not call it. A task file that cannot be read is skipped
+    (pack_problems names it)."""
+    missing: dict[str, list[str]] = {}
+    for t in pack["tasks"] if hub else ():
+        found = sorted((hub / TODOS).glob(f"{t}-*.md"))
+        try:
+            block = _defaults_block(unattended(found[0])) if found else None
+            res = _resources(_brief().parse_task(t, found[0]), found[0]) if found else ""
+        except (OSError, ValueError):
+            continue
+        if block is None:
+            continue
+        for label, words in DEFAULT_CLASSES:
+            if label.startswith("a lab") and res.strip().lower() in ("", "none"):
+                continue
+            if not re.search(words, block, re.I):
+                missing.setdefault(label, []).append(t)
+    return [f"warning: {', '.join(ids)}: `Defaults:` has no line for {label}; ask it (agents-core:unattended-run step 3)"
+            for label, ids in missing.items()]
+
+
 def cmd_ready(args) -> int:
     if args.pack:
         import sup_state as st
@@ -528,6 +578,8 @@ def cmd_ready(args) -> int:
         if pack is None:
             raise Refuse(f"no pack {args.pack!r}" + ("" if profile else " (a profile is needed: --profile or AGENTS_SUPERVISOR)"))
         problems = pack_problems(profile, pack, args.repo)
+        for w in pack_warnings(pack, args.repo):  # stderr: stdout stays `ready` or the problems
+            print(w, file=sys.stderr)
         print("\n".join(problems or ["ready"]))
         return 3 if problems else 0
     top = Path(git_out(args.repo, "rev-parse", "--show-toplevel"))

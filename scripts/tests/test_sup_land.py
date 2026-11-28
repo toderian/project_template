@@ -592,6 +592,20 @@ class PackReady(Base):
         self.assertEqual(len(self.lines(self.pack(parallel=True, **same))), 1)  # the edge refusal; no shared-file line while the edges are refused
         p = self.pack(parallel=True, **both("TST-2 (after its phase-out)", "none")); self.assertEqual(p.stdout.strip(), "ready", p.stdout)
 
+    def test_defaults_without_a_standing_rule_warn_on_stderr_and_the_pack_stays_ready(self):
+        p = self.pack()
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, "ready"), p.stdout + p.stderr)
+        warns = [ln for ln in p.stderr.splitlines() if ln.startswith("warning: TST-1, TST-2: `Defaults:` has no line for")]
+        self.assertEqual(len(warns), 3, p.stderr)  # fence, review, defect; no lab line without a resource
+        write(self.st.profile_dir("p") / "conf/profile.json", json.dumps({"resources": [{"name": "lab"}]}))
+        p = self.pack(tasks=("TST-1",), **{"TST-1": READY.replace("Resources: none", "Resources: lab 20m")})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr); self.assertIn("a lab-resource conflict", p.stderr)
+        rules = ("Defaults: if X, do Y\n- a fence overrun into a neighbour test: allowed when the reviewer signs off\n"
+                 "- a review rejects a default: take the stricter version\n- an unrelated red check: capture it, close\n"
+                 "Watch: off\nOn shared resource: wait 20 minutes, then park\n")
+        p = self.pack(tasks=("TST-1",), **{"TST-1": READY.replace("Resources: none", "Resources: lab 20m").replace("Defaults: if X, do Y\n", rules)})
+        self.assertEqual((p.returncode, p.stdout.strip(), p.stderr.strip()), (0, "ready", ""))
+
     def test_a_resource_the_profile_lacks_is_named_and_a_listed_one_passes(self):
         t = {"TST-1": READY.replace("Resources: none", "Resources: lab 20m")}
         out = self.lines(self.pack(tasks=("TST-1",), **t)); self.assertEqual(len(out), 1); self.assertIn("TST-1: Resources: lab is not a resource of the profile", out[0])

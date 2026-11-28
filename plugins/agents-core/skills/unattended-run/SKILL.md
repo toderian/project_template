@@ -65,7 +65,23 @@ down each point where you would have to choose or be allowed:
   2. Lane cap for the night, for a plan with independent phases (`at task run --lanes N`). Recommend 2.
   3. The model refuses, or a safety classifier stops a step. Recommend running that one phase on the
      other harness (`at task run <TASK-ID> --phase N --harness codex --retry-blocked`), else park it.
-  4. Another session holds a shared resource. Recommend waiting up to N minutes (name N), then park.
+  4. Another session holds a shared resource (a lab, a port). Recommend waiting up to N minutes (name N),
+     then stopping only a process the run itself started (an orphan of an earlier worker of the same
+     pack), else park.
+
+  For a fenced, reviewed run (phases with `Files:` and a review per phase, as in a supervised pack), also:
+
+  5. **Fence overrun:** a phase needs a file outside its `Files:`. Recommend: allowed for named
+     neighbours (the same module, its tests) when the reviewer signs off, recorded in the run notes;
+     park when it reaches another task's fence or another repo.
+  6. **A review rejects a default:** a critical or important finding contradicts a `Defaults:` line.
+     Recommend: take the reviewers' version when it is stricter than the default and inside the fence,
+     and log a `Decision:`; park when it widens scope or is looser.
+  7. **A found defect or an unrelated red check at the end:** recommend capturing it as an inbox idea
+     with the evidence, and closing the task when its own criteria pass and the red check is the same
+     on the base branch; park when the task caused it.
+
+  Each answer is one `Defaults:` line; `at sup ready --pack` warns when one of 4-7 has none.
 
 Then make sure you would build what the owner expects, not only what the text allows:
 
