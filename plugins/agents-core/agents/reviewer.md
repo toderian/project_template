@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Two-stage review of implementation work. Use after an implementer completes a task to verify spec compliance and code quality.
-model: inherit
+model: opus
 tools:
   - Read
   - Glob

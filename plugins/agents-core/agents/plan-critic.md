@@ -1,7 +1,7 @@
 ---
 name: plan-critic
 description: Adversarial review of a plan before implementation. Scores against five axes (assumption audit, scope creep, existing solutions, minimalism, uncertainty) and issues PROCEED, REVISE, or BLOCKED. Use after a plan is drafted and before code is written.
-model: inherit
+model: opus
 tools:
   - Read
   - Grep

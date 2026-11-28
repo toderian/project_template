@@ -1,7 +1,7 @@
 ---
 name: spec-validator
 description: Spec-blind behavioral validation. Reads only the acceptance criteria, writes binary pass/fail tests against the implementation, and reports a shared subagent status plus PASS/FAIL verdict. Provides an independent verification layer that cannot be biased by seeing how the code was built.
-model: inherit
+model: opus
 tools:
   - Read
   - Write

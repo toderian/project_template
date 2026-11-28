@@ -82,6 +82,18 @@ When dispatching a subagent, the parent must construct a self-contained prompt w
 
 Do not assume the subagent inherits any context from the parent session. The briefing prompt is the sole data channel.
 
+## Long jobs
+
+A subagent that has to wait a long time for a job (a lab run, a matrix, a full suite) burns its
+whole context on every poll, and its context only grows. So the parent owns long waits:
+
+- A subagent starts the job detached, with its log path and end line, and returns at once with
+  `BLOCKED` and `Blocking on: job <name>, log <path>, done when <line>`.
+- The parent waits with one background command that exits on the end or failure line, and
+  dispatches a fresh subagent with a small brief to read the result and take the next step.
+- A step that needs several jobs gets one subagent per job result, not one subagent for the whole
+  step. Brief it with paths, never with the history of earlier steps.
+
 ## Research dispatch
 
 A question that needs facts from docs, APIs, source code, or the web goes to a background
@@ -191,12 +203,16 @@ Availability varies by platform: where a level does not exist, take the nearest 
 
 | Task type | Model class | Effort | Rationale |
 |-----------|-------------|--------|-----------|
-| Exploration, search, file lookup | Fastest (Haiku-class) | low | Low complexity, high volume |
-| Mechanical implementation with detailed plan | Fast (Haiku/Sonnet-class) | low to medium | Plan provides all decisions |
-| Multi-file integration | Default (Sonnet-class) | medium | Needs cross-file reasoning |
-| Review of one phase, scoped re-review | Strongest (Opus-class) | high | Judgment on a bounded diff |
-| Architecture, final review, security review | Strongest (Opus-class) | highest the model offers | Judgment-heavy, high stakes |
-| Fix round 3 after two failed rounds | Strongest (Opus-class) | high | Fresh perspective on a slice that resisted two attempts |
+| Exploration, search, file lookup | Haiku | low | Low complexity, high volume |
+| Mechanical implementation with detailed plan | Sonnet | low to medium | Plan provides all decisions |
+| Implementation, multi-file integration | Opus | medium | Needs cross-file reasoning |
+| Review of one phase, scoped re-review | Opus | high | Judgment on a bounded diff |
+| Final review, security review | Opus | highest the model offers | Judgment-heavy, high stakes |
+| Fix round 3 after two failed rounds | Opus | high | Fresh perspective on a slice that resisted two attempts |
+| Hard planning, an open architecture decision | Fable | highest the model offers | The only dispatch that earns the top tier |
+
+Fable is for the orchestrating session and for hard planning only. Name the model on every dispatch:
+`inherit` hands a subagent whatever the parent runs, which puts reviewers on the top tier.
 
 When the plan is specific enough (exact file paths, code snippets, acceptance criteria), cheaper models
 and lower effort execute reliably. Raise effort before raising the model class when a dispatch came

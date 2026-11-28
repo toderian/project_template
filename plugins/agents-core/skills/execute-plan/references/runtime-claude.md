@@ -30,16 +30,17 @@ in a new session, ignore the stored id and dispatch fresh; `state.md` is the sou
 
 ## Model hints
 
-Set the model and the effort on the spawn itself; both outrank the card (`implementer` defaults to
-Sonnet-class, the other cards inherit your session's model).
+Set the model and the effort on the spawn itself; both outrank the card. Every card defaults to Opus,
+whatever model your own session runs. Never pass `inherit` and never pick "the strongest available": the
+orchestrating session may run a top-tier model (Fable) that is reserved for it.
 
 | Dispatch | Model | Effort |
 |---|---|---|
-| implementer, rounds 1–2 | the card default (Sonnet-class) — the brief carries the decisions | medium |
-| implementer, round 3 and final fix wave | strongest available | high |
-| phase reviewers | strongest available (`inherit` from your session is usually right) | high |
-| plan-critic, final reviewers, security-auditor | strongest available | highest available |
-| scoped re-review | the same class as the original review; a faster model is acceptable when the findings list is short | high |
+| implementer, rounds 1–2 | Opus (the card default) — the brief carries the decisions; Sonnet for a mechanical phase | medium |
+| implementer, round 3 and final fix wave | Opus | high |
+| phase reviewers, scoped re-review | Opus | high |
+| plan-critic, final reviewers, security-auditor | Opus | highest available |
+| a hard planning or architecture decision the plan left open | Fable, set explicitly on that one dispatch | highest available |
 
 ## Isolation
 

@@ -1,7 +1,7 @@
 ---
 name: security-auditor
 description: Security review of implementation changes. Applies OWASP Top 10 + LLM Top 10 + Agentic AI checks via the agents-core:security-review-owasp skill. Distinguishes real vulnerabilities from correctly-managed configuration. Use after implementation, before merge.
-model: inherit
+model: opus
 tools:
   - Read
   - Bash

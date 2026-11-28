@@ -38,6 +38,11 @@ you can describe in one sentence skips Frame and Critique — never Test.
   change gets none.
 - **Context discipline** — load only what the current step needs; write large command output to a file
   and keep head/tail in context; pass references and conclusions, not transcripts.
+- **Wait in the shell, not in a turn** — a job longer than a few minutes (a lab run, a full suite, a
+  build) runs as a background command that exits on its end or failure line, and the session ends
+  its turn until that one notification arrives. Never wait with a foreground `until …; sleep` or a
+  short-timeout poll repeated turn after turn: each poll re-reads the whole context, so a few hours
+  of polling at 200k costs millions of tokens and does no work.
 - **Ratchet failures into rules** — turn a repeated mistake into a durable control (hook, test, skill
   step) at the narrowest layer that catches it, and prune rules that became redundant.
 - **Simplicity first** — no feature, option, abstraction, or error handling the request did not ask
