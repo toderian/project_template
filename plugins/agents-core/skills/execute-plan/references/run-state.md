@@ -305,8 +305,8 @@ dirty until the next phase's commit sweeps it in and committing the last one as
   `PATH`; `4` the run finished with `parked` rows or a skipped chain task and no `blocked` one. `1`
   wins over `4`.
 - `--model` / `--effort` apply to implementers; `--strong-model` / `--strong-effort` to reviewers,
-  final reviews and the fix round after two failed ones (each defaults to its routine value, and
-  that to the harness default). Effort is passed as the harness names it. The execution-log
+  final reviews and the fix round after two failed ones (each defaults to its routine value; the
+  routine model defaults to `opus` under Claude, never the owner's default, and to `gpt-6-sol` under Codex). Effort is passed as the harness names it. The execution-log
   headings record what was set: `(at task run, claude, model sonnet/opus, effort medium/high)`.
 - `driver.log` in the run directory records every process, its stderr and (Claude) its cost.
 - Every dispatch is bounded: `--timeout` kills a silent process and marks the row `blocked`;

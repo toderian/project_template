@@ -22,8 +22,8 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
 
 1. Copy `assets/profile.json` and fill it: repos, resources (`name`, default `minutes`, `auto`, and `scripts`: the
    lab wrapper scripts of that resource as absolute paths), session `cap` and `land` mode, and `local` (below).
-   Cost keys: set `worker_model` (passed as `--model` when a worker starts) to a standard-window model; unset means
-   claude's default, which may be a 1M-context model, and `at sup init` warns about it. Optional: `reviewer_model`
+   Cost keys: `worker_model` is passed as `--model` when a worker starts; unset means `opus` (standard window), and
+   `inherit` means claude's own default, which may be a top-tier or 1M-context model. Optional: `reviewer_model`
    (the worker's start prompt tells it to dispatch reviewers with it) and
    `token_budget_per_task` (input-equivalent tokens: input 1, cache write 1.25, cache read 0.1, output 5; past it the
    watcher tells the worker to park instead of starting more review rounds and notifies you once). `at sup status`

@@ -35,8 +35,8 @@ before every `at` or `claude` subprocess. The helpers below never take it and ne
                                              the reason in WAKE_SAID. A stopped bg session gets up to GONE_WAIT seconds
                                              to exit (wait_gone) before the resume
   session_flags() -> list[str]               the permission mode of a start and of a headless wake, in one place
-  model_flags(profile) -> list[str]          `--model <config worker_model>` for the same calls ([] when unset); a bg
-                                             resume passes none, so the model is fixed at launch
+  model_flags(profile) -> list[str]          `--model <config worker_model>` for the same calls (unset: opus;
+                                             `inherit`: none); a bg resume passes none, so the model is fixed at launch
   worker_prompt(profile, task) -> str        the start prompt; config `reviewer_model` adds "dispatch reviewers with it"
   slots_used(profile) -> int                 live rows plus stopped rows claimed by a wake (`waking`, fresh); counts against the cap
   age(stamp) -> float                        seconds since a sup_state.now() stamp (0.0 when unreadable)
@@ -143,11 +143,16 @@ def _model(profile: str, key: str) -> str | None:
     return v if isinstance(v, str) and MODEL.match(v) else None
 
 
+DEFAULT_WORKER_MODEL = "opus"  # a worker never inherits the owner's default, which may be a top-tier or 1M-context model
+
+
 def model_flags(profile: str) -> list[str]:
-    """`--model <worker_model>` for a start and a headless wake; [] when unset. A bg resume passes no flag (resume_bg):
-    the session keeps the model it was launched with."""
-    m = _model(profile, "worker_model")
-    return ["--model", m] if m else []
+    """`--model <worker_model>` for a start and a headless wake: config `worker_model`, else DEFAULT_WORKER_MODEL;
+    `inherit` passes none (claude's own default). A bg resume passes no flag (resume_bg): the session keeps the model
+    it was launched with."""
+    if st.config(profile).get("worker_model") == "inherit":
+        return []
+    return ["--model", _model(profile, "worker_model") or DEFAULT_WORKER_MODEL]
 
 
 def worker_prompt(profile: str, task: str) -> str:

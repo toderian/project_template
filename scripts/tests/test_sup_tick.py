@@ -379,7 +379,6 @@ class Sup(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(self.init(), 0)
-        self.assertIn("sets no worker_model", err.getvalue())  # unset: workers inherit the owner's default model
         Path(self.spec).write_text(json.dumps({**spec, "worker_model": "claude-opus-4-1", "token_budget_per_task": 1500000}))
         err = io.StringIO()
         with contextlib.redirect_stderr(err):

@@ -1,7 +1,7 @@
 ---
 name: {{profile}}-adviser
 description: Read-only adviser of the {{profile}} supervisor. Answers one design question with evidence from the repo.
-model: inherit
+model: opus
 tools:
   - Read
   - Glob

@@ -106,6 +106,7 @@ def card_body(core_root: Path, role: str) -> str:
 # offers it: with `daybreak = true` in the Codex config a model without Blue (gpt-6-astra) fails
 # before it starts. The account must hold Daybreak access. --model replaces the model.
 CODEX_MODEL = "gpt-6-sol"
+CLAUDE_MODEL = "opus"  # claude dispatches run Opus unless --model says otherwise
 CODEX_CYBER = "daybreak_blue"
 
 
@@ -173,6 +174,8 @@ class Harness:
         # the strong one applies to reviewers and the fix round that follows two failed rounds.
         self.effort, self.strong_effort = effort, strong_effort or effort
         self.checks = list(checks or [])  # reviewers may run exactly these, nothing else
+        if name == "claude":  # never the owner's default, which may be a top-tier model reserved for the orchestrator
+            model = model or CLAUDE_MODEL
         self.model, self.strong = model, strong or model
         self.driver_cmd = driver_cmd
         self.log = log
@@ -1088,7 +1091,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="more than one runs a chain in this order, skipping a task whose `Blocked by` is not done")
     p.add_argument("--harness", choices=("claude", "codex"), help="default: claude if on PATH, else codex")
     p.add_argument("--phase", type=int, help="run only this phase")
-    p.add_argument("--model", help="model for implementers (harness default when omitted)")
+    p.add_argument("--model", help="model for implementers (claude: opus when omitted; codex: its default)")
     p.add_argument("--strong-model", help="model for reviewers and fix round 3 (defaults to --model)")
     p.add_argument("--effort", help="reasoning effort for every dispatch, as the harness names it "
                                     "(e.g. low, medium, high; harness default when omitted)")

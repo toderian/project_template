@@ -200,7 +200,10 @@ class Workers(unittest.TestCase):
         self.assertTrue(sw.wake("p", row["session"], "go"))
         self.assertEqual(self.log()[-1]["argv"], ["--bg", "--resume", row["session"], "go"])  # a bg resume keeps the launch model
         st.set_config("p", worker_model=None, reviewer_model="bad model; x")
-        self.assertEqual((sw.model_flags("p"), sw.worker_prompt("p", "RM-2")), ([], sw.WORKER_PROMPT.format(task="RM-2", profile="p")))
+        self.assertEqual((sw.model_flags("p"), sw.worker_prompt("p", "RM-2")),  # unset: opus, never the owner's default
+                         (["--model", "opus"], sw.WORKER_PROMPT.format(task="RM-2", profile="p")))
+        st.set_config("p", worker_model="inherit")
+        self.assertEqual(sw.model_flags("p"), [])
 
     def test_a_failed_start_leaves_no_row_and_the_retry_reuses_the_worktree(self):
         self.running_pack()
@@ -240,7 +243,7 @@ class Workers(unittest.TestCase):
         for _ in range(100):
             if self.log(): break
             time.sleep(0.05)
-        self.assertEqual(self.log()[0]["argv"][:6], ["-p", "--session-id", row["session"], "--permission-mode", "auto", "--output-format"])
+        self.assertEqual(self.log()[0]["argv"][:6], ["-p", "--session-id", row["session"], "--permission-mode", "auto", "--model"])
         self.assertEqual(self.cli("stop-worker", "RM-1")[0], 0)
         st.set_config("p", worker_model="claude-opus-4-1")
         self.assertEqual(self.cli("start-worker", "RM-2", "--headless")[0], 0)
@@ -316,7 +319,7 @@ class Workers(unittest.TestCase):
         for _ in range(100):
             if self.log(): break
             time.sleep(0.05)
-        self.assertEqual(self.log()[0]["argv"], ["-p", "--resume", SID % 1, "--permission-mode", "auto", "--output-format", "json", "go"])
+        self.assertEqual(self.log()[0]["argv"], ["-p", "--resume", SID % 1, "--permission-mode", "auto", "--model", "opus", "--output-format", "json", "go"])
         st.set_config("p", worker_model="claude-opus-4-1")  # a headless wake keeps the configured model
         self.assertEqual(sw.wake("p", SID % 1, "go2") > 1, True)
         time.sleep(0.3)  # each wake has its own log file, so each stays JSON

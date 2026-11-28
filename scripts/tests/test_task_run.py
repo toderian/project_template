@@ -66,12 +66,13 @@ class TaskRun(unittest.TestCase):
             self.assertTrue(all(c.endswith("|effort=medium") for c in implementers), implementers)
             self.assertTrue(all(c.endswith("|effort=high") for c in reviewers), reviewers)
             task = next((tmp / "docs/tasks_manager/_todos").glob("TST-003-*.md")).read_text()
-            label = {"claude": "claude, model default/big, effort medium/high",
+            label = {"claude": "claude, model opus/big, effort medium/high",
                      "codex": "codex, model gpt-6-sol/big, effort medium/high, cyber daybreak_blue"}[harness]
             self.assertIn(f"(at task run, {label})", task)
         tmp = repo(); p = run(tmp, "--phase", "1"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertNotIn("effort=", (tmp.parent / (tmp.name + ".calls")).read_text())
-        self.assertIn("(at task run, claude)", next((tmp / "docs/tasks_manager/_todos").glob("TST-003-*.md")).read_text())
+        self.assertIn("(at task run, claude, model opus)",  # never the owner's default model
+                      next((tmp / "docs/tasks_manager/_todos").glob("TST-003-*.md")).read_text())
     def test_missing_status_blocks_the_phase(self):
         tmp = repo(); p = run(tmp, scenario="no-status"); self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         s = (tmp / STATE).read_text(); self.assertIn("| 1 | blocked |", s); self.assertIn("returned MISSING", s)

@@ -5,7 +5,7 @@
          `.claude/agents/<profile>-supervisor|adviser|operator.md`. Existing files need --force. The hub is only
          recorded as config key `hub`; the profile's `worker_model`, `reviewer_model` and `token_budget_per_task`
          (each optional) go to config keys of the same names. Owner's shell or chat only (sup_ask.require_chat); refused in a worker session.
-         Warns when the hub checkout has uncommitted changes (`land` refuses then) and when no `worker_model` is set.
+         Warns when the hub checkout has uncommitted changes (`land` refuses then).
   tick   one stateless headless supervisor turn on the unhandled events; advances the cursor only when the
          session ends with `TICK done:` AND, for each event that needed judgement, the queue or the events show
          something done after the tick started (see `_handled`); it stops before the first unhandled event. An event
@@ -227,7 +227,7 @@ COST_KEYS = ("worker_model", "reviewer_model", "token_budget_per_task")
 
 
 def _cost_keys(spec: dict) -> dict:
-    """The profile's model and budget keys for config, each None when absent (unset: claude's default model, no budget).
+    """The profile's model and budget keys for config, each None when absent (unset: workers run opus, no budget).
     ValueError on a model that is not a model name or a budget that is not a positive integer."""
     import sup_workers
     out = {k: spec.get(k) for k in COST_KEYS}
@@ -291,9 +291,6 @@ def cmd_init(args) -> int:
         st.set_config(profile, cap=out["profile"]["cap"], land=out["profile"]["land"], hub=str(hub),
                       auto=[r["name"] for r in resources if r.get("auto")], **budget)
     print(f"initialised {profile}: {len(files)} files in {conf}; hub {hub}")
-    if not budget["worker_model"]:
-        print(f"warning: profile {profile} sets no worker_model: workers inherit your default model, which may be a 1M-context "
-              'one; set e.g. "worker_model": "opus" (a standard-window model) in the profile', file=sys.stderr)
     import sup_watch
     if warn := sup_watch.hub_dirty_warning(hub):
         print(warn)

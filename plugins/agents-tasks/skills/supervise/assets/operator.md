@@ -1,7 +1,7 @@
 ---
 name: {{profile}}-operator
 description: Operator of the {{profile}} lab resources. Runs the profile's wrapper scripts under a lease and nothing else.
-model: inherit
+model: opus
 tools:
   - Bash
   - Read
