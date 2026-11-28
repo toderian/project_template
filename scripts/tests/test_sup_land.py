@@ -605,6 +605,11 @@ class PackReady(Base):
                  "Watch: off\nOn shared resource: wait 20 minutes, then park\n")
         p = self.pack(tasks=("TST-1",), **{"TST-1": READY.replace("Resources: none", "Resources: lab 20m").replace("Defaults: if X, do Y\n", rules)})
         self.assertEqual((p.returncode, p.stdout.strip(), p.stderr.strip()), (0, "ready", ""))
+        p = self.pack(tasks=("TST-1",), **{"TST-1": READY.replace("Defaults: if X, do Y\n", "Defaults: keep the reviewer's naming\n")})
+        self.assertIn("a review that rejects a pre-answered default", p.stderr)  # the `Defaults:` key is no rule
+        self.st.emit("p", "landed", task="TST-2")
+        p = self.pack()
+        self.assertIn("warning: TST-1: ", p.stderr); self.assertNotIn("TST-2", p.stderr)  # a landed task is skipped
 
     def test_a_resource_the_profile_lacks_is_named_and_a_listed_one_passes(self):
         t = {"TST-1": READY.replace("Resources: none", "Resources: lab 20m")}

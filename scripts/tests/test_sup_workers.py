@@ -307,7 +307,7 @@ class Workers(unittest.TestCase):
         self.assertIn("Arm the run guard first", self.log()[0]["argv"][-1]); self.assertIn("never disarm", self.log()[0]["argv"][-1])
 
     def test_the_prompt_bounds_needs_keeps_required_checks_and_never_polls_the_inbox(self):
-        p = sw.WORKER_PROMPT.format(task="RM-1", profile="p")
+        p = sw.WORKER_PROMPT.format(task="TASK-1", profile="p")
         for rule in ("`Resources:` line and ask within it", "say in --reason", "never dropped because its lease is busy",
                      "`Authorised:` line may waive it", "`ask --no-block` never ends your turn", "Never wait in a shell loop"):
             self.assertIn(rule, p)

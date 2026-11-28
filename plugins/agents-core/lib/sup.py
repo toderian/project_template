@@ -530,7 +530,8 @@ DEFAULT_CLASSES = (
 
 
 def _defaults_block(sec: list[str]) -> str:
-    """The `Defaults:` line and the lines under it up to the next `Key:` line, plus an `On shared resource:` line."""
+    """The `Defaults:` line (without its key, so the word `Defaults` matches no class) and the lines under it up to the next
+    `Key:` line, plus an `On shared resource:` line."""
     out, inside = [], False
     for ln in sec:
         key = re.match(r"\s*(Checked|Authorised|Owner only|Defaults|Watch budget|Watch|At review cap|Lanes|On refusal|"
@@ -540,17 +541,20 @@ def _defaults_block(sec: list[str]) -> str:
             if key.group(1) == "On shared resource":
                 out.append(ln)
         if inside:
-            out.append(ln)
+            out.append(ln[key.end():] if key else ln)
     return "\n".join(out)
 
 
-def pack_warnings(pack: dict, hub: Path | None) -> list[str]:
+def pack_warnings(profile: str, pack: dict, hub: Path | None) -> list[str]:
     """One line per standing-question class that a task's effective `Defaults:` does not answer; the lab class only for a
-    task with a resource. Warns, never refuses: `start-pack` does not call it. A task file that cannot be read is skipped
-    (pack_problems names it)."""
+    task with a resource. Warns, never refuses: `start-pack` does not call it. A landed task and a task file that cannot be
+    read are skipped, as in pack_problems."""
+    import sup_workers as sw
     missing: dict[str, list[str]] = {}
     for t in pack["tasks"] if hub else ():
         found = sorted((hub / TODOS).glob(f"{t}-*.md"))
+        if sw._landed(profile, t, hub):
+            continue
         try:
             block = _defaults_block(unattended(found[0])) if found else None
             res = _resources(_brief().parse_task(t, found[0]), found[0]) if found else ""
@@ -578,7 +582,7 @@ def cmd_ready(args) -> int:
         if pack is None:
             raise Refuse(f"no pack {args.pack!r}" + ("" if profile else " (a profile is needed: --profile or AGENTS_SUPERVISOR)"))
         problems = pack_problems(profile, pack, args.repo)
-        for w in pack_warnings(pack, args.repo):  # stderr: stdout stays `ready` or the problems
+        for w in pack_warnings(profile, pack, args.repo):  # stderr: stdout stays `ready` or the problems
             print(w, file=sys.stderr)
         print("\n".join(problems or ["ready"]))
         return 3 if problems else 0
