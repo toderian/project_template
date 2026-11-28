@@ -103,6 +103,15 @@ class Watch(unittest.TestCase):
         resumes = [c for c in self.claude() if "--resume" in c["argv"]]
         self.assertEqual(resumes[0]["argv"][-1], "Continue the task. Read your answers with: at sup inbox --task RM-1")
 
+    def test_a_waiting_worker_whose_session_is_reaped_is_parked_and_the_answer_wakes_it(self):
+        st.set_config(P, land="manual"); self.row(state="waiting", waiting_for="Q1", alive=False)
+        self.assertEqual(sw.step(P, None, tick=False), ["parked RM-1 (session gone while waiting for Q1)"])
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        row = st.worker_for(P, session=sid(1))
+        self.assertEqual((row["state"], row.get("restarts", 0), self.kinds()), ("waiting", 0, []))
+        st.inbox_add(P, "RM-1", "yes"); st.set_worker(P, sid(1), state="stopped", waiting_for=None)  # what `at sup answer` does
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"]); self.assertEqual(self.kinds(), ["restarted"])
+
     def test_a_failing_agents_call_declares_nobody_dead_and_one_call_serves_every_row(self):
         self.row(); self.row(2, "RM-2")
         self.assertEqual(sw.step(P, None, tick=False), [])

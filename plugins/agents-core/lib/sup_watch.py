@@ -9,7 +9,7 @@ emitted, so each notice is sent once), tick.pid (written by the running tick onl
 `tick_failed` when a tick exits non-zero). `watch start` and `watch stop` are chat-only (sup_ask.require_chat). One pass is `step(profile, hub)`, in order:
 liveness, reap (stop bg sessions of the profile that sup does not track: sup_workers.reap), leases, answers, free resources, starts, landing, notices, tick. Every change of supervisor state takes
 `sup_state.locked` briefly; external programs (`at`, `sup_workers`) run outside it, because they lock themselves.
-Policy: a dead worker is woken with a restart text up to sup_workers.DEAD_RESTARTS times before `dead` is final; a bad
+Policy: a `waiting` worker whose bg session is gone is parked (no restart, no `dead`) until its answer wakes it; a dead (running) worker is woken with a restart text up to sup_workers.DEAD_RESTARTS times before `dead` is final; a bad
 `claude agents` answer never declares anyone dead; paused and closed packs get no start, wake or landing; an owner-stopped
 row is never woken; every `wake failed` line in watch.log carries the reason (sup_workers.WAKE_SAID); a refused start is retried only when the owner touches or the pack or task file changes (a start that
 failed inside `claude` also after 5, then 15 minutes), a bg start refused as "… not trusted" (the workspace, or a
@@ -151,6 +151,12 @@ def _liveness(profile: str, mem: dict, acts: list[str]) -> None:
                 acts.append(f"start abandoned {task}")
             continue
         if w.is_alive(row, found) is not False:  # None: `claude agents` failed, so nobody is declared dead
+            continue
+        if row.get("state") == "waiting":
+            # claude reaps a bg session that sits blocked for 60 min: a waiting worker needs no process (as headless).
+            # It stays `waiting` (a grant and the free-resource notice look for that state); the answer wakes it.
+            if _once(mem, "parked", f"{session}:{row.get('waiting_for')}"):
+                acts.append(f"parked {task} (session gone while waiting for {row.get('waiting_for') or 'an answer'})")
             continue
         if _closed_out(profile, task):  # the worker finished but never armed the run guard: no `done` was emitted
             with sup_state.locked(profile):
