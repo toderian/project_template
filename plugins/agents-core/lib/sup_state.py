@@ -5,7 +5,9 @@ Directory: ${AGENTS_SUP_DIR:-${XDG_STATE_HOME:-~/.local/state}/agents-template/s
   config.json        {"cap": 3, "auto": ["full-suite"], "land": "auto"}   (all keys optional; also max_minutes,
                      grant_max_minutes (cap of `grant --minutes`, default 120), owner_remind_minutes (0 = off), grants)
                      also, unset by default: worker_model (`--model` of a worker start; unset: opus, `inherit`: claude's default), reviewer_model (named in the
-                     worker's start prompt), token_budget_per_task (ieq; the watcher's park note past it)
+                     worker's start prompt), token_budget_per_task (ieq; the watcher's park note past it),
+                     context_budget (tokens of context, default 150000, 0 = off; the watcher's handoff note past it),
+                     max_handoffs (fresh sessions per task after a handoff, default 5)
   packs/<name>.json  {"name", "tasks": [id…], "state": "new|running|paused|closed", "parallel": bool,
                       "branches": {repo: branch}, "tips": {repo: first tip sha}, "prs": {repo: url}}
   workers.json       [{"session", "task", "pack", "cwd", "mode": "bg|headless", "started",
@@ -23,7 +25,8 @@ Directory: ${AGENTS_SUP_DIR:-${XDG_STATE_HOME:-~/.local/state}/agents-template/s
   touch.log          one line per owner action through `at sup` (the trial counts them)
 
 Event kinds (every kind a part emits):
-  worker:   started, stopped (status BLOCKED|GAVE_UP|EMPTY), done, waiting, idle, dead, restarted (reason answer|dead|limit|stalled)
+  worker:   started, stopped (status BLOCKED|GAVE_UP|EMPTY|HANDOFF), done, waiting, idle, dead,
+            restarted (reason answer|dead|limit|stalled|handoff)
   asks:     ask (q), need (resource, minutes), granted (resource, minutes, queued), denied (resource),
             released (resource, cancelled), answered (q, by), overdue (resource), owed (resource); `queued`: the resource
             was held, so the worker keeps waiting until the release; `cancelled`: `need --cancel` withdrew the need

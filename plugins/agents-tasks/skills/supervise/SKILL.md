@@ -26,8 +26,11 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
    `inherit` means claude's own default, which may be a top-tier or 1M-context model. Optional: `reviewer_model`
    (the worker's start prompt tells it to dispatch reviewers with it) and
    `token_budget_per_task` (input-equivalent tokens: input 1, cache write 1.25, cache read 0.1, output 5; past it the
-   watcher tells the worker to park instead of starting more review rounds and notifies you once). `at sup status`
-   shows each worker's model, current context and spend.
+   watcher tells the worker to park instead of starting more review rounds and notifies you once).
+   `context_budget` (tokens of context, default 150000, 0 = off): past it the watcher tells the worker to finish
+   its phase, hand off in `state.md` and end on `Run: HANDOFF`, then starts a fresh session of the task that resumes
+   from `state.md`; `max_handoffs` (config, default 5) caps them per task, and past it you get a GAVE_UP notice.
+   `at sup status` shows each worker's model, current context and spend.
 2. `at sup init --profile <p> --hub <hub> --from <profile.json>` (the owner's shell or chat; a worker or tick is
    refused). It records the hub in the profile's config, so later commands need no `--hub`, and writes nothing into
    the hub. Everything goes to `${AGENTS_SUP_DIR:-~/.local/state/agents-template/sup}/<p>/conf/` (mode 0700):

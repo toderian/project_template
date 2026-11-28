@@ -379,14 +379,17 @@ class Sup(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(self.init(), 0)
-        Path(self.spec).write_text(json.dumps({**spec, "worker_model": "claude-opus-4-1", "token_budget_per_task": 1500000}))
+        Path(self.spec).write_text(json.dumps({**spec, "worker_model": "claude-opus-4-1", "token_budget_per_task": 1500000,
+                                                "context_budget": 0}))
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(self.init("--force"), 0)
         self.assertNotIn("worker_model", err.getvalue())
         cfg = st.config("rm")
-        self.assertEqual((cfg["worker_model"], cfg["reviewer_model"], cfg["token_budget_per_task"]), ("claude-opus-4-1", None, 1500000))
-        for bad in ({"worker_model": "x; rm"}, {"reviewer_model": 3}, {"token_budget_per_task": "1M"}, {"token_budget_per_task": 0}):
+        self.assertEqual((cfg["worker_model"], cfg["reviewer_model"], cfg["token_budget_per_task"], cfg["context_budget"]),
+                         ("claude-opus-4-1", None, 1500000, 0))
+        for bad in ({"worker_model": "x; rm"}, {"reviewer_model": 3}, {"token_budget_per_task": "1M"}, {"token_budget_per_task": 0},
+                    {"context_budget": -1}, {"context_budget": "150k"}):
             Path(self.spec).write_text(json.dumps({**spec, **bad}))
             self.assertEqual(self.init("--force"), 3, bad)
 

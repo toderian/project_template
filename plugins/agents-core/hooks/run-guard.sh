@@ -6,6 +6,9 @@
 #   Run: WAITING <the background job or subagent that will report back>
 #   Run: BLOCKED <what only the owner can decide>
 #
+# A supervised worker (AGENTS_SUPERVISOR set) may also end on `Run: HANDOFF` as its last line: it passed its
+# context budget and handed off in state.md; the supervisor's watcher starts a fresh session for the task.
+#
 # Anything else is sent back to the next open row (exit 2 + reason on stderr). The guard is keyed
 # by session id, so other sessions in the same checkout are never touched. When every guarded task
 # is archived and every guarded state file is fully committed it marks the run DONE (below) and
@@ -16,7 +19,7 @@
 #   state<TAB><path to state.md>          open while a table row is not `committed`
 #   meta<TAB>key<TAB>value                pid, cwd, armed: written by `at run-guard arm`
 # <session_id>.status: key=value lines written at every stop this hook lets through: last_stop,
-#   kind (WAITING | BLOCKED | GAVE_UP | EMPTY | DONE), text (one line, capped), transcript, mode.
+#   kind (WAITING | BLOCKED | GAVE_UP | EMPTY | DONE | HANDOFF), text (one line, capped), transcript, mode.
 #   kind=DONE makes the marker inactive until a new `at run-guard arm`.
 # <session_id>.sent/<key>: one empty file per owner notification already sent (write_status also
 #   notifies, through `at notify`; see notify_owner).
@@ -144,9 +147,24 @@ supervisor_park_id() {
   sup_event waiting "resource=${id}" >/dev/null || return 1
   PARK_ID="${id}"
 }
+# A supervised worker past its context budget ends on `Run: HANDOFF` as the last non-empty line (optional surrounding
+# * _ `), with no `Run: BLOCKED|GAVE_UP` declared; the stop is a `stopped status=HANDOFF` event, and only when that
+# event was written does it end the turn (the watcher then starts a fresh session). Anything else falls through.
+supervisor_handoff() {
+  [ -n "${AGENTS_SUPERVISOR:-}" ] || return 1
+  printf '%s\n' "${MESSAGE}" | grep -qE '^[[:space:]>*_`-]*Run:[*_`]*[[:space:]]*(BLOCKED|GAVE_UP)' && return 1
+  printf '%s\n' "${MESSAGE}" | grep -v '^[[:space:]]*$' | tail -1 \
+    | grep -qE '^[[:space:]*`_]*Run:[*`_[:space:]]*HANDOFF[*`_[:space:]]*$' || return 1
+  sup_event stopped "status=HANDOFF" >/dev/null
+}
 if [ -z "${MESSAGE}" ]; then
   rm -f "${COUNT_FILE}"
   write_status EMPTY "the last message was empty"
+  echo '{}'
+  exit 0
+elif supervisor_handoff; then
+  rm -f "${COUNT_FILE}"
+  write_status HANDOFF "context budget passed; the supervisor starts a fresh session"
   echo '{}'
   exit 0
 elif supervisor_park_id; then

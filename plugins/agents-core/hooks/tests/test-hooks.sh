@@ -1050,6 +1050,12 @@ sup_fresh
 check "guard: BLOCKED stops and emits stopped" "0 stopped:BLOCKED " "$(sup_hook 'Run: BLOCKED pick a name') $(sup_kinds)"
 sup_fresh
 check "guard: an empty message emits stopped EMPTY" "0 stopped:EMPTY " "$(sup_hook '') $(sup_kinds)"
+sup_fresh
+check "guard: Run: HANDOFF as the last line stops, emits stopped HANDOFF and sets the row" "0 HANDOFF stopped:HANDOFF  stopped -" \
+  "$(sup_hook $'Phase 2 committed; handoff written.\n**Run: HANDOFF**') $(status_of "${SS}" kind) $(sup_kinds) $(sup_row_state)"
+sup_fresh
+check "guard: Run: HANDOFF without AGENTS_SUPERVISOR, or followed by more text, is sent back" "2 2 []" \
+  "$(SUPV= sup_hook 'Run: HANDOFF') $(sup_hook $'Run: HANDOFF\nnow phase 3') [$(sup_kinds)]"
 # a failed event never parks the stop: the normal guard decides
 sup_fresh; chmod 000 "${SUP_DIR}/p1"
 check "guard: an unwritable supervisor state never changes a BLOCKED stop" 0 "$(sup_hook 'Run: BLOCKED x')"

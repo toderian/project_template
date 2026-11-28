@@ -215,7 +215,9 @@ reports yourself, and pass paths to the subagents instead.
 needs that is not in the file yet>` to `state.md`, commit it, and continue in a fresh session that
 resumes from the file ([references/run-state.md](references/run-state.md) §"Resume"): the harness's
 own clear or new-session command where it has one, else the remaining rows through `at task run
-<TASK-ID>` in the background with the turn ending on `Run: WAITING at task run <TASK-ID>`.
+<TASK-ID>` in the background with the turn ending on `Run: WAITING at task run <TASK-ID>`. Under a
+supervisor (`AGENTS_SUPERVISOR` set), end the turn on the line `Run: HANDOFF` instead: the supervisor
+starts the fresh session.
 
 1. **Gate.** `git status --short`; run the phase's baseline checks. If a required check already
    fails, stop unless the failure is clearly unrelated and recorded as an accepted baseline.

@@ -101,10 +101,12 @@ the phase including fix rounds.
 (`~/.local/state/agents-template/run-guard/<session id>`): the targets, plus `meta` lines (`pid`,
 `cwd`, `armed`). While a guarded task is still in `_todos/`, or a guarded `state.md` has a row that is
 not `committed`, the plugin's Stop hook (`run-guard.sh`) ends a turn only on a `Run: WAITING …` or
-`Run: BLOCKED …` line. It never touches another session and lets the stop through after five
+`Run: BLOCKED …` line; a supervised session (`AGENTS_SUPERVISOR` set) past its context budget may also
+end on `Run: HANDOFF` as its last line, which records `kind=HANDOFF` and has the supervisor start a fresh
+session that resumes from `state.md`. It never touches another session and lets the stop through after five
 sent-backs in a row, or when all that is left open is a state file that no longer exists
 (`kind=GAVE_UP`). At every stop it lets through it writes `<session id>.status` (`last_stop`,
-`kind` = WAITING, BLOCKED, GAVE_UP, EMPTY or DONE, `text`, `transcript`, `mode`); when nothing is open
+`kind` = WAITING, BLOCKED, GAVE_UP, EMPTY, DONE or HANDOFF, `text`, `transcript`, `mode`); when nothing is open
 it writes `kind=DONE` and the marker is inactive until a new `arm`. After a compaction or a resume,
 the `run-guard-remind.sh` SessionStart hook prints the open tasks and the first open row, so the run
 is picked up from `state.md`. `at run-guard status` shows the targets and the status; `at run-guard

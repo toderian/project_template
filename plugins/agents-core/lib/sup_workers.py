@@ -4,7 +4,9 @@ Commands (all take --profile, default $AGENTS_SUPERVISOR; exit 0 ok, 2 usage, 3 
   pack <name> <TASK-ID>... [--parallel] [--branch <slug>=<branch>]...   create, or replace while the pack is `new`;
                                           without --branch a replaced pack keeps its recorded branches
   packs | start-pack | pause-pack | close-pack <name> | order <name> <TASK-ID>... | cap <n>
-  start-worker <TASK-ID> [--headless] [--hub <path>] | stop-worker <TASK-ID> | reap [--dry-run]
+  start-worker <TASK-ID> [--headless] [--hub <path>] [--handoff] | stop-worker <TASK-ID> | reap [--dry-run]
+                                          --handoff (the watcher's, after a `stopped (status HANDOFF)`): the start
+                                          prompt adds HANDOFF_TEXT, resume from state.md and its `Note: handoff:` line
 start-pack, pause-pack, close-pack, order and cap are chat-only (sup_ask.require_chat); `pack` starts nothing, so any
 session but a worker may run it (sup_ask.not_worker). Every command except `packs` refuses (exit 3) in a worker session
 (AGENTS_SUP_TASK set): an honest-mistake check, not a fence, because a worker runs under the same uid as the state directory.
@@ -37,7 +39,8 @@ before every `at` or `claude` subprocess. The helpers below never take it and ne
   session_flags() -> list[str]               the permission mode of a start and of a headless wake, in one place
   model_flags(profile) -> list[str]          `--model <config worker_model>` for the same calls (unset: opus;
                                              `inherit`: none); a bg resume passes none, so the model is fixed at launch
-  worker_prompt(profile, task) -> str        the start prompt; config `reviewer_model` adds "dispatch reviewers with it"
+  worker_prompt(profile, task, handoff=False) -> str  the start prompt; config `reviewer_model` adds "dispatch reviewers
+                                             with it"; `handoff` adds HANDOFF_TEXT (a fresh session after a context handoff)
   slots_used(profile) -> int                 live rows plus stopped rows claimed by a wake (`waking`, fresh); counts against the cap
   age(stamp) -> float                        seconds since a sup_state.now() stamp (0.0 when unreadable)
   next_tasks(profile) -> list[str]           tasks that may start now: pack running, no worker row, not landed, under the
@@ -91,8 +94,11 @@ WORKER_PROMPT = (
     "agents-tasks:complete-task. Arm the run guard first (`at run-guard arm {task}`) and never disarm it. "
     "Do not push and do not merge. You are on task/{task} in a task worktree on purpose: a work mode of default-branch for the hub "
     "does not apply to you. Code for a sibling repo goes to the path in .local/repos.map, one commit per phase, on the branch "
-    "checked out there; create no branch and push nothing."
+    "checked out there; create no branch and push nothing. When your inbox says your context budget is passed, finish "
+    "the phase you are on, write the handoff into state.md, commit, and end your turn with the line `Run: HANDOFF`."
 )
+HANDOFF_TEXT = (" This is a fresh session after a context handoff: resume the task from its run state (state.md) and its "
+                "last `Note: handoff:` line, and do not restart a phase that is already committed.")
 CAP_RANGE = range(1, 9)
 WAKE_TRIES = 3
 DEAD_RESTARTS = 2
@@ -155,11 +161,12 @@ def model_flags(profile: str) -> list[str]:
     return ["--model", _model(profile, "worker_model") or DEFAULT_WORKER_MODEL]
 
 
-def worker_prompt(profile: str, task: str) -> str:
-    """WORKER_PROMPT, plus the reviewer model to dispatch subagent reviewers with when config `reviewer_model` is set."""
+def worker_prompt(profile: str, task: str, handoff: bool = False) -> str:
+    """WORKER_PROMPT, plus the reviewer model to dispatch subagent reviewers with when config `reviewer_model` is set,
+    plus HANDOFF_TEXT for a fresh session after a context handoff."""
     text = WORKER_PROMPT.format(task=task, profile=profile)
     m = _model(profile, "reviewer_model")
-    return text + (f" Dispatch every reviewer subagent with model {m}." if m else "")
+    return text + (f" Dispatch every reviewer subagent with model {m}." if m else "") + (HANDOFF_TEXT if handoff else "")
 
 
 SUP_ENV = ("AGENTS_SUPERVISOR", "AGENTS_SUP_TASK", "AGENTS_SUP_TOPIC", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_ORIG_PATH")
@@ -1328,7 +1335,7 @@ def cmd_start_worker(profile: str, args) -> int:
             if "/" not in e.rstrip("/") and not e.endswith("/") and (Path(cwd) / e).is_symlink():
                 print(f"{e}: linked, not writable by the worker: a file at the hub root; put it in a directory to make it writable")
         env = clean_env(AGENTS_SUPERVISOR=profile, AGENTS_SUP_TASK=task)
-        prompt = worker_prompt(profile, task)
+        prompt = worker_prompt(profile, task, handoff=getattr(args, "handoff", False))
         dirs = _add_dirs(profile, hub, cwd)
         pid = _headless_session(profile, task, session, cwd, env, prompt, dirs) if headless else None
         real = session if headless else _bg_session(profile, task, cwd, env, prompt, dirs)
@@ -1417,6 +1424,7 @@ def register(sup_sub) -> None:
     add("order", cmd_order, name, tasks)
     add("cap", cmd_cap, ("n", {"type": int}))
     add("start-worker", cmd_start_worker, ("task", {"metavar": "TASK-ID"}),
-        flags=[("--headless", {"action": "store_true"}), ("--hub", {"help": "hub (default: the profile's, else the cwd's git toplevel)"})])
+        flags=[("--headless", {"action": "store_true"}), ("--hub", {"help": "hub (default: the profile's, else the cwd's git toplevel)"}),
+               ("--handoff", {"action": "store_true", "help": "a fresh session after a context handoff: resume from state.md"})])
     add("stop-worker", cmd_stop_worker, ("task", {"metavar": "TASK-ID"}))
     add("reap", cmd_reap, flags=[("--dry-run", {"action": "store_true"})])

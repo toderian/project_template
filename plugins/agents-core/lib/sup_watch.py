@@ -11,7 +11,12 @@ limits (a `running` worker stopped by the account's usage limit is `limited` unt
 silent for config `stall_minutes`, default 30, is `stalled` and woken once; ticks wait while the account is limited), liveness, reap (stop bg sessions of the profile that sup does not track: sup_workers.reap), leases, answers, free resources, starts, landing, notices,
 stale (close notices that went stale), owner (tell the owner when every live worker waits on them),
 chat expiry (an `at notify` an hour before the profile's chat token expires), budget (config `token_budget_per_task`:
-one inbox note to park and one `at notify` when a worker's spend passes it), tick. Every change of supervisor state takes
+one inbox note to park and one `at notify` when a worker's spend passes it), context (config `context_budget`, default
+150000 tokens, 0 = off: one inbox note per session to finish the phase, hand off in state.md and end on `Run: HANDOFF`),
+tick.
+Handoffs run before the answers: a `stopped (status HANDOFF)` starts a fresh session of the task in its worktree
+(`start-worker --handoff`) and emits `restarted (handoff)`; it is no death (no DEAD_RESTARTS count); past config
+`max_handoffs` (default 5) per task it becomes `stopped (status GAVE_UP)` for the owner. Every change of supervisor state takes
 `sup_state.locked` briefly; external programs (`at`, `sup_workers`) run outside it, because they lock themselves.
 Policy: a `waiting` worker whose bg session is gone is parked (no restart, no `dead`) until its answer wakes it; a dead (running) worker is woken with a restart text up to sup_workers.DEAD_RESTARTS times before `dead` is final; a bad
 `claude agents` answer never declares anyone dead; paused and closed packs get no start, wake or landing; an owner-stopped
@@ -693,6 +698,86 @@ def _budget(profile: str, mem: dict, acts: list[str]) -> None:
         acts.append(f"budget {task} {spent}")
 
 
+CONTEXT_BUDGET = 150000  # config `context_budget` (tokens of context of a worker's main thread; 0 = off)
+MAX_HANDOFFS = 5  # config `max_handoffs`: fresh sessions per task after a context handoff; past it the stop is GAVE_UP
+
+
+def _int_key(profile: str, key: str, default: int) -> int:
+    """Config `key` when it is a non-negative integer, else `default`."""
+    v = sup_state.config(profile).get(key)
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else default
+
+
+def _context(profile: str, mem: dict, acts: list[str]) -> None:
+    """Config `context_budget` (default CONTEXT_BUDGET, 0 = off): a `running` worker whose current context
+    (sup_digest.worker_usage) is past it gets one inbox note per session: finish the phase, write the handoff into
+    state.md, commit and end the turn with `Run: HANDOFF` (the run guard's stop line; _handoffs takes it from there)."""
+    budget = _int_key(profile, "context_budget", CONTEXT_BUDGET)
+    if budget <= 0:
+        return
+    import sup_digest
+    for row in sup_state.workers(profile):
+        task, session = row.get("task"), row.get("session")
+        if row.get("state") != "running" or not task or session in mem.get("context", []):
+            continue
+        use = sup_digest.worker_usage(row)
+        if not use or use["context"] <= budget:
+            continue
+        ctx = sup_digest.short_tokens(use["context"])
+        with sup_state.locked(profile):
+            sup_state.inbox_add(profile, task, f"context budget: your context is {ctx} tokens, past the budget of "
+                                f"{sup_digest.short_tokens(budget)}. Start no new phase: finish the phase you are on, write "
+                                "`Note: handoff: <next row; open findings; anything a fresh session needs>` into state.md, "
+                                "commit, and end your turn with the line `Run: HANDOFF`. A fresh session resumes from state.md.")
+        _once(mem, "context", session)  # only after the note is written: a failed add is tried again next pass
+        acts.append(f"context {task} {ctx}")
+
+
+def _handoffs(profile: str, mem: dict, acts: list[str]) -> None:
+    """A `stopped (status HANDOFF)` of the task's current stopped row starts a fresh session for the task in the same
+    worktree (`at sup start-worker <ID> --handoff`, after `claude stop` of the old bg session) and emits `restarted`
+    (reason handoff) on the new session; the new row starts with no dead restarts. Config `max_handoffs` (default
+    MAX_HANDOFFS) per task: past it the stop becomes `stopped (status GAVE_UP)`, which _notices reports to the owner.
+    A refused start is tried again next pass (`start_refused` once per reason); a start that failed after dropping
+    the old row leaves the task to _starts. Runs before _answers, so an unread budget note never wakes the old session."""
+    w, cap = _workers(), _int_key(profile, "max_handoffs", MAX_HANDOFFS)
+    seen, counts = mem.setdefault("handoff_seen", []), mem.setdefault("handoffs", {})
+    for e in sup_state.events_since(profile, 0):
+        if e.get("kind") != "stopped" or e.get("status") != "HANDOFF" or e["id"] in seen:
+            continue
+        task, session = e.get("task"), e.get("session")
+        row = sup_state.worker_for(profile, session=session) if session else None
+        if row is None or row.get("task") != task or row.get("state") != "stopped" or row.get("stopped_by") == "owner":
+            seen.append(e["id"])  # woken, stopped by the owner, or replaced since: nothing to hand off
+            continue
+        if w._pack_blocked(profile, task):
+            continue  # handed off once the pack runs again
+        if counts.get(task, 0) >= cap:
+            seen.append(e["id"])
+            unread = sup_state.inbox(profile, task, unread_only=True)
+            with sup_state.locked(profile):  # `woken`: the unread budget note must not wake the old session
+                sup_state.set_worker(profile, session, **({"woken": unread[-1]["id"]} if unread else {}))
+                sup_state.emit(profile, "stopped", task, session, status="GAVE_UP",
+                               reason=f"context handoff cap of {cap} reached")
+            acts.append(f"handoff cap {task}")
+            continue
+        if row.get("mode") != "headless":
+            w._stop_session(session)  # its turn ended; the fresh session takes the worktree
+        rc, reason = _run_at(profile, ["sup", "start-worker", task, "--handoff",
+                                       *(["--headless"] if row.get("mode") == "headless" else [])])
+        if rc != 0:
+            _log(profile, f"handoff start-worker {task} refused: {reason}")
+            if _once(mem, "start_refused", f"{task}:{reason}"):
+                _emit(profile, "start_refused", task, reason=reason)
+                acts.append(f"start_refused {task}")
+            continue
+        seen.append(e["id"])
+        counts[task] = counts.get(task, 0) + 1
+        new = sup_state.worker_for(profile, task=task)
+        _emit(profile, "restarted", task, new["session"] if new else None, reason="handoff")
+        acts.append(f"restarted {task} (handoff)")
+
+
 def _pid_file_alive(path: Path) -> bool:
     try:
         pid = int(path.read_text().split()[0])
@@ -745,8 +830,8 @@ def step(profile: str, hub=None, tick: bool = True) -> list[str]:
     _PASS.clear()
     saved = json.dumps(mem, sort_keys=True)
     try:
-        for part in (_limits, _liveness, _reap, _leases, _answers, _free, _starts, _landing, _settle, _notices, _stale, _owner,
-                     _chat_expiry, _budget) + ((_tick,) if tick else ()):
+        for part in (_limits, _liveness, _reap, _leases, _handoffs, _answers, _free, _starts, _landing, _settle, _notices, _stale,
+                     _owner, _chat_expiry, _budget, _context) + ((_tick,) if tick else ()):
             try:
                 part(profile, mem, acts)
             except Exception:

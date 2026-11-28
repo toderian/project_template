@@ -223,12 +223,13 @@ def _check_resources(resources) -> None:
             raise ValueError(f"resource {r['name']}: scripts must be a list of absolute paths")
 
 
-COST_KEYS = ("worker_model", "reviewer_model", "token_budget_per_task")
+COST_KEYS = ("worker_model", "reviewer_model", "token_budget_per_task", "context_budget")
 
 
 def _cost_keys(spec: dict) -> dict:
-    """The profile's model and budget keys for config, each None when absent (unset: workers run opus, no budget).
-    ValueError on a model that is not a model name or a budget that is not a positive integer."""
+    """The profile's model and budget keys for config, each None when absent (unset: workers run opus, no budget, a
+    context budget of sup_watch.CONTEXT_BUDGET). ValueError on a model that is not a model name, a budget that is not a
+    positive integer, or a context_budget that is not a non-negative integer (0 = off)."""
     import sup_workers
     out = {k: spec.get(k) for k in COST_KEYS}
     for k in ("worker_model", "reviewer_model"):
@@ -237,6 +238,9 @@ def _cost_keys(spec: dict) -> dict:
     b = out["token_budget_per_task"]
     if b is not None and (not isinstance(b, int) or isinstance(b, bool) or b <= 0):
         raise ValueError("token_budget_per_task must be a positive integer (input-equivalent tokens)")
+    c = out["context_budget"]
+    if c is not None and (not isinstance(c, int) or isinstance(c, bool) or c < 0):
+        raise ValueError("context_budget must be a non-negative integer (tokens of context; 0 = off)")
     return out
 
 

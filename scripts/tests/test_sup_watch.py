@@ -557,6 +557,58 @@ class Watch(unittest.TestCase):
         self.assertEqual(len(notes), 1); self.assertIn("Start no more review rounds", notes[0]["text"])
         self.assertEqual([a for a in self.argv() if a.startswith("notify")], [f"notify {P}: RM-1 spent 2k tokens, past its budget; told to park"])
 
+    def usage(self, n, context):
+        """Session n's main transcript where it is looked for first, its last usage entry holding `context` tokens."""
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.fake / "cfg")
+        proj = self.fake / "cfg" / "projects" / "".join(c if c.isascii() and c.isalnum() else "-" for c in str(self.fake / "wt"))
+        proj.mkdir(parents=True, exist_ok=True)
+        usage = {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": context - 10, "output_tokens": 1}
+        (proj / f"{sid(n)}.jsonl").write_text(json.dumps({"message": {"id": f"m{context}", "model": "m", "usage": usage}}) + "\n")
+
+    def test_a_worker_past_its_context_budget_gets_one_handoff_note_per_session(self):
+        st.set_config(P, land="manual"); self.row(); self.usage(1, 149000)
+        self.assertEqual(sw.step(P, None, tick=False), [])  # under the default budget of 150k
+        self.usage(1, 160000)
+        self.assertEqual(sw.step(P, None, tick=False), ["context RM-1 160k"])
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        notes = st.inbox(P, "RM-1")
+        self.assertEqual(len(notes), 1); self.assertIn("end your turn with the line `Run: HANDOFF`", notes[0]["text"])
+        st.set_config(P, context_budget=0); self.row(2, "RM-2"); self.usage(2, 900000)
+        self.assertEqual(sw.step(P, None, tick=False), [])  # 0: off
+
+    def test_a_handoff_stop_starts_a_fresh_session_of_the_task_that_resumes_from_state_md(self):
+        st.set_config(P, land="manual"); self.pack("RM-1")
+        self.row(state="stopped", restarts=1)
+        st.inbox_add(P, "RM-1", "context budget: ...")  # the unread note must not wake the old session
+        with st.locked(P):
+            st.emit(P, "stopped", "RM-1", sid(1), status="HANDOFF")
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1 (handoff)"])
+        new = st.worker_for(P, task="RM-1")
+        self.assertNotEqual(new["session"], sid(1)); self.assertEqual((new["state"], new.get("restarts", 0)), ("running", 0))
+        self.assertIsNone(st.worker_for(P, session=sid(1)))
+        self.assertEqual([(e["kind"], e.get("reason")) for e in st.events_since(P, 0)][1:],
+                         [("started", None), ("restarted", "handoff")])
+        self.assertEqual(st.events_since(P, 0)[-1]["session"], new["session"])
+        calls = self.claude()
+        self.assertIn(["stop", sid(1)[:8]], [c["argv"][:2] for c in calls])
+        start = next(c for c in calls if c["argv"][0] == "--bg")
+        self.assertEqual(start["cwd"], str(self.fake / "wt"))
+        self.assertTrue(start["argv"][-1].endswith(self.sw.HANDOFF_TEXT))
+        self.assertNotIn("--resume", [a for c in calls for a in c["argv"]])
+        self.assertEqual(sw.step(P, None, tick=False), [])  # handled once
+
+    def test_past_max_handoffs_the_stop_is_gave_up_for_the_owner_and_no_session_starts(self):
+        st.set_config(P, land="manual", max_handoffs=1); self.pack("RM-1")
+        mem = sw._memory(P); mem["handoffs"] = {"RM-1": 1}; sw._remember(P, mem)
+        self.row(state="stopped")
+        with st.locked(P):
+            st.emit(P, "stopped", "RM-1", sid(1), status="HANDOFF")
+        self.assertEqual(sw.step(P, None, tick=False), ["handoff cap RM-1", "notified stopped GAVE_UP RM-1"])
+        self.assertEqual([c for c in self.claude() if c["argv"][0] == "--bg"], [])
+        self.assertEqual(st.worker_for(P, task="RM-1")["session"], sid(1))
+        self.assertEqual([(q["source"], q["task"]) for q in st.queue(P)], [("watcher", "RM-1")])
+        self.assertIn("context handoff cap of 1 reached", st.queue(P)[0]["question"])
+
     def test_the_owner_is_notified_once_an_hour_before_the_chat_token_expires_and_again_after_a_renewal(self):
         d = st.root() / "_tokens"; d.mkdir(mode=0o700, parents=True)
         def token(name, expires, profile=P):
