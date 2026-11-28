@@ -609,6 +609,26 @@ class Watch(unittest.TestCase):
         self.assertEqual([(q["source"], q["task"]) for q in st.queue(P)], [("watcher", "RM-1")])
         self.assertIn("context handoff cap of 1 reached", st.queue(P)[0]["question"])
 
+    def test_a_running_worker_silent_since_an_old_non_blocking_ask_gives_the_owner_one_notice_and_is_not_woken(self):
+        st.set_config(P, land="manual"); self.row(); self.row(2, "RM-2"); self.row(3, "RM-3")
+        old = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 31 * 60))
+        with st.locked(P):
+            for task, n, blocking in (("RM-1", 1, False), ("RM-3", 3, True), ("RM-2", 2, False)):
+                qid = st.queue_add(P, task, "which name?", blocking=blocking)
+                st.emit(P, "ask", task, sid(n), q=qid, blocking=blocking)
+            st.emit(P, "need", "RM-2", sid(2), resource="db", minutes=5)  # RM-2 did something since its ask
+            rows = st.queue(P)
+            for r in rows:
+                r["ts"] = old
+            st.write_json(st.profile_dir(P) / "queue.json", rows)
+        self.assertEqual(sw.step(P, None, tick=False), ["ask busy RM-1 Q1"])  # Q2 blocks: its worker waits on it openly
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        q = st.queue(P)[-1]
+        self.assertEqual((q["source"], q["blocking"], q["task"]), ("watcher", False, "RM-1"))
+        self.assertEqual([a for a in self.argv() if a.startswith("notify")], [f"notify {P}: {q['question']}"])
+        self.assertEqual(([c for c in self.claude() if c["argv"][0] in ("stop", "--bg") or "--resume" in c["argv"]], self.state()),
+                         ([], "running"))
+
     def test_the_owner_is_notified_once_an_hour_before_the_chat_token_expires_and_again_after_a_renewal(self):
         d = st.root() / "_tokens"; d.mkdir(mode=0o700, parents=True)
         def token(name, expires, profile=P):

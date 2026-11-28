@@ -71,7 +71,9 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
    (a queue entry and `at notify`) about a dead worker, a refused start or landing, an owed or overdue lease, paused
    ticks, a worker that stops BLOCKED or GAVE_UP, and the account's usage limit (once per reset), with or without
    ticks. A worker stopped by the usage limit is woken after the reset, and ticks wait until then; a running worker
-   whose transcript is silent for `stall_minutes` (config, default 30) gets one wake. A waiting worker whose
+   whose transcript is silent for `stall_minutes` (config, default 30) gets one wake. A running worker with an open
+   non-blocking question older than `ask_busy_minutes` (config, default 30) and no event since gets you one notice
+   (it may be polling its inbox while it shows as busy); it is not woken. A waiting worker whose
    session claude reaped is not dead: its answer wakes it.
 6. `at sup chat --profile <p>` (the owner's shell): the owner's interactive session; its opening message is the
    digest. Its working directory is the `conf/` directory, not the hub, so Claude Code asks you once to trust that

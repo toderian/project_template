@@ -7,7 +7,8 @@ Directory: ${AGENTS_SUP_DIR:-${XDG_STATE_HOME:-~/.local/state}/agents-template/s
                      also, unset by default: worker_model (`--model` of a worker start; unset: opus, `inherit`: claude's default), reviewer_model (named in the
                      worker's start prompt), token_budget_per_task (ieq; the watcher's park note past it),
                      context_budget (tokens of context, default 150000, 0 = off; the watcher's handoff note past it),
-                     max_handoffs (fresh sessions per task after a handoff, default 5)
+                     max_handoffs (fresh sessions per task after a handoff, default 5), ask_busy_minutes (default 30, 0 = off;
+                     the watcher's owner notice for a worker busy past an open non-blocking question)
   packs/<name>.json  {"name", "tasks": [id…], "state": "new|running|paused|closed", "parallel": bool,
                       "branches": {repo: branch}, "tips": {repo: first tip sha}, "prs": {repo: url}}
   workers.json       [{"session", "task", "pack", "cwd", "mode": "bg|headless", "started",

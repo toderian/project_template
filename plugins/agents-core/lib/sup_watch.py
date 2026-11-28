@@ -13,7 +13,8 @@ stale (close notices that went stale), owner (tell the owner when every live wor
 chat expiry (an `at notify` an hour before the profile's chat token expires), budget (config `token_budget_per_task`:
 one inbox note to park and one `at notify` when a worker's spend passes it), context (config `context_budget`, default
 150000 tokens, 0 = off: one inbox note per session to finish the phase, hand off in state.md and end on `Run: HANDOFF`),
-tick.
+ask busy (config `ask_busy_minutes`, default 30, 0 = off: a running worker with an open non-blocking question that old
+and no event of its task since gets one owner notice per question, source `watcher`, and is not woken), tick.
 Handoffs run before the answers: a `stopped (status HANDOFF)` starts a fresh session of the task in its worktree
 (`start-worker --handoff`) and emits `restarted (handoff)`; it is no death (no DEAD_RESTARTS count); past config
 `max_handoffs` (default 5) per task it becomes `stopped (status GAVE_UP)` for the owner. Every change of supervisor state takes
@@ -778,6 +779,36 @@ def _handoffs(profile: str, mem: dict, acts: list[str]) -> None:
         acts.append(f"restarted {task} (handoff)")
 
 
+ASK_BUSY_MINUTES = 30  # config `ask_busy_minutes` (0 = off)
+
+
+def _ask_busy(profile: str, mem: dict, acts: list[str]) -> None:
+    """A `running` worker whose task has an open non-blocking worker question older than config `ask_busy_minutes`
+    (default ASK_BUSY_MINUTES, 0 = off), with no event of the task since that question's `ask`, may be polling its inbox
+    while `claude agents` shows it busy: one owner notice per question (queue entry, source `watcher`, and `at notify`).
+    The worker is neither woken nor stopped."""
+    minutes = _int_key(profile, "ask_busy_minutes", ASK_BUSY_MINUTES)
+    if minutes <= 0:
+        return
+    events = sup_state.events_since(profile, 0)
+    running = {r.get("task") for r in sup_state.workers(profile) if r.get("state") == "running" and r.get("task")}
+    for q in sup_state.queue(profile):
+        task, qid = q.get("task"), q.get("id")
+        if task not in running or q.get("blocking") or q.get("source", "worker") != "worker" or qid in mem.get("ask_busy", []):
+            continue
+        if _age(q.get("ts")) < minutes * 60:
+            continue
+        ask = next((e["id"] for e in events if e.get("kind") == "ask" and e.get("q") == qid), None)
+        if ask is None or any(e["id"] > ask and e.get("task") == task for e in events):
+            continue
+        text = f"{task} busy with open question {qid} for {minutes}+ minutes and no event since: it may be polling its inbox"
+        with sup_state.locked(profile):
+            sup_state.queue_add(profile, task, text, source="watcher", blocking=False)
+        _once(mem, "ask_busy", qid)  # only after the entry is written
+        _run_at(profile, ["notify", f"{profile}: {text}"], timeout=30, with_profile=False)
+        acts.append(f"ask busy {task} {qid}")
+
+
 def _pid_file_alive(path: Path) -> bool:
     try:
         pid = int(path.read_text().split()[0])
@@ -831,7 +862,7 @@ def step(profile: str, hub=None, tick: bool = True) -> list[str]:
     saved = json.dumps(mem, sort_keys=True)
     try:
         for part in (_limits, _liveness, _reap, _leases, _handoffs, _answers, _free, _starts, _landing, _settle, _notices, _stale,
-                     _owner, _chat_expiry, _budget, _context) + ((_tick,) if tick else ()):
+                     _owner, _chat_expiry, _budget, _context, _ask_busy) + ((_tick,) if tick else ()):
             try:
                 part(profile, mem, acts)
             except Exception:

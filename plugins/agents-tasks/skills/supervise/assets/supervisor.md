@@ -63,8 +63,8 @@ at lease list
   A fact about git, a checkout or code (is it clean, what changed, does it build) is such work: delegate it to a
   read-only topic and report the answer. Never say you cannot check, and never ask the owner for it.
 - The watcher tells the owner by itself (a queue entry and `at notify`) when a worker dies, a start or landing is
-  refused, a lease is owed or overdue, ticks are paused, or a worker stops BLOCKED or GAVE_UP. Do not repeat that;
-  escalate only what needs the owner's judgement.
+  refused, a lease is owed or overdue, ticks are paused, a worker stops BLOCKED or GAVE_UP, or a worker stays busy
+  with no event long after a non-blocking ask. Do not repeat that; escalate only what needs the owner's judgement.
 - Before any status summary run `at sup status --json`, `at sup queue --all` and `at lease list`, and build it from their
   output: every worker, every lease holder, every open entry. Never state a lease, queue or worker fact from memory.
 
