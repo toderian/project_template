@@ -170,6 +170,7 @@ def _wake_running(profile: str, row: dict, text: str, reason: str, acts: list[st
     with sup_state.locked(profile):
         sup_state.set_worker(profile, session, wake_fail=0, wake_key=None, **({"pid": ok} if type(ok) is int else {}), **fields)
         sup_state.emit(profile, "restarted", task, session, reason=reason)
+    _PASS.pop("agents", None)  # read before the stop and resume: liveness must not judge the resumed session by it
     acts.append(f"restarted {task} ({reason})")
     return True
 
@@ -178,9 +179,10 @@ def _limits(profile: str, mem: dict, acts: list[str]) -> None:
     """Runs before liveness, on `running` rows. A worker whose transcript's last assistant message says the account hit its
     usage limit gets `limited` (the reset stamp) and a `limited` event, and is woken LIMIT_GRACE after the reset; liveness
     leaves a limited row alone (a headless one exits at the limit). A bg worker whose transcript has been silent for
-    `stall_minutes` (default 30) while `claude agents` shows no turn and its task holds no lease gets `stalled` and one
-    wake per silence. simplicity: a background shell of the session that holds no lease is not seen; revisit when a
-    stalled wake interrupts one."""
+    `stall_minutes` (default 30) while `claude agents` shows no turn, its task holds no lease and its transcript shows no
+    background command still running (sup_workers.background_jobs) gets `stalled` and one wake per silence.
+    simplicity: a background command started before the transcript tail that background_jobs reads is not seen;
+    revisit when a stalled wake interrupts one."""
     w = _workers()
     stall = float(sup_state.config(profile).get("stall_minutes", STALL_MINUTES)) * 60
     for row in sup_state.workers(profile):
@@ -220,7 +222,8 @@ def _limits(profile: str, mem: dict, acts: list[str]) -> None:
             continue
         import sup_topics
         agent = next((r for r in _agents_rows() or [] if r.get("sessionId") == session and r.get("pid") is not None), None)
-        if agent is None or sup_topics._busy(agent) or _leased(task):  # gone (liveness decides), in a turn, or a job holds a lease
+        # gone (liveness decides), in a turn, a job holds a lease, or a background command still runs: a wake would stop it
+        if agent is None or sup_topics._busy(agent) or _leased(task) or w.background_jobs(path):
             continue
         with sup_state.locked(profile):
             sup_state.set_worker(profile, session, stall_key=mtime)
@@ -332,7 +335,7 @@ def _answers(profile: str, mem: dict, acts: list[str]) -> None:
                 pid = {"pid": ok} if type(ok) is int else {}
                 sup_state.set_worker(profile, session, state="running", waiting_for=None, restart_pending=False, waking=None,
                                      wake_fail=0, wake_key=None, woken=unread[-1]["id"] if unread else None,
-                                     dead_key=None, dead_touches=None, **pid)
+                                     dead_key=None, dead_touches=None, limited=None, **pid)
                 sup_state.emit(profile, "restarted", task, session, reason="dead" if cur.get("restart_pending") else "answer")
             else:
                 fails = (cur.get("wake_fail", 0) if cur.get("wake_key") == key else 0) + 1

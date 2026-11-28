@@ -142,7 +142,15 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None, tick=False), [])  # the same limit message is not read as a new limit
         self.assertEqual(st.worker_for(P, session=sid(2)).get("limited"), None)
 
-    def test_a_silent_running_worker_gets_one_stalled_wake_unless_its_task_holds_a_lease(self):
+    def test_an_answer_wake_clears_a_stale_limit_so_no_second_wake_follows(self):
+        st.set_config(P, land="manual"); self.row(state="stopped", limited="2020-01-01T00:00:00+0000")
+        st.inbox_add(P, "RM-1", "go")
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"])
+        self.assertIsNone(st.worker_for(P, session=sid(1)).get("limited"))
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        self.assertEqual(len([c for c in self.claude() if "--resume" in c["argv"]]), 1)
+
+    def test_a_silent_running_worker_gets_one_stalled_wake_unless_its_task_holds_a_lease_or_runs_a_background_command(self):
         st.set_config(P, land="manual", stall_minutes=30); self.row(); self.transcript(1, ago=31 * 60)
         self.row(2, "RM-2"); self.transcript(2, ago=29 * 60)
         with lease.locked() as d:
@@ -150,6 +158,15 @@ class Watch(unittest.TestCase):
                                    "task": "RM-1", "start": time.time(), "ttl": 60})
         self.assertEqual(sw.step(P, None, tick=False), [])  # a job of the task holds a lease
         (Path(os.environ["AGENTS_LEASE_DIR"]) / "lab.json").unlink()
+        f, old = self.transcript(1, ago=31 * 60), time.time() - 31 * 60
+        started = {"type": "user", "toolUseResult": {"stdout": "", "backgroundTaskId": "b1"},
+                   "message": {"content": [{"type": "tool_result", "content": "Command running in background with ID: b1."}]}}
+        with open(f, "a") as fh: fh.write(json.dumps(started) + "\n")
+        os.utime(f, (old, old))
+        self.assertEqual(sw.step(P, None, tick=False), [])  # a background command still runs: a wake would stop it
+        ended = {"type": "user", "message": {"content": "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>"}}
+        with open(f, "a") as fh: fh.write(json.dumps(ended) + "\n")
+        os.utime(f, (old, old))
         self.assertEqual(sw.step(P, None, tick=False), ["stalled RM-1", "restarted RM-1 (stalled)"])
         self.assertEqual(sw.step(P, None, tick=False), [])  # once per silence
         self.assertEqual(self.kinds(), ["stalled", "restarted"])

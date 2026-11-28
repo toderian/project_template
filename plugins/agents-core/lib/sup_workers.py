@@ -954,6 +954,39 @@ def last_assistant(path: Path, tail: int = 262144) -> dict | None:
     return None
 
 
+TASK_DONE = re.compile(r"<task-notification>\s*<task-id>([^<\s]+)</task-id>")
+
+
+def background_jobs(path: Path, tail: int = 1048576) -> set[str]:
+    """Ids of the session's background commands still running, as far as the last `tail` bytes of the transcript show:
+    a `user` entry whose toolUseResult has a backgroundTaskId starts one; a `user` entry whose text is a
+    <task-notification> for that id ends it (completed, failed or killed). Unreadable: an empty set."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(max(0, fh.seek(0, os.SEEK_END) - tail))
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return set()
+    running: set[str] = set()
+    for ln in lines:
+        if "backgroundTaskId" not in ln and "<task-notification>" not in ln:
+            continue  # parse only the lines that can matter
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or e.get("type") != "user":
+            continue
+        res = e.get("toolUseResult")
+        if isinstance(res, dict) and isinstance(res.get("backgroundTaskId"), str):
+            running.add(res["backgroundTaskId"])
+        content = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
+        text = content if isinstance(content, str) else "\n".join(
+            c.get("text", "") for c in content or [] if isinstance(c, dict) and isinstance(c.get("text"), str))
+        running.difference_update(TASK_DONE.findall(text))
+    return running
+
+
 def _entry_text(e: dict) -> str:
     content = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
     if isinstance(content, str):
@@ -964,7 +997,8 @@ def _entry_text(e: dict) -> str:
 LIMIT = re.compile(r"hit your\b[^\n]{0,60}?\blimit\b[^\n]*?\bresets\s+(?P<when>[^\n(]*?)\s*(?:\((?P<tz>[^)\n]+)\))?\s*$",
                    re.I | re.M)
 LIMIT_EPOCH = re.compile(r"usage limit reached\|(\d{10})\b", re.I)  # the older wording carries the reset as epoch seconds
-CLOCK = re.compile(r"(\d{1,2})(?::(\d{2}))?\s*([ap]m)?\b", re.I)
+# a clock time needs am/pm or :MM, so the day of a date ("resets Dec 3, 11pm") is never read as the hour
+CLOCK = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*([ap]m)\b|\b(\d{1,2}):(\d{2})\b", re.I)
 
 
 def limit_reset(path: Path) -> tuple[str, float] | None:
@@ -997,7 +1031,10 @@ def limit_reset(path: Path) -> tuple[str, float] | None:
     clock = CLOCK.search(m.group("when"))
     if not clock:  # a limit with no readable reset: try again in an hour
         return key, base.timestamp() + 3600
-    hour, minute, half = int(clock.group(1)), int(clock.group(2) or 0), (clock.group(3) or "").lower()
+    if clock.group(3):
+        hour, minute, half = int(clock.group(1)), int(clock.group(2) or 0), clock.group(3).lower()
+    else:
+        hour, minute, half = int(clock.group(4)), int(clock.group(5)), ""
     hour = hour % 12 + (12 if half == "pm" else 0) if half else hour
     if not (0 <= hour < 24 and 0 <= minute < 60):
         return key, base.timestamp() + 3600

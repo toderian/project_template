@@ -874,6 +874,12 @@ class Transcript(unittest.TestCase):
         self.assertEqual(sw.limit_reset(f)[1], datetime(2026, 11, 27, 14, 0, tzinfo=timezone.utc).timestamp())  # 15:00 CET
         f.write_text(say("2026-11-27T10:00:00Z", "You've hit your limit \u00b7 resets 3pm (UTC)") + "\n" + say("2026-11-27T15:05:00Z", "Done."))
         self.assertIsNone(sw.limit_reset(f))  # only the last assistant message counts
+        for text, want in (("limit \u00b7 resets Dec 3, 11pm (UTC)", (11, 23, 0)), ("5-hour limit \u00b7 resets 5:20am", (12, 5, 20)),
+                           ("weekly limit \u00b7 resets 11pm (UTC)", (11, 23, 0))):  # a day of a date is not an hour
+            f.write_text(say("2026-11-11T12:00:00Z", "You've hit your " + text) + "\n")
+            self.assertEqual(sw.limit_reset(f)[1], datetime(2026, 11, want[0], want[1], want[2], tzinfo=timezone.utc).timestamp(), text)
+        f.write_text(say("2026-11-11T12:00:00Z", "You've hit your limit \u00b7 resets Dec 3") + "\n")
+        self.assertEqual(sw.limit_reset(f)[1], datetime(2026, 11, 11, 13, 0, tzinfo=timezone.utc).timestamp())  # no clock: in 1 h
 
 
 if __name__ == "__main__":
