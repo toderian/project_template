@@ -45,7 +45,7 @@ class Watch(unittest.TestCase):
         self.cwd = os.getcwd(); self.addCleanup(lambda: os.chdir(self.cwd))
         os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_LEASE_DIR=str(t / "leases"), FAKE_AT_DIR=str(self.fake),
                           FAKE_DIR=str(self.fake), FAKE_LIB=str(LIB), AGENTS_AT_BIN=str(self.fake / "at"),
-                          AGENTS_CLAUDE_BIN=str(self.fake / "claude"))
+                          AGENTS_CLAUDE_BIN=str(self.fake / "claude"), CLAUDE_CONFIG_DIR=str(t / "claude"))
         for k in ("AGENTS_SUPERVISOR", "CLAUDE_CODE_SESSION_ID", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK", "AGENTS_SUP_ORIG_PATH"):
             os.environ.pop(k, None)
         for name, body in (("at", FAKE_AT), ("claude", FAKE_CLAUDE)):
@@ -111,6 +111,49 @@ class Watch(unittest.TestCase):
         self.assertEqual((row["state"], row.get("restarts", 0), self.kinds()), ("waiting", 0, []))
         st.inbox_add(P, "RM-1", "yes"); st.set_worker(P, sid(1), state="stopped", waiting_for=None)  # what `at sup answer` does
         self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"]); self.assertEqual(self.kinds(), ["restarted"])
+
+    def transcript(self, n=1, text="Working.", ago=0.0):
+        """The session's transcript under $CLAUDE_CONFIG_DIR/projects, its last assistant message `text`, written `ago` s ago."""
+        d = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "-wt"; d.mkdir(parents=True, exist_ok=True)
+        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
+        f = d / f"{sid(n)}.jsonl"
+        f.write_text(json.dumps({"type": "assistant", "uuid": f"u{n}-{ts}", "timestamp": ts,
+                                 "message": {"content": [{"type": "text", "text": text}]}}) + "\n")
+        os.utime(f, (time.time() - ago, time.time() - ago))
+        return f
+
+    def test_a_usage_limit_parks_the_worker_with_one_notice_skips_ticks_and_wakes_it_after_the_reset(self):
+        st.set_config(P, land="manual"); self.row(); self.row(2, "RM-2")
+        at = time.gmtime(time.time() + 3 * 3600)
+        clock = f"{(at.tm_hour % 12) or 12}:{at.tm_min:02d}{'pm' if at.tm_hour >= 12 else 'am'}"
+        for n in (1, 2):
+            self.transcript(n, f"You've hit your 5-hour limit \u00b7 resets {clock} (UTC)", ago=60)
+        with st.locked(P): st.emit(P, "ask", "RM-3", sid(3))  # an event a tick would handle
+        acts = sw.step(P, None)
+        self.assertEqual([a.split(" until ")[0] for a in acts], ["limited RM-1", "limited RM-2", "notified limited RM-1"])
+        self.assertEqual(self.kinds(), ["ask", "limited", "limited"]); self.assertEqual(len(st.queue(P)), 1)
+        self.assertNotIn("sup tick", " ".join(self.argv()))  # no tick while the account is limited
+        self.kill(1)  # a limited session that exits is not dead: it waits for the reset
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        st.set_worker(P, sid(1), limited=st.now()); st.set_worker(P, sid(2), limited="2020-01-01T00:00:00+0000")
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-2 (limit)"])  # RM-1 within the grace after the reset
+        resume = [c["argv"] for c in self.claude() if "--resume" in c["argv"]]
+        self.assertEqual(resume, [["--bg", "--resume", sid(2), self.sw.LIMIT_TEXT.format(task="RM-2")]])
+        self.assertEqual(sw.step(P, None, tick=False), [])  # the same limit message is not read as a new limit
+        self.assertEqual(st.worker_for(P, session=sid(2)).get("limited"), None)
+
+    def test_a_silent_running_worker_gets_one_stalled_wake_unless_its_task_holds_a_lease(self):
+        st.set_config(P, land="manual", stall_minutes=30); self.row(); self.transcript(1, ago=31 * 60)
+        self.row(2, "RM-2"); self.transcript(2, ago=29 * 60)
+        with lease.locked() as d:
+            lease.write(d, "lab", {"pid": os.getpid(), "pid_start": lease.start_time(os.getpid()), "session": None,
+                                   "task": "RM-1", "start": time.time(), "ttl": 60})
+        self.assertEqual(sw.step(P, None, tick=False), [])  # a job of the task holds a lease
+        (Path(os.environ["AGENTS_LEASE_DIR"]) / "lab.json").unlink()
+        self.assertEqual(sw.step(P, None, tick=False), ["stalled RM-1", "restarted RM-1 (stalled)"])
+        self.assertEqual(sw.step(P, None, tick=False), [])  # once per silence
+        self.assertEqual(self.kinds(), ["stalled", "restarted"])
+        self.assertEqual(len([c for c in self.claude() if "--resume" in c["argv"]]), 1)
 
     def test_a_failing_agents_call_declares_nobody_dead_and_one_call_serves_every_row(self):
         self.row(); self.row(2, "RM-2")

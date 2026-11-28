@@ -17,11 +17,11 @@ Directory: ${AGENTS_SUP_DIR:-${XDG_STATE_HOME:-~/.local/state}/agents-template/s
   touch.log          one line per owner action through `at sup` (the trial counts them)
 
 Event kinds (every kind a part emits):
-  worker:   started, stopped (status BLOCKED|GAVE_UP|EMPTY), done, waiting, idle, dead, restarted (reason answer|dead)
+  worker:   started, stopped (status BLOCKED|GAVE_UP|EMPTY), done, waiting, idle, dead, restarted (reason answer|dead|limit|stalled)
   asks:     ask (q), need (resource, minutes), granted (resource), denied (resource), released (resource),
             answered (q, by), overdue (resource), owed (resource)
   refusals: start_refused (reason), land_refused (reason)
-  watcher:  landed, tick_failed (reason), ticks_paused (reason)
+  watcher:  landed, tick_failed (reason), ticks_paused (reason), limited (resume_at), stalled (minutes)
 JUDGEMENT lists the kinds a tick runs a session for; NO_JUDGEMENT the kinds it advances over without one.
 Every change happens under `locked(profile)`, held only around state reads and writes, never across a `claude` or
 `at` subprocess; files are replaced atomically. A part that keeps its own small file in the profile directory uses
@@ -47,7 +47,7 @@ QID = re.compile(r"Q[0-9]+\Z")
 SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{7,63}\Z")
 EVENT_KINDS = ("started", "stopped", "done", "waiting", "idle", "dead", "restarted", "ask", "need", "granted",
                "denied", "released", "answered", "overdue", "owed", "start_refused", "land_refused", "landed",
-               "tick_failed", "ticks_paused")
+               "tick_failed", "ticks_paused", "limited", "stalled")
 WORKER_STATES = ("starting", "running", "waiting", "stopped", "done")
 PACK_STATES = ("new", "running", "paused", "closed")
 # Which kinds a tick must think about. One place; test_sup_state checks that every kind in EVENT_KINDS is in exactly one group.
@@ -58,6 +58,7 @@ NO_JUDGEMENT = (
     "stopped", "idle",  # a BLOCKED or GAVE_UP stop is reported to the owner by the watcher (sup_watch._notices)
     "dead", "start_refused", "land_refused", "owed", "overdue", "ticks_paused",  # the watcher reports these to the owner (NOTIFY)
     "tick_failed",  # the watcher's report of a failed tick
+    "limited", "stalled",  # the watcher parks a worker until its usage limit resets, or wakes a silent one; it notifies `limited`
 )
 
 

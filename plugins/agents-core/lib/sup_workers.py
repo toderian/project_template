@@ -44,6 +44,10 @@ before every `at` or `claude` subprocess. The helpers below never take it and ne
   reap(profile, agents?, dry=False)          `claude stop` each orphan; returns one line per orphan. The watcher runs it
                                              every pass, so a start that lost track of its session never leaves a
                                              second worker running in the same worktree
+  transcript(session, root?) -> Path|None   the session's <root>/*/<session>.jsonl, root $CLAUDE_CONFIG_DIR/projects or
+                                             ~/.claude/projects
+  limit_reset(path) -> (key, epoch)|None     the reset time when the transcript's last assistant message says the account
+                                             hit its usage limit ("… hit your … limit · resets 2:30pm (UTC)")
   clean_env(**extra) -> dict                 os.environ without GIT_CONFIG_* and the chat token, PATH restored from
                                              AGENTS_SUP_ORIG_PATH (the supervisor launcher saves it)
 
@@ -61,7 +65,7 @@ import subprocess
 import sys
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sup_state as st
@@ -90,6 +94,9 @@ COPY = re.compile(r"started a copy as ([0-9a-f]{8})")
 REAP_GRACE = 120.0
 RESTART_TEXT = "Continue the task. Read your answers with: at sup inbox --task {task}"
 ANSWER_TEXT = "Read your answers with: at sup inbox --task {task}"
+LIMIT_TEXT = "The usage limit has reset. Continue the task from your run state (state.md). Read your answers with: at sup inbox --task {task}"
+STALL_TEXT = ("Nothing happened in your session for {minutes} minutes. Continue the task from your run state (state.md), "
+              "or end your turn with your status line. Read your answers with: at sup inbox --task {task}")
 
 
 class Refused(Exception):
@@ -914,6 +921,91 @@ def _stop_session(session: str) -> None:
         _run([_claude(), "stop", session[:8]], env=clean_env())
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def transcript(session: str, root=None) -> Path | None:
+    """The transcript claude keeps for a session: <root>/<project dir>/<session>.jsonl, root by default
+    $CLAUDE_CONFIG_DIR/projects (else ~/.claude/projects); the newest when several match, None when none does."""
+    if not _session_ok(session):
+        return None
+    base = Path(root) if root else Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    try:
+        hits = sorted(base.glob(f"*/{session}.jsonl"), key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return None
+    return hits[-1] if hits else None
+
+
+def last_assistant(path: Path, tail: int = 262144) -> dict | None:
+    """The last `assistant` entry in the last `tail` bytes of a transcript; None when there is none or it cannot be read."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(max(0, fh.seek(0, os.SEEK_END) - tail))
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    for ln in reversed(lines):
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue  # the first line of the tail is usually cut
+        if isinstance(e, dict) and e.get("type") == "assistant":
+            return e
+    return None
+
+
+def _entry_text(e: dict) -> str:
+    content = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
+    if isinstance(content, str):
+        return content
+    return "\n".join(c.get("text", "") for c in content or [] if isinstance(c, dict) and isinstance(c.get("text"), str))
+
+
+LIMIT = re.compile(r"hit your\b[^\n]{0,60}?\blimit\b[^\n]*?\bresets\s+(?P<when>[^\n(]*?)\s*(?:\((?P<tz>[^)\n]+)\))?\s*$",
+                   re.I | re.M)
+LIMIT_EPOCH = re.compile(r"usage limit reached\|(\d{10})\b", re.I)  # the older wording carries the reset as epoch seconds
+CLOCK = re.compile(r"(\d{1,2})(?::(\d{2}))?\s*([ap]m)?\b", re.I)
+
+
+def limit_reset(path: Path) -> tuple[str, float] | None:
+    """(key of the message, reset time in epoch seconds) when the last assistant message of the transcript says the
+    account hit its usage limit ("You've hit your 5-hour limit · resets 2:30pm (UTC)"); None otherwise. The reset is
+    the first such clock time after the message, in the zone named in brackets (UTC when none or unknown).
+    simplicity: a date in the reset text is not read (the next occurrence of the clock time is taken); revisit when a
+    limit longer than a day is seen."""
+    e = last_assistant(path)
+    if e is None:
+        return None
+    text = _entry_text(e)
+    try:
+        base = datetime.fromisoformat(str(e.get("timestamp")).replace("Z", "+00:00"))
+        base = base if base.tzinfo else base.replace(tzinfo=timezone.utc)
+    except ValueError:
+        base = datetime.now(timezone.utc)
+    key = str(e.get("uuid") or e.get("timestamp") or "")
+    old = LIMIT_EPOCH.search(text)
+    if old:
+        return key, float(old.group(1))
+    m = LIMIT.search(text)
+    if not m:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo(m.group("tz").strip()) if m.group("tz") else timezone.utc
+    except Exception:  # an unknown or malformed zone name
+        zone = timezone.utc
+    clock = CLOCK.search(m.group("when"))
+    if not clock:  # a limit with no readable reset: try again in an hour
+        return key, base.timestamp() + 3600
+    hour, minute, half = int(clock.group(1)), int(clock.group(2) or 0), (clock.group(3) or "").lower()
+    hour = hour % 12 + (12 if half == "pm" else 0) if half else hour
+    if not (0 <= hour < 24 and 0 <= minute < 60):
+        return key, base.timestamp() + 3600
+    local = base.astimezone(zone)
+    reset = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if reset <= local:
+        reset += timedelta(days=1)
+    return key, reset.timestamp()
 
 
 def _bg_session(profile: str, task: str, cwd: str, env: dict, prompt: str, dirs: list[str]) -> str:

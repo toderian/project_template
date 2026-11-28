@@ -2,6 +2,7 @@
 """Tests for plugins/agents-core/lib/sup_workers.py with a fake `claude` and a fake `at`."""
 import argparse, io, json, os, shutil, subprocess, sys, tempfile, time, unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
@@ -853,6 +854,26 @@ class Workers(unittest.TestCase):
         os.environ["AGENTS_SUP_TOPIC"] = "x"
         rc, _, err = self.cli("reap")
         self.assertEqual(rc, 3); self.assertIn("not for a topic session", err)
+
+
+class Transcript(unittest.TestCase):
+    def test_transcript_is_found_by_session_and_the_limit_reset_is_the_next_clock_time_after_the_message(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name) / "projects"; (root / "-home-x-wt").mkdir(parents=True)
+        f = root / "-home-x-wt" / (SID % 1 + ".jsonl")
+        say = lambda ts, text: json.dumps({"type": "assistant", "uuid": "u-" + ts, "timestamp": ts,
+                                           "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+        user = json.dumps({"type": "user", "message": {"content": "hi"}})
+        self.assertIsNone(sw.transcript(SID % 1, root)); self.assertIsNone(sw.transcript("../x", root))
+        f.write_text(say("2026-11-27T11:49:03.120Z", "You've hit your 5-hour limit \u00b7 resets 2:30pm (UTC)") + "\n" + user + "\n")
+        self.assertEqual(sw.transcript(SID % 1, root), f)
+        self.assertEqual(sw.limit_reset(f), ("u-2026-11-27T11:49:03.120Z", datetime(2026, 11, 27, 14, 30, tzinfo=timezone.utc).timestamp()))
+        f.write_text(say("2026-11-27T23:10:00Z", "You've hit your weekly limit \u00b7 resets 1am (UTC)") + "\n")
+        self.assertEqual(sw.limit_reset(f)[1], datetime(2026, 11, 28, 1, 0, tzinfo=timezone.utc).timestamp())  # past midnight
+        f.write_text(say("2026-11-27T10:00:00Z", "You've hit your limit \u00b7 resets 3pm (Europe/Berlin)") + "\n")
+        self.assertEqual(sw.limit_reset(f)[1], datetime(2026, 11, 27, 14, 0, tzinfo=timezone.utc).timestamp())  # 15:00 CET
+        f.write_text(say("2026-11-27T10:00:00Z", "You've hit your limit \u00b7 resets 3pm (UTC)") + "\n" + say("2026-11-27T15:05:00Z", "Done."))
+        self.assertIsNone(sw.limit_reset(f))  # only the last assistant message counts
 
 
 if __name__ == "__main__":

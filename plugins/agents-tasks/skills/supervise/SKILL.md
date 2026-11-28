@@ -60,7 +60,10 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
    Then `at sup watch start --profile <p>` (the owner's shell): the watcher starts ready tasks in a running pack, grants
    `auto` resources, and starts a tick (`at sup tick`) on an event that needs judgement. It tells the owner by itself
    (a queue entry and `at notify`) about a dead worker, a refused start or landing, an owed or overdue lease, paused
-   ticks and a worker that stops BLOCKED or GAVE_UP, with or without ticks.
+   ticks, a worker that stops BLOCKED or GAVE_UP, and the account's usage limit (once per reset), with or without
+   ticks. A worker stopped by the usage limit is woken after the reset, and ticks wait until then; a running worker
+   whose transcript is silent for `stall_minutes` (config, default 30) gets one wake. A waiting worker whose
+   session claude reaped is not dead: its answer wakes it.
 6. `at sup chat --profile <p>` (the owner's shell): the owner's interactive session; its opening message is the
    digest. Its working directory is the `conf/` directory, not the hub, so Claude Code asks you once to trust that
    directory: accept it. The supervisor reads hub files by absolute path.
