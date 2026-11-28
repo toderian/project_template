@@ -93,7 +93,8 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
   files, and says why.
   When a pack branch has a commit above its landed tip or moved off it (an owner fixup), `done` exits 3 and
   `close-pack` keeps the worktree: the owner runs `at sup accept-tip <pack> <slug>` in chat to take the branch head as
-  the landed tip.
+  the landed tip. A branch reset off its landed tip shows as "was reset" in status; the watcher takes its head itself
+  before its next start, once the pack worktree is clean and no task holds the repo.
 
 ## What the supervisor may decide
 

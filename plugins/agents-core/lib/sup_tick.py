@@ -3,7 +3,8 @@
   init   writes the supervisor's files for a profile into `<profile dir>/conf/` (mode 0700), never into the hub:
          `settings.json` (the PreToolUse guard hook), `tables.json` (0600), `profile.json` and
          `.claude/agents/<profile>-supervisor|adviser|operator.md`. Existing files need --force. The hub is only
-         recorded as config key `hub`. Owner's shell or chat only (sup_ask.require_chat); refused in a worker session.
+         recorded as config key `hub`. Owner's shell or chat only (sup_ask.require_chat); refused in a worker session. Warns
+         when the hub checkout has uncommitted changes (`land` refuses then).
   tick   one stateless headless supervisor turn on the unhandled events; advances the cursor only when the
          session ends with `TICK done:` AND, for each event that needed judgement, the queue or the events show
          something done after the tick started (see `_handled`); it stops before the first unhandled event. An event
@@ -261,6 +262,9 @@ def cmd_init(args) -> int:
         st.set_config(profile, cap=out["profile"]["cap"], land=out["profile"]["land"], hub=str(hub),
                       auto=[r["name"] for r in resources if r.get("auto")])
     print(f"initialised {profile}: {len(files)} files in {conf}; hub {hub}")
+    import sup_watch
+    if warn := sup_watch.hub_dirty_warning(hub):
+        print(warn)
     return 0
 
 

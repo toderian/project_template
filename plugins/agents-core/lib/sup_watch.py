@@ -16,7 +16,9 @@ failed inside `claude` also after 5, then 15 minutes), a bg start refused as "â€
 folder given with `--add-dir`) switches config
 `worker_mode` to headless and retries at once; a dead session whose task is archived on its branch is `done` (inferred); a
 landed task's row is settled to `done` and its watcher queue entries closed; a refused landing only
-when task/<ID> has a new tip or the owner touches; `dead`, `start_refused`, `land_refused`, `owed`, `overdue`,
+when task/<ID> has a new tip, the owner touches or the hub's `git status --porcelain` changes; before the starts, a pack
+repo whose branch was reset off its recorded tip takes the branch head as tip when its pack worktree is clean and no task
+holds it (sup_workers.repair_tips), so a landing never leaves a stale tip to the next task; `watch start` warns about a dirty hub; `dead`, `start_refused`, `land_refused`, `owed`, `overdue`,
 `ticks_paused` and a BLOCKED or GAVE_UP stop add a non-blocking queue entry (source `watcher`) and run `at notify`.
 `sup_workers` (is_alive, wake, next_tasks) is imported inside the functions. `at` is $AGENTS_AT_BIN. Every `at`
 subprocess runs with cwd = the profile's hub (config key `hub`) and AGENTS_SUPERVISOR set, never with the chat token.
@@ -292,11 +294,23 @@ def _start(profile: str, task: str) -> tuple[int, str]:
     return rc, reason
 
 
+def _repair_tips(profile: str, pack: dict, acts: list[str]) -> None:
+    """Before a start: a pack repo whose branch was reset off its recorded tip takes the branch head, once no task holds it
+    (sup_workers.repair_tips). The first pass after a landing runs this before it starts the next task on that repo."""
+    try:
+        acts.extend(_workers().repair_tips(profile, pack["name"]))
+    except Exception as e:  # a git or map refusal only leaves the tip stale; status still says so
+        _log(profile, f"repair tips of {pack['name']}: {e}")
+
+
 def _starts(profile: str, mem: dict, acts: list[str]) -> None:
     """A start refused before `claude` ran starts no session, so it is tried again every 5 minutes without limit, and at once
     when the owner touches or the pack file or the task file changes; a start that failed inside `claude` is tried again after
     BACKOFF (5 minutes, then 15, then only on a change). `start_refused` is sent once per task and reason."""
     tried, backoff = mem.setdefault("start_tried", {}), mem.setdefault("start_backoff", {})
+    for pack in sup_state.list_packs(profile):
+        if pack.get("state") == "running" and pack.get("branches"):
+            _repair_tips(profile, pack, acts)
     for task in _workers().next_tasks(profile):
         key = [_owner_touches(profile), json.dumps(sup_state.pack_of(profile, task), sort_keys=True), _task_hash(profile, task)]
         if tried.get(task) == key:
@@ -334,8 +348,34 @@ def _tip(profile: str, task: str) -> str:
     return p.stdout.strip()
 
 
+def _hub_dirt(profile: str) -> str:
+    """A hash of `git status --porcelain` in the hub: a landing refused for a dirty hub is retried once the hub changes."""
+    hub = _cwd(profile)
+    if hub is None:
+        return ""
+    try:
+        p = subprocess.run(["git", "-C", hub, "status", "--porcelain"], capture_output=True, text=True, timeout=30, env=_env(profile))
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return hashlib.sha1(p.stdout.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def hub_dirty_warning(hub) -> str | None:
+    """The warning `init` and `watch start` print when the hub checkout has uncommitted changes (a landing refuses then)."""
+    try:
+        p = subprocess.run(["git", "-C", str(hub), "status", "--porcelain"], capture_output=True, text=True, timeout=30,
+                           env=_workers().clean_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode or not p.stdout.strip():
+        return None
+    return (f"warning: the hub {hub} has {len(p.stdout.splitlines())} uncommitted change(s); `at sup land` refuses until "
+            f"they are committed or removed")
+
+
 def _landing(profile: str, mem: dict, acts: list[str]) -> None:
-    """A refused landing is tried again only when the tip of task/<ID> changes or the owner touches."""
+    """A refused landing is tried again only when the tip of task/<ID> changes, the owner touches or the hub's
+    `git status` changes."""
     if sup_state.config(profile).get("land") != "auto":
         return
     tried = mem.setdefault("land_tried", {})
@@ -349,7 +389,7 @@ def _landing(profile: str, mem: dict, acts: list[str]) -> None:
             continue
         if _workers()._landed(profile, task, _hub(profile)):
             continue  # landed by hand (`at sup land`): _settle closes the row
-        key = [_tip(profile, task), _owner_touches(profile)]
+        key = [_tip(profile, task), _owner_touches(profile), _hub_dirt(profile)]
         if tried.get(task) == key:
             continue
         rc, reason = _run_at(profile, ["sup", "land", task])
@@ -579,6 +619,8 @@ def cmd_start(args) -> int:
         print(f"at: sup: watcher for {profile} did not start (see watch.log)", file=sys.stderr)
         return 3
     print(f"watcher started for {profile} (pid {proc.pid})")
+    if (hub := _cwd(profile)) and (warn := hub_dirty_warning(hub)):
+        print(warn)
     return 0
 
 

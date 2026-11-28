@@ -789,6 +789,23 @@ class Workers(unittest.TestCase):
         with self.assertRaises(sw.Refused) as c: sw.land_ranges(self.hub, {**pack, "tips": {}}, "RM-1")
         self.assertIn("no recorded tip", str(c.exception))
 
+    def test_a_branch_reset_off_its_tip_lands_from_the_merge_base_and_is_repaired_once_nobody_holds_it(self):
+        self.repos(); self.task_file("RM-1", "sib"); self.cli("pack", "a", "RM-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
+        wt = self.t / "sib-a"; git(wt, "commit", "-q", "--allow-empty", "-m", "landed work"); st.write_pack("p", {**st.read_pack("p", "a"), "tips": {"sib": git(wt, "rev-parse", "HEAD")}})
+        for n in (1, 2): git(self.sib, "commit", "-q", "--allow-empty", "-m", f"dev {n}")
+        git(wt, "reset", "-q", "--hard", "dev"); dev = git(self.sib, "rev-parse", "dev"); pack = st.read_pack("p", "a")
+        self.assertEqual((sw.pack_reset(self.hub, pack), sw.pack_ahead(self.hub, pack)), ({"sib": "feat/x"}, {}))  # not "3 commits above"
+        self.assertEqual(sw.land_ranges(self.hub, pack, "RM-1"), {"sib": ("feat/x", dev, dev)})  # no dev history in the range
+        git(wt, "commit", "-q", "--allow-empty", "-m", "new work"); head = git(wt, "rev-parse", "HEAD")
+        self.assertEqual(sw.land_ranges(self.hub, pack, "RM-1"), {"sib": ("feat/x", dev, head)})
+        st.set_worker("p", SID % 1, task="RM-1", state="running")
+        self.assertEqual(sw.repair_tips("p", "a"), [])  # RM-1 holds the repo
+        st.drop_worker("p", SID % 1); (wt / "half.py").write_text("x")
+        self.assertEqual(sw.repair_tips("p", "a"), [])  # a dirty pack worktree
+        (wt / "half.py").unlink(); lines = sw.repair_tips("p", "a")
+        self.assertEqual(len(lines), 1); self.assertIn("was reset", lines[0]); self.assertEqual(st.read_pack("p", "a")["tips"], {"sib": head})
+        self.assertEqual(sw.repair_tips("p", "a"), [])  # a tip on the branch is never moved
+
     def test_no_profile_is_a_usage_error(self):
         with self.assertRaises(SystemExit) as c, redirect_stderr(io.StringIO()):
             self.cli("packs", profile=False)
