@@ -119,7 +119,9 @@ it, and write it only after they confirm.
    Answers about the task itself go where the task keeps them: the phase checklist, the acceptance
    criteria or the design section they change. `Defaults` holds the rest, one line per answer from
    step 3, so no answer lives only in chat. A corrected playback is a plan change: edit the phase
-   it corrects.
+   it corrects. A required check may be left out only when the owner says so: write it as the line
+   `Defaults: Check not run: <name>` (`any` for every check); without it `at sup land` refuses a task
+   whose closeout records `Check not run: <name>`.
 
 Done when the section is in the file, confirmed, and committed with the task. If the owner asked
 only for the check, stop here and tell them the task is ready to start. If they asked for the run,

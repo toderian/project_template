@@ -9,7 +9,11 @@ AGENTS_SUPERVISOR; set by `at sup init`), else the git toplevel of the current d
 git 2.38+) unless the branch sits on the tip of the landing branch, and when an assume-unchanged hub file differs from the
 index. It stages only the merge result, tracked changes and the generated ledger pages. It writes the archive ref after the
 squash commit (a failed landing leaves no ref), and a rerun after a failure past the commit skips the squash and only
-cleans up.
+cleans up. A conflict in a whole-file ledger (`_active.md`, `_done.md`) takes the landing side; a conflict in a page with
+generated blocks (area pages, `docs/areas/_overview.md`) is merged again with the blocks emptied; the ledger sync fills
+them, and the result goes into the landing commit. Only a conflict in hand-written text refuses. `land` refuses a task whose
+`## Completion summary` holds a `Check not run: <name>` line, unless a `Defaults:` line `Check not run: <name>` (or `any`)
+in the Unattended run section of the task, or of its parent, allows it.
 Not built here: the permission preflight of `ready` (plan D9).
 
 `land` refuses in a worker or topic session (AGENTS_SUP_TASK or AGENTS_SUP_TOPIC), emits `landed` when a profile is known (--profile or
@@ -34,9 +38,11 @@ TODOS = "docs/tasks_manager/_todos"
 ARCHIVED = "docs/tasks_manager/_todos_archived"
 ACTIVE = "docs/tasks_manager/_active.md"
 # Files the ledger sync rewrites whole: a conflict in them takes our side and the sync rebuilds them.
-# Area pages and the area overview only carry generated blocks inside hand-written text, so a
-# conflict there is a hand-written conflict and `land` stops with the file named.
+# Area pages and the area overview carry generated blocks inside hand-written text: a conflict there
+# is merged again with the blocks emptied (block_merge); only a conflict left outside them stops `land`.
 GENERATED = (ACTIVE, "docs/tasks_manager/_done.md")
+BLOCK_BEGIN, BLOCK_END = re.compile(r"<!-- BEGIN generated-"), re.compile(r"<!-- END generated-")
+NOT_RUN = re.compile(r"^\s*(?:[-*]\s*)?Check not run:\s*([A-Za-z0-9][\w.-]*)", re.I | re.M)
 CACHES = {"__pycache__", "node_modules", ".pytest_cache", ".venv"}
 CONVENTIONAL = re.compile(r"^(feat|fix|docs|chore|refactor|test|perf|build|ci|style|revert)(\([^)]*\))?!?:\s*")
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -174,17 +180,58 @@ def ledger_sync(main: Path) -> None:
             raise Refuse(f"ledger {'check' if extra else 'sync'} failed: {last}")
 
 
+def _show(main: Path, rev: str, path: str) -> str | None:
+    p = git(main, "show", f"{rev}:{path}")
+    return p.stdout if p.returncode == 0 else None
+
+
+def _empty_blocks(text: str) -> str:
+    """`text` with the lines inside each generated block dropped; the BEGIN and END lines stay."""
+    out, inside = [], False
+    for ln in text.splitlines(keepends=True):
+        if BLOCK_END.search(ln):
+            inside = False
+        if not inside:
+            out.append(ln)
+        if BLOCK_BEGIN.search(ln):
+            inside = True
+    return "".join(out)
+
+
+def block_merge(main: Path, ours: str, theirs: str, path: str) -> str | None:
+    """The merge of `path` with every generated block emptied, when that merge is clean: the conflict lay only inside the
+    blocks `at ledger sync` writes, and the sync fills them again. None for a file without blocks, a file one side lacks,
+    or a conflict in the hand-written text."""
+    base = git(main, "merge-base", ours, theirs).stdout.strip()
+    texts = [_show(main, rev, path) for rev in (ours, base, theirs)] if base else [None]
+    if any(t is None for t in texts) or not any(BLOCK_BEGIN.search(t) for t in texts):
+        return None
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        files = []
+        for name, t in zip(("ours", "base", "theirs"), texts):
+            Path(d, name).write_text(_empty_blocks(t), encoding="utf-8", errors="surrogateescape")
+            files.append(str(Path(d, name)))
+        p = subprocess.run(["git", "merge-file", "-p", *files], capture_output=True, text=True, errors="surrogateescape", env=_git_env())
+    return p.stdout if p.returncode == 0 else None
+
+
 def squash_and_commit(main: Path, tid: str, branch: str, task_file: str, body: str = "") -> None:
     try:
         p = git(main, "merge", "--squash", f"refs/heads/{branch}")
         if p.returncode:
             conflicted = git_z(main, "diff", "--name-only", "--diff-filter=U")
-            hand = [f for f in conflicted if f not in GENERATED]
+            synced = (main / ACTIVE).is_file()  # no ledger, no sync to fill an emptied block
+            merged = {f: block_merge(main, "HEAD", f"refs/heads/{branch}", f) for f in conflicted if f not in GENERATED and synced}
+            hand = [f for f in conflicted if f not in GENERATED and merged.get(f) is None]
             if not conflicted or hand:
                 raise Refuse(f"conflict landing {tid}; resolve in the task worktree: " + (", ".join(hand) or p.stderr.strip()))
             ledger_script(main)
             for f in conflicted:
-                git_out(main, "checkout", "--ours", "--", f)
+                if f in merged:  # the sync below fills the emptied blocks
+                    (main / f).write_text(merged[f], encoding="utf-8", errors="surrogateescape")
+                else:
+                    git_out(main, "checkout", "--ours", "--", f)
                 git_out(main, "add", "--", f)
         # the checkout was clean, so an untracked file now is one the branch stopped ignoring: staging it would commit it
         loose = git_z(main, "ls-files", "--others", "--exclude-standard")
@@ -293,8 +340,13 @@ def cmd_land(args) -> int:
             raise Refuse(f"git cannot compute the merge for landing {tid} (no merge-tree --write-tree before git 2.38, or unrelated histories): merge or rebase "
                          f"{default} into {branch} in the task worktree, then rerun `sup land {tid}`")
         merged = (f"refs/heads/{branch}", [])
-    if merged and (hand := [f for f in merged[1] if f not in GENERATED]):
+    synced = (main / ACTIVE).is_file()
+    if merged and (hand := [f for f in merged[1] if f not in GENERATED
+                            and not (synced and block_merge(main, default, f"refs/heads/{branch}", f) is not None)]):
         raise Refuse(f"conflict landing {tid}; resolve in the task worktree: {', '.join(hand)}")
+    if not rerun and (unrun := checks_not_run(main, branch, task_file)):
+        raise Refuse(f"{tid} closed out with a required check not run: {', '.join(unrun)}; run it on the branch, or the owner "
+                     f"allows it with a `Defaults:` line `Check not run: <name>` in the task's (or its parent's) Unattended run section")
     tracked = set(git_z(main, "ls-tree", "-r", "-z", "--name-only", default))
     for f in [] if rerun else git_z(main, "diff", "--name-only", "--no-renames", "--diff-filter=A", default, merged[0]):
         for q in (Path(f), *Path(f).parents[:-1]):
@@ -377,6 +429,35 @@ def unattended(path: Path, depth: int = 0) -> list[str]:
             for f in sorted(d.glob(f"{parent}-*.md")):
                 return unattended(f, depth + 1)
     return []
+
+
+def _section(lines: list[str], heading: re.Pattern) -> list[str] | None:
+    """The lines under the first heading `heading` matches, up to the next heading of the same or a higher level."""
+    for i, ln in enumerate(lines):
+        if heading.match(ln):
+            level = len(ln) - len(ln.lstrip("#"))
+            rest = lines[i + 1:]
+            return next((rest[:j] for j, nxt in enumerate(rest) if re.match(r"#{1,%d}\s" % level, nxt)), rest)
+    return None
+
+
+def checks_not_run(main: Path, branch: str, task_file: str) -> list[str]:
+    """The `Check not run: <name>` lines of the task's `## Completion summary` on `branch` that no line of the Unattended run
+    section (the task's own, else its parent's) allows with `Check not run: <name>` or `Check not run: any`."""
+    lines = (_show(main, f"refs/heads/{branch}", task_file) or "").splitlines()
+    names = NOT_RUN.findall("\n".join(_section(lines, re.compile(r"##\s+Completion summary\s*$")) or []))
+    if not names:
+        return []
+    unattended_re = re.compile(r"###\s+Unattended run\s*$")
+    sec = _section(lines, unattended_re)
+    parent = next((m.group(1) for ln in lines if (m := re.match(r"\|\s*Parent\s*\|\s*(\S+)\s*\|", ln))), "")
+    if sec is None and ID_RE.fullmatch(parent):
+        found = git_z(main, "ls-tree", "-r", "--name-only", f"refs/heads/{branch}", "--", f"{TODOS}/", f"{ARCHIVED}/")
+        f = next((n for n in found if n.rsplit("/", 1)[-1].startswith(f"{parent}-") and n.endswith(".md")), None)
+        sec = _section((_show(main, f"refs/heads/{branch}", f) or "").splitlines(), unattended_re) if f else None
+    allowed = {n.lower() for n in NOT_RUN.findall("\n".join(ln.split(":", 1)[1] if ln.lstrip().startswith("Defaults:") else ln
+                                                            for ln in sec or []))}
+    return [n for n in dict.fromkeys(names) if "any" not in allowed and n.lower() not in allowed]
 
 
 def _files_problem(task, n: int) -> str:
