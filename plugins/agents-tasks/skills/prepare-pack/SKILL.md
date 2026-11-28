@@ -39,7 +39,8 @@ criteria over. A `Blocked by` cell that names a phase (`<ID> Phase <n>`, as `RM-
   share an entry.
 - Per phase `Checks:`: the command that proves the phase, or a `### Related tests` section.
 - `Resources:` with a duration for each lab resource, as the supervisor profile names it (`lab 20m`), or
-  `Resources: none`. Write it in each child: it is not inherited from the parent.
+  `Resources: none`. Write it in each child: it is not inherited from the parent. Estimate a suite's duration
+  from its measured runtime plus a margin, never a round guess: a worker asks within this line.
 
 ### 4. Unattended section
 

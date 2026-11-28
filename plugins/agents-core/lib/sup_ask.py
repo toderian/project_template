@@ -2,7 +2,9 @@
 
 Worker side (task from --task or AGENTS_SUP_TASK, session from CLAUDE_CODE_SESSION_ID): `ask` queues a question
 for the owner and `need` takes a lease or asks for it. Both set the worker row to `waiting` and print the last
-line the worker ends its turn with, `WAITING supervisor: <Q-id or resource>`. `inbox` shows the answers.
+line the worker ends its turn with, `WAITING supervisor: <Q-id or resource>`. An `ask --no-block` leaves the row as it
+is and tells the worker to keep working, ending its turn on that line only when nothing else is left (never a polling
+loop). `inbox` shows the answers.
 Supervisor and owner side: `answer` closes a question (first answer wins) and puts the answer in the task's
 inbox; `grant` and `deny` settle a `need`; `queue` lists the owner's open questions. A row set to `stopped`
 with `waiting_for` None is what the watcher wakes. Chat-only commands (`instruct`, `answer --owner`, and the ones in the
@@ -157,7 +159,8 @@ def _ask(profile: str, task: str, a) -> int:
         print("next: end your turn with the last line below; when you wake, read the answer with: at sup inbox")
         print(f"WAITING supervisor: {qid}")
     else:
-        print("next: keep working; the answer arrives in: at sup inbox")
+        print("next: keep working; the answer arrives in: at sup inbox. Never poll the inbox in a shell loop: when only this "
+              f"answer is left to wait for, end your turn with the line `WAITING supervisor: {qid}`")
     return 0
 
 

@@ -58,7 +58,9 @@ class Ask(unittest.TestCase):
         w = st.worker_for(P, task="RM-1")
         self.assertEqual((w["state"], w["waiting_for"]), ("waiting", "Q1"))
         code, out, _ = self.at("ask", "Fyi?", "--no-block")
-        self.assertNotIn("WAITING", out); self.assertEqual(st.worker_for(P, task="RM-1")["waiting_for"], "Q1")
+        self.assertFalse(any(ln.startswith("WAITING") for ln in out.splitlines()), out)  # no stop line of its own
+        self.assertIn("keep working", out); self.assertIn("Never poll the inbox", out); self.assertIn("`WAITING supervisor: Q2`", out)
+        self.assertEqual(st.worker_for(P, task="RM-1")["waiting_for"], "Q1")
 
     def test_a_worker_asks_for_its_own_task_even_with_a_stale_env_task(self):
         st.set_worker(P, "other-0002", task="RM-2")

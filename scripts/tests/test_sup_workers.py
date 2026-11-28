@@ -306,6 +306,12 @@ class Workers(unittest.TestCase):
             time.sleep(0.05)
         self.assertIn("Arm the run guard first", self.log()[0]["argv"][-1]); self.assertIn("never disarm", self.log()[0]["argv"][-1])
 
+    def test_the_prompt_bounds_needs_keeps_required_checks_and_never_polls_the_inbox(self):
+        p = sw.WORKER_PROMPT.format(task="RM-1", profile="p")
+        for rule in ("`Resources:` line and ask within it", "say in --reason", "never dropped because its lease is busy",
+                     "`Authorised:` line may waive it", "`ask --no-block` never ends your turn", "Never wait in a shell loop"):
+            self.assertIn(rule, p)
+
     def test_wake_due_wakes_once_per_inbox_id_and_never_on_a_final_dead_or_a_fresh_claim(self):
         row = lambda **kw: {"session": SID % 1, "task": "RM-1", "state": "stopped", **kw}
         st.inbox_add("p", "RM-1", "go")

@@ -158,6 +158,11 @@ alternative the plan allows, then park.
 --minutes <n>` (`--minutes` is required; `at sup release <resource>` when done). Both print the exact
 `WAITING supervisor: <id>` line: end the turn with it as the last line. On waking, read `at sup inbox`,
 then `at sup inbox --ack <id>` for each entry you used. Keep working on what does not depend on the answer.
+Before a `need`, read the phase's `Resources:` line and ask within it, or say in `--reason` why you need
+more. An `at sup ask --no-block` never ends the turn: keep working, and when only its answer is left to
+wait for, end the turn with `WAITING supervisor: <Q-id>`. Never wait in a shell loop that polls the
+inbox: the session then looks busy and nothing wakes it. A required check is never dropped because its
+lease is busy: wait for the grant. Only the owner, or an `Authorised:` line, may waive it.
 
 Never end a turn on a status summary. The turn ends only when everything is committed or parked, or
 on the `Run:` line the run guard accepts.
