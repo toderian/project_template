@@ -161,11 +161,17 @@ class Watch(unittest.TestCase):
         f, old = self.transcript(1, ago=31 * 60), time.time() - 31 * 60
         started = {"type": "user", "toolUseResult": {"stdout": "", "backgroundTaskId": "b1"},
                    "message": {"content": [{"type": "tool_result", "content": "Command running in background with ID: b1."}]}}
-        with open(f, "a") as fh: fh.write(json.dumps(started) + "\n")
+        started2 = {**started, "toolUseResult": {"stdout": "", "backgroundTaskId": "b2"}}
+        with open(f, "a") as fh: fh.write(json.dumps(started) + "\n" + json.dumps(started2) + "\n")
         os.utime(f, (old, old))
         self.assertEqual(sw.step(P, None, tick=False), [])  # a background command still runs: a wake would stop it
         ended = {"type": "user", "message": {"content": "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>"}}
         with open(f, "a") as fh: fh.write(json.dumps(ended) + "\n")
+        os.utime(f, (old, old))
+        self.assertEqual(sw.step(P, None, tick=False), [])  # b2 still runs
+        queued = {"type": "attachment", "attachment": {"type": "queued_command",  # the notice as it lands mid-turn
+                                                       "prompt": "<task-notification>\n<task-id>b2</task-id>\n<status>completed</status>"}}
+        with open(f, "a") as fh: fh.write(json.dumps(queued) + "\n")
         os.utime(f, (old, old))
         self.assertEqual(sw.step(P, None, tick=False), ["stalled RM-1", "restarted RM-1 (stalled)"])
         self.assertEqual(sw.step(P, None, tick=False), [])  # once per silence

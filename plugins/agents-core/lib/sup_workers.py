@@ -1080,7 +1080,8 @@ TASK_DONE = re.compile(r"<task-notification>\s*<task-id>([^<\s]+)</task-id>")
 def background_jobs(path: Path, tail: int = 1048576) -> set[str]:
     """Ids of the session's background commands still running, as far as the last `tail` bytes of the transcript show:
     a `user` entry whose toolUseResult has a backgroundTaskId starts one; a `user` entry whose text is a
-    <task-notification> for that id ends it (completed, failed or killed). Unreadable: an empty set."""
+    <task-notification> for that id ends it (completed, failed or killed), as does a `queued_command` attachment
+    carrying it (how the notice lands while the session is busy). Unreadable: an empty set."""
     try:
         with open(path, "rb") as fh:
             fh.seek(max(0, fh.seek(0, os.SEEK_END) - tail))
@@ -1095,7 +1096,13 @@ def background_jobs(path: Path, tail: int = 1048576) -> set[str]:
             e = json.loads(ln)
         except ValueError:
             continue
-        if not isinstance(e, dict) or e.get("type") != "user":
+        if not isinstance(e, dict):
+            continue
+        att = e.get("attachment")
+        if e.get("type") == "attachment" and isinstance(att, dict) and att.get("type") == "queued_command":
+            running.difference_update(TASK_DONE.findall(att.get("prompt") if isinstance(att.get("prompt"), str) else ""))
+            continue
+        if e.get("type") != "user":
             continue
         res = e.get("toolUseResult")
         if isinstance(res, dict) and isinstance(res.get("backgroundTaskId"), str):
