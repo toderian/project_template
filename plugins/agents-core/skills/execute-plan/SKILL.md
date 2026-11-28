@@ -1,6 +1,6 @@
 ---
 name: execute-plan
-description: "Execute an approved task or implementation plan phase-by-phase with a committed run state on disk: small tasks are implemented in the main thread with one independent reviewer per phase, large ones as a thin orchestrator dispatching a fresh implementer and separate spec, quality and security reviewers per phase; every phase is committed and a later session can resume. Use when the user says \"execute plan\" or \"execute-plan\", explicitly invokes this skill, or points to docs/tasks_manager/_todos/<TASK>.md or docs/_plans/<slug>.md and wants it implemented."
+description: "Execute an approved task or implementation plan phase-by-phase with a committed run state on disk: small tasks are implemented in the main thread with one independent reviewer per phase, large ones as a thin orchestrator dispatching a fresh implementer per phase and reviewers sized to the phase; every phase is committed and a later session can resume. Use when the user says \"execute plan\" or \"execute-plan\", explicitly invokes this skill, or points to docs/tasks_manager/_todos/<TASK>.md or docs/_plans/<slug>.md and wants it implemented."
 argument-hint: "Which task file, plan file, or approved plan should I execute?"
 metadata:
   source: playbooks/skills/engineering/execute-plan.md
@@ -17,8 +17,8 @@ scale that still gives an independent verdict.
 
 Everything larger than a verdict lives in `docs/tasks_manager/_runs/<TASK-ID>/` and travels as a
 file path, so a fresh session can pick the run up from disk. In **small** mode you implement each
-phase yourself and two independent reviewers check it. In **large** mode you are a thin orchestrator: you
-dispatch one fresh implementer per phase and separate reviewers, and you own every commit.
+phase yourself and independent reviewers check it. In **large** mode you are a thin orchestrator: you
+dispatch one fresh implementer per phase and reviewers sized to the phase, and you own every commit.
 
 Use this skill when the user points to `docs/tasks_manager/_todos/<TASK>.md`, `docs/_plans/<slug>.md`,
 or a pasted plan they want implemented now. It is an execution skill: a rough idea, PRD, or
@@ -37,10 +37,8 @@ The dispatch rules, status vocabulary, fix-loop cap and `Ruling:` format come fr
 - Every phase acceptance criterion is met and the required checks pass.
 - Each completed phase has its own commit, made by you, and a `committed` row with its SHA in
   `_runs/<TASK-ID>/state.md`.
-- Each phase passed an independent review (two reviewers in small mode, `Stage: both` and the second
-  reviewer brief; separate spec
-  and quality reviewers, plus security when the phase touched a security surface, in large mode),
-  or every open finding carries a `Ruling:` line.
+- Each phase passed an independent review sized to the phase (step 5.6), or every open finding
+  carries a `Ruling:` line.
 - The final whole-task review reports no blocking or acceptance-failing findings.
 - Residual concerns are recorded as non-blocking.
 - Every decision taken without the owner has a `Decision:` line in `state.md`.
@@ -71,8 +69,8 @@ points: report progress in a line and start the next row in the same turn.
 | Rung | When | What runs |
 |---|---|---|
 | trivial | a one-sentence diff, not a tracked task | not this skill: edit, test, commit (`agents-core:tdd`) |
-| **small** | ≤ 2 phases, scope fence ≤ ~10 files, no large trigger | you implement each phase; two `reviewer`s per phase (`Stage: both` + second reviewer); two final reviewers plus the peer |
-| **large** | any large trigger | thin orchestrator: `plan-critic` architecture review, fresh `implementer` per phase, parallel spec + quality reviewers, conditional `security-auditor`, two final reviewers |
+| **small** | ≤ 2 phases, scope fence ≤ ~10 files, no large trigger | you implement each phase; reviewers sized to the phase (step 5.6); one unanchored final reviewer plus the peer |
+| **large** | any large trigger | thin orchestrator: `plan-critic` architecture review, fresh `implementer` per phase, reviewers sized to the phase, `security-auditor` only on its surface; one unanchored final reviewer plus the peer |
 | parallel | phases carry `After:` lines or the task says `Execution: parallel`, or a parent task has ≥ 2 children that do not block each other | `agents-core:execute-parallel`: lanes in worktrees, each lane on its own rung, then integration |
 | program | too big for one task, way ahead unclear | `agents-tasks:wayfinder`; each resulting task runs its own rung |
 
@@ -208,7 +206,16 @@ Peer check: in parallel, the same brief goes to `at peer run --role plan-critic`
 ### 5. One phase at a time
 
 For each phase whose `state.md` row is not `committed`, in order. Keep your own context to paths,
-verdict blocks and the state file; open a report, diff or test log only to adjudicate a finding.
+verdict blocks and the state file; open a report, diff or test log only to adjudicate a finding. In
+large mode you hold paths, status blocks and `state.md` only: never read source files, diffs or full
+reports yourself, and pass paths to the subagents instead.
+
+**Context budget.** Past ~150k tokens of context, do not start another phase. Finish the current one
+(commit, close the row), add `Note: handoff: <next row; open findings files; anything a fresh session
+needs that is not in the file yet>` to `state.md`, commit it, and continue in a fresh session that
+resumes from the file ([references/run-state.md](references/run-state.md) §"Resume"): the harness's
+own clear or new-session command where it has one, else the remaining rows through `at task run
+<TASK-ID>` in the background with the turn ending on `Run: WAITING at task run <TASK-ID>`.
 
 1. **Gate.** `git status --short`; run the phase's baseline checks. If a required check already
    fails, stop unless the failure is clearly unrelated and recorded as an accepted baseline.
@@ -232,26 +239,33 @@ verdict blocks and the state file; open a report, diff or test log only to adjud
    the verdict block in mind. The spec judgement is the **phase checklist**; task-wide acceptance
    criteria are verified once in steps 6–7, so a reviewer that fails a phase for a later phase's
    criterion is answered with that, not with a fix round.
-   - Small mode, in parallel: `reviewer` `Stage: both`, prompt from briefs.md §"Single reviewer" →
-     `review.md`, and `reviewer` with briefs.md §"Second reviewer" (tests and failure paths) →
-     `review-2.md`. Both must pass; together they fill `Spec` and `Quality`. Every review round has at
-     least two independent reviewers, per `agents-core:subagent-protocol` §"Review round".
+   - **Size the review to the phase** (`agents-core:subagent-protocol` §"Review round"). A **small
+     phase** (one concern, under ~150 changed lines in `size.md`, nothing that calls the security
+     audit below) gets one `reviewer` `Stage: both`, prompt from briefs.md §"Single reviewer" →
+     `review.md`, in either mode.
+   - Any other phase, small mode, in parallel: that reviewer, and `reviewer` with briefs.md §"Second
+     reviewer" (tests and failure paths) → `review-2.md`. Both must pass; together they fill `Spec`
+     and `Quality`.
    - The quality judgement (and `Stage: both`) reads `size.md`: a flagged file whose growth no
      checklist item, finding or report line explains is an important finding; an unjustified fixture or test-ratio flag is critical (stricter than a
      code flag: bulk data growth has no logic to review); a file that grew in a
      phase meant to dedup or shrink it is critical. A `Shape:` line under the phase heading is
      checked like a checklist item.
-   - Large mode, in parallel: `reviewer` `Stage: spec` → `review-spec.md`; `reviewer`
-     `Stage: quality` → `review-quality.md`; `security-auditor` → `review-security.md` only when the
-     phase touches a security surface (list in step 0), else `n/a`.
+   - Any other phase, large mode, in parallel: `reviewer` `Stage: spec` → `review-spec.md`;
+     `reviewer` `Stage: quality` → `review-quality.md`.
+   - `security-auditor` → `review-security.md`, in parallel with the above, only when the phase's diff
+     touches auth or sessions, input parsing, secrets, or an external boundary (network, subprocess or
+     shell, file paths from input); else `n/a`. The wider step 0 list makes a run large; it does not
+     by itself call the audit.
    Record each `Verdict` and findings count in the row.
 7. **Fix loop.** While any verdict is `FAIL` or a critical finding is open: the fix loop from
    `agents-core:subagent-protocol` (cap three rounds). Write the numbered open findings to
    `phase-N/findings-R.md`; small mode fixes them yourself, large mode hands the path to the
    implementer with the round prompt; row → `fixing`; after the fix, `at task size <TASK-ID> --phase N
    --fix R` → `phase-N/size-fix-R.md` and a `Note: Phase N fix R: code net +N (<files>)` line in
-   `state.md`; re-review only those findings against the fix diff and that size file
-   (`phase-N/re-review-R[-<stage>].md`). A spec `FAIL` is fixed before quality findings.
+   `state.md`; one re-review reads only `findings-R.md`, the fix diff and that size file, never the
+   whole phase (`phase-N/re-review-R.md`; a security finding goes to the `security-auditor` →
+   `re-review-R-security.md`). A spec `FAIL` is fixed before quality findings.
    **Structural-round rule:** when rounds 1 and 2 each grew the same code file, round 3 is not a third
    guard: it uses the structural prompt from briefs.md §"Fix round" on the strongest model. If that
    round still grows the file, row → `blocked` with a note naming the shape problem, and ask the user;
@@ -305,20 +319,21 @@ or log-only updates not already in the last phase commit.
 
 ### 7. Final whole-task review
 
-Per-phase reviews saw one diff each; this looks at the whole, with the brief from
-[references/briefs.md](references/briefs.md) §"Final review", on the strongest model, read-only.
-Small mode: two `reviewer`s in parallel, unseen by each other: reviewer 1 → `final-review-1.md`, with
-the simplicity judgement folded into its brief, and the unanchored reviewer 2 (briefs.md §"Final
-review 2") → `final-review-2.md`, plus the peer (below). Large
-mode: two `reviewer`s (`Stage: both`) plus one `reviewer` with `Stage: simplicity` in parallel →
-`final-review-1.md`, `-2.md`, `final-review-simplicity.md`, unseen by each other. Reviewer 1 and the
-simplicity reviewer get `size.md`; reviewer 2 is **unanchored**: the brief from briefs.md §"Final
-review 2" holds only the goal sentence, the diff range and the consequence checklist, no plan,
-design, `Ruling:` lines or state, so it cannot conform to a decision that was wrong. The simplicity reviewer judges avoidable complexity only (duplicated wiring, guards
-coordinating guards, one-caller abstractions, files that grew where the plan said shrink) and fails
-on a flagged file with no justification or a code net over the plan's `Shape:`. Large mode also
-sends the final-review brief to `at peer run --role reviewer` → `final-review-peer.md`, per
-`agents-core:subagent-protocol` §"Peer check"; its confirmed findings count like a reviewer's.
+Per-phase reviews saw one diff each; this looks at the whole, read-only, in either mode, unseen by
+each other:
+
+- one **unanchored** `reviewer` (`Stage: both`, briefs.md §"Final review 2") → `final-review-2.md`:
+  only the goal sentence, the diff range and the consequence checklist, no plan, design, `Ruling:`
+  lines or state, so it cannot conform to a decision that was wrong;
+- the peer with the anchored brief from [references/briefs.md](references/briefs.md) §"Final review"
+  (plan, state, `size.md`) through `at peer run --role reviewer` → `final-review-peer.md`, per
+  `agents-core:subagent-protocol` §"Peer check"; its confirmed findings count like a reviewer's. When
+  no peer is enabled, a `reviewer` with that brief and the simplicity judgement folded in replaces it
+  → `final-review-1.md`.
+
+A separate simplicity pass (`Stage: simplicity` → `final-review-simplicity.md`: avoidable complexity
+only, failing on a flagged file with no justification or a code net over the plan's `Shape:`) or an
+architecture pass runs only when the task or plan asks for it.
 
 **Peer at the final review of every rung that ends with code commits** (small mode too), not only
 large mode. Run it with cwd = the checkout that holds the code diff, because `at peer` is enabled and
@@ -364,7 +379,8 @@ never squash early or remove run evidence before closeout consumes it.
 
 - The plan/task remains the source of truth; `_runs/<TASK-ID>/state.md` is the source of truth for
   resume — a fresh session continues from the file alone.
-- Your context holds paths and verdicts, not report bodies, diffs or test logs.
+- Your context holds paths and verdicts, not report bodies, diffs or test logs; past ~150k tokens a
+  phase boundary hands off to a fresh session (step 5).
 - Each phase is independently reviewable from its commit and its `phase-N/` directory; required
   checks are named with exact commands and run by you, not taken from a report.
 - Reviews are independent or labelled as not; every unfixed finding has a `Ruling:` line.

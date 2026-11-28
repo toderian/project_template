@@ -59,7 +59,9 @@ Your reply is the report (I save it to docs/tasks_manager/_runs/<TASK-ID>/phase-
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
 
-## Single reviewer (small mode, step 5.6, `reviewer`, read-only)
+## Single reviewer (step 5.6, `reviewer`, read-only: a small phase in either mode, or reviewer 1 in small mode)
+
+For reviewer 1 of two in small mode, replace "the only reviewer" with "one of two independent reviewers".
 
 ```text
 Stage: both
@@ -75,7 +77,7 @@ Your reply is the report (I save it to docs/tasks_manager/_runs/<TASK-ID>/phase-
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
 
-## Second reviewer (small mode, step 5.6, `reviewer`, read-only)
+## Second reviewer (small mode, a phase that is not small, step 5.6, `reviewer`, read-only)
 
 ```text
 Stage: quality
@@ -94,10 +96,10 @@ Your reply is the report (I save it to docs/tasks_manager/_runs/<TASK-ID>/phase-
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
 
-## Security auditor (step 5.6, `security-auditor`, only on a security surface)
+## Security auditor (step 5.6, `security-auditor`, only when the phase touches auth, input parsing, secrets or an external boundary)
 
 ```text
-Surface: <why this phase is a security surface: auth | input parsing | subprocess | network | secrets | permissions | queries | crypto | CI/hooks | new dependency | error handling or logging of user/target data | persistence of reports or evidence | redaction>
+Surface: <why this phase needs the audit: auth or sessions | input parsing | secrets | external boundary (network, subprocess or shell, file paths from input)>
 Brief: docs/tasks_manager/_runs/<TASK-ID>/phase-N/brief.md
 Diff: docs/tasks_manager/_runs/<TASK-ID>/phase-N/diff.patch
 Scope fence: read-only; do not edit files.
@@ -135,22 +137,25 @@ replies, spec findings first, with the source review path after each item.
 
 ## Scoped re-review (after each fix round)
 
-Same reviewer card and stage as the original review, read-only:
+One `reviewer` for every stage's findings of the round, read-only (security findings go to the
+`security-auditor` with the same prompt and `Stage: security`). It reads the findings and the fix diff
+only, not the brief or the phase diff:
 
 ```text
-Re-review round <R> for phase N. Stage: <spec | quality | security>.
+Re-review round <R> for phase N. Stage: <both | security>.
 Findings under review: docs/tasks_manager/_runs/<TASK-ID>/phase-N/findings-<R>.md
 Fix diff: <git diff <sha or BASE> -- <scope fence>, written to phase-N/fix-<R>.patch>
 Fix size: docs/tasks_manager/_runs/<TASK-ID>/phase-N/size-fix-<R>.md — say whether the fix removed or added code, and flag a guard added where a structural change was available.
 Judge only whether each numbered finding is resolved without a new defect; do not reopen the whole diff.
-Your reply is the re-review (I save it to docs/tasks_manager/_runs/<TASK-ID>/phase-N/re-review-<R>-<stage>.md):
+Your reply is the re-review (I save it to docs/tasks_manager/_runs/<TASK-ID>/phase-N/re-review-<R>[-security].md):
 per finding "<n>: resolved | open — one line", then the ## Status / ## Verdict / ## Findings block; at most 40 lines.
 ```
 
-## Final review (step 7, `Stage: both`; reviewer 1 in large mode, the only one in small mode)
+## Final review (step 7, `Stage: both`, anchored: the peer's brief, or `final-review-1.md` when no peer is enabled)
 
-In small mode add the line `Also give the simplicity judgement:` followed by the scope sentence of
-§"Final simplicity review" below; large mode dispatches that review separately.
+For the `reviewer` that replaces an absent peer, add the line `Also give the simplicity judgement:`
+followed by the scope sentence of §"Final simplicity review" below, unless the plan asked for that
+review separately.
 
 ```text
 Stage: both
@@ -176,11 +181,11 @@ Consequence checklist: each item is answered in `## Evidence` as one line, or `n
 A consequence that breaks an invariant or loses data or evidence is critical.
 Scope fence: read-only; do not edit files.
 Model hint: strongest available, highest effort.
-Your reply is the review (I save it to docs/tasks_manager/_runs/<TASK-ID>/final-review-<1|2>.md):
+Your reply is the review (I save it to docs/tasks_manager/_runs/<TASK-ID>/final-review-1.md, or final-review-peer.md):
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
 
-## Final review 2, unanchored (step 7, large mode, `Stage: both`, second `reviewer`)
+## Final review 2, unanchored (step 7, either mode, `Stage: both`, the final `reviewer`)
 
 Reviewer 2 gets no plan, design, `Ruling:` lines or state file, so it cannot check conformance to
 decisions that may themselves be wrong: it looks for what breaks. Fill the goal sentence and the base revision yourself;
@@ -204,7 +209,7 @@ Your reply is the review (I save it to docs/tasks_manager/_runs/<TASK-ID>/final-
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
 
-## Final simplicity review (step 7, `Stage: simplicity`, third `reviewer` in large mode, read-only)
+## Final simplicity review (step 7, `Stage: simplicity`, only when the task or plan asks for it, read-only)
 
 ```text
 Stage: simplicity

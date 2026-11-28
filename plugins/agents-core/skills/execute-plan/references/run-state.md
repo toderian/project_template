@@ -18,16 +18,18 @@ docs/tasks_manager/_runs/<TASK-ID>/
   phase-N/size.md          at task size <TASK-ID> --phase N: lines per file before/after, code/test/docs split,
                            Flagged:. Size files are committed with the run directory (evidence; diff.patch is not)
   phase-N/size-fix-R.md    at task size <TASK-ID> --phase N --fix R: what fix round R alone changed
-  phase-N/review.md        small mode: the single reviewer's reply, Stage: both (you save it)
-  phase-N/review-spec.md   large mode: reviewer reply, Stage: spec (reviewers are read-only: you save the reply)
-  phase-N/review-quality.md large mode: reviewer reply, Stage: quality
-  phase-N/review-security.md security-auditor reply, only when the phase touched a security surface
+  phase-N/review.md        a small phase (either mode) or small mode: the Stage: both reviewer's reply (you save it)
+  phase-N/review-2.md      small mode, a phase that is not small: the second reviewer's reply
+  phase-N/review-spec.md   large mode, a phase that is not small: reviewer reply, Stage: spec (reviewers are read-only)
+  phase-N/review-quality.md large mode, a phase that is not small: reviewer reply, Stage: quality
+  phase-N/review-security.md security-auditor reply, only when the phase touched auth, input parsing, secrets or an external boundary
   phase-N/findings-R.md    numbered open findings handed to fix round R
-  phase-N/re-review-R-<stage>.md scoped re-review reply after fix round R
+  phase-N/re-review-R[-security].md scoped re-review reply after fix round R (findings and fix diff only)
   validation.md            optional spec-validator run over all acceptance criteria (step 6)
   size.md                  at task size <TASK-ID> --final: the whole run's size, the PR-size input
-  final-review-1.md, -2.md the whole-task reviews (step 7; only -1 in small mode); final-findings.md if a fix wave ran
-  final-review-simplicity.md the Stage: simplicity review (large mode)
+  final-review-2.md        the unanchored whole-task review (step 7); final-findings.md if a fix wave ran
+  final-review-1.md        the anchored final review, only when no peer is enabled
+  final-review-simplicity.md the Stage: simplicity review, only when the task or plan asks for it
   architecture-review-peer.md, final-review-peer.md, verify-peer.md
                            replies saved by `at peer run` (the other agent CLI), only where the
                            checkout enabled peer checks; the outcome is a `Note: peer ...` line in state.md.
@@ -79,8 +81,8 @@ Rules the validator enforces:
   `git config agents.peerRequired` is true in that checkout. Without `--final` the check never asks for it.
 - One table row per `#### Phase` heading in the task file, numbered like the ledger's `n/m`.
 - `Status` is one of `pending | implementing | reviewing | fixing | committed | blocked | parked`.
-- `Spec`, `Quality`, `Security` cells are `—` (not run yet), `n/a`, `PASS` or `FAIL`. In small mode the
-  single reviewer's verdict fills both `Spec` and `Quality`.
+- `Spec`, `Quality`, `Security` cells are `—` (not run yet), `n/a`, `PASS` or `FAIL`. A `Stage: both`
+  reviewer's verdict fills both `Spec` and `Quality`.
 - A `committed` row has a SHA in `Commit`, and every SHA must exist in the repository.
 - Free lines after the table start with `Phase N:`, `Ruling:`, `Decision:`, `Interface:` or `Note:`.
   Nothing else. `Ruling:` closes a review finding; `Decision:` records a choice you made where you
@@ -161,7 +163,8 @@ A resumed run starts from the file, not from memory:
 1. Read `state.md`. Run `at task run-state check <TASK-ID>`; fix the file before continuing if it fails.
 2. For every `committed` row, confirm the SHA with `git cat-file -e <sha>^{commit}` and that the phase
    checkboxes in the task file are ticked. A missing commit means the branch moved: stop and ask.
-3. Re-read every `Ruling:` and `Interface:` line; they go into the next brief's orchestrator notes.
+3. Re-read every `Ruling:` and `Interface:` line; they go into the next brief's orchestrator notes. The
+   last `Note: handoff:` line (a session that passed its context budget) names where to pick up.
 4. If `lock` exists and names a live process on this host, another run is in progress: stop.
    A dead pid is a stale lock from an aborted run; delete it and continue.
 5. `git status --short`. Uncommitted changes inside a phase's scope fence mean an implementer was
@@ -201,9 +204,11 @@ dirty until the next phase's commit sweeps it in and committing the last one as
 - `--mode auto` (default) picks large on ≥ 3 phases, `--security`, a `Repos` row naming more than one repo, a `### Design`
   section or `Execution: orchestrated`; it cannot count files. Small mode still dispatches an
   implementer (the driver has no "self") but runs one `Stage: both` reviewer per phase and one
-  final reviewer (none for a single phase), short of the skill's two reviewers per round; add the
+  final reviewer (none for a single phase), short of the skill for a phase that is not small; add the
   second reviewer and the peer by hand. A run never de-escalates from large.
-- Final reviewer 2 gets the same prompt as reviewer 1 (anchored); the unanchored brief is the skill's.
+- Its review counts are its own: large mode runs spec and quality reviewers on every phase and three
+  final reviewers (two anchored `Stage: both` and one simplicity); the sizing of SKILL.md steps 5.6 and 7
+  and the unanchored final brief are the skill's.
 - The clean-tree gate is strict: any change outside `_runs/` stops the run.
 - The scope fence is "only what the phase requires"; the script cannot infer file lists.
 - Security review runs on every phase or none (`--security`); checks come from `--check`, and on

@@ -162,20 +162,31 @@ Review implementation in two stages, in order:
 
 There is no point reviewing code quality if the implementation does not match the specification. If spec compliance fails, send back to the implementer before requesting a quality review.
 
-The brief's `Stage: spec | quality | both` line selects what a `reviewer` runs. When the parent owns
-the merge of verdicts, the two stages may run as two parallel read-only reviewers on the same diff;
-a spec `FAIL` still sends the slice back before quality findings are acted on.
+The brief's `Stage: spec | quality | both` line selects what a `reviewer` runs. A small slice runs
+both stages in one `Stage: both` reviewer (§"Review round"). When the parent owns the merge of
+verdicts, the two stages may run as two parallel read-only reviewers on the same diff; a spec `FAIL`
+still sends the slice back before quality findings are acted on.
 
 ### Review round
 
-Every review round has **at least two independent reviewers** with different focus, dispatched in
-parallel and unseen by each other: one checks the spec and acceptance criteria, one hunts for what
-breaks (tests that still pass with the fix reverted, failure paths, callers). Do not make every
-reviewer an attacker: without the spec it misses requirements the code never implements.
-A final review or a task-end review also sends its brief to the peer (§"Peer check"). When the peer
-is unavailable there, tell the owner in the report; never skip it silently. Without subagents, do
-the passes yourself in separate context breaks and label them `not independent`. More reviewers do
-not mean more fix rounds: verify each finding, then fix it or write a `Ruling:`.
+Size the round to the slice; every reviewer is independent, read-only and unseen by the others.
+
+- **A small slice** (one concern, under ~150 changed lines, no security surface): one reviewer with
+  `Stage: both`, the spec verdict first, then what breaks.
+- **Any other slice:** two reviewers with different focus, in parallel: one checks the spec and
+  acceptance criteria, one hunts for what breaks (tests that still pass with the fix reverted,
+  failure paths, callers). Do not make every reviewer an attacker: without the spec it misses
+  requirements the code never implements.
+- **Security audit:** only when the slice touches auth, input parsing, secrets or an external boundary
+  (network, subprocess or shell, file paths from input).
+- **Re-review:** one reviewer reads the numbered findings and the fix diff only (§"Fix loop").
+- **Final or task-end review:** one unanchored reviewer (goal, diff and consequence checklist; no plan
+  or rulings) plus the peer with the anchored brief (§"Peer check"). When the peer is unavailable, an
+  anchored reviewer replaces it and the report tells the owner; never skip it silently. Separate
+  simplicity or architecture passes run only when the plan asks.
+
+Without subagents, do the passes yourself in separate context breaks and label them `not independent`.
+More reviewers do not mean more fix rounds: verify each finding, then fix it or write a `Ruling:`.
 
 ### Skepticism directive for reviewers
 
