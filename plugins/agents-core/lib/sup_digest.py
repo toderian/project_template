@@ -2,8 +2,9 @@
 
 digest(profile) -> str        one screen, under 60 lines: owner questions (blocking first), packs with one state word per
                               task (waiting-to-start|running|waiting|stopped|closed-out|landed|unknown), live workers
-                              (with model, current context and spend so far from worker_usage), leases, events, and in
-                              the chat the chat token's expiry
+                              (with model, current context and spend so far from worker_usage), leases, events (one
+                              marked MISFILED when its session is another task's worker), and in the chat the chat
+                              token's expiry
 worker_usage(row, base?)      {model, context, ieq} from the worker's claude transcripts (its subagents' included); ieq =
                               input + 1.25 cache write + 0.1 cache read + 5 output tokens
 done_check(profile, pack, hub) -> list[str]   one line per failed item; empty means done
@@ -406,7 +407,9 @@ def digest(profile: str, hub: Path | None = None, for_prompt: bool = False) -> s
     new = sup_state.events_since(profile)
     need = sum(1 for e in new if e.get("kind") not in sup_state.NO_JUDGEMENT)
     out.append(f"EVENTS unhandled: {len(new)} ({need} need a tick)")
-    out += [f"  #{e['id']} {_kind(e.get('kind'))} {_task(e['task']) if e.get('task') else '-'}" for e in new[-5:]]
+    wrows = sup_state.workers(profile)  # MISFILED: the event's session is another task's worker (the tick drops it as moot)
+    out += [f"  #{e['id']} {_kind(e.get('kind'))} {_task(e['task']) if e.get('task') else '-'}"
+            + (" MISFILED (session of another task's worker)" if sup_state.misfiled(e, wrows) else "") for e in new[-5:]]
     import sup_guard
     if (exp := sup_guard.chat_token_expires()) is not None:  # only in the chat, which holds a token
         out.append(f"CHAT TOKEN expires {time.strftime('%Y-%m-%d %H:%M', time.localtime(exp))} (renew: `at sup chat --renew` in the owner's shell)")

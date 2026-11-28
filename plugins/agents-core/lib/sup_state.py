@@ -2,7 +2,8 @@
 
 Directory: ${AGENTS_SUP_DIR:-${XDG_STATE_HOME:-~/.local/state}/agents-template/sup}/<profile>/
 
-  config.json        {"cap": 3, "auto": ["full-suite"], "land": "auto"}   (all keys optional)
+  config.json        {"cap": 3, "auto": ["full-suite"], "land": "auto"}   (all keys optional; also max_minutes,
+                     grant_max_minutes (cap of `grant --minutes`, default 120), owner_remind_minutes (0 = off), grants)
                      also, unset by default: worker_model (`--model` of a worker start), reviewer_model (named in the
                      worker's start prompt), token_budget_per_task (ieq; the watcher's park note past it)
   packs/<name>.json  {"name", "tasks": [id…], "state": "new|running|paused|closed", "parallel": bool,
@@ -14,14 +15,18 @@ Directory: ${AGENTS_SUP_DIR:-${XDG_STATE_HOME:-~/.local/state}/agents-template/s
                      the last id given out, `cursor` the id of the last event a tick handled
   queue.json         [{"id": "Q1", "ts", "task", "question", "options": [..], "recommendation", "source",
                        "blocking": bool, "answer": null|str, "by": null|"owner"|"sup"}]   (questions for the owner)
+                     optional fields (queue_mark): "q" (an old escalation's worker question), "for_owner" + "note" (the
+                     supervisor escalated this worker question), "evidence" (a worker's --source), "notice" + "event"
+                     (the watcher's notice kind and event id), "event", "after" (a tick's escalation of an event)
   inbox/<TASK>.json  [{"id": "A1", "ts", "text", "by": "owner"|"sup", "q": "Q1"|null, "ack": bool}]  (answers for a worker)
   instructions.md    the owner's standing instructions, one dated bullet each
   touch.log          one line per owner action through `at sup` (the trial counts them)
 
 Event kinds (every kind a part emits):
   worker:   started, stopped (status BLOCKED|GAVE_UP|EMPTY), done, waiting, idle, dead, restarted (reason answer|dead|limit|stalled)
-  asks:     ask (q), need (resource, minutes), granted (resource), denied (resource), released (resource),
-            answered (q, by), overdue (resource), owed (resource)
+  asks:     ask (q), need (resource, minutes), granted (resource, minutes, queued), denied (resource),
+            released (resource, cancelled), answered (q, by), overdue (resource), owed (resource); `queued`: the resource
+            was held, so the worker keeps waiting until the release; `cancelled`: `need --cancel` withdrew the need
   refusals: start_refused (reason), land_refused (reason)
   watcher:  landed, tick_failed (reason), ticks_paused (reason), limited (resume_at), stalled (minutes)
 JUDGEMENT lists the kinds a tick runs a session for; NO_JUDGEMENT the kinds it advances over without one.
@@ -316,8 +321,8 @@ def need_open(profile: str, task: str, resource: str) -> bool:
         if e.get("task") == task and e.get("resource") == resource:
             if e.get("kind") == "need":
                 return True
-            if e.get("kind") in ("granted", "denied", "released"):
-                return False
+            if e.get("kind") in ("granted", "denied", "released") and not e.get("queued"):
+                return False  # a queued grant waits for the holder's release: still open
     return False
 
 
@@ -445,6 +450,31 @@ def queue_add(profile: str, task: str | None, question: str, options: list[str] 
                  **({"q": q} if q else {})})  # q: the worker question an escalation is about
     write_json(profile_dir(profile) / "queue.json", rows)
     return qid
+
+
+def queue_mark(profile: str, qid: str, **fields) -> bool:
+    """Set extra fields on one entry (see the module docstring); False when the entry is unknown."""
+    rows = queue(profile, open_only=False)
+    row = next((r for r in rows if r.get("id") == qid), None)
+    if row is None:
+        return False
+    row.update(fields)
+    write_json(profile_dir(profile) / "queue.json", rows)
+    return True
+
+
+def owner_waiting(profile: str) -> list[dict]:
+    """Open blocking entries only the owner answers: a worker question the supervisor marked for the owner, or an
+    entry from the supervisor or the tick."""
+    return [r for r in queue(profile) if r.get("blocking") and (r.get("for_owner") or r.get("source") in ("sup", "tick"))]
+
+
+def misfiled(event: dict, rows: list[dict]) -> bool:
+    """True when the event's session is a registered worker row whose task is not the event's task (an identity mix-up,
+    like a reused bg session that kept another task's environment). An unknown session is not misfiled."""
+    sess, task = event.get("session"), event.get("task")
+    row = next((w for w in rows if sess and w.get("session") == sess), None)
+    return bool(row and task and row.get("task") and row["task"] != task)
 
 
 def queue_close(profile: str, qid: str, answer: str, by: str) -> bool:

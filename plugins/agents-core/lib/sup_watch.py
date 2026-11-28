@@ -9,6 +9,7 @@ emitted, so each notice is sent once), tick.pid (written by the running tick onl
 `tick_failed` when a tick exits non-zero). `watch start` and `watch stop` are chat-only (sup_ask.require_chat). One pass is `step(profile, hub)`, in order:
 limits (a `running` worker stopped by the account's usage limit is `limited` until the reset, then woken; a bg worker
 silent for config `stall_minutes`, default 30, is `stalled` and woken once; ticks wait while the account is limited), liveness, reap (stop bg sessions of the profile that sup does not track: sup_workers.reap), leases, answers, free resources, starts, landing, notices,
+stale (close notices that went stale), owner (tell the owner when every live worker waits on them),
 chat expiry (an `at notify` an hour before the profile's chat token expires), budget (config `token_budget_per_task`:
 one inbox note to park and one `at notify` when a worker's spend passes it), tick. Every change of supervisor state takes
 `sup_state.locked` briefly; external programs (`at`, `sup_workers`) run outside it, because they lock themselves.
@@ -22,7 +23,13 @@ landed task's row is settled to `done` and its watcher queue entries closed; a r
 when task/<ID> has a new tip, the owner touches or the hub's `git status --porcelain` changes; before the starts, a pack
 repo whose branch was reset off its recorded tip takes the branch head as tip when its pack worktree is clean and no task
 holds it (sup_workers.repair_tips), so a landing never leaves a stale tip to the next task; `watch start` warns about a dirty hub; `dead`, `start_refused`, `land_refused`, `owed`, `overdue`,
-`ticks_paused`, `limited` (once per reset) and a BLOCKED or GAVE_UP stop add a non-blocking queue entry (source `watcher`) and run `at notify`.
+`ticks_paused`, `limited` (once per reset) and a BLOCKED or GAVE_UP stop add a non-blocking queue entry (source `watcher`) and run `at notify`;
+a `dead`, `start_refused`, `land_refused` or BLOCKED/GAVE_UP notice closes itself (`by: sup`, with the reason) once its task
+starts, wakes or lands again, and a tick's escalation of an event once that event is handled or moot. A resource that
+comes free wakes a worker waiting on it when it is auto or granted (also a queued grant). When every live worker waits
+on an answer only the owner gives, one "all packs blocked on you"
+notice goes out per set of questions; config key `owner_remind_minutes` (0 or missing: off) repeats a reminder at that
+interval while every live worker stays blocked on the owner.
 `sup_workers` (is_alive, wake, next_tasks) is imported inside the functions. `at` is $AGENTS_AT_BIN. Every `at`
 subprocess runs with cwd = the profile's hub (config key `hub`) and AGENTS_SUPERVISOR set, never with the chat token.
 Exit codes: 0 ok, 2 usage, 3 refused. stdlib only.
@@ -365,12 +372,13 @@ def _free(profile: str, mem: dict, acts: list[str]) -> None:
             _, state = lease.read(d, res)
         mine = [e for e in events if e.get("task") == task and e.get("resource") == res]
         need = next((e for e in reversed(mine) if e["kind"] == "need"), None)
-        granted = any(e["kind"] == "granted" and e["id"] > (need or {"id": 0})["id"] for e in mine)
-        if state != "free" or not (granted or res in cfg.get("auto", [])):
+        after = [e for e in mine if e["id"] > (need or {"id": 0})["id"]]
+        grant = next((e for e in reversed(after) if e["kind"] == "granted"), None)
+        if state != "free" or not (grant or res in cfg.get("auto", [])):
             continue
         key = f"{task}:{res}:{need['id'] if need else 0}"
         if _once(mem, "free", key):
-            minutes = (need or {}).get("minutes") or 30
+            minutes = (grant or {}).get("minutes") or (need or {}).get("minutes") or 30
             with sup_state.locked(profile):
                 sup_state.inbox_add(profile, task, f'free: run "at sup need {res} --minutes {minutes}" again')
             acts.append(f"free {res} for {task}")
@@ -559,11 +567,86 @@ def _notices(profile: str, mem: dict, acts: list[str]) -> None:
         what = f"{kind} {e.get('status') or ''}".strip()
         detail = e.get("reason") or e.get("resource") or (f"until {e['resume_at']}" if e.get("resume_at") else "")
         with sup_state.locked(profile):
-            sup_state.queue_add(profile, task if task and sup_state.TASK.match(task) else None,
-                                f"{what} {task or ''}: {detail}".strip()[:200], source="watcher", blocking=False)
+            qid = sup_state.queue_add(profile, task if task and sup_state.TASK.match(task) else None,
+                                      f"{what} {task or ''}: {detail}".strip()[:200], source="watcher", blocking=False)
+            sup_state.queue_mark(profile, qid, notice=kind, event=e["id"])  # what _stale closes it by
         _run_at(profile, ["notify", f"{profile}: {what} {task or ''}".strip()], timeout=30, with_profile=False)
         acts.append(f"notified {what} {task or ''}".strip())
     mem["notice_id"] = last
+
+
+STALE_NOTICES = ("dead", "start_refused", "land_refused", "stopped")  # closed once the task starts, wakes or lands again
+AGAIN = ("started", "restarted", "landed")
+
+
+def _stale(profile: str, mem: dict, acts: list[str]) -> None:
+    """Close the watcher's own notices that went stale and the tick's escalations of an event that is handled or moot.
+    Only entries that carry their event id (`event`): an older entry is left for the owner."""
+    events = sup_state.events_since(profile, 0)
+    byid = {e["id"]: e for e in events}
+    closes = []
+    for q in sup_state.queue(profile):
+        task, ev = q.get("task"), q.get("event")
+        if not task or not isinstance(ev, int):
+            continue
+        later = [e for e in events if e["id"] > ev and e.get("task") == task]
+        if q.get("source") == "watcher" and q.get("notice") in STALE_NOTICES:
+            again = next((e for e in later if e["kind"] in AGAIN), None)
+            if again:
+                closes.append((q["id"], f"moot: {task} {again['kind']} (event {again['id']})"))
+        elif q.get("source") == "tick" and ev in byid:
+            e = byid[ev]
+            later = [x for x in events if x["id"] > q.get("after", ev) and x.get("task") == task]
+            row = sup_state.worker_for(profile, task=task)
+            waits = e.get("q") if e["kind"] == "ask" else e.get("resource")
+            if e["kind"] == "ask" and any(r.get("id") == waits and r.get("answer") is not None for r in sup_state.queue(profile, open_only=False)):
+                closes.append((q["id"], f"handled: {waits} is answered"))
+            elif e["kind"] == "need" and any(x["kind"] in ("granted", "denied", "released") and x.get("resource") == waits for x in later):
+                closes.append((q["id"], f"handled: {waits} was granted, denied or released"))
+            elif any(x["kind"] == "landed" for x in later) or not row or row.get("state") == "done":
+                closes.append((q["id"], f"moot: {task} is done"))
+            elif row.get("waiting_for") != waits:
+                closes.append((q["id"], f"moot: {task} no longer waits for {waits}"))
+    if not closes:
+        return
+    with sup_state.locked(profile):
+        for qid, why in closes:
+            if sup_state.queue_close(profile, qid, why, "sup"):
+                acts.append(f"closed {qid}: {why}")
+
+
+def _owner(profile: str, mem: dict, acts: list[str]) -> None:
+    """One `at notify` when every live worker waits on the owner (once per set of open questions), and, with config key
+    owner_remind_minutes, a reminder at that interval while every live worker stays blocked on the owner."""
+    waits = sup_state.owner_waiting(profile)
+    if not waits:
+        mem.pop("owner", None)
+        return
+    ids, tasks = {q["id"] for q in waits}, {q.get("task") for q in waits}
+    live = sup_state.live_workers(profile)
+    blocked = bool(live) and all(w.get("state") == "waiting" and (w.get("waiting_for") in ids or w.get("task") in tasks)
+                                 for w in live)
+    o = mem.setdefault("owner", {"key": None, "at": time.time()})
+    key = ",".join(sorted(ids, key=lambda i: int(i[1:]) if i[1:].isdigit() else 0))
+
+    def cut(v, n: int) -> str:
+        t = " ".join(str(v or "-").split())
+        return t if len(t) <= n else t[: n - 1] + "…"
+
+    def say(head: str) -> None:
+        body = "; ".join(f"{q['id']} {q.get('task') or '-'}: {cut(q.get('note') or q.get('question'), 80)}"
+                         f" (recommend: {cut(q.get('recommendation'), 40)})" for q in waits)
+        _run_at(profile, ["notify", f"{profile}: {head}: {body}"[:900]], timeout=30, with_profile=False)
+        o["at"] = time.time()
+        acts.append(f"{head}: {key}")
+
+    if blocked and o.get("key") != key:
+        o["key"] = key
+        say("all packs blocked on you")
+        return
+    remind = sup_state.config(profile).get("owner_remind_minutes") or 0
+    if blocked and isinstance(remind, (int, float)) and remind > 0 and time.time() - o["at"] >= remind * 60:
+        say("still waiting on you")
 
 
 EXPIRY_NOTICE = 3600.0  # seconds before a chat token expires when the owner is told
@@ -662,7 +745,8 @@ def step(profile: str, hub=None, tick: bool = True) -> list[str]:
     _PASS.clear()
     saved = json.dumps(mem, sort_keys=True)
     try:
-        for part in (_limits, _liveness, _reap, _leases, _answers, _free, _starts, _landing, _settle, _notices, _chat_expiry, _budget) + ((_tick,) if tick else ()):
+        for part in (_limits, _liveness, _reap, _leases, _answers, _free, _starts, _landing, _settle, _notices, _stale, _owner,
+                     _chat_expiry, _budget) + ((_tick,) if tick else ()):
             try:
                 part(profile, mem, acts)
             except Exception:

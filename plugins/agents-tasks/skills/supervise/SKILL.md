@@ -110,8 +110,12 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
 
 - Answer a worker only when the answer follows from the task file, the owner's standing instructions or a recorded
   decision; each answer is a `Decision: [sup-<n>]` line naming its source. Never above the repo's `Autonomy max`.
-- Grant or deny a resource request (`at sup grant <TASK> <resource>`, `at sup deny <TASK> <resource> '<reason>'`);
-  leave anything else for the owner with `at sup escalate '<text>' [--task <TASK>] [--blocking]`; land a task that
+- Grant or deny a resource request (`at sup grant <TASK> <resource> [--minutes <n>]`, capped by config key
+  `grant_max_minutes`, default 120, and by `max_minutes`; `at sup deny <TASK> <resource> '<reason>'`). A grant of a resource another
+  task holds is queued: the worker stays waiting and the watcher wakes it on the release (a busy resource is never a reason to deny; a deny reaches the worker at once);
+  leave anything else for the owner with `at sup escalate '<text>' [--task <TASK>] [--blocking]` (with `--q <Q-id>` it marks
+  that worker question for the owner instead of adding an entry: one entry per question). When every live worker waits on
+  the owner the watcher sends one notice, and config key `owner_remind_minutes` (off by default) repeats it; land a task that
   passed the done check; start the next ready task. Lab scripts run only through the operator's `at sup op`.
 - It has no `git`, `gh` or `claude` command and no `at lease take|release`: work that needs them goes to a topic
   (`at sup delegate`, chat only), never back to the owner as shell steps; it may not edit files, push, clear a

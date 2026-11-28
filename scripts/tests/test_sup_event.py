@@ -32,6 +32,7 @@ class Event(unittest.TestCase):
         self.assertEqual([e["kind"] for e in events], ["waiting", "stopped", "done", "restarted"])
         self.assertEqual((events[0]["task"], events[0]["session"], events[0]["resource"], events[1]["status"]),
                          ("RM-1", self.S, "Q1", "BLOCKED"))
+        self.assertNotIn("env_task", events[0])  # env and row agree: no field
 
     def test_done_with_close_questions_closes_only_this_workers_own_open_questions(self):
         st.set_worker("p1", self.S, task="RM-1")
@@ -52,7 +53,7 @@ class Event(unittest.TestCase):
         st.set_worker("p1", self.S, task="RM-245", state="running"); st.queue_add("p1", "RM-245", "which?")
         p = self.run_event("waiting", "--session", self.S, "resource=Q1", AGENTS_SUP_TASK="RM-152")  # a bg-spare env
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertEqual(st.events_since("p1", 0)[-1]["task"], "RM-245")
+        ev = st.events_since("p1", 0)[-1]; self.assertEqual((ev["task"], ev["env_task"]), ("RM-245", "RM-152"))  # the mismatch is recorded
         self.assertEqual((st.worker_for("p1", task="RM-245")["state"], st.worker_for("p1", task="RM-152")["state"]), ("waiting", "running"))
 
     def test_no_row_writes_nothing_and_exits_1(self):

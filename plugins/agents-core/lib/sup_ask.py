@@ -16,7 +16,12 @@ checks stop the guarded supervisor (tick or chat) and honest mistakes: superviso
 `grant`, `deny`, `instruct`, `escalate`) refuse when AGENTS_SUP_TASK is set or the caller's session is a registered
 worker of the profile, and chat-only ones also without a chat token. `touch.log` and `by: owner` are records, not proof.
 `ask` and `need` never create a worker row: they update the row found by session id, else by task, else refuse (3).
-`answer` without --owner takes worker questions only; `escalate --q <Q-id>` links an entry to the worker question it is about.
+`answer` without --owner takes worker questions only, and none marked for the owner. `escalate --q <Q-id>` makes no new entry: it marks the worker question
+"for the owner" (fields `for_owner`, `note`), so the owner answers it once; answering either entry of an older linked pair
+(an escalation with `q`) answers both. A worker's `ask --source` is kept as `evidence`: its source is always "worker".
+`grant` on a resource another task holds is a queued grant: the permission is recorded, the worker stays `waiting` and the
+watcher wakes it when the holder releases (sup_watch._free). A `deny` is a policy decision: it reaches the worker at once,
+with its reason, whoever holds the resource. `need --cancel <res>` withdraws a need.
 Exit codes: 0 ok, 2 usage, 3 refused. stdlib only.
 """
 from __future__ import annotations
@@ -35,6 +40,7 @@ REFUSED = "at: sup: only the owner's chat may run this"
 REFUSED_WORKER = "at: sup: a worker session may not run this"
 REFUSED_TOPIC = "at: sup: a topic session may not run this"
 DEFAULT_MINUTES = 30
+GRANT_MAX_MINUTES = 120  # profile key grant_max_minutes overrides
 MAX_MINUTES = 480  # profile key max_minutes overrides
 
 
@@ -151,7 +157,11 @@ def _ask(profile: str, task: str, a) -> int:
     if row is None:
         return _no_row(task)
     blocking = not a.no_block
-    qid = st.queue_add(profile, task, a.question, a.option or [], a.recommend, a.source or "worker", blocking)
+    worker = st.helper_session() == "a worker"  # a worker's --source is evidence, never an origin that makes it owner-only
+    qid = st.queue_add(profile, task, a.question, a.option or [], a.recommend,
+                       "worker" if worker else (a.source or "worker"), blocking)
+    if worker and a.source:
+        st.queue_mark(profile, qid, evidence=a.source)
     st.emit(profile, "ask", task=task, session=row["session"], q=qid, blocking=blocking)
     print(qid)
     if blocking:
@@ -164,10 +174,29 @@ def _ask(profile: str, task: str, a) -> int:
     return 0
 
 
+def _cancel(profile: str, task: str, row: dict, res: str) -> int:
+    """Withdraw a need the worker no longer has: an unused grant goes, a wait on it ends, `released` (cancelled) closes it."""
+    grants = st.config(profile).get("grants") or {}
+    if res in grants.get(task, []):
+        left = {**grants, task: [r for r in grants[task] if r != res]}
+        st.set_config(profile, grants={k: v for k, v in left.items() if v})
+    if row.get("waiting_for") == res:
+        _set_row(profile, row, state="running", waiting_for=None)
+    st.emit(profile, "released", task=task, session=row["session"], resource=res, cancelled=True)
+    print(f"cancelled: {res} (a lease you hold is released with: at sup release {res})")
+    return 0
+
+
 def _need(profile: str, task: str, a) -> int:
     row = _worker_row(profile, task)
     if row is None:
         return _no_row(task)
+    if a.cancel:
+        if a.resource:
+            raise _Usage("give the resource once: at sup need --cancel <resource>")
+        return _cancel(profile, task, row, a.cancel)
+    if not a.resource or a.minutes is None:
+        raise _Usage("usage: at sup need <resource> --minutes <n> | at sup need --cancel <resource>")
     res, cfg = a.resource, st.config(profile)
     if a.minutes > cfg.get("max_minutes", MAX_MINUTES):
         return _err(f"--minutes {a.minutes} is above the profile maximum {cfg.get('max_minutes', MAX_MINUTES)}", 2)
@@ -257,6 +286,8 @@ def _answer(profile: str, _task, a) -> int:
         return _err(f"no question {a.qid}")
     if q.get("source") != "worker" and not a.owner:
         return _err(f"{a.qid} is an entry from {q.get('source')}, not a worker question: only the owner answers it")
+    if q.get("for_owner") and q.get("answer") is None and not a.owner:
+        return _err(f"{a.qid} is marked for the owner (escalated): only the owner answers it")
     asked = a.qid
     if q.get("source") != "worker" and q.get("q") and q.get("answer") is None:
         target = next((r for r in rows if r.get("id") == q["q"]), None)
@@ -290,15 +321,34 @@ def _minutes_asked(profile: str, task: str, res: str) -> int:
     return DEFAULT_MINUTES
 
 
+def _holder(res: str, task: str) -> str | None:
+    """Who holds `res` when it is not free and not held by `task` itself: the holder's task, else "another session"."""
+    with lease.locked() as d:
+        rec, state = lease.read(d, res)
+    if state == "free" or rec is None or rec.get("task") == task:
+        return None
+    return rec["task"] if isinstance(rec.get("task"), str) and st.TASK.match(rec["task"]) else "another session"
+
+
 def _grant(profile: str, _task, a) -> int:
+    """A grant for a resource another task holds is queued: recorded, no wake; the watcher wakes the worker on the release."""
     task, res = a.task_id, a.resource
     row = st.worker_for(profile, task=task)
     if not row or row.get("state") != "waiting" or row.get("waiting_for") != res:
         return _err(f"{task} is not waiting for {res}: a grant answers a `need`")
+    cfg = st.config(profile)  # never above max_minutes: the worker's next `need` would refuse that length
+    cap = min(cfg.get("grant_max_minutes", GRANT_MAX_MINUTES), cfg.get("max_minutes", MAX_MINUTES))
+    if a.minutes is not None and not 0 < a.minutes <= cap:
+        return _err(f"--minutes {a.minutes} must be between 1 and {cap} (the lower of grant_max_minutes and max_minutes)")
     grants = st.config(profile).get("grants") or {}
     if res not in grants.get(task, []):
         st.set_config(profile, grants={**grants, task: [*grants.get(task, []), res]})
-    mins = _minutes_asked(profile, task, res)
+    mins = a.minutes if a.minutes is not None else _minutes_asked(profile, task, res)
+    holder = _holder(res, task)
+    if holder:
+        st.emit(profile, "granted", task=task, resource=res, minutes=mins, queued=True)
+        print(f"queued: {res} is held by {holder}; {task} stays waiting and is woken when it is released")
+        return 0
     st.inbox_add(profile, task, f'granted: run "at sup need {res} --minutes {mins}" again now', by="sup")
     _wake(profile, task, res)
     st.emit(profile, "granted", task=task, resource=res, minutes=mins)
@@ -331,13 +381,21 @@ def _queue(profile: str, _task, a) -> int:
     if a.json:
         print(json.dumps(rows, indent=1, ensure_ascii=False))
         return 0
+    ids = {r["id"] for r in rows}
     for r in rows:
+        if r.get("source") != "worker" and r.get("q") in ids and r.get("answer") is None:
+            continue  # an older escalation of a listed worker question: one row per question, the owner answers either
         line = f"{r['id']} {r.get('task') or '-'} [{_age(r.get('ts', ''))}] worker text: {_one(r['question'])}"
         if r.get("options"):
             line += " | options: " + "; ".join(_one(o, 100) for o in r["options"])
         if r.get("recommendation"):
             line += f" | recommend: {_one(r['recommendation'])}"
         line += f" | source: {_one(r.get('source'), 60)}"
+        if r.get("evidence"):
+            line += f" | evidence: {_one(r['evidence'], 100)}"
+        linked = [x for x in rows if x.get("q") == r["id"] and x.get("source") != "worker" and x.get("answer") is None]
+        if r.get("answer") is None and (r.get("for_owner") or linked):
+            line += f" | FOR THE OWNER: {_one(r.get('note') or (linked[0]['question'] if linked else ''), 200)}"
         if r.get("answer") is not None:
             line += f" | answered by {r.get('by')}: {_one(r['answer'])}"
         print(line)
@@ -345,8 +403,9 @@ def _queue(profile: str, _task, a) -> int:
 
 
 def _escalate(profile: str, _task, a) -> int:
-    """One open entry per task and worker question (`--q`; without it, per identical text): a second call prints the
-    first one's id. A blocking escalation tells the owner once with `at notify`; a failing notify is not an error."""
+    """With `--q`: no new entry; the worker question is marked for the owner (a second call keeps the first note) and
+    its id printed. Without it: one open entry per task and identical text; a second call prints the first one's id.
+    A blocking escalation tells the owner once with `at notify`; a failing notify is not an error."""
     rows = st.queue(profile, open_only=False)
     task = a.task
     if a.q:
@@ -355,14 +414,23 @@ def _escalate(profile: str, _task, a) -> int:
             return _err(f"{a.q} is not a worker question")
         if task is not None and link.get("task") != task:
             return _err(f"{a.q} belongs to {link.get('task')}, not {task}")
-        task = link.get("task")
-    same = (lambda r: r.get("q") == a.q) if a.q else (lambda r: r.get("question") == a.text)
+        if link.get("answer") is not None:
+            return _err(f"{a.q} is already answered")
+        print(a.q)
+        if link.get("for_owner"):
+            return 0
+        st.queue_mark(profile, a.q, for_owner=True, note=a.text, escalated=st.now())
+        if a.blocking or link.get("blocking"):
+            import sup_watch  # the watcher's own notify call; its failure is not ours
+            sup_watch._run_at(profile, ["notify", f"{profile}: {a.q} {link.get('task') or '-'} needs you: {_one(a.text, 150)}"],
+                              timeout=30, with_profile=False)
+        return 0
     old = next((r for r in rows if r.get("source") == "sup" and r.get("answer") is None and r.get("task") == task
-                and same(r)), None)
+                and r.get("question") == a.text), None)
     if old:
         print(old["id"])
         return 0
-    qid = st.queue_add(profile, task, a.text, source="sup", blocking=a.blocking, q=a.q)
+    qid = st.queue_add(profile, task, a.text, source="sup", blocking=a.blocking)
     print(qid)
     if a.blocking:
         import sup_watch  # the watcher's own notify call; its failure is not ours
@@ -421,11 +489,13 @@ def register(sup_sub) -> None:
     p.add_argument("question", type=_text)
     p.add_argument("--option", action="append")
     p.add_argument("--recommend")
-    p.add_argument("--source")
+    p.add_argument("--source", help="where the question comes from, not evidence paths; a worker's source is always "
+                                    "'worker' and this value is kept as its evidence")
     p.add_argument("--no-block", action="store_true")
     p = worker("need", _need)
-    p.add_argument("resource", type=res)
-    p.add_argument("--minutes", type=_minutes, required=True, help="how long you need it (required)")
+    p.add_argument("resource", type=res, nargs="?")
+    p.add_argument("--minutes", type=_minutes, help="how long you need it (required, except with --cancel)")
+    p.add_argument("--cancel", type=res, metavar="RES", help="withdraw a need you no longer have")
     p.add_argument("--reason")
     p.add_argument("--restore", action="store_true")
     worker("release", _release).add_argument("resource", type=res)
@@ -439,6 +509,8 @@ def register(sup_sub) -> None:
     p = add("grant", _grant, sup=True)
     p.add_argument("task_id", metavar="TASK-ID", type=task_id)
     p.add_argument("resource", type=res)
+    p.add_argument("--minutes", type=int, help="the length the owner decided (default: what the need asked; capped by "
+                                              "profile keys grant_max_minutes, default 120, and max_minutes)")
     p = add("deny", _deny, sup=True)
     p.add_argument("task_id", metavar="TASK-ID", type=task_id)
     p.add_argument("resource", type=res)
@@ -450,7 +522,7 @@ def register(sup_sub) -> None:
     p.add_argument("text", type=_text)
     p.add_argument("--task", type=task_id)
     p.add_argument("--blocking", action="store_true")
-    p.add_argument("--q", type=qid, help="the worker question this is about")
+    p.add_argument("--q", type=qid, help="the worker question to mark for the owner (no new entry)")
     add("instruct", _instruct, chat=True).add_argument("text", type=_text)
     add("instructions", _instructions)
 

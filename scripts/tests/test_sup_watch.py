@@ -251,7 +251,8 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None, tick=False), ["dead RM-1", "notified dead RM-1"])
         for _ in range(3): self.assertEqual(sw.step(P, None, tick=False), [])
         self.assertEqual((resumes(), self.kinds().count("dead")), (1, 1))
-        st.inbox_add(P, "RM-1", "new"); self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"])  # a new entry
+        st.inbox_add(P, "RM-1", "new")  # a new entry: the wake makes the dead notice stale
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1", "closed Q1: moot: RM-1 restarted (event 3)"])
         self.assertEqual(resumes(), 2)
 
     def test_an_owner_touch_gives_a_final_dead_row_its_restarts_back(self):
@@ -320,6 +321,52 @@ class Watch(unittest.TestCase):
         (Path(os.environ["AGENTS_LEASE_DIR"]) / "lab.json").unlink()
         self.assertEqual(sw.step(P, None, tick=False), ["free lab for RM-1"])
 
+    def test_a_queued_grant_wakes_the_waiting_worker_when_the_holder_releases(self):
+        held = Path(os.environ["AGENTS_LEASE_DIR"]) / "lab.json"
+        self.row(1, "RM-1", state="waiting", waiting_for="lab")
+        with st.locked(P):
+            st.emit(P, "need", "RM-1", sid(1), resource="lab", minutes=15)
+            st.emit(P, "granted", "RM-1", resource="lab", queued=True, minutes=60)
+        with lease.locked() as d:
+            lease.write(d, "lab", {"pid": os.getpid(), "pid_start": lease.start_time(os.getpid()), "session": None,
+                                   "task": "RM-9", "start": time.time(), "ttl": 60})
+        self.assertEqual(sw.step(P, None, tick=False), [])  # still held: it stays waiting, nobody is woken
+        held.unlink()
+        self.assertEqual(sw.step(P, None, tick=False), ["free lab for RM-1"])
+        self.assertEqual(st.inbox(P, "RM-1")[0]["text"], 'free: run "at sup need lab --minutes 60" again')  # the granted length
+
+    def test_a_ticks_escalation_closes_once_its_need_is_handled(self):
+        self.row(state="waiting", waiting_for="lab")
+        with st.locked(P):
+            st.emit(P, "need", "RM-1", sid(1), resource="lab", minutes=5)
+            q = st.queue_add(P, "RM-1", "The tick could not handle event 1", source="tick"); st.queue_mark(P, q, event=1, after=1)
+        self.assertEqual(sw.step(P, None, tick=False), ["all packs blocked on you: Q1"])  # its only worker waits on it
+        with st.locked(P): st.emit(P, "denied", "RM-1", resource="lab", reason="not in the task file")
+        self.assertEqual(sw.step(P, None, tick=False), ["closed Q1: handled: lab was granted, denied or released"])
+        self.assertEqual(st.queue(P, open_only=False)[0]["by"], "sup")
+
+    def test_one_notice_when_every_live_worker_waits_on_the_owner_then_a_reminder_at_the_interval(self):
+        self.row(1, "RM-1", state="waiting", waiting_for="Q1"); self.row(2, "RM-2", state="waiting", waiting_for="Q2")
+        st.queue_add(P, "RM-1", "which db?", recommendation="pg"); st.queue_add(P, "RM-2", "which port?")
+        st.queue_mark(P, "Q1", for_owner=True, note="owner call: db")
+        notes = lambda: [l for l in self.argv() if l.startswith("notify")]
+        self.assertEqual(sw.step(P, None, tick=False), [])  # RM-2 waits on the supervisor, not the owner
+        st.queue_mark(P, "Q2", for_owner=True, note="owner call: port")
+        self.assertEqual(sw.step(P, None, tick=False), ["all packs blocked on you: Q1,Q2"])
+        self.assertEqual(sw.step(P, None, tick=False), [])  # exactly one notice
+        self.assertEqual(len(notes()), 1); self.assertIn("Q1 RM-1: owner call: db (recommend: pg); Q2 RM-2", notes()[0])
+        def age(sec):
+            m = json.loads((st.profile_dir(P) / "watch.json").read_text()); m["owner"]["at"] -= sec
+            (st.profile_dir(P) / "watch.json").write_text(json.dumps(m))
+        age(3600); self.assertEqual(sw.step(P, None, tick=False), [])  # owner_remind_minutes is off by default
+        st.set_config(P, owner_remind_minutes=30)
+        self.assertEqual(sw.step(P, None, tick=False), ["still waiting on you: Q1,Q2"])
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        age(1801); self.assertEqual(sw.step(P, None, tick=False), ["still waiting on you: Q1,Q2"])
+        self.assertEqual(len(notes()), 3)
+        self.row(3, "RM-3")  # a worker that runs: not every worker is blocked, so no reminder
+        age(1801); self.assertEqual(sw.step(P, None, tick=False), []); self.assertEqual(len(notes()), 3)
+
     def test_a_refused_start_is_retried_only_after_an_owner_touch_or_a_pack_change(self):
         self.pack("RM-1", "RM-2"); (self.fake / "rc-sup-start-worker").write_text("over the cap\n")
         self.assertEqual(sw.step(P, None, tick=False), ["start_refused RM-1", "start_refused RM-2",
@@ -343,7 +390,8 @@ class Watch(unittest.TestCase):
         self.assertEqual(st.workers(P), []); self.assertIn("no network", st.events_since(P, 0)[0]["reason"])
         (self.fake / "bg.fail").unlink(); self.assertEqual(sw.step(P, None, tick=False), [])
         st.touch(P, "answered Q1")
-        self.assertEqual(sw.step(P, None, tick=False), ["started RM-1"])
+        self.assertEqual(sw.step(P, None, tick=False), ["started RM-1", "closed Q1: moot: RM-1 started (event 2)"])  # the notice closes itself
+        q = st.queue(P, open_only=False)[0]; self.assertEqual((q["by"], q["notice"]), ("sup", "start_refused")); self.assertEqual(st.queue(P), [])
         self.assertEqual((st.worker_for(P, task="RM-1")["state"], self.kinds()), ("running", ["start_refused", "started"]))
 
     def test_an_untrusted_workspace_switches_the_profile_to_headless_and_retries_in_the_same_pass(self):
@@ -400,7 +448,8 @@ class Watch(unittest.TestCase):
         sw.step(P, None, tick=False); sw.step(P, None, tick=False); self.assertEqual(len(starts()), 1)
         st.emit(P, "landed", task="RM-9")  # the cause goes away; nothing the key sees changes
         sw.step(P, None, tick=False); self.assertEqual(len(starts()), 1)
-        age(301); self.assertEqual(sw.step(P, None, tick=False), ["started RM-2"]); self.assertEqual(len(starts()), 2)
+        age(301); self.assertEqual(sw.step(P, None, tick=False), ["started RM-2", "closed Q1: moot: RM-2 started (event 3)"])
+        self.assertEqual(len(starts()), 2)
         self.assertEqual(self.kinds().count("start_refused"), 1)  # the owner is told once
 
     def test_a_session_not_yet_in_agents_is_waited_for_and_one_that_never_shows_is_not_orphaned(self):
