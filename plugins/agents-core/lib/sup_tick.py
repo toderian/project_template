@@ -69,10 +69,10 @@ TICK_RULES = f"""Rules for this tick:
 - Answer a worker's question with `at sup answer <Q-id> '<text>'` only when the answer follows from the task file, the standing
   instructions or a recorded decision, and say which. Otherwise, and always when the answer is not inside the task's `Authorised` or `Defaults` lines, run
   `at sup escalate '<text>' --task <TASK> --q <Q-id>`: it marks that question for the owner, with your text as the note, and
-  makes no new entry (`at sup answer` takes worker questions only): an event you leave without an answer, a grant, a denial or an escalation is retried.
+  makes no new entry (`at sup answer` takes worker questions only, never one marked for the owner): an event you leave without an answer, a grant, a denial or an escalation is retried.
 - Grant or deny each `need` event with `at sup grant <TASK> <resource>` or `at sup deny <TASK> <resource> '<reason>'`. Add
   `--minutes <n>` to a grant when an owner decision names the length. A busy resource is no reason to deny: grant it, and
-  the grant waits for the holder's release.
+  the grant waits for the holder's release. A deny reaches the worker at once: deny only what the task may not use.
 - Quote a text as one single-quoted word. Inside it ( ) " , : ; ? ! [ ] = / + - and non-ASCII letters are fine; `$`,
   backticks, `|`, `&`, `<`, `>`, braces, a backslash, a newline and a single quote are refused.
 - Never edit files. Never run anything but the allowed commands.

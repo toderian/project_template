@@ -14,12 +14,12 @@ checks stop the guarded supervisor (tick or chat) and honest mistakes: superviso
 `grant`, `deny`, `instruct`, `escalate`) refuse when AGENTS_SUP_TASK is set or the caller's session is a registered
 worker of the profile, and chat-only ones also without a chat token. `touch.log` and `by: owner` are records, not proof.
 `ask` and `need` never create a worker row: they update the row found by session id, else by task, else refuse (3).
-`answer` without --owner takes worker questions only. `escalate --q <Q-id>` makes no new entry: it marks the worker question
+`answer` without --owner takes worker questions only, and none marked for the owner. `escalate --q <Q-id>` makes no new entry: it marks the worker question
 "for the owner" (fields `for_owner`, `note`), so the owner answers it once; answering either entry of an older linked pair
 (an escalation with `q`) answers both. A worker's `ask --source` is kept as `evidence`: its source is always "worker".
 `grant` on a resource another task holds is a queued grant: the permission is recorded, the worker stays `waiting` and the
-watcher wakes it when the holder releases (sup_watch._free); `deny` on such a resource is deferred the same way, without
-the permission, so the next `need` after the release goes to the supervisor again. `need --cancel <res>` withdraws a need.
+watcher wakes it when the holder releases (sup_watch._free). A `deny` is a policy decision: it reaches the worker at once,
+with its reason, whoever holds the resource. `need --cancel <res>` withdraws a need.
 Exit codes: 0 ok, 2 usage, 3 refused. stdlib only.
 """
 from __future__ import annotations
@@ -283,6 +283,8 @@ def _answer(profile: str, _task, a) -> int:
         return _err(f"no question {a.qid}")
     if q.get("source") != "worker" and not a.owner:
         return _err(f"{a.qid} is an entry from {q.get('source')}, not a worker question: only the owner answers it")
+    if q.get("for_owner") and q.get("answer") is None and not a.owner:
+        return _err(f"{a.qid} is marked for the owner (escalated): only the owner answers it")
     asked = a.qid
     if q.get("source") != "worker" and q.get("q") and q.get("answer") is None:
         target = next((r for r in rows if r.get("id") == q["q"]), None)
@@ -331,9 +333,10 @@ def _grant(profile: str, _task, a) -> int:
     row = st.worker_for(profile, task=task)
     if not row or row.get("state") != "waiting" or row.get("waiting_for") != res:
         return _err(f"{task} is not waiting for {res}: a grant answers a `need`")
-    cap = st.config(profile).get("grant_max_minutes", GRANT_MAX_MINUTES)
+    cfg = st.config(profile)  # never above max_minutes: the worker's next `need` would refuse that length
+    cap = min(cfg.get("grant_max_minutes", GRANT_MAX_MINUTES), cfg.get("max_minutes", MAX_MINUTES))
     if a.minutes is not None and not 0 < a.minutes <= cap:
-        return _err(f"--minutes {a.minutes} must be between 1 and the profile's grant_max_minutes {cap}")
+        return _err(f"--minutes {a.minutes} must be between 1 and {cap} (the lower of grant_max_minutes and max_minutes)")
     grants = st.config(profile).get("grants") or {}
     if res not in grants.get(task, []):
         st.set_config(profile, grants={**grants, task: [*grants.get(task, []), res]})
@@ -355,13 +358,6 @@ def _deny(profile: str, _task, a) -> int:
     if a.resource in grants.get(a.task_id, []):  # a grant not yet used is withdrawn
         left = {**grants, a.task_id: [r for r in grants[a.task_id] if r != a.resource]}
         st.set_config(profile, grants={k: v for k, v in left.items() if v})
-    holder = _holder(a.resource, a.task_id)
-    row = st.worker_for(profile, task=a.task_id)
-    if holder and row and row.get("state") == "waiting" and row.get("waiting_for") == a.resource:
-        # a busy resource is a wait, never a skipped check: no denial reaches the worker, the release wakes it
-        st.emit(profile, "denied", task=a.task_id, resource=a.resource, reason=a.reason, queued=True)
-        print(f"deferred: {a.resource} is held by {holder}; {a.task_id} stays waiting and is woken when it is released")
-        return 0
     st.inbox_add(profile, a.task_id, f"denied: {a.resource}: {a.reason}", by="sup")
     _wake(profile, a.task_id, a.resource)
     st.emit(profile, "denied", task=a.task_id, resource=a.resource, reason=a.reason)
@@ -511,7 +507,7 @@ def register(sup_sub) -> None:
     p.add_argument("task_id", metavar="TASK-ID", type=task_id)
     p.add_argument("resource", type=res)
     p.add_argument("--minutes", type=int, help="the length the owner decided (default: what the need asked; capped by "
-                                              "profile key grant_max_minutes, default 120)")
+                                              "profile keys grant_max_minutes, default 120, and max_minutes)")
     p = add("deny", _deny, sup=True)
     p.add_argument("task_id", metavar="TASK-ID", type=task_id)
     p.add_argument("resource", type=res)

@@ -218,6 +218,8 @@ class Ask(unittest.TestCase):
         self.assertIn("| evidence: state.json; run.log", self.at("queue")[1])
         self.assertEqual(self.at("answer", "Q1", "pg")[0], 0)
         self.assertEqual([i["q"] for i in st.inbox(P, "RM-1")], ["Q1"])
+        self.at("ask", "Owner test?", "--source", "owner-shell", worker=False, env={"CLAUDE_CODE_SESSION_ID": WS, "AGENTS_SUP_TASK": ""})
+        self.assertEqual(st.queue(P)[-1]["source"], "owner-shell")  # not a worker session: the source is kept as given
 
     def test_escalate_leaves_an_entry_from_the_supervisor(self):
         code, out, _ = self.at("escalate", "tick found X", "--task", "RM-1", "--blocking")
@@ -235,6 +237,8 @@ class Ask(unittest.TestCase):
         self.assertEqual(len(out.splitlines()), 1); self.assertIn("| FOR THE OWNER: owner call", out)
         self.at("escalate", "a supervisor entry", "--task", "RM-1")
         self.assertEqual(self.at("escalate", "x", "--q", "Q2")[0], 3)  # Q2 is not a worker question
+        self.assertEqual(self.at("answer", "Q1", "pg")[0], 3)  # escalated: the supervisor no longer answers it
+        self.assertEqual(st.inbox(P, "RM-1"), [])
         self.assertEqual(self.at("answer", "Q1", "sqlite", "--owner", env=self.chat_token())[0], 0)
         self.assertEqual([(i["q"], i["by"]) for i in st.inbox(P, "RM-1")], [("Q1", "owner")])
         self.assertEqual(st.worker_for(P, task="RM-1")["state"], "stopped")
@@ -278,19 +282,20 @@ class Ask(unittest.TestCase):
         self.assertEqual(self.at("grant", "RM-1", "lab", "--minutes", "60")[0], 0)
         self.assertIn("at sup need lab --minutes 60", st.inbox(P, "RM-1")[0]["text"])
         self.assertEqual(st.events_since(P, 0)[-1]["minutes"], 60)
+        st.set_config(P, max_minutes=45); st.set_worker(P, WS, state="waiting", waiting_for="lab")
+        self.assertEqual(self.at("grant", "RM-1", "lab", "--minutes", "60")[0], 3)  # max_minutes caps the grant too
 
-    def test_a_grant_or_a_denial_of_a_held_resource_queues_without_a_wake(self):
+    def test_a_grant_of_a_held_resource_queues_without_a_wake_and_a_deny_is_delivered_at_once(self):
         self.hold("lab"); self.at("need", "lab", "--minutes", "15")
         code, out, _ = self.at("grant", "RM-1", "lab")
         self.assertEqual(code, 0); self.assertIn("queued: lab is held by RM-9", out)
         w = st.worker_for(P, task="RM-1"); self.assertEqual((w["state"], w["waiting_for"]), ("waiting", "lab"))
         self.assertEqual(st.inbox(P, "RM-1"), []); self.assertEqual(st.config(P)["grants"], {"RM-1": ["lab"]})
         self.assertTrue(st.need_open(P, "RM-1", "lab"))  # the worker's wait stays a valid park
-        code, out, _ = self.at("deny", "RM-1", "lab", "busy until 10:45")
-        self.assertEqual(code, 0); self.assertIn("deferred: lab is held by RM-9", out)
-        w = st.worker_for(P, task="RM-1"); self.assertEqual((w["state"], w["waiting_for"]), ("waiting", "lab"))
-        self.assertEqual(st.inbox(P, "RM-1"), []); self.assertTrue(st.need_open(P, "RM-1", "lab"))
-        self.assertEqual(st.events_since(P, 0)[-1]["queued"], True)
+        self.assertEqual(self.at("deny", "RM-1", "lab", "not in the task file")[0], 0)  # a policy decision: no deferral
+        self.assertEqual(st.worker_for(P, task="RM-1")["state"], "stopped")
+        self.assertIn("denied: lab: not in the task file", st.inbox(P, "RM-1")[-1]["text"])
+        self.assertFalse(st.need_open(P, "RM-1", "lab")); self.assertEqual(st.config(P)["grants"], {})
 
     def test_need_cancel_withdraws_the_wait_and_an_unused_grant(self):
         self.hold("lab"); self.at("need", "lab", "--minutes", "15"); self.at("grant", "RM-1", "lab")

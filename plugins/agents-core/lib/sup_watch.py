@@ -21,10 +21,10 @@ when task/<ID> has a new tip or the owner touches; `dead`, `start_refused`, `lan
 `ticks_paused` and a BLOCKED or GAVE_UP stop add a non-blocking queue entry (source `watcher`) and run `at notify`;
 a `dead`, `start_refused`, `land_refused` or BLOCKED/GAVE_UP notice closes itself (`by: sup`, with the reason) once its task
 starts, wakes or lands again, and a tick's escalation of an event once that event is handled or moot. A resource that
-comes free wakes a worker waiting on it when it is auto or granted (also a queued grant), or its denial was deferred
-because it was held. When every live worker waits on an answer only the owner gives, one "all packs blocked on you"
+comes free wakes a worker waiting on it when it is auto or granted (also a queued grant). When every live worker waits
+on an answer only the owner gives, one "all packs blocked on you"
 notice goes out per set of questions; config key `owner_remind_minutes` (0 or missing: off) repeats a reminder at that
-interval while such questions stay open.
+interval while every live worker stays blocked on the owner.
 `sup_workers` (is_alive, wake, next_tasks) is imported inside the functions. `at` is $AGENTS_AT_BIN. Every `at`
 subprocess runs with cwd = the profile's hub (config key `hub`) and AGENTS_SUPERVISOR set, never with the chat token.
 Exit codes: 0 ok, 2 usage, 3 refused. stdlib only.
@@ -264,8 +264,7 @@ def _free(profile: str, mem: dict, acts: list[str]) -> None:
         need = next((e for e in reversed(mine) if e["kind"] == "need"), None)
         after = [e for e in mine if e["id"] > (need or {"id": 0})["id"]]
         grant = next((e for e in reversed(after) if e["kind"] == "granted"), None)
-        deferred = any(e["kind"] == "denied" and e.get("queued") for e in after)  # denied only because it was held
-        if state != "free" or not (grant or deferred or res in cfg.get("auto", [])):
+        if state != "free" or not (grant or res in cfg.get("auto", [])):
             continue
         key = f"{task}:{res}:{need['id'] if need else 0}"
         if _once(mem, "free", key):
@@ -465,7 +464,7 @@ def _stale(profile: str, mem: dict, acts: list[str]) -> None:
 
 def _owner(profile: str, mem: dict, acts: list[str]) -> None:
     """One `at notify` when every live worker waits on the owner (once per set of open questions), and, with config key
-    owner_remind_minutes, a reminder at that interval while the owner's blocking questions stay open."""
+    owner_remind_minutes, a reminder at that interval while every live worker stays blocked on the owner."""
     waits = sup_state.owner_waiting(profile)
     if not waits:
         mem.pop("owner", None)
@@ -493,7 +492,7 @@ def _owner(profile: str, mem: dict, acts: list[str]) -> None:
         say("all packs blocked on you")
         return
     remind = sup_state.config(profile).get("owner_remind_minutes") or 0
-    if isinstance(remind, (int, float)) and remind > 0 and time.time() - o["at"] >= remind * 60:
+    if blocked and isinstance(remind, (int, float)) and remind > 0 and time.time() - o["at"] >= remind * 60:
         say("still waiting on you")
 
 

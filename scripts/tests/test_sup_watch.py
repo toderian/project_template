@@ -246,21 +246,19 @@ class Watch(unittest.TestCase):
         (Path(os.environ["AGENTS_LEASE_DIR"]) / "lab.json").unlink()
         self.assertEqual(sw.step(P, None, tick=False), ["free lab for RM-1"])
 
-    def test_a_queued_grant_or_a_deferred_denial_wakes_the_waiting_worker_when_the_holder_releases(self):
+    def test_a_queued_grant_wakes_the_waiting_worker_when_the_holder_releases(self):
         held = Path(os.environ["AGENTS_LEASE_DIR"]) / "lab.json"
-        for n, task, kind in ((1, "RM-1", "granted"), (2, "RM-2", "denied")):
-            self.row(n, task, state="waiting", waiting_for="lab")
-            with st.locked(P):
-                st.emit(P, "need", task, sid(n), resource="lab", minutes=15)
-                st.emit(P, kind, task, resource="lab", queued=True, **({"minutes": 60} if kind == "granted" else {}))
+        self.row(1, "RM-1", state="waiting", waiting_for="lab")
+        with st.locked(P):
+            st.emit(P, "need", "RM-1", sid(1), resource="lab", minutes=15)
+            st.emit(P, "granted", "RM-1", resource="lab", queued=True, minutes=60)
         with lease.locked() as d:
             lease.write(d, "lab", {"pid": os.getpid(), "pid_start": lease.start_time(os.getpid()), "session": None,
                                    "task": "RM-9", "start": time.time(), "ttl": 60})
-        self.assertEqual(sw.step(P, None, tick=False), [])  # still held: both stay waiting, nobody is woken
+        self.assertEqual(sw.step(P, None, tick=False), [])  # still held: it stays waiting, nobody is woken
         held.unlink()
-        self.assertEqual(sw.step(P, None, tick=False), ["free lab for RM-1", "free lab for RM-2"])
+        self.assertEqual(sw.step(P, None, tick=False), ["free lab for RM-1"])
         self.assertEqual(st.inbox(P, "RM-1")[0]["text"], 'free: run "at sup need lab --minutes 60" again')  # the granted length
-        self.assertEqual(st.inbox(P, "RM-2")[0]["text"], 'free: run "at sup need lab --minutes 15" again')
 
     def test_a_ticks_escalation_closes_once_its_need_is_handled(self):
         self.row(state="waiting", waiting_for="lab")
@@ -291,6 +289,8 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None, tick=False), [])
         age(1801); self.assertEqual(sw.step(P, None, tick=False), ["still waiting on you: Q1,Q2"])
         self.assertEqual(len(notes()), 3)
+        self.row(3, "RM-3")  # a worker that runs: not every worker is blocked, so no reminder
+        age(1801); self.assertEqual(sw.step(P, None, tick=False), []); self.assertEqual(len(notes()), 3)
 
     def test_a_refused_start_is_retried_only_after_an_owner_touch_or_a_pack_change(self):
         self.pack("RM-1", "RM-2"); (self.fake / "rc-sup-start-worker").write_text("over the cap\n")

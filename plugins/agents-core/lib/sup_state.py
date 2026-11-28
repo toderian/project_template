@@ -22,7 +22,7 @@ Directory: ${AGENTS_SUP_DIR:-${XDG_STATE_HOME:-~/.local/state}/agents-template/s
 
 Event kinds (every kind a part emits):
   worker:   started, stopped (status BLOCKED|GAVE_UP|EMPTY), done, waiting, idle, dead, restarted (reason answer|dead)
-  asks:     ask (q), need (resource, minutes), granted (resource, minutes, queued), denied (resource, queued),
+  asks:     ask (q), need (resource, minutes), granted (resource, minutes, queued), denied (resource),
             released (resource, cancelled), answered (q, by), overdue (resource), owed (resource); `queued`: the resource
             was held, so the worker keeps waiting until the release; `cancelled`: `need --cancel` withdrew the need
   refusals: start_refused (reason), land_refused (reason)
@@ -319,7 +319,7 @@ def need_open(profile: str, task: str, resource: str) -> bool:
             if e.get("kind") == "need":
                 return True
             if e.get("kind") in ("granted", "denied", "released") and not e.get("queued"):
-                return False  # a queued grant or a deferred denial waits for the holder's release: still open
+                return False  # a queued grant waits for the holder's release: still open
     return False
 
 
