@@ -2,7 +2,7 @@
 
 digest(profile) -> str        one screen, under 60 lines: owner questions (blocking first), packs with one state word per
                               task (waiting-to-start|running|waiting|stopped|closed-out|landed|unknown), live workers,
-                              leases, events
+                              leases, events (one marked MISFILED when its session is another task's worker)
 done_check(profile, pack, hub) -> list[str]   one line per failed item; empty means done
 measure(profile, since)       trial numbers from events, queue, ticks.jsonl and touch.log only
 
@@ -324,7 +324,9 @@ def digest(profile: str, hub: Path | None = None, for_prompt: bool = False) -> s
     new = sup_state.events_since(profile)
     need = sum(1 for e in new if e.get("kind") not in sup_state.NO_JUDGEMENT)
     out.append(f"EVENTS unhandled: {len(new)} ({need} need a tick)")
-    out += [f"  #{e['id']} {_kind(e.get('kind'))} {_task(e['task']) if e.get('task') else '-'}" for e in new[-5:]]
+    wrows = sup_state.workers(profile)  # MISFILED: the event's session is another task's worker (the tick drops it as moot)
+    out += [f"  #{e['id']} {_kind(e.get('kind'))} {_task(e['task']) if e.get('task') else '-'}"
+            + (" MISFILED (session of another task's worker)" if sup_state.misfiled(e, wrows) else "") for e in new[-5:]]
     return "\n".join(out) + "\n"  # at most 1+8+20+8+6+7 = 50 lines by the caps above
 
 

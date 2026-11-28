@@ -216,6 +216,29 @@ class Sup(unittest.TestCase):
         esc = [q for q in st.queue("rm") if q["source"] == "tick"]
         self.assertEqual(len(esc), 1); self.assertEqual(esc[0]["task"], "RM-2"); self.assertIn("event 2 (need)", esc[0]["question"])
 
+    def test_a_twice_failed_event_names_its_fields_and_the_ticks_last_line_and_an_ask_is_marked_not_copied(self):
+        self.init(); st.set_worker("rm", "sess-0002-b", task="RM-2"); st.queue_add("rm", "RM-3", "which db?")
+        st.emit("rm", "need", "RM-2", "sess-0002-b", resource="lab", minutes=60, reason="final full run")
+        st.emit("rm", "ask", "RM-3", q="Q1")
+        self.result("guard refused: at sup grant RM-2 lab --minutes 60\nTICK done: 0 handled, 2 left for the owner")
+        self.assertEqual(self.run_cmd("tick", "--profile", "rm"), 3); self.assertEqual(self.run_cmd("tick", "--profile", "rm"), 0)
+        rows = st.queue("rm", open_only=False)
+        self.assertEqual(len(rows), 2)  # the need's entry and the marked worker question: no copy of Q1
+        esc = rows[1]; self.assertEqual((esc["source"], esc["task"], esc["event"], esc["blocking"]), ("tick", "RM-2", 1, True))
+        for part in ("event 1 (need)", "task RM-2", "session sess-000", "resource lab", "minutes 60", "reason: final full run",
+                     "last tick line: guard refused: at sup grant RM-2 lab --minutes 60"):
+            self.assertIn(part, esc["question"])
+        self.assertTrue(rows[0]["for_owner"]); self.assertIn("event 2 (ask)", rows[0]["note"])
+
+    def test_a_misfiled_event_is_moot_marked_in_the_digest_and_never_shown_to_a_tick(self):
+        self.init(); st.set_worker("rm", "sess-000a-a", task="RM-1"); st.set_worker("rm", "sess-000b-b", task="RM-2")
+        st.emit("rm", "need", "RM-1", "sess-000b-b", resource="lab", minutes=5)  # RM-2's session asks for RM-1
+        self.assertIn("#1 need RM-1 MISFILED", tk._digest("rm", for_prompt=True))
+        self.assertEqual(self.run_cmd("tick", "--profile", "rm"), 0)
+        self.assertEqual(self.calls(), []); self.assertEqual(st.cursor("rm"), 1)
+        row = json.loads((st.profile_dir("rm") / "ticks.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(row["moot"], [{"id": 1, "reason": "misfiled: its session is the worker of another task"}])
+
     def test_a_handled_event_behind_a_stuck_one_is_not_shown_again_and_an_unfinished_tick_is_not_ok(self):
         self.init(); st.queue_add("rm", "RM-1", "a?"); st.queue_add("rm", "RM-3", "b?")
         st.emit("rm", "need", "RM-2", resource="lab", minutes=5); st.emit("rm", "ask", "RM-3", q="Q2")

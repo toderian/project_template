@@ -2,7 +2,8 @@
 
 Profile from AGENTS_SUPERVISOR, default task from AGENTS_SUP_TASK. Emits one event under `sup_state.locked` (the lock
 wait is bounded to 4 seconds) and sets the registry row of the worker (found by --session, else by the task):
-stopped, done and waiting set that state, restarted sets `running` with waiting_for cleared. `done` with
+stopped, done and waiting set that state, restarted sets `running` with waiting_for cleared. The event takes the row's
+task; when AGENTS_SUP_TASK names another task, the event also records it as `env_task`. `done` with
 `close_questions=moot` also closes the worker's own open questions.
 Exit code: 0 only when the row was found (else nothing is written) AND, for `waiting`, the id in `resource=` is
 an open queue question (Q<n>) of this task or a resource whose last `need` of this task is newer than its last
@@ -64,6 +65,9 @@ def run(argv: list[str]) -> None:
         if not row:
             raise LookupError("no registry row for this worker; nothing written")
         task = row.get("task") or task  # the row found by session names the task: env may be another session's (bg-spare)
+        env_task = os.environ.get("AGENTS_SUP_TASK")
+        if env_task and row.get("task") and env_task != row["task"]:
+            data["env_task"] = env_task  # a mismatch shows in the events and the profile report
         if kind == "waiting" and not _open_request(profile, data["resource"], row.get("task")):
             raise LookupError(f"{data['resource']} is not an open request of this worker; nothing written")
         sup_state.emit(profile, kind, task=task, session=session, **data)

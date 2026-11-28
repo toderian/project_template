@@ -106,7 +106,7 @@ DEFAULT_MAIN = [
     _r("at sup ready", {**PROFILE, "--pack": "name"}, required=["--pack"]),
     _r("at sup task", PROFILE, ["task-id"]),
     _r("at sup answer", PROFILE, ["q-id", "any+"]),
-    _r("at sup grant", PROFILE, ["task-id", "name"]),
+    _r("at sup grant", {**PROFILE, "--minutes": "int"}, ["task-id", "name"]),
     _r("at sup deny", PROFILE, ["task-id", "name", "any"]),
     _r("at sup escalate", {**PROFILE, "--task": "task-id", "--q": "q-id", "--blocking": None}, ["any+"]),
     _r("at sup start-worker", PROFILE, ["task-id"]),

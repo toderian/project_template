@@ -154,8 +154,9 @@ A failing tool or host is not a decision point: retry twice with a changed appro
 alternative the plan allows, then park.
 
 **Under a supervisor** (`AGENTS_SUPERVISOR` is set): a decision outside the authorised scope goes to
-`at sup ask "<question>" --option … --recommend …`, and a shared resource to `at sup need <resource>
---minutes <n>` (`--minutes` is required; `at sup release <resource>` when done). Both print the exact
+`at sup ask "<question>" --option … --recommend …` (`--source` is no place for evidence paths: put them in the
+question), and a shared resource to `at sup need <resource> --minutes <n>` (`--minutes` is required; `at sup release
+<resource>` when done; `at sup need --cancel <resource>` withdraws a need you no longer have). Both print the exact
 `WAITING supervisor: <id>` line: end the turn with it as the last line. On waking, read `at sup inbox`,
 then `at sup inbox --ack <id>` for each entry you used. Keep working on what does not depend on the answer.
 
