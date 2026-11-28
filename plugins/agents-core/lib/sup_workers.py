@@ -30,7 +30,10 @@ before every `at` or `claude` subprocess. The helpers below never take it and ne
                                              logs/<task>.wake-<n>.json) in the row's cwd with AGENTS_SUPERVISOR and
                                              AGENTS_SUP_TASK; bg: True only when the resume says it woke that session;
                                              headless: the Popen pid (store it in the row); False on failure
-  session_flags() -> list[str]               the permission mode (and model) of a start and of a headless wake, in one place
+  session_flags() -> list[str]               the permission mode of a start and of a headless wake, in one place
+  model_flags(profile) -> list[str]          `--model <config worker_model>` for the same calls ([] when unset); a bg
+                                             resume passes none, so the model is fixed at launch
+  worker_prompt(profile, task) -> str        the start prompt; config `reviewer_model` adds "dispatch reviewers with it"
   slots_used(profile) -> int                 live rows plus stopped rows claimed by a wake (`waking`, fresh); counts against the cap
   age(stamp) -> float                        seconds since a sup_state.now() stamp (0.0 when unreadable)
   next_tasks(profile) -> list[str]           tasks that may start now: pack running, no worker row, not landed, under the
@@ -118,6 +121,29 @@ def clean_env(**extra) -> dict:
 
 def session_flags() -> list[str]:
     return ["--permission-mode", "auto"]
+
+
+MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,79}\Z")
+
+
+def _model(profile: str, key: str) -> str | None:
+    """Config `worker_model` or `reviewer_model` when it is a model name, else None (unset: claude's own default)."""
+    v = st.config(profile).get(key)
+    return v if isinstance(v, str) and MODEL.match(v) else None
+
+
+def model_flags(profile: str) -> list[str]:
+    """`--model <worker_model>` for a start and a headless wake; [] when unset. A bg resume passes no flag (resume_bg):
+    the session keeps the model it was launched with."""
+    m = _model(profile, "worker_model")
+    return ["--model", m] if m else []
+
+
+def worker_prompt(profile: str, task: str) -> str:
+    """WORKER_PROMPT, plus the reviewer model to dispatch subagent reviewers with when config `reviewer_model` is set."""
+    text = WORKER_PROMPT.format(task=task, profile=profile)
+    m = _model(profile, "reviewer_model")
+    return text + (f" Dispatch every reviewer subagent with model {m}." if m else "")
 
 
 SUP_ENV = ("AGENTS_SUPERVISOR", "AGENTS_SUP_TASK", "AGENTS_SUP_TOPIC", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_ORIG_PATH")
@@ -277,7 +303,7 @@ def wake(profile: str, session: str, text: str) -> bool | int:
             logs.mkdir(exist_ok=True)
             n = len(list(logs.glob(f"{row['task']}.wake-*.json"))) + 1
             with open(logs / f"{row['task']}.wake-{n}.json", "w", encoding="utf-8") as out:
-                proc = subprocess.Popen([_claude(), "-p", "--resume", session, *session_flags(), "--output-format", "json", text, *_add_dirs(profile, _wake_hub(profile, cwd), cwd)],
+                proc = subprocess.Popen([_claude(), "-p", "--resume", session, *session_flags(), *model_flags(profile), "--output-format", "json", text, *_add_dirs(profile, _wake_hub(profile, cwd), cwd)],
                                         cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                         start_new_session=True)
             return proc.pid
@@ -909,7 +935,7 @@ def _bg_session(profile: str, task: str, cwd: str, env: dict, prompt: str, dirs:
     the short id comes from its `backgrounded · <id> · <name>` line and the full one from `claude agents`."""
     name = f"{profile}-{task}"
     try:
-        proc = subprocess.run([_claude(), "--bg", "--name", name, *session_flags(), *bg_env_flags(env), prompt, *dirs],
+        proc = subprocess.run([_claude(), "--bg", "--name", name, *session_flags(), *model_flags(profile), *bg_env_flags(env), prompt, *dirs],
                               cwd=cwd, env=env, capture_output=True, text=True, timeout=120, start_new_session=True,
                               stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as e:
@@ -938,7 +964,7 @@ def _headless_session(profile: str, task: str, session: str, cwd: str, env: dict
     logs.mkdir(exist_ok=True)
     try:
         with open(logs / f"{task}.json", "w", encoding="utf-8") as out:
-            proc = subprocess.Popen([_claude(), "-p", "--session-id", session, *session_flags(),
+            proc = subprocess.Popen([_claude(), "-p", "--session-id", session, *session_flags(), *model_flags(profile),
                                      "--output-format", "json", prompt, *dirs],
                                     cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                     start_new_session=True)
@@ -1055,7 +1081,7 @@ def cmd_start_worker(profile: str, args) -> int:
             if "/" not in e.rstrip("/") and not e.endswith("/") and (Path(cwd) / e).is_symlink():
                 print(f"{e}: linked, not writable by the worker: a file at the hub root; put it in a directory to make it writable")
         env = clean_env(AGENTS_SUPERVISOR=profile, AGENTS_SUP_TASK=task)
-        prompt = WORKER_PROMPT.format(task=task, profile=profile)
+        prompt = worker_prompt(profile, task)
         dirs = _add_dirs(profile, hub, cwd)
         pid = _headless_session(profile, task, session, cwd, env, prompt, dirs) if headless else None
         real = session if headless else _bg_session(profile, task, cwd, env, prompt, dirs)

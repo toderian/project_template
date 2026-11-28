@@ -1,8 +1,11 @@
 """`at sup status`, `at sup done`, `at sup measure`: what the owner reads, and what "done" means in code.
 
 digest(profile) -> str        one screen, under 60 lines: owner questions (blocking first), packs with one state word per
-                              task (waiting-to-start|running|waiting|stopped|closed-out|landed|unknown), live workers,
-                              leases, events
+                              task (waiting-to-start|running|waiting|stopped|closed-out|landed|unknown), live workers
+                              (with model, current context and spend so far from worker_usage), leases, events, and in
+                              the chat the chat token's expiry
+worker_usage(row, base?)      {model, context, ieq} from the worker's claude transcripts (its subagents' included); ieq =
+                              input + 1.25 cache write + 0.1 cache read + 5 output tokens
 done_check(profile, pack, hub) -> list[str]   one line per failed item; empty means done
 measure(profile, since)       trial numbers from events, queue, ticks.jsonl and touch.log only
 
@@ -25,6 +28,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import re
 import statistics
 import sys
@@ -280,6 +284,78 @@ def _ahead_lines(profile: str, hub: Path, T, W) -> list[str]:
     return (["COMMITS ABOVE THE LANDED TIP"] + _capped(rows, 4)) if rows else []
 
 
+IEQ_WEIGHTS = {"input_tokens": 1.0, "cache_creation_input_tokens": 1.25, "cache_read_input_tokens": 0.1, "output_tokens": 5.0}
+
+
+def _transcript_usage(path: Path, seen: dict) -> list[tuple[str, dict, bool]]:
+    """(model, usage, sidechain) of each assistant API message in one transcript, in order; one entry per message id
+    (claude writes a line per content block, each with the same usage). `seen` holds the ids of every transcript read
+    so far, so a message in two files counts once. A synthetic entry (model `<synthetic>`) is skipped."""
+    out: dict = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"usage"' not in line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                    msg = rec["message"]
+                    usage = msg["usage"]
+                except (ValueError, KeyError, TypeError):
+                    continue
+                model, mid = str(msg.get("model") or "?"), msg.get("id")
+                if not isinstance(usage, dict) or model.startswith("<") or (mid and mid in seen and mid not in out):
+                    continue
+                if mid:
+                    seen[mid] = True
+                out[mid or len(out)] = (model, usage, bool(rec.get("isSidechain")))
+    except OSError:
+        return []
+    return list(out.values())
+
+
+def worker_usage(row: dict, base: Path | None = None) -> dict | None:
+    """{"model", "context", "ieq"} of a worker from its claude transcripts, or None when none is found. `base` is the
+    transcripts root (default $CLAUDE_CONFIG_DIR or ~/.claude, then projects/): <base>/<cwd, every non-alphanumeric
+    character as "-">/<session>.jsonl, else any project directory holding that file; subagents in <session>/subagents/.
+    model and context (input + cache write + cache read) come from the main thread's last usage entry; ieq sums every
+    entry of the main transcript and its subagents with IEQ_WEIGHTS.
+    simplicity: reads the whole transcripts on every call; revisit when status or the watcher pass gets slow."""
+    session, cwd = row.get("session"), row.get("cwd")
+    if not (isinstance(session, str) and sup_state.SESSION.match(session)):
+        return None
+    if base is None:
+        base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    main = base / re.sub(r"[^A-Za-z0-9]", "-", str(cwd or "")) / f"{session}.jsonl"
+    if not main.is_file():
+        main = next(iter(sorted(base.glob(f"*/{session}.jsonl"))), None)
+        if main is None:
+            return None
+    seen: dict = {}
+    entries = _transcript_usage(main, seen)
+    own = [e for e in entries if not e[2]]
+    for sub in sorted((main.parent / session / "subagents").glob("*.jsonl")):
+        entries += _transcript_usage(sub, seen)
+    def _n(u, k):
+        v = u.get(k)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+    ieq = sum(_n(u, k) * w for _, u, _ in entries for k, w in IEQ_WEIGHTS.items())
+    model, last = (own[-1][0], own[-1][1]) if own else ("?", {})
+    ctx = sum(_n(last, k) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    return {"model": model, "context": int(ctx), "ieq": int(ieq)}
+
+
+def short_tokens(n) -> str:
+    """1234 -> 1k, 3456789 -> 3.5M."""
+    n = float(n)
+    return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{round(n / 1e3)}k"
+
+
+def _usage_cols(row: dict, W) -> str:
+    use = worker_usage(row)
+    return f" {W(use['model'])} {short_tokens(use['context'])} {short_tokens(use['ieq'])}" if use else " - - -"
+
+
 def digest(profile: str, hub: Path | None = None, for_prompt: bool = False) -> str:
     """`for_prompt=True` (the tick's prompt): question ids, tasks and the blocking mark only, no worker text.
     In every mode an event shows its kind only when it is in EVENT_KINDS and its task only when it matches TASK."""
@@ -315,8 +391,8 @@ def digest(profile: str, hub: Path | None = None, for_prompt: bool = False) -> s
                     key=lambda w: order.get(w.get("state"), 3))
     ndone = sum(1 for w in sup_state.workers(profile) if w.get("state") == "done")
     ws = [f"  {T(w.get('task'))} {W(str(w.get('session'))[:8])} {W(w.get('state'))} {R(w.get('waiting_for'))} {_age(w.get('started'), now)}"
-          for w in rows_w]
-    out += [f"WORKERS ({len(ws)}, {ndone} done hidden)  task session state waiting_for age"] + _capped(ws, 6)
+          + _usage_cols(w, W) for w in rows_w]
+    out += [f"WORKERS ({len(ws)}, {ndone} done hidden)  task session state waiting_for age model context spend(ieq)"] + _capped(ws, 6)
 
     ls = [f"  {R(r['resource'])} {T(r['task'])} {W(r['state'])}" for r in _leases()]
     out += [f"LEASES ({len(ls)})  resource holder state"] + _capped(ls, 4)
@@ -325,7 +401,10 @@ def digest(profile: str, hub: Path | None = None, for_prompt: bool = False) -> s
     need = sum(1 for e in new if e.get("kind") not in sup_state.NO_JUDGEMENT)
     out.append(f"EVENTS unhandled: {len(new)} ({need} need a tick)")
     out += [f"  #{e['id']} {_kind(e.get('kind'))} {_task(e['task']) if e.get('task') else '-'}" for e in new[-5:]]
-    return "\n".join(out) + "\n"  # at most 1+8+20+8+6+7 = 50 lines by the caps above
+    import sup_guard
+    if (exp := sup_guard.chat_token_expires()) is not None:  # only in the chat, which holds a token
+        out.append(f"CHAT TOKEN expires {time.strftime('%Y-%m-%d %H:%M', time.localtime(exp))} (renew: `at sup chat --renew` in the owner's shell)")
+    return "\n".join(out) + "\n"  # at most 1+8+20+8+6+7+1 = 51 lines by the caps above
 
 
 def _norm_since(since: str | None) -> str | None:
@@ -516,7 +595,7 @@ def cmd_task(args) -> int:
 
 
 def register(sup_sub) -> None:
-    for name, func, help_ in (("status", cmd_status, "print the digest"),
+    for name, func, help_ in (("status", cmd_status, "print the digest (each worker with its model, context and token spend)"),
                               ("done", cmd_done, "check that a pack is done"),
                               ("task", cmd_task, "print a task's file, each line prefixed `task text: `"),
                               ("measure", cmd_measure, "print the trial numbers")):

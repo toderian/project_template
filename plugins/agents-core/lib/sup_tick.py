@@ -3,7 +3,8 @@
   init   writes the supervisor's files for a profile into `<profile dir>/conf/` (mode 0700), never into the hub:
          `settings.json` (the PreToolUse guard hook), `tables.json` (0600), `profile.json` and
          `.claude/agents/<profile>-supervisor|adviser|operator.md`. Existing files need --force. The hub is only
-         recorded as config key `hub`. Owner's shell or chat only (sup_ask.require_chat); refused in a worker session.
+         recorded as config key `hub`; the profile's `worker_model`, `reviewer_model` and `token_budget_per_task`
+         (each optional) go to config keys of the same names. Owner's shell or chat only (sup_ask.require_chat); refused in a worker session.
   tick   one stateless headless supervisor turn on the unhandled events; advances the cursor only when the
          session ends with `TICK done:` AND, for each event that needed judgement, the queue or the events show
          something done after the tick started (see `_handled`); it stops before the first unhandled event. An event
@@ -11,7 +12,11 @@
          counted handled. Events that need no judgement advance the cursor without a session. The prompt holds no
          worker text: one JSON line per event with validated ids only (see `_line`).
   chat   creates a chat token and execs an interactive supervisor session (the commands only the owner's chat may
-         run check that token). `--print-command` prints the argv and the environment additions instead.
+         run check that token); its opening digest ends with the token's expiry. `--print-command` prints the argv and
+         the environment additions instead. `--renew [--session <prefix>]` (owner's shell) gives the running chat's
+         token a fresh expiry of TOKEN_TTL, same token and session id, so the chat keeps its context; without
+         --session it refuses and lists the candidates when several recent tokens exist. The watcher notifies the
+         owner, naming the session prefix, an hour before a token expires. `init` warns when worker_model is unset.
   board  writes board.md (digest plus the owner's open queue in full) and prints its path.
   op     `at sup op <resource> <script> [args...]`: the operator's only way to run a lab script. The script must be
          one of the resource's `scripts` in conf/profile.json; the lease on the resource is taken for its default
@@ -30,7 +35,7 @@ stops only the guarded supervisor and honest mistakes. Commands for the owner an
 Guard tables file (read by hooks/sup-guard.sh, format in sup_guard's docstring), mode 0600: only the operator table
 (`<profile>-operator`: `at sup op <name> <script> any*` and `at lease list`) and an empty adviser table; no "main"
 or "tools" key (the guard refuses a file that defines them).
-Chat token `<sup root>/_tokens/<token>` (directory 0700, file 0600): {"session_id": <uuid4>, "expires": <epoch>}; the
+Chat token `<sup root>/_tokens/<token>` (directory 0700, file 0600): {"session_id": <uuid4>, "expires": <epoch>, "profile"}; the
 chat session starts with `--session-id <uuid4>`, so sup_guard.check_chat_token passes for it and no other session.
 `tick.pid` has one writer, the tick; the watcher only reads it and emits `tick_failed` when a tick exits non-zero:
 a tick emits no event of its own. Exit codes: 0 ok, 2 usage, 3 refused or failed. stdlib only.
@@ -211,6 +216,23 @@ def _check_resources(resources) -> None:
             raise ValueError(f"resource {r['name']}: scripts must be a list of absolute paths")
 
 
+COST_KEYS = ("worker_model", "reviewer_model", "token_budget_per_task")
+
+
+def _cost_keys(spec: dict) -> dict:
+    """The profile's model and budget keys for config, each None when absent (unset: claude's default model, no budget).
+    ValueError on a model that is not a model name or a budget that is not a positive integer."""
+    import sup_workers
+    out = {k: spec.get(k) for k in COST_KEYS}
+    for k in ("worker_model", "reviewer_model"):
+        if out[k] is not None and not (isinstance(out[k], str) and sup_workers.MODEL.match(out[k])):
+            raise ValueError(f"{k} must be a model name, e.g. claude-opus-4-1")
+    b = out["token_budget_per_task"]
+    if b is not None and (not isinstance(b, int) or isinstance(b, bool) or b <= 0):
+        raise ValueError("token_budget_per_task must be a positive integer (input-equivalent tokens)")
+    return out
+
+
 def cmd_init(args) -> int:
     import sup_ask
     if _worker_session() or not sup_ask.require_chat():
@@ -227,6 +249,7 @@ def cmd_init(args) -> int:
         resources = spec.get("resources", [])
         _check_resources(resources)
         local = st.local_entries(spec.get("local", []), hub)
+        budget = _cost_keys(spec)
     except (OSError, ValueError) as e:
         return _err(f"cannot read the profile source: {e}")
     files = _files(profile)
@@ -259,8 +282,11 @@ def cmd_init(args) -> int:
         return _err(f"cannot write the files: {e}")
     with st.locked(profile):
         st.set_config(profile, cap=out["profile"]["cap"], land=out["profile"]["land"], hub=str(hub),
-                      auto=[r["name"] for r in resources if r.get("auto")])
+                      auto=[r["name"] for r in resources if r.get("auto")], **budget)
     print(f"initialised {profile}: {len(files)} files in {conf}; hub {hub}")
+    if not budget["worker_model"]:
+        print(f"warning: profile {profile} sets no worker_model: workers inherit your default model, which may be a 1M-context "
+              'one; set e.g. "worker_model": "claude-opus-4-1" (a standard-window model) in the profile', file=sys.stderr)
     return 0
 
 
@@ -423,20 +449,70 @@ def cmd_chat(args) -> int:
     hub = _hub(profile)
     if hub is None:
         return _err(f"profile {profile} has no hub: run `at sup init` first")
+    if args.renew:
+        return _renew(profile, args.session)
     token, session = secrets.token_hex(16), str(uuid.uuid4())
     tdir = st.root() / "_tokens"
     tdir.mkdir(mode=0o700, parents=True, exist_ok=True)
     tdir.chmod(0o700)
+    expires = int(time.time()) + TOKEN_TTL
     fd = os.open(tdir / token, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as fh:
-        json.dump({"session_id": session, "expires": int(time.time()) + TOKEN_TTL}, fh)
-    argv = [_claude(), "--session-id", session, *_session_flags(profile), _digest(profile, for_prompt=True)]
+        json.dump({"session_id": session, "expires": expires, "profile": profile}, fh)
+    argv = [_claude(), "--session-id", session, *_session_flags(profile),
+            _digest(profile, for_prompt=True) + _expiry_line(expires)]
     add = {"AGENTS_SUP_CHAT_TOKEN": token, "AGENTS_SUP_GUARD_TABLES": str(_files(profile)["tables"]), "AGENTS_SUPERVISOR": profile}
     if args.print_command:
         print(json.dumps({"argv": argv, "env": add, "cwd": str(_conf(profile))}))
         return 0
     os.chdir(_conf(profile))
     os.execvpe(argv[0], argv, _env(profile, hub, add))
+    return 0
+
+
+def _expiry_line(expires: float) -> str:
+    return f"CHAT TOKEN expires {time.strftime('%Y-%m-%d %H:%M', time.localtime(expires))} (renew: `at sup chat --renew` in the owner's shell)\n"
+
+
+def chat_tokens(profile: str) -> list[tuple[Path, dict]]:
+    """(path, record) of each private token file of the profile, newest expiry first. A token written before tokens
+    carried a profile counts for every profile."""
+    out = []
+    for p in (st.root() / "_tokens").glob("*"):
+        try:
+            if p.name.startswith(".") or p.is_symlink() or not p.is_file() or p.stat().st_mode & 0o077:
+                continue
+            rec = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(rec, dict) and rec.get("profile", profile) == profile and float(rec["expires"]) > 0:
+                out.append((p, rec))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return sorted(out, key=lambda x: -float(x[1]["expires"]))
+
+
+def _renew(profile: str, prefix: str | None) -> int:
+    """Give the running chat's token a fresh expiry: same token, same session, so the chat keeps its context. `prefix`
+    picks the token by session id prefix; without it the one token that is unexpired or expired within TOKEN_TTL is
+    taken, and several such tokens are listed and refused. Owner's shell only: the guard has no rule for `at sup chat`,
+    so a tick or the chat cannot run it."""
+    if prefix is not None:
+        found = [x for x in chat_tokens(profile) if str(x[1].get("session_id", "")).startswith(prefix)] if prefix else []
+    else:
+        found = [x for x in chat_tokens(profile) if float(x[1]["expires"]) > time.time() - TOKEN_TTL]
+    if not found:
+        return _err(f"no chat token of profile {profile}" + (f" for session {prefix}" if prefix else "")
+                    + f": start a chat with `at sup chat --profile {profile}`")
+    if len(found) > 1:
+        rows = "; ".join(f"{x[1].get('session_id')} expires {time.strftime('%Y-%m-%d %H:%M', time.localtime(float(x[1]['expires'])))}"
+                         for x in found)
+        return _err(f"{len(found)} chat tokens match: {rows}; pass --session <id prefix>")
+    path, rec = found[0]
+    rec["expires"] = int(time.time()) + TOKEN_TTL
+    tmp = path.with_name(f".{path.name}.tmp")
+    _write_private(tmp, json.dumps(rec))
+    os.replace(tmp, path)
+    print(f"renewed the chat token of session {rec.get('session_id')}: expires "
+          f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(rec['expires']))}")
     return 0
 
 
@@ -492,6 +568,9 @@ def register(sup_sub) -> None:
     add("tick", cmd_tick, "run one stateless supervisor turn on the unhandled events")
     p = add("chat", cmd_chat, "start the interactive supervisor session")
     p.add_argument("--print-command", action="store_true")
+    p.add_argument("--renew", action="store_true",
+                   help="give the running chat's token a fresh 12 h expiry, so the chat keeps its context (owner's shell only)")
+    p.add_argument("--session", default=None, help="with --renew: the chat's session id prefix, when several tokens match")
     add("board", cmd_board, "write board.md and print its path")
     p = add("op", cmd_op, "run one of a resource's lab scripts under its lease (the operator's command)")
     p.add_argument("resource")

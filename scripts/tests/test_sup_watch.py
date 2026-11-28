@@ -387,6 +387,38 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.argv(), [f"notify {P}: stopped BLOCKED RM-1"])
         self.assertEqual(sw.step(P, None, tick=False), [])
 
+    def test_a_worker_past_its_token_budget_gets_one_park_note_and_the_owner_one_notice(self):
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.fake / "cfg")
+        self.row()
+        proj = self.fake / "cfg" / "projects" / "".join(c if c.isascii() and c.isalnum() else "-" for c in str(self.fake / "wt"))
+        proj.mkdir(parents=True)
+        usage = {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 100}
+        (proj / f"{sid(1)}.jsonl").write_text(json.dumps({"message": {"id": "m1", "model": "m", "usage": usage}}) + "\n")
+        self.assertEqual(sw.step(P, None, tick=False), [])  # no budget set: no check
+        st.set_config(P, token_budget_per_task=1000)
+        self.assertEqual(sw.step(P, None, tick=False), [])  # 510 ieq, under the budget
+        usage["output_tokens"] = 300
+        (proj / f"{sid(1)}.jsonl").write_text(json.dumps({"message": {"id": "m1", "model": "m", "usage": usage}}) + "\n")
+        self.assertEqual(sw.step(P, None, tick=False), ["budget RM-1 2k"])
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        notes = st.inbox(P, "RM-1")
+        self.assertEqual(len(notes), 1); self.assertIn("Start no more review rounds", notes[0]["text"])
+        self.assertEqual([a for a in self.argv() if a.startswith("notify")], [f"notify {P}: RM-1 spent 2k tokens, past its budget; told to park"])
+
+    def test_the_owner_is_notified_once_an_hour_before_the_chat_token_expires_and_again_after_a_renewal(self):
+        d = st.root() / "_tokens"; d.mkdir(mode=0o700, parents=True)
+        def token(name, expires, profile=P):
+            (d / name).write_text(json.dumps({"session_id": "s-" + name, "expires": expires, "profile": profile})); (d / name).chmod(0o600)
+        token("a" * 32, time.time() + 7200); token("b" * 32, time.time() + 600, profile="other")
+        self.assertEqual(sw.step(P, None, tick=False), [])  # two hours left; another profile's token is not ours
+        token("a" * 32, time.time() + 1800)
+        acts = sw.step(P, None, tick=False)
+        self.assertEqual(len(acts), 1); self.assertRegex(acts[0], r"^chat s-aaaaaa token expires \d\d:\d\d$")
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        token("a" * 32, time.time() + 1700)  # a renewal is a new expiry
+        self.assertEqual(len(sw.step(P, None, tick=False)), 1)
+        self.assertEqual(len([a for a in self.argv() if a.startswith(f"notify {P}: chat s-aaaaaa token expires")]), 2)
+
     def test_watch_json_is_saved_after_the_step_that_changed_it(self):
         self.pack("RM-1"); (self.fake / "rc-sup-start-worker").write_text("no\n"); seen = []
         def spy(profile, mem, acts): seen.append(json.loads((st.profile_dir(profile) / "watch.json").read_text()))
