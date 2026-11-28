@@ -29,7 +29,9 @@ before every `at` or `claude` subprocess. The helpers below never take it and ne
                                              `claude -p --resume <id> <session_flags> --output-format json`, its own
                                              logs/<task>.wake-<n>.json) in the row's cwd with AGENTS_SUPERVISOR and
                                              AGENTS_SUP_TASK; bg: True only when the resume says it woke that session;
-                                             headless: the Popen pid (store it in the row); False on failure
+                                             headless: the Popen pid (store it in the row); False on failure, with
+                                             the reason in WAKE_SAID. A stopped bg session gets up to GONE_WAIT seconds
+                                             to exit (wait_gone) before the resume
   session_flags() -> list[str]               the permission mode (and model) of a start and of a headless wake, in one place
   slots_used(profile) -> int                 live rows plus stopped rows claimed by a wake (`waking`, fresh); counts against the cap
   age(stamp) -> float                        seconds since a sup_state.now() stamp (0.0 when unreadable)
@@ -83,7 +85,7 @@ WAKE_TRIES = 3
 DEAD_RESTARTS = 2
 STARTING_TTL = 300.0
 POLL_TRIES, POLL_DELAY = 6, 0.5
-GONE_TRIES = 20  # times POLL_DELAY: how long a stopped bg session may take to exit before a resume
+GONE_WAIT = 90.0  # seconds a stopped bg session may take to exit before a resume (seen: more than 14 s)
 COPY = re.compile(r"started a copy as ([0-9a-f]{8})")
 REAP_GRACE = 120.0
 RESTART_TEXT = "Continue the task. Read your answers with: at sup inbox --task {task}"
@@ -257,18 +259,27 @@ def _session_ok(session) -> bool:
     return isinstance(session, str) and bool(st.SESSION.match(session))
 
 
+WAKE_SAID: list[str] = []  # why the last wake() returned False, one line, for the watcher's log and its `dead` reason
+
+
+def _no_wake(reason: str) -> bool:
+    WAKE_SAID.append(reason)
+    return False
+
+
 def wake(profile: str, session: str, text: str) -> bool | int:
+    WAKE_SAID.clear()
     row = st.worker_for(profile, session=session)
     if row is None or not _session_ok(session) or not row.get("task"):
-        return False
+        return _no_wake("no worker row with a task for this session")
     cwd = row.get("cwd")
     if not cwd or not os.path.isdir(cwd):
-        return False
+        return _no_wake(f"the worker's directory {cwd or '(none)'} is gone")
     env = clean_env(AGENTS_SUPERVISOR=profile, AGENTS_SUP_TASK=row["task"])
     try:
         if row.get("mode") == "headless":
             if _pid_exists(row.get("pid")):
-                return False  # still running: nothing to resume
+                return _no_wake(f"still running (pid {row.get('pid')}): nothing to resume")
             logs = st.profile_dir(profile) / "logs"
             logs.mkdir(exist_ok=True)
             n = len(list(logs.glob(f"{row['task']}.wake-*.json"))) + 1
@@ -280,12 +291,15 @@ def wake(profile: str, session: str, text: str) -> bool | int:
         if _run([_claude(), "stop", session[:8]], env=env, cwd=cwd).returncode != 0:
             found = agents()
             if found is None or any(r.get("sessionId") == session and r.get("pid") is not None for r in found):
-                return False  # the stop failed and the session may still run: a resume would start a copy
-        if not wait_gone(session):
-            return False  # still exiting: a resume now would start an untracked copy
-        return resume_bg(session, text, env, cwd)  # no --add-dir: the session saved the one it was launched with
-    except (OSError, subprocess.SubprocessError):
-        return False
+                # the stop failed and the session may still run: a resume would start a copy
+                return _no_wake("claude stop failed and the session may still run")
+        if not wait_gone(session):  # still exiting: a resume now would start an untracked copy
+            return _no_wake(f"the session did not exit within {GONE_WAIT:.0f} s of claude stop")
+        if resume_bg(session, text, env, cwd):  # no --add-dir: the session saved the one it was launched with
+            return True
+        return _no_wake(f"resume: {RESUME_SAID[-1] if RESUME_SAID else 'no output'}")
+    except (OSError, subprocess.SubprocessError) as e:
+        return _no_wake(f"{type(e).__name__}: {e}")
 
 
 def _wake_hub(profile: str, cwd) -> Path | None:
@@ -861,14 +875,16 @@ def _worktree(task: str, hub: Path, profile: str) -> str:
 
 
 def wait_gone(session: str) -> bool:
-    """True once `claude agents` lists no live process for the session; `claude stop` returns before it exits."""
-    for i in range(GONE_TRIES):
+    """True once `claude agents` lists no live process for the session; `claude stop` returns before it exits, and an
+    exit can take well over 10 s. Polls every POLL_DELAY for up to GONE_WAIT seconds."""
+    end = time.time() + GONE_WAIT
+    while True:
         found = agents()
         if found is not None and not any(r.get("sessionId") == session and r.get("pid") is not None for r in found):
             return True
-        if i < GONE_TRIES - 1:
-            time.sleep(POLL_DELAY)
-    return False
+        if time.time() >= end:
+            return False
+        time.sleep(POLL_DELAY)
 
 
 RESUME_SAID: list[str] = []  # the last line claude printed on a failed resume_bg, for the caller's message

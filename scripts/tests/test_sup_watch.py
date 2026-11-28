@@ -343,7 +343,9 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"])
         self.assertEqual(len(st.live_workers(P)), 1); self.assertFalse([l for l in self.argv() if "start-worker" in l])
         st.set_worker(P, sid(1), state="stopped"); st.inbox_add(P, "RM-1", "again"); (self.fake / "resume.copy").write_text("")
-        self.assertEqual(sw.step(P, None, tick=False), ["wake failed RM-1"])
+        why = "wake failed RM-1: resume: claude started a copy e8ad3784 instead (stopped)"
+        self.assertEqual(sw.step(P, None, tick=False), [why])
+        self.assertIn(why, (st.profile_dir(P) / "watch.log").read_text())  # the reason reaches the log
         self.assertFalse([l for l in self.argv() if "start-worker" in l])  # a row due for a wake keeps its slot
 
     def test_a_paused_pack_gets_no_start_wake_or_landing_and_an_owner_stop_is_never_woken(self):

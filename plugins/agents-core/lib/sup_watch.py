@@ -11,7 +11,7 @@ liveness, reap (stop bg sessions of the profile that sup does not track: sup_wor
 `sup_state.locked` briefly; external programs (`at`, `sup_workers`) run outside it, because they lock themselves.
 Policy: a dead worker is woken with a restart text up to sup_workers.DEAD_RESTARTS times before `dead` is final; a bad
 `claude agents` answer never declares anyone dead; paused and closed packs get no start, wake or landing; an owner-stopped
-row is never woken; a refused start is retried only when the owner touches or the pack or task file changes (a start that
+row is never woken; every `wake failed` line in watch.log carries the reason (sup_workers.WAKE_SAID); a refused start is retried only when the owner touches or the pack or task file changes (a start that
 failed inside `claude` also after 5, then 15 minutes), a bg start refused as "… not trusted" (the workspace, or a
 folder given with `--add-dir`) switches config
 `worker_mode` to headless and retries at once; a dead session whose task is archived on its branch is `done` (inferred); a
@@ -224,6 +224,7 @@ def _answers(profile: str, mem: dict, acts: list[str]) -> None:
             sup_state.set_worker(profile, session, waking=sup_state.now())
             unread = sup_state.inbox(profile, task, unread_only=True)
         ok = w.wake(profile, session, text)
+        why = "" if ok else (w.WAKE_SAID[-1] if w.WAKE_SAID else "no reason given")
         with sup_state.locked(profile):
             if ok:
                 pid = {"pid": ok} if type(ok) is int else {}
@@ -235,11 +236,11 @@ def _answers(profile: str, mem: dict, acts: list[str]) -> None:
                 fails = (cur.get("wake_fail", 0) if cur.get("wake_key") == key else 0) + 1
                 sup_state.set_worker(profile, session, waking=None, wake_fail=fails, wake_key=key)
                 if fails >= w.WAKE_TRIES:
-                    sup_state.emit(profile, "dead", task, session, reason=f"wake failed {fails} times")
+                    sup_state.emit(profile, "dead", task, session, reason=f"wake failed {fails} times: {why}")
         if ok:
             acts.append(f"restarted {task}")
             continue
-        acts.append(f"wake failed {task}")
+        acts.append(f"wake failed {task}: {why}")
         if fails >= w.WAKE_TRIES:
             acts.append(f"dead {task}")
 

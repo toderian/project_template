@@ -41,10 +41,13 @@ elif a[0] == "agents":
     left = int(open(d + "/agents.skip").read()) if has("agents.skip") else 0
     if left > 0:
         open(d + "/agents.skip", "w").write(str(left - 1)); print("[]"); sys.exit(0)
-    print(json.dumps([{"sessionId": s, "name": "x", "pid": None if s[:8] in lines("stopped") or s in lines("dead") else 77} for s in lines("sessions")]))
+    import time; held = has("gone_at") and time.time() < float(open(d + "/gone_at").read())  # a stopped session still exiting
+    print(json.dumps([{"sessionId": s, "name": "x", "pid": None if (s[:8] in lines("stopped") and not held) or s in lines("dead") else 77} for s in lines("sessions")]))
 elif a[0] == "stop":
     if has("stop.fail"): sys.exit(1)
     open(d + "/stopped", "a").write(a[1] + " ")
+    if has("linger"):
+        import time; open(d + "/gone_at", "w").write(str(time.time() + float(open(d + "/linger").read())))
 elif a[0] == "-p":
     print("{}")
 """
@@ -805,6 +808,19 @@ class Workers(unittest.TestCase):
         (self.t / "stop.fail").write_text("")  # never exits; the stop call fails and the session stays listed with a pid
         self.assertFalse(sw.wake("p", SID % 1, "go"))
         self.assertFalse([c for c in self.log() if "--resume" in c["argv"]])
+
+    def test_a_wake_waits_until_a_slow_stop_exits_and_says_why_when_it_never_does(self):
+        self.assertGreaterEqual(sw.GONE_WAIT, 60)  # a real stop took more than 14 s to exit
+        sw.POLL_DELAY = 0.2; old = sw.GONE_WAIT; sw.GONE_WAIT = 2.0; self.addCleanup(setattr, sw, "GONE_WAIT", old)
+        self.live_row(1, state="waiting", waiting_for="Q1", cwd=str(self.t / "wt"))
+        (self.t / "linger").write_text("0.6")  # gone 0.6 s after the stop
+        self.assertTrue(sw.wake("p", SID % 1, "go")); self.assertEqual(sw.WAKE_SAID, [])
+        (self.t / "linger").write_text("30")
+        self.assertFalse(sw.wake("p", SID % 1, "go"))
+        self.assertEqual(sw.WAKE_SAID, ["the session did not exit within 2 s of claude stop"])
+        (self.t / "linger").unlink(); (self.t / "gone_at").unlink(); (self.t / "resume.copy").write_text("")
+        self.assertFalse(sw.wake("p", SID % 1, "go"))
+        self.assertEqual(sw.WAKE_SAID, ["resume: claude started a copy e8ad3784 instead (stopped)"])
 
     def agent(self, sid, name, age=600, pid=77, kind="background"):
         return {"sessionId": sid, "name": name, "pid": pid, "kind": kind, "startedAt": (time.time() - age) * 1000}
