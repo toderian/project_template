@@ -170,7 +170,7 @@ def _pack_repo_problems(hub: Path, pack: dict) -> list[str]:
     import sup_workers as w
     out = []
     try:
-        mp = w._repos(hub)[1]
+        reg, mp = w._repos(hub)
         for slug, branch in (pack.get("branches") or {}).items():
             tip, checkout = (pack.get("tips") or {}).get(slug), w._checkout(hub, slug, mp)
             if not _branch_exists(hub, slug, branch, mp):
@@ -178,7 +178,7 @@ def _pack_repo_problems(hub: Path, pack: dict) -> list[str]:
                 continue
             if not tip or not checkout.is_dir():
                 continue  # a pack of 1.17.0 has no tips
-            if w.tip_reset(checkout, tip, branch):
+            if w.tip_reset(checkout, tip, branch, w._base(reg, slug)):
                 out.append(f"{slug}: {branch} was reset: the landed tip {tip[:12]} is not on it (`at sup accept-tip {pack['name']} {slug}` takes the branch head)")
             elif w._tip(checkout, branch) != tip:
                 out.append(f"{slug}: {branch} has {w.pack_ahead(hub, pack).get(slug, ('', '?'))[1]} commit(s) above the landed tip {tip[:12]} (`at sup accept-tip {pack['name']} {slug}` takes the branch head)")

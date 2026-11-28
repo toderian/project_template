@@ -12,7 +12,7 @@ session but a worker may run it (sup_ask.not_worker). Every command except `pack
 Pack repos: a key of the pack's `branches` is a slug of .config/repos.project.md with a line in .local/repos.map. start-pack
 creates (or attaches to) the branch off the repo's integration branch and the worktree <checkout>-<pack>; start-worker
 writes .local/repos.map in the task worktree (pack repos at their pack worktree). start-pack records the first tip of each
-pack repo in pack["tips"] (never overwritten). A branch reset off its tip (tip_reset) lands from the closest merge-base
+pack repo in pack["tips"] (never overwritten). A branch reset onto its integration branch (tip_reset) lands from the closest merge-base
 (land_ranges), shows as "reset" in status (pack_reset, not pack_ahead), and repair_tips(profile, pack) gives it the branch
 head once its pack worktree is clean and no task holds it (the watcher runs it before its starts). A key with no map line is the directory of that name beside the hub, as in 1.17.0.
 
@@ -537,9 +537,31 @@ def _tip(checkout, branch: str) -> str:
     return _git(checkout, "rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}").stdout.strip()
 
 
-def tip_reset(checkout, tip: str, branch: str) -> bool:
+def _off_tip(checkout, tip: str, branch: str) -> bool:
     """The recorded tip is not on the branch any more: the branch was reset or rewritten under the pack."""
     return bool(tip) and _git(checkout, "merge-base", "--is-ancestor", tip, f"refs/heads/{branch}").returncode == 1
+
+
+def _reset_onto(checkout, tip: str, rev: str, base: str) -> bool:
+    """`rev` is off `tip`, and every commit above their merge-base is on `base` (or origin's copy of it)."""
+    if not tip or not base or base in ("N/A", "unknown") or _git(checkout, "merge-base", "--is-ancestor", tip, rev).returncode != 1:
+        return False
+    mb = _git(checkout, "merge-base", tip, rev).stdout.strip()
+    own = _git(checkout, "rev-list", "--ignore-missing", f"{mb}..{rev}" if mb else rev,
+               "--not", f"refs/heads/{base}", f"refs/remotes/origin/{base}")
+    return own.returncode == 0 and not own.stdout.strip()
+
+
+def tip_reset(checkout, tip: str, branch: str, base: str) -> bool:
+    """The branch was reset onto its integration branch `base`: it is off its recorded tip, and every commit above the
+    merge-base with that tip is on `base`. A branch rewritten with commits of its own (an owner rebase or amend, unlanded
+    work) is not a reset: it stays "commits above the landed tip" until a landing records them or the owner's accept-tip."""
+    return _reset_onto(checkout, tip, f"refs/heads/{branch}", base)
+
+
+def _base(reg: dict, slug: str) -> str:
+    """The integration branch of `slug` in the registry, '' when it has no row."""
+    return reg.get(slug, ("", ""))[1]
 
 
 def _reset_base(checkout, tip: str, new: str, base: str) -> str:
@@ -568,8 +590,8 @@ def land_ranges(main: Path, pack: dict, task: str) -> dict:
         old, new = (pack.get("tips") or {}).get(slug), _tip(checkout, branch)
         if not old or not new:
             raise Refused(f"{slug}: no recorded tip or no branch {branch}; run start-pack")
-        if tip_reset(checkout, old, branch):
-            old = _reset_base(checkout, old, new, reg.get(slug, ("", ""))[1]) or old
+        if _off_tip(checkout, old, branch):
+            old = _reset_base(checkout, old, new, _base(reg, slug)) or old
         out[slug] = (branch, old, new)
     return out
 
@@ -592,14 +614,18 @@ def pack_for_land(main: Path, profile: str | None, task: str):
 
 def advance_tips(profile: str, pack: dict, main: Path, message: str) -> None:
     """Move the tips to the `<slug> <branch> <old>..<new>` lines of the hub landing commit `message`: one source for a first
-    landing and a rerun. A tip never moves backwards: a new tip that does not descend from the stored one is left, and said."""
-    _, mp = _repos(main)
+    landing and a rerun. A tip never moves backwards: a new tip that does not descend from the stored one is left, and said,
+    unless the branch was reset onto its integration branch and the range starts at that reset point (land_ranges): then
+    the range holds every commit above the reset, and the tip moves to its end."""
+    reg, mp = _repos(main)
     new = {}
-    for slug, b, tip in re.findall(r"^(\S+) (\S+) [0-9a-f]{40}\.\.([0-9a-f]{40})$", message, re.M):
+    for slug, b, old, tip in re.findall(r"^(\S+) (\S+) ([0-9a-f]{40})\.\.([0-9a-f]{40})$", message, re.M):
         cur = (pack.get("tips") or {}).get(slug)
         if pack["branches"].get(slug) != b or cur == tip:
             continue
-        if cur and _git(_checkout(main, slug, mp), "merge-base", "--is-ancestor", cur, tip).returncode:
+        checkout = _checkout(main, slug, mp)
+        if cur and _git(checkout, "merge-base", "--is-ancestor", cur, tip).returncode and not (
+                _reset_onto(checkout, cur, old, _base(reg, slug)) and _git(checkout, "merge-base", "--is-ancestor", tip, cur).returncode):
             print(f"{slug}: the stored tip {cur[:12]} is not an ancestor of {tip[:12]}; left as it is (`at sup accept-tip {pack['name']} {slug}` takes the branch head)")
         else:
             new[slug] = tip
@@ -616,13 +642,13 @@ def repair_tips(profile: str, name: str) -> list[str]:
     pack, hub = st.read_pack(profile, name), _hub_or_none(profile)
     if not pack or hub is None or pack.get("state") == "closed" or not pack.get("branches") or not pack.get("tips"):
         return []
-    _, mp = _repos(hub)
+    reg, mp = _repos(hub)
     held = _held(profile, pack, hub, st.workers(profile))
     moved = {}
     for slug, branch in pack["branches"].items():
         checkout, tip = _checkout(hub, slug, mp), pack["tips"].get(slug)
         wt = _pack_wt(checkout, pack)
-        if slug in held or not checkout.is_dir() or not tip_reset(checkout, tip, branch) or (wt.exists() and not _clean(wt)):
+        if slug in held or not checkout.is_dir() or not tip_reset(checkout, tip, branch, _base(reg, slug)) or (wt.exists() and not _clean(wt)):
             continue
         if head := _tip(checkout, branch):
             moved[slug] = (tip, head, branch)
@@ -643,19 +669,19 @@ def repair_tips(profile: str, name: str) -> list[str]:
 
 def pack_reset(hub: Path, pack: dict) -> dict:
     """{slug: branch} for the pack repos whose branch was reset off its recorded tip (tip_reset)."""
-    _, mp = _repos(hub)
+    reg, mp = _repos(hub)
     return {slug: branch for slug, branch in (pack.get("branches") or {}).items()
-            if tip_reset(_checkout(hub, slug, mp), (pack.get("tips") or {}).get(slug), branch)}
+            if tip_reset(_checkout(hub, slug, mp), (pack.get("tips") or {}).get(slug), branch, _base(reg, slug))}
 
 
 def pack_ahead(hub: Path, pack: dict) -> dict:
     """{slug: (branch, commits above the recorded tip)} for the pack repos whose branch is past its tip; a branch reset off
     its tip is in pack_reset instead (its count would be integration-branch history, not pack work)."""
-    _, mp = _repos(hub)
+    reg, mp = _repos(hub)
     out = {}
     for slug, branch in (pack.get("branches") or {}).items():
         tip = (pack.get("tips") or {}).get(slug)
-        if tip and tip_reset(_checkout(hub, slug, mp), tip, branch):
+        if tip and tip_reset(_checkout(hub, slug, mp), tip, branch, _base(reg, slug)):
             continue
         n = _git(_checkout(hub, slug, mp), "rev-list", "--count", f"{tip}..refs/heads/{branch}") if tip else None
         if n is not None and n.returncode == 0 and int(n.stdout) > 0:

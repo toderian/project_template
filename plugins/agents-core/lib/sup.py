@@ -42,7 +42,8 @@ ACTIVE = "docs/tasks_manager/_active.md"
 # is merged again with the blocks emptied (block_merge); only a conflict left outside them stops `land`.
 GENERATED = (ACTIVE, "docs/tasks_manager/_done.md")
 BLOCK_BEGIN, BLOCK_END = re.compile(r"<!-- BEGIN generated-"), re.compile(r"<!-- END generated-")
-NOT_RUN = re.compile(r"^\s*(?:[-*]\s*)?Check not run:\s*([A-Za-z0-9][\w.-]*)", re.I | re.M)
+NOT_RUN = re.compile(r"^\s*(?:[-*]\s*)?Check not run:\s*([A-Za-z0-9][\w./-]*)", re.I | re.M)
+NO_CHECK = {"none", "n/a", "na", "nothing"}  # `Check not run: none` names no check
 CACHES = {"__pycache__", "node_modules", ".pytest_cache", ".venv"}
 CONVENTIONAL = re.compile(r"^(feat|fix|docs|chore|refactor|test|perf|build|ci|style|revert)(\([^)]*\))?!?:\s*")
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -416,18 +417,29 @@ PHASE_RE = re.compile(r"Phase\s+\d+\s*(:|$)", re.I)
 DURATION_RE = re.compile(r"\d+(\.\d+)?\s*(s|sec|secs|m|min|mins|minutes?|h|hr|hrs|hours?)\b", re.I)
 
 
-def unattended(path: Path, depth: int = 0) -> list[str]:
-    """The lines of the task's `### Unattended run` section; a child task inherits its parent's (`Parent` row)."""
-    text = path.read_text().splitlines()
+def _disk_lines(path: Path) -> list[str]:
+    return path.read_text().splitlines()
+
+
+def _disk_ls(d: Path) -> list[Path]:
+    return sorted(d.iterdir()) if d.is_dir() else []
+
+
+def unattended(path: Path, depth: int = 0, lines=_disk_lines, ls=_disk_ls) -> list[str]:
+    """The lines of the task's `### Unattended run` section; a child task inherits its parent's (`Parent` row), up to 3
+    levels. `lines(path)` and `ls(dir)` read the files: the disk by default, a branch for `checks_not_run`."""
+    text = lines(path)
     for i, ln in enumerate(text):
         if re.match(r"###\s+Unattended run\s*$", ln):
             sec = text[i + 1:]
             return next((sec[:j] for j, nxt in enumerate(sec) if nxt.startswith("#")), sec)
     parent = next((m.group(1) for ln in text if (m := re.match(r"\|\s*Parent\s*\|\s*(\S+)\s*\|", ln))), "")
     if depth < 3 and ID_RE.fullmatch(parent):
-        for d in (path.parent, path.parent.parent / "_todos_archived"):
-            for f in sorted(d.glob(f"{parent}-*.md")):
-                return unattended(f, depth + 1)
+        # an archived child's parent may still be open in _todos
+        for d in dict.fromkeys((path.parent, path.parent.parent / "_todos", path.parent.parent / "_todos_archived")):
+            for f in ls(d):
+                if f.name.startswith(f"{parent}-") and f.name.endswith(".md"):
+                    return unattended(f, depth + 1, lines, ls)
     return []
 
 
@@ -442,19 +454,17 @@ def _section(lines: list[str], heading: re.Pattern) -> list[str] | None:
 
 
 def checks_not_run(main: Path, branch: str, task_file: str) -> list[str]:
-    """The `Check not run: <name>` lines of the task's `## Completion summary` on `branch` that no line of the Unattended run
-    section (the task's own, else its parent's) allows with `Check not run: <name>` or `Check not run: any`."""
+    """The `Check not run: <name>` lines of the task's `## Completion summary` on `branch` (`none` or `n/a` names no check)
+    that no line of the Unattended run section (unattended(), read from the branch) allows with `Check not run: <name>` or
+    `Check not run: any`."""
     lines = (_show(main, f"refs/heads/{branch}", task_file) or "").splitlines()
-    names = NOT_RUN.findall("\n".join(_section(lines, re.compile(r"##\s+Completion summary\s*$")) or []))
+    names = [n for n in NOT_RUN.findall("\n".join(_section(lines, re.compile(r"##\s+Completion summary\s*$")) or []))
+             if n.lower() not in NO_CHECK]
     if not names:
         return []
-    unattended_re = re.compile(r"###\s+Unattended run\s*$")
-    sec = _section(lines, unattended_re)
-    parent = next((m.group(1) for ln in lines if (m := re.match(r"\|\s*Parent\s*\|\s*(\S+)\s*\|", ln))), "")
-    if sec is None and ID_RE.fullmatch(parent):
-        found = git_z(main, "ls-tree", "-r", "--name-only", f"refs/heads/{branch}", "--", f"{TODOS}/", f"{ARCHIVED}/")
-        f = next((n for n in found if n.rsplit("/", 1)[-1].startswith(f"{parent}-") and n.endswith(".md")), None)
-        sec = _section((_show(main, f"refs/heads/{branch}", f) or "").splitlines(), unattended_re) if f else None
+    tree = [Path(n) for n in git_z(main, "ls-tree", "-r", "--name-only", f"refs/heads/{branch}", "--", f"{TODOS}/", f"{ARCHIVED}/")]
+    sec = unattended(Path(task_file), lines=lambda p: (_show(main, f"refs/heads/{branch}", p.as_posix()) or "").splitlines(),
+                     ls=lambda d: sorted(f for f in tree if f.parent == d))
     allowed = {n.lower() for n in NOT_RUN.findall("\n".join(ln.split(":", 1)[1] if ln.lstrip().startswith("Defaults:") else ln
                                                             for ln in sec or []))}
     return [n for n in dict.fromkeys(names) if "any" not in allowed and n.lower() not in allowed]

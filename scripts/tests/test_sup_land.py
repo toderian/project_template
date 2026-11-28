@@ -348,7 +348,8 @@ class Land(Base):
         self.ledger_hub(); summary = "\n## Completion summary\n\nDone.\nCheck not run: full-suite: the lease was busy\n"
         self.close_synced("TST-001", summary); before = self.snapshot(); p = self.sup("land", "TST-001")
         self.assertEqual(p.returncode, 3); self.assertIn("required check not run: full-suite", p.stderr); self.assertEqual(self.snapshot(), before)
-        wt = self.close_synced("TST-003", "\n### Unattended run\n\nDefaults: Check not run: full-suite is fine tonight\n" + summary)
+        wt = self.close_synced("TST-003", "\n### Unattended run\n\nDefaults: Check not run: full-suite is fine tonight\n" + summary
+                               + "Check not run: none\n")  # `none` names no check
         p = self.sup("land", "TST-003"); self.assertEqual(p.returncode, 0, p.stderr)
 
     def no_merge_tree(self):

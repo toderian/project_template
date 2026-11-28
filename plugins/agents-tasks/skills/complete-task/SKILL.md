@@ -98,7 +98,8 @@ Use explicit `None` rows when there is nothing to harvest. If a follow-up is nee
 
 Add `## Completion summary` with a short outcome summary and final validation state. Include any tests that were skipped or could not be run.
 For each required check (a phase check, a `Related tests` entry, a full-suite run the task asks for) that did not run,
-add one line `Check not run: <name>: <reason>`, where `<name>` is one word (`full-suite`). `at sup land` refuses
+add one line `Check not run: <name>: <reason>`, where `<name>` is one word (`full-suite`). Write these lines only for checks that did not
+run; when every check ran, write none (not `Check not run: none`). `at sup land` refuses
 such a task unless the owner allowed it with a `Defaults:` line `Check not run: <name>` (or `any`) in the Unattended run
 section of the task or its parent. When `docs/tasks_manager/_runs/<TASK-ID>/`
 exists (the task ran through `agents-core:execute-plan`), copy its `Ruling:`, `Decision:` and `Note: parked` lines (both
