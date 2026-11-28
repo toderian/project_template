@@ -45,7 +45,7 @@ class Watch(unittest.TestCase):
         self.cwd = os.getcwd(); self.addCleanup(lambda: os.chdir(self.cwd))
         os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_LEASE_DIR=str(t / "leases"), FAKE_AT_DIR=str(self.fake),
                           FAKE_DIR=str(self.fake), FAKE_LIB=str(LIB), AGENTS_AT_BIN=str(self.fake / "at"),
-                          AGENTS_CLAUDE_BIN=str(self.fake / "claude"))
+                          AGENTS_CLAUDE_BIN=str(self.fake / "claude"), CLAUDE_CONFIG_DIR=str(t / "claude"))
         for k in ("AGENTS_SUPERVISOR", "CLAUDE_CODE_SESSION_ID", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK", "AGENTS_SUP_ORIG_PATH"):
             os.environ.pop(k, None)
         for name, body in (("at", FAKE_AT), ("claude", FAKE_CLAUDE)):
@@ -102,6 +102,75 @@ class Watch(unittest.TestCase):
         self.assertIn("notify p: dead RM-1", self.argv())
         resumes = [c for c in self.claude() if "--resume" in c["argv"]]
         self.assertEqual(resumes[0]["argv"][-1], "Continue the task. Read your answers with: at sup inbox --task RM-1")
+
+    def test_a_waiting_worker_whose_session_is_reaped_is_parked_and_the_answer_wakes_it(self):
+        st.set_config(P, land="manual"); self.row(state="waiting", waiting_for="Q1", alive=False)
+        self.assertEqual(sw.step(P, None, tick=False), ["parked RM-1 (session gone while waiting for Q1)"])
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        row = st.worker_for(P, session=sid(1))
+        self.assertEqual((row["state"], row.get("restarts", 0), self.kinds()), ("waiting", 0, []))
+        st.inbox_add(P, "RM-1", "yes"); st.set_worker(P, sid(1), state="stopped", waiting_for=None)  # what `at sup answer` does
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"]); self.assertEqual(self.kinds(), ["restarted"])
+
+    def transcript(self, n=1, text="Working.", ago=0.0):
+        """The session's transcript under $CLAUDE_CONFIG_DIR/projects, its last assistant message `text`, written `ago` s ago."""
+        d = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / "-wt"; d.mkdir(parents=True, exist_ok=True)
+        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
+        f = d / f"{sid(n)}.jsonl"
+        f.write_text(json.dumps({"type": "assistant", "uuid": f"u{n}-{ts}", "timestamp": ts,
+                                 "message": {"content": [{"type": "text", "text": text}]}}) + "\n")
+        os.utime(f, (time.time() - ago, time.time() - ago))
+        return f
+
+    def test_a_usage_limit_parks_the_worker_with_one_notice_skips_ticks_and_wakes_it_after_the_reset(self):
+        st.set_config(P, land="manual"); self.row(); self.row(2, "RM-2")
+        at = time.gmtime(time.time() + 3 * 3600)
+        clock = f"{(at.tm_hour % 12) or 12}:{at.tm_min:02d}{'pm' if at.tm_hour >= 12 else 'am'}"
+        for n in (1, 2):
+            self.transcript(n, f"You've hit your 5-hour limit \u00b7 resets {clock} (UTC)", ago=60)
+        with st.locked(P): st.emit(P, "ask", "RM-3", sid(3))  # an event a tick would handle
+        acts = sw.step(P, None)
+        self.assertEqual([a.split(" until ")[0] for a in acts], ["limited RM-1", "limited RM-2", "notified limited RM-1"])
+        self.assertEqual(self.kinds(), ["ask", "limited", "limited"]); self.assertEqual(len(st.queue(P)), 1)
+        self.assertNotIn("sup tick", " ".join(self.argv()))  # no tick while the account is limited
+        self.kill(1)  # a limited session that exits is not dead: it waits for the reset
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        st.set_worker(P, sid(1), limited=st.now()); st.set_worker(P, sid(2), limited="2020-01-01T00:00:00+0000")
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-2 (limit)"])  # RM-1 within the grace after the reset
+        resume = [c["argv"] for c in self.claude() if "--resume" in c["argv"]]
+        self.assertEqual(resume, [["--bg", "--resume", sid(2), self.sw.LIMIT_TEXT.format(task="RM-2")]])
+        self.assertEqual(sw.step(P, None, tick=False), [])  # the same limit message is not read as a new limit
+        self.assertEqual(st.worker_for(P, session=sid(2)).get("limited"), None)
+
+    def test_an_answer_wake_clears_a_stale_limit_so_no_second_wake_follows(self):
+        st.set_config(P, land="manual"); self.row(state="stopped", limited="2020-01-01T00:00:00+0000")
+        st.inbox_add(P, "RM-1", "go")
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"])
+        self.assertIsNone(st.worker_for(P, session=sid(1)).get("limited"))
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        self.assertEqual(len([c for c in self.claude() if "--resume" in c["argv"]]), 1)
+
+    def test_a_silent_running_worker_gets_one_stalled_wake_unless_its_task_holds_a_lease_or_runs_a_background_command(self):
+        st.set_config(P, land="manual", stall_minutes=30); self.row(); self.transcript(1, ago=31 * 60)
+        self.row(2, "RM-2"); self.transcript(2, ago=29 * 60)
+        with lease.locked() as d:
+            lease.write(d, "lab", {"pid": os.getpid(), "pid_start": lease.start_time(os.getpid()), "session": None,
+                                   "task": "RM-1", "start": time.time(), "ttl": 60})
+        self.assertEqual(sw.step(P, None, tick=False), [])  # a job of the task holds a lease
+        (Path(os.environ["AGENTS_LEASE_DIR"]) / "lab.json").unlink()
+        f, old = self.transcript(1, ago=31 * 60), time.time() - 31 * 60
+        started = {"type": "user", "toolUseResult": {"stdout": "", "backgroundTaskId": "b1"},
+                   "message": {"content": [{"type": "tool_result", "content": "Command running in background with ID: b1."}]}}
+        with open(f, "a") as fh: fh.write(json.dumps(started) + "\n")
+        os.utime(f, (old, old))
+        self.assertEqual(sw.step(P, None, tick=False), [])  # a background command still runs: a wake would stop it
+        ended = {"type": "user", "message": {"content": "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>"}}
+        with open(f, "a") as fh: fh.write(json.dumps(ended) + "\n")
+        os.utime(f, (old, old))
+        self.assertEqual(sw.step(P, None, tick=False), ["stalled RM-1", "restarted RM-1 (stalled)"])
+        self.assertEqual(sw.step(P, None, tick=False), [])  # once per silence
+        self.assertEqual(self.kinds(), ["stalled", "restarted"])
+        self.assertEqual(len([c for c in self.claude() if "--resume" in c["argv"]]), 1)
 
     def test_a_failing_agents_call_declares_nobody_dead_and_one_call_serves_every_row(self):
         self.row(); self.row(2, "RM-2")
@@ -343,7 +412,9 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"])
         self.assertEqual(len(st.live_workers(P)), 1); self.assertFalse([l for l in self.argv() if "start-worker" in l])
         st.set_worker(P, sid(1), state="stopped"); st.inbox_add(P, "RM-1", "again"); (self.fake / "resume.copy").write_text("")
-        self.assertEqual(sw.step(P, None, tick=False), ["wake failed RM-1"])
+        why = "wake failed RM-1: resume: claude started a copy e8ad3784 instead (stopped)"
+        self.assertEqual(sw.step(P, None, tick=False), [why])
+        self.assertIn(why, (st.profile_dir(P) / "watch.log").read_text())  # the reason reaches the log
         self.assertFalse([l for l in self.argv() if "start-worker" in l])  # a row due for a wake keeps its slot
 
     def test_a_paused_pack_gets_no_start_wake_or_landing_and_an_owner_stop_is_never_woken(self):
@@ -393,8 +464,15 @@ class Watch(unittest.TestCase):
 
     def test_landing_of_a_done_or_dead_final_worker_when_land_is_auto_and_land_manual_skips(self):
         self.row(state="done"); self.row(2, "RM-2"); self.row(3, "RM-3", restarts=2, alive=False)
-        self.assertEqual(sw.step(P, None, tick=False), ["dead RM-3", "landed RM-1", "landed RM-3", "settled RM-3", "notified dead RM-3"])
-        self.assertEqual(sw.step(P, None, tick=False), ["settled RM-3"])  # the notice added after the settle is closed next pass
+        self.assertEqual(sw.step(P, None, tick=False), ["dead RM-3", "landed RM-1", "notified dead RM-3"])  # died mid-task: no landing
+        (self.hub / "docs/tasks_manager/_todos_archived").mkdir(parents=True)
+        (self.hub / "docs/tasks_manager/_todos_archived/RM-3-F_x.md").write_text("x")
+        git(self.hub, "add", "-A"); git(self.hub, "commit", "-q", "-m", "archive")
+        st.set_worker(P, sid(3), waiting_for="Q3")
+        self.assertEqual(sw.step(P, None, tick=False), [])  # closed out, but it was waiting: still no landing
+        self.assertFalse([l for l in self.argv() if l.startswith("sup land RM-3")])
+        st.set_worker(P, sid(3), waiting_for=None)
+        self.assertEqual(sw.step(P, None, tick=False), ["landed RM-3", "settled RM-3"])  # the dead notice is closed too
         self.assertEqual(sw.step(P, None, tick=False), []); self.assertEqual(self.kinds().count("landed"), 2)
         self.row(4, "RM-4", state="done"); st.set_config(P, land="manual")
         self.assertEqual(sw.step(P, None, tick=False), [])

@@ -2,6 +2,7 @@
 """Tests for plugins/agents-core/lib/sup_workers.py with a fake `claude` and a fake `at`."""
 import argparse, io, json, os, shutil, subprocess, sys, tempfile, time, unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
@@ -41,10 +42,13 @@ elif a[0] == "agents":
     left = int(open(d + "/agents.skip").read()) if has("agents.skip") else 0
     if left > 0:
         open(d + "/agents.skip", "w").write(str(left - 1)); print("[]"); sys.exit(0)
-    print(json.dumps([{"sessionId": s, "name": "x", "pid": None if s[:8] in lines("stopped") or s in lines("dead") else 77} for s in lines("sessions")]))
+    import time; held = has("gone_at") and time.time() < float(open(d + "/gone_at").read())  # a stopped session still exiting
+    print(json.dumps([{"sessionId": s, "name": "x", "pid": None if (s[:8] in lines("stopped") and not held) or s in lines("dead") else 77} for s in lines("sessions")]))
 elif a[0] == "stop":
     if has("stop.fail"): sys.exit(1)
     open(d + "/stopped", "a").write(a[1] + " ")
+    if has("linger"):
+        import time; open(d + "/gone_at", "w").write(str(time.time() + float(open(d + "/linger").read())))
 elif a[0] == "-p":
     print("{}")
 """
@@ -864,6 +868,19 @@ class Workers(unittest.TestCase):
         self.assertFalse(sw.wake("p", SID % 1, "go"))
         self.assertFalse([c for c in self.log() if "--resume" in c["argv"]])
 
+    def test_a_wake_waits_until_a_slow_stop_exits_and_says_why_when_it_never_does(self):
+        self.assertGreaterEqual(sw.GONE_WAIT, 60)  # a real stop took more than 14 s to exit
+        sw.POLL_DELAY = 0.2; old = sw.GONE_WAIT; sw.GONE_WAIT = 2.0; self.addCleanup(setattr, sw, "GONE_WAIT", old)
+        self.live_row(1, state="waiting", waiting_for="Q1", cwd=str(self.t / "wt"))
+        (self.t / "linger").write_text("0.6")  # gone 0.6 s after the stop
+        self.assertTrue(sw.wake("p", SID % 1, "go")); self.assertEqual(sw.WAKE_SAID, [])
+        (self.t / "linger").write_text("30")
+        self.assertFalse(sw.wake("p", SID % 1, "go"))
+        self.assertEqual(sw.WAKE_SAID, ["the session did not exit within 2 s of claude stop"])
+        (self.t / "linger").unlink(); (self.t / "gone_at").unlink(); (self.t / "resume.copy").write_text("")
+        self.assertFalse(sw.wake("p", SID % 1, "go"))
+        self.assertEqual(sw.WAKE_SAID, ["resume: claude started a copy e8ad3784 instead (stopped)"])
+
     def agent(self, sid, name, age=600, pid=77, kind="background"):
         return {"sessionId": sid, "name": name, "pid": pid, "kind": kind, "startedAt": (time.time() - age) * 1000}
 
@@ -895,6 +912,32 @@ class Workers(unittest.TestCase):
         os.environ["AGENTS_SUP_TOPIC"] = "x"
         rc, _, err = self.cli("reap")
         self.assertEqual(rc, 3); self.assertIn("not for a topic session", err)
+
+
+class Transcript(unittest.TestCase):
+    def test_transcript_is_found_by_session_and_the_limit_reset_is_the_next_clock_time_after_the_message(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name) / "projects"; (root / "-home-x-wt").mkdir(parents=True)
+        f = root / "-home-x-wt" / (SID % 1 + ".jsonl")
+        say = lambda ts, text: json.dumps({"type": "assistant", "uuid": "u-" + ts, "timestamp": ts,
+                                           "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+        user = json.dumps({"type": "user", "message": {"content": "hi"}})
+        self.assertIsNone(sw.transcript(SID % 1, root)); self.assertIsNone(sw.transcript("../x", root))
+        f.write_text(say("2026-11-27T11:49:03.120Z", "You've hit your 5-hour limit \u00b7 resets 2:30pm (UTC)") + "\n" + user + "\n")
+        self.assertEqual(sw.transcript(SID % 1, root), f)
+        self.assertEqual(sw.limit_reset(f), ("u-2026-11-27T11:49:03.120Z", datetime(2026, 11, 27, 14, 30, tzinfo=timezone.utc).timestamp()))
+        f.write_text(say("2026-11-27T23:10:00Z", "You've hit your weekly limit \u00b7 resets 1am (UTC)") + "\n")
+        self.assertEqual(sw.limit_reset(f)[1], datetime(2026, 11, 28, 1, 0, tzinfo=timezone.utc).timestamp())  # past midnight
+        f.write_text(say("2026-11-27T10:00:00Z", "You've hit your limit \u00b7 resets 3pm (Europe/Berlin)") + "\n")
+        self.assertEqual(sw.limit_reset(f)[1], datetime(2026, 11, 27, 14, 0, tzinfo=timezone.utc).timestamp())  # 15:00 CET
+        f.write_text(say("2026-11-27T10:00:00Z", "You've hit your limit \u00b7 resets 3pm (UTC)") + "\n" + say("2026-11-27T15:05:00Z", "Done."))
+        self.assertIsNone(sw.limit_reset(f))  # only the last assistant message counts
+        for text, want in (("limit \u00b7 resets Dec 3, 11pm (UTC)", (11, 23, 0)), ("5-hour limit \u00b7 resets 5:20am", (12, 5, 20)),
+                           ("weekly limit \u00b7 resets 11pm (UTC)", (11, 23, 0))):  # a day of a date is not an hour
+            f.write_text(say("2026-11-11T12:00:00Z", "You've hit your " + text) + "\n")
+            self.assertEqual(sw.limit_reset(f)[1], datetime(2026, 11, want[0], want[1], want[2], tzinfo=timezone.utc).timestamp(), text)
+        f.write_text(say("2026-11-11T12:00:00Z", "You've hit your limit \u00b7 resets Dec 3") + "\n")
+        self.assertEqual(sw.limit_reset(f)[1], datetime(2026, 11, 11, 13, 0, tzinfo=timezone.utc).timestamp())  # no clock: in 1 h
 
 
 if __name__ == "__main__":

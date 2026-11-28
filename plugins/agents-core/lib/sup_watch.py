@@ -7,21 +7,22 @@
 Files in the profile directory: watch.pid ("<pid> <start time>"), watch.log, watch.json (what was already
 emitted, so each notice is sent once), tick.pid (written by the running tick only; the watcher reads it, and emits
 `tick_failed` when a tick exits non-zero). `watch start` and `watch stop` are chat-only (sup_ask.require_chat). One pass is `step(profile, hub)`, in order:
-liveness, reap (stop bg sessions of the profile that sup does not track: sup_workers.reap), leases, answers, free resources, starts, landing, notices,
+limits (a `running` worker stopped by the account's usage limit is `limited` until the reset, then woken; a bg worker
+silent for config `stall_minutes`, default 30, is `stalled` and woken once; ticks wait while the account is limited), liveness, reap (stop bg sessions of the profile that sup does not track: sup_workers.reap), leases, answers, free resources, starts, landing, notices,
 chat expiry (an `at notify` an hour before the profile's chat token expires), budget (config `token_budget_per_task`:
 one inbox note to park and one `at notify` when a worker's spend passes it), tick. Every change of supervisor state takes
 `sup_state.locked` briefly; external programs (`at`, `sup_workers`) run outside it, because they lock themselves.
-Policy: a dead worker is woken with a restart text up to sup_workers.DEAD_RESTARTS times before `dead` is final; a bad
+Policy: a `waiting` worker whose bg session is gone is parked (no restart, no `dead`) until its answer wakes it; a dead (running) worker is woken with a restart text up to sup_workers.DEAD_RESTARTS times before `dead` is final; a bad
 `claude agents` answer never declares anyone dead; paused and closed packs get no start, wake or landing; an owner-stopped
-row is never woken; a refused start is retried only when the owner touches or the pack or task file changes (a start that
+row is never woken; every `wake failed` line in watch.log carries the reason (sup_workers.WAKE_SAID); a refused start is retried only when the owner touches or the pack or task file changes (a start that
 failed inside `claude` also after 5, then 15 minutes), a bg start refused as "… not trusted" (the workspace, or a
 folder given with `--add-dir`) switches config
-`worker_mode` to headless and retries at once; a dead session whose task is archived on its branch is `done` (inferred); a
+`worker_mode` to headless and retries at once; a dead session whose task is archived on its branch is `done` (inferred), and a final-dead one is landed only once its task is closed out and it waits on nothing; a
 landed task's row is settled to `done` and its watcher queue entries closed; a refused landing only
 when task/<ID> has a new tip, the owner touches or the hub's `git status --porcelain` changes; before the starts, a pack
 repo whose branch was reset off its recorded tip takes the branch head as tip when its pack worktree is clean and no task
 holds it (sup_workers.repair_tips), so a landing never leaves a stale tip to the next task; `watch start` warns about a dirty hub; `dead`, `start_refused`, `land_refused`, `owed`, `overdue`,
-`ticks_paused` and a BLOCKED or GAVE_UP stop add a non-blocking queue entry (source `watcher`) and run `at notify`.
+`ticks_paused`, `limited` (once per reset) and a BLOCKED or GAVE_UP stop add a non-blocking queue entry (source `watcher`) and run `at notify`.
 `sup_workers` (is_alive, wake, next_tasks) is imported inside the functions. `at` is $AGENTS_AT_BIN. Every `at`
 subprocess runs with cwd = the profile's hub (config key `hub`) and AGENTS_SUPERVISOR set, never with the chat token.
 Exit codes: 0 ok, 2 usage, 3 refused. stdlib only.
@@ -140,10 +141,106 @@ def _closed_out(profile: str, task: str) -> bool:
 
 # ---- the pass --------------------------------------------------------------------------
 
+LIMIT_GRACE = 120.0  # seconds after a usage-limit reset before the limited worker is woken
+STALL_MINUTES = 30  # config key `stall_minutes`: a running bg worker silent this long, with no turn or lease, is woken once
+
+
+def _stamp(epoch: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(epoch))
+
+
+def _agents_rows():
+    """The `claude agents` rows of this pass, read once; None when the call failed."""
+    if "agents" not in _PASS:
+        found = _workers().agents()
+        if found is None:
+            return None
+        _PASS["agents"] = found
+    return _PASS["agents"]
+
+
+def _leased(task: str) -> bool:
+    with lease.locked() as d:
+        return any((rec := lease.read(d, p.stem)[0]) is not None and rec.get("task") == task for p in sorted(d.glob("*.json")))
+
+
+def _wake_running(profile: str, row: dict, text: str, reason: str, acts: list[str], **fields) -> bool:
+    """Wake a `running` row (stop and resume) with `text`; on success set `fields` and emit `restarted` with `reason`."""
+    w, task, session = _workers(), row["task"], row["session"]
+    ok = w.wake(profile, session, text)
+    if not ok:
+        acts.append(f"wake failed {task}: {w.WAKE_SAID[-1] if w.WAKE_SAID else 'no reason given'}")
+        return False
+    with sup_state.locked(profile):
+        sup_state.set_worker(profile, session, wake_fail=0, wake_key=None, **({"pid": ok} if type(ok) is int else {}), **fields)
+        sup_state.emit(profile, "restarted", task, session, reason=reason)
+    _PASS.pop("agents", None)  # read before the stop and resume: liveness must not judge the resumed session by it
+    acts.append(f"restarted {task} ({reason})")
+    return True
+
+
+def _limits(profile: str, mem: dict, acts: list[str]) -> None:
+    """Runs before liveness, on `running` rows. A worker whose transcript's last assistant message says the account hit its
+    usage limit gets `limited` (the reset stamp) and a `limited` event, and is woken LIMIT_GRACE after the reset; liveness
+    leaves a limited row alone (a headless one exits at the limit). A bg worker whose transcript has been silent for
+    `stall_minutes` (default 30) while `claude agents` shows no turn, its task holds no lease and its transcript shows no
+    background command still running (sup_workers.background_jobs) gets `stalled` and one wake per silence.
+    simplicity: a background command started before the transcript tail that background_jobs reads is not seen;
+    revisit when a stalled wake interrupts one."""
+    w = _workers()
+    stall = float(sup_state.config(profile).get("stall_minutes", STALL_MINUTES)) * 60
+    for row in sup_state.workers(profile):
+        task, session = row.get("task"), row.get("session")
+        if row.get("state") != "running" or not task or not w._session_ok(session):
+            continue
+        if row.get("limited"):
+            if _age(row["limited"]) < LIMIT_GRACE or w._pack_blocked(profile, task):
+                continue
+            if not _wake_running(profile, row, w.LIMIT_TEXT.format(task=task), "limit", acts, limited=None):
+                key = f"limit:{row['limited']}"
+                fails = (row.get("wake_fail", 0) if row.get("wake_key") == key else 0) + 1
+                with sup_state.locked(profile):
+                    sup_state.set_worker(profile, session, wake_fail=fails, wake_key=key,
+                                         **({"limited": None} if fails >= w.WAKE_TRIES else {}))
+                    if fails >= w.WAKE_TRIES:  # liveness and the answers take the row from here
+                        sup_state.emit(profile, "dead", task, session, reason=f"wake after the usage limit failed {fails} times")
+            continue
+        path = w.transcript(session)
+        if path is None:
+            continue
+        hit = w.limit_reset(path)
+        if hit and hit[0] != row.get("limit_seen"):
+            until = _stamp(hit[1])
+            with sup_state.locked(profile):
+                sup_state.set_worker(profile, session, limited=until, limit_seen=hit[0])
+                sup_state.emit(profile, "limited", task, session, resume_at=until)
+            mem["limited_until"] = max(mem.get("limited_until", 0), hit[1] + LIMIT_GRACE)
+            acts.append(f"limited {task} until {until}")
+            continue
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        silent = time.time() - mtime
+        if row.get("mode") == "headless" or silent < stall or row.get("stall_key") == mtime or w._pack_blocked(profile, task):
+            continue
+        import sup_topics
+        agent = next((r for r in _agents_rows() or [] if r.get("sessionId") == session and r.get("pid") is not None), None)
+        # gone (liveness decides), in a turn, a job holds a lease, or a background command still runs: a wake would stop it
+        if agent is None or sup_topics._busy(agent) or _leased(task) or w.background_jobs(path):
+            continue
+        with sup_state.locked(profile):
+            sup_state.set_worker(profile, session, stall_key=mtime)
+            sup_state.emit(profile, "stalled", task, session, minutes=int(silent // 60))
+        acts.append(f"stalled {task}")
+        _wake_running(profile, row, w.STALL_TEXT.format(task=task, minutes=int(silent // 60)), "stalled", acts)
+
+
 def _liveness(profile: str, mem: dict, acts: list[str]) -> None:
     w = _workers()
     rows = sup_state.live_workers(profile)
-    found = w.agents() if any(r.get("mode") != "headless" and r.get("state") != "starting" for r in rows) else None
+    found = _PASS["agents"] if "agents" in _PASS else \
+        w.agents() if any(r.get("mode") != "headless" and r.get("state") != "starting" for r in rows) else None
     if found is not None:
         _PASS["agents"] = found
     for row in rows:
@@ -154,7 +251,15 @@ def _liveness(profile: str, mem: dict, acts: list[str]) -> None:
                     sup_state.drop_worker(profile, session)
                 acts.append(f"start abandoned {task}")
             continue
+        if row.get("limited"):  # parked until the usage limit resets (_limits wakes it)
+            continue
         if w.is_alive(row, found) is not False:  # None: `claude agents` failed, so nobody is declared dead
+            continue
+        if row.get("state") == "waiting":
+            # claude reaps a bg session that sits blocked for 60 min: a waiting worker needs no process (as headless).
+            # It stays `waiting` (a grant and the free-resource notice look for that state); the answer wakes it.
+            if _once(mem, "parked", f"{session}:{row.get('waiting_for')}"):
+                acts.append(f"parked {task} (session gone while waiting for {row.get('waiting_for') or 'an answer'})")
             continue
         if _closed_out(profile, task):  # the worker finished but never armed the run guard: no `done` was emitted
             with sup_state.locked(profile):
@@ -228,22 +333,23 @@ def _answers(profile: str, mem: dict, acts: list[str]) -> None:
             sup_state.set_worker(profile, session, waking=sup_state.now())
             unread = sup_state.inbox(profile, task, unread_only=True)
         ok = w.wake(profile, session, text)
+        why = "" if ok else (w.WAKE_SAID[-1] if w.WAKE_SAID else "no reason given")
         with sup_state.locked(profile):
             if ok:
                 pid = {"pid": ok} if type(ok) is int else {}
                 sup_state.set_worker(profile, session, state="running", waiting_for=None, restart_pending=False, waking=None,
                                      wake_fail=0, wake_key=None, woken=unread[-1]["id"] if unread else None,
-                                     dead_key=None, dead_touches=None, **pid)
+                                     dead_key=None, dead_touches=None, limited=None, **pid)
                 sup_state.emit(profile, "restarted", task, session, reason="dead" if cur.get("restart_pending") else "answer")
             else:
                 fails = (cur.get("wake_fail", 0) if cur.get("wake_key") == key else 0) + 1
                 sup_state.set_worker(profile, session, waking=None, wake_fail=fails, wake_key=key)
                 if fails >= w.WAKE_TRIES:
-                    sup_state.emit(profile, "dead", task, session, reason=f"wake failed {fails} times")
+                    sup_state.emit(profile, "dead", task, session, reason=f"wake failed {fails} times: {why}")
         if ok:
             acts.append(f"restarted {task}")
             continue
-        acts.append(f"wake failed {task}")
+        acts.append(f"wake failed {task}: {why}")
         if fails >= w.WAKE_TRIES:
             acts.append(f"dead {task}")
 
@@ -377,13 +483,16 @@ def hub_dirty_warning(hub) -> str | None:
 
 def _landing(profile: str, mem: dict, acts: list[str]) -> None:
     """A refused landing is tried again only when the tip of task/<ID> changes, the owner touches or the hub's
-    `git status` changes."""
+    `git status` changes. A final-dead worker is landed only when it was not waiting and its task is closed out on its
+    branch; otherwise it is skipped quietly."""
     if sup_state.config(profile).get("land") != "auto":
         return
     tried = mem.setdefault("land_tried", {})
     for row in sup_state.workers(profile):
         task = row.get("task")
         gone = row.get("state") == "stopped" and row.get("session") in mem.get("dead", [])
+        if gone and (row.get("waiting_for") or not _closed_out(profile, task)):
+            continue  # died mid-task (waiting, or not closed out on its branch): nothing to land, no land_refused
         if not task or task in mem.get("landed", []) or not (row.get("state") == "done" or gone):
             continue
         pack = sup_state.pack_of(profile, task)
@@ -434,7 +543,7 @@ def _settle(profile: str, mem: dict, acts: list[str]) -> None:
         acts.append(f"settled {task}")
 
 
-NOTIFY = ("dead", "start_refused", "land_refused", "owed", "overdue", "ticks_paused")
+NOTIFY = ("dead", "start_refused", "land_refused", "owed", "overdue", "ticks_paused", "limited")
 
 
 def _notices(profile: str, mem: dict, acts: list[str]) -> None:
@@ -445,8 +554,10 @@ def _notices(profile: str, mem: dict, acts: list[str]) -> None:
         kind, task = e.get("kind"), e.get("task")
         if not (kind in NOTIFY or (kind == "stopped" and e.get("status") in ("BLOCKED", "GAVE_UP"))):
             continue
+        if kind == "limited" and not _once(mem, "limit_notice", str(e.get("resume_at"))):
+            continue  # the limit is the account's: one notice per reset, however many workers hit it
         what = f"{kind} {e.get('status') or ''}".strip()
-        detail = e.get("reason") or e.get("resource") or ""
+        detail = e.get("reason") or e.get("resource") or (f"until {e['resume_at']}" if e.get("resume_at") else "")
         with sup_state.locked(profile):
             sup_state.queue_add(profile, task if task and sup_state.TASK.match(task) else None,
                                 f"{what} {task or ''}: {detail}".strip()[:200], source="watcher", blocking=False)
@@ -524,6 +635,8 @@ def _run_tick(profile: str) -> bool:
 
 
 def _tick(profile: str, mem: dict, acts: list[str]) -> None:
+    if time.time() < mem.get("limited_until", 0):  # the account is at its usage limit: a tick would only fail
+        return
     if mem.get("paused") is not None:
         if _owner_touches(profile) == mem["paused"]:
             return
@@ -549,7 +662,7 @@ def step(profile: str, hub=None, tick: bool = True) -> list[str]:
     _PASS.clear()
     saved = json.dumps(mem, sort_keys=True)
     try:
-        for part in (_liveness, _reap, _leases, _answers, _free, _starts, _landing, _settle, _notices, _chat_expiry, _budget) + ((_tick,) if tick else ()):
+        for part in (_limits, _liveness, _reap, _leases, _answers, _free, _starts, _landing, _settle, _notices, _chat_expiry, _budget) + ((_tick,) if tick else ()):
             try:
                 part(profile, mem, acts)
             except Exception:
