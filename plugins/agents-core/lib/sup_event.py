@@ -7,7 +7,8 @@ task; when AGENTS_SUP_TASK names another task, the event also records it as `env
 `close_questions=moot` also closes the worker's own open questions.
 Exit code: 0 only when the row was found (else nothing is written) AND, for `waiting`, the id in `resource=` is
 an open queue question (Q<n>) of this task or a resource whose last `need` of this task is newer than its last
-granted, denied or released. Anything else prints one line to
+granted, denied or released, and, for `stopped status=HANDOFF`, the row was sent a context budget note (`context_note`,
+set by sup_watch._context). Anything else prints one line to
 stderr and exits 1: the caller (hooks/run-guard.sh, lib/run_watch.py) then does not treat the stop as handed
 to the supervisor. On success it prints `watcher` when the profile's watcher is alive (the tick then decides, so
 the hook does not notify the owner itself). A bad kind, task, session, key or resource is refused before anything is written.
@@ -70,6 +71,8 @@ def run(argv: list[str]) -> None:
             data["env_task"] = env_task  # a mismatch shows in the events and the profile report
         if kind == "waiting" and not _open_request(profile, data["resource"], row.get("task")):
             raise LookupError(f"{data['resource']} is not an open request of this worker; nothing written")
+        if kind == "stopped" and data.get("status") == "HANDOFF" and not row.get("context_note"):
+            raise LookupError("no context budget note was sent to this worker: a HANDOFF is not due; nothing written")
         sup_state.emit(profile, kind, task=task, session=session, **data)
         if kind == "done" and data.get("close_questions") == "moot":  # a finished worker's own questions need no answer
             for q in sup_state.queue(profile):

@@ -220,7 +220,9 @@ supervisor (`AGENTS_SUPERVISOR` set), end the turn on the line `Run: HANDOFF` in
 starts the fresh session.
 
 1. **Gate.** `git status --short`; run the phase's baseline checks. If a required check already
-   fails, stop unless the failure is clearly unrelated and recorded as an accepted baseline.
+   fails, stop unless the failure is clearly unrelated and recorded as an accepted baseline. Under a
+   supervisor, also read `at sup inbox --task <TASK-ID>`: a context budget note there means hand off
+   instead of starting the phase, a token budget note means park.
 2. **Brief.** `at task brief <TASK-ID> --phase N` writes `_runs/<TASK-ID>/phase-N/brief.md` (write
    it by hand with the same headings without `agents-tasks`). Append under `## Orchestrator notes`:
    work mode and autonomy, the **scope fence** (files and directories this phase may touch), every

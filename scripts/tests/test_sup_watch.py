@@ -573,13 +573,17 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None, tick=False), [])
         notes = st.inbox(P, "RM-1")
         self.assertEqual(len(notes), 1); self.assertIn("end your turn with the line `Run: HANDOFF`", notes[0]["text"])
+        flag = st.profile_dir(P) / "notes" / "RM-1"  # what hooks/sup-note.sh shows the busy worker
+        self.assertEqual((flag.read_text().strip(), st.worker_for(P, session=sid(1))["context_note"]), (notes[0]["text"], "A1"))
+        st.set_worker(P, sid(1), state="waiting", waiting_for="Q1")  # parked: the note is no answer and wakes nothing
+        self.assertEqual(sw.step(P, None, tick=False), [])
         st.set_config(P, context_budget=0); self.row(2, "RM-2"); self.usage(2, 900000)
         self.assertEqual(sw.step(P, None, tick=False), [])  # 0: off
 
     def test_a_handoff_stop_starts_a_fresh_session_of_the_task_that_resumes_from_state_md(self):
         st.set_config(P, land="manual"); self.pack("RM-1")
         self.row(state="stopped", restarts=1)
-        st.inbox_add(P, "RM-1", "context budget: ...")  # the unread note must not wake the old session
+        st.inbox_add(P, "RM-1", "context budget: ..."); st.note_flag(P, "RM-1", "context budget: ...")
         with st.locked(P):
             st.emit(P, "stopped", "RM-1", sid(1), status="HANDOFF")
         self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1 (handoff)"])
@@ -595,7 +599,23 @@ class Watch(unittest.TestCase):
         self.assertEqual(start["cwd"], str(self.fake / "wt"))
         self.assertTrue(start["argv"][-1].endswith(self.sw.HANDOFF_TEXT))
         self.assertNotIn("--resume", [a for c in calls for a in c["argv"]])
+        self.assertIn("Earlier context budget notes in your inbox are handled", self.sw.HANDOFF_TEXT)
+        self.assertEqual((st.inbox(P, "RM-1", unread_only=True), (st.profile_dir(P) / "notes" / "RM-1").exists()), ([], False))
         self.assertEqual(sw.step(P, None, tick=False), [])  # handled once
+
+    def test_a_handoff_event_with_another_session_id_finds_the_row_by_its_task_and_a_refused_start_is_retried(self):
+        st.set_config(P, land="manual"); self.pack("RM-1"); self.row(state="stopped")
+        with st.locked(P):  # a bg-spare session: the hook's session id is not the row's
+            st.emit(P, "stopped", "RM-1", sid(9), status="HANDOFF")
+        (self.fake / "rc-sup-start-worker").write_text("session cap 3 reached\n")
+        self.assertEqual(sw.step(P, None, tick=False)[:1], ["start_refused RM-1"])
+        self.assertEqual(st.worker_for(P, task="RM-1")["session"], sid(1))
+        self.assertEqual(sw.step(P, None, tick=False), [])  # tried again, the same reason is not told twice
+        self.assertEqual(len([a for a in self.argv() if a.startswith("sup start-worker RM-1 --handoff")]), 2)
+        (self.fake / "rc-sup-start-worker").unlink()
+        self.assertIn("restarted RM-1 (handoff)", sw.step(P, None, tick=False))
+        self.assertNotEqual(st.worker_for(P, task="RM-1")["session"], sid(1))
+        self.assertIn(["stop", sid(1)[:8]], [c["argv"][:2] for c in self.claude()])
 
     def test_past_max_handoffs_the_stop_is_gave_up_for_the_owner_and_no_session_starts(self):
         st.set_config(P, land="manual", max_handoffs=1); self.pack("RM-1")
@@ -610,10 +630,13 @@ class Watch(unittest.TestCase):
         self.assertIn("context handoff cap of 1 reached", st.queue(P)[0]["question"])
 
     def test_a_running_worker_silent_since_an_old_non_blocking_ask_gives_the_owner_one_notice_and_is_not_woken(self):
-        st.set_config(P, land="manual"); self.row(); self.row(2, "RM-2"); self.row(3, "RM-3")
+        st.set_config(P, land="manual", stall_minutes=120); self.row(); self.row(2, "RM-2"); self.row(3, "RM-3"); self.row(4, "RM-4")
+        for n in (1, 2, 3):
+            self.transcript(n, ago=31 * 60)
+        self.transcript(4, ago=60)  # RM-4 writes its transcript: busy in its own turn, not polling
         old = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 31 * 60))
         with st.locked(P):
-            for task, n, blocking in (("RM-1", 1, False), ("RM-3", 3, True), ("RM-2", 2, False)):
+            for task, n, blocking in (("RM-1", 1, False), ("RM-3", 3, True), ("RM-2", 2, False), ("RM-4", 4, False)):
                 qid = st.queue_add(P, task, "which name?", blocking=blocking)
                 st.emit(P, "ask", task, sid(n), q=qid, blocking=blocking)
             st.emit(P, "need", "RM-2", sid(2), resource="db", minutes=5)  # RM-2 did something since its ask

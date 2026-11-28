@@ -94,11 +94,13 @@ WORKER_PROMPT = (
     "agents-tasks:complete-task. Arm the run guard first (`at run-guard arm {task}`) and never disarm it. "
     "Do not push and do not merge. You are on task/{task} in a task worktree on purpose: a work mode of default-branch for the hub "
     "does not apply to you. Code for a sibling repo goes to the path in .local/repos.map, one commit per phase, on the branch "
-    "checked out there; create no branch and push nothing. When your inbox says your context budget is passed, finish "
+    "checked out there; create no branch and push nothing. At every phase gate run `at sup inbox --task {task}` for "
+    "notes from the supervisor. When your inbox says your context budget is passed, finish "
     "the phase you are on, write the handoff into state.md, commit, and end your turn with the line `Run: HANDOFF`."
 )
 HANDOFF_TEXT = (" This is a fresh session after a context handoff: resume the task from its run state (state.md) and its "
-                "last `Note: handoff:` line, and do not restart a phase that is already committed.")
+                "last `Note: handoff:` line, and do not restart a phase that is already committed. Earlier context budget "
+                "notes in your inbox are handled; do not hand off again because of them.")
 CAP_RANGE = range(1, 9)
 WAKE_TRIES = 3
 DEAD_RESTARTS = 2
@@ -285,11 +287,11 @@ def wake_due(profile: str, row: dict):
     """(text, key) when the watcher should wake this row now: an unread answer or a pending restart, and the row is not
     owner-stopped, not claimed by a wake, its pack is not paused or closed, the answer was not already woken for
     (`woken` holds the last inbox id woken), a final `dead` (`dead_key`) is not for this same answer, and the failures
-    for this cause are under WAKE_TRIES."""
+    for this cause are under WAKE_TRIES. The watcher's budget notes (sup_state.is_note) are not answers: they never wake."""
     task = row.get("task")
     if row.get("state") not in ("stopped", "waiting") or not task or row.get("stopped_by") == "owner" or _waking(row):
         return None
-    unread = st.inbox(profile, task, unread_only=True)
+    unread = [n for n in st.inbox(profile, task, unread_only=True) if not st.is_note(n)]  # a budget note is no answer
     pending = bool(row.get("restart_pending"))
     if not unread and not pending:
         return None

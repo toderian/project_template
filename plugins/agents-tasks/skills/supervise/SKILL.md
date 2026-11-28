@@ -30,6 +30,8 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
    `context_budget` (tokens of context, default 150000, 0 = off): past it the watcher tells the worker to finish
    its phase, hand off in `state.md` and end on `Run: HANDOFF`, then starts a fresh session of the task that resumes
    from `state.md`; `max_handoffs` (config, default 5) caps them per task, and past it you get a GAVE_UP notice.
+   Both budget notes reach a busy worker through the `sup-note.sh` hook after its next Bash call; neither wakes a
+   parked worker.
    `at sup status` shows each worker's model, current context and spend.
 2. `at sup init --profile <p> --hub <hub> --from <profile.json>` (the owner's shell or chat; a worker or tick is
    refused). It records the hub in the profile's config, so later commands need no `--hub`, and writes nothing into

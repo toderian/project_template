@@ -11,7 +11,8 @@ limits (a `running` worker stopped by the account's usage limit is `limited` unt
 silent for config `stall_minutes`, default 30, is `stalled` and woken once; ticks wait while the account is limited), liveness, reap (stop bg sessions of the profile that sup does not track: sup_workers.reap), leases, answers, free resources, starts, landing, notices,
 stale (close notices that went stale), owner (tell the owner when every live worker waits on them),
 chat expiry (an `at notify` an hour before the profile's chat token expires), budget (config `token_budget_per_task`:
-one inbox note to park and one `at notify` when a worker's spend passes it), context (config `context_budget`, default
+one inbox note to park and one `at notify` when a worker's spend passes it; both budget notes also go to notes/<TASK>, which
+hooks/sup-note.sh shows the busy worker after its next Bash call, and neither is an answer that wakes a parked worker), context (config `context_budget`, default
 150000 tokens, 0 = off: one inbox note per session to finish the phase, hand off in state.md and end on `Run: HANDOFF`),
 ask busy (config `ask_busy_minutes`, default 30, 0 = off: a running worker with an open non-blocking question that old
 and no event of its task since gets one owner notice per question, source `watcher`, and is not woken), tick.
@@ -285,7 +286,7 @@ def _liveness(profile: str, mem: dict, acts: list[str]) -> None:
             if restarts < w.DEAD_RESTARTS:
                 sup_state.set_worker(profile, session, state="stopped", restarts=restarts + 1, restart_pending=True)
             else:
-                unread = sup_state.inbox(profile, task, unread_only=True)
+                unread = [n for n in sup_state.inbox(profile, task, unread_only=True) if not sup_state.is_note(n)]
                 sup_state.set_worker(profile, session, state="stopped", dead_key=unread[-1]["id"] if unread else "",
                                      dead_touches=_owner_touches(profile))
                 sup_state.emit(profile, "dead", task, session)
@@ -344,7 +345,7 @@ def _answers(profile: str, mem: dict, acts: list[str]) -> None:
             if cur is None or cur.get("state") not in ("stopped", "waiting") or len(others) >= sup_state.config(profile)["cap"]:
                 continue
             sup_state.set_worker(profile, session, waking=sup_state.now())
-            unread = sup_state.inbox(profile, task, unread_only=True)
+            unread = [n for n in sup_state.inbox(profile, task, unread_only=True) if not sup_state.is_note(n)]
         ok = w.wake(profile, session, text)
         why = "" if ok else (w.WAKE_SAID[-1] if w.WAKE_SAID else "no reason given")
         with sup_state.locked(profile):
@@ -689,10 +690,12 @@ def _budget(profile: str, mem: dict, acts: list[str]) -> None:
         if not use or use["ieq"] <= budget:
             continue
         spent = sup_digest.short_tokens(use["ieq"])
-        with sup_state.locked(profile):
-            sup_state.inbox_add(profile, task, f"token budget: {spent} input-equivalent tokens spent, past the task budget of "
-                                f"{sup_digest.short_tokens(budget)}. Start no more review rounds: finish the step you are on, "
-                                "park the rest with a note in the task file, and close out.")
+        text = (f"token budget: {spent} input-equivalent tokens spent, past the task budget of "
+                f"{sup_digest.short_tokens(budget)}. Start no more review rounds: finish the step you are on, "
+                "park the rest with a note in the task file, and close out.")
+        with sup_state.locked(profile):  # the note file: hooks/sup-note.sh shows it to the busy worker after a Bash call
+            sup_state.inbox_add(profile, task, text)
+            sup_state.note_flag(profile, task, text)
         _once(mem, "budget", task)  # only after the note is written: a failed add is tried again next pass
         _run_at(profile, ["notify", f"{profile}: {task} spent {spent} tokens, past its budget; told to park"], timeout=30,
                 with_profile=False)
@@ -712,7 +715,9 @@ def _int_key(profile: str, key: str, default: int) -> int:
 def _context(profile: str, mem: dict, acts: list[str]) -> None:
     """Config `context_budget` (default CONTEXT_BUDGET, 0 = off): a `running` worker whose current context
     (sup_digest.worker_usage) is past it gets one inbox note per session: finish the phase, write the handoff into
-    state.md, commit and end the turn with `Run: HANDOFF` (the run guard's stop line; _handoffs takes it from there)."""
+    state.md, commit and end the turn with `Run: HANDOFF` (the run guard's stop line; _handoffs takes it from there).
+    The note also goes to notes/<TASK> for hooks/sup-note.sh, and the row records it (`context_note`), without which
+    sup_event refuses a HANDOFF stop."""
     budget = _int_key(profile, "context_budget", CONTEXT_BUDGET)
     if budget <= 0:
         return
@@ -725,11 +730,14 @@ def _context(profile: str, mem: dict, acts: list[str]) -> None:
         if not use or use["context"] <= budget:
             continue
         ctx = sup_digest.short_tokens(use["context"])
-        with sup_state.locked(profile):
-            sup_state.inbox_add(profile, task, f"context budget: your context is {ctx} tokens, past the budget of "
-                                f"{sup_digest.short_tokens(budget)}. Start no new phase: finish the phase you are on, write "
-                                "`Note: handoff: <next row; open findings; anything a fresh session needs>` into state.md, "
-                                "commit, and end your turn with the line `Run: HANDOFF`. A fresh session resumes from state.md.")
+        text = (f"context budget: your context is {ctx} tokens, past the budget of {sup_digest.short_tokens(budget)}. "
+                "Start no new phase: finish the phase you are on, write `Note: handoff: <next row; open findings; anything "
+                "a fresh session needs>` into state.md, commit, and end your turn with the line `Run: HANDOFF`. A fresh "
+                "session resumes from state.md.")
+        with sup_state.locked(profile):  # context_note: sup_event accepts a HANDOFF stop only from a row that was told
+            aid = sup_state.inbox_add(profile, task, text)
+            sup_state.note_flag(profile, task, text)
+            sup_state.set_worker(profile, session, context_note=aid)
         _once(mem, "context", session)  # only after the note is written: a failed add is tried again next pass
         acts.append(f"context {task} {ctx}")
 
@@ -739,6 +747,9 @@ def _handoffs(profile: str, mem: dict, acts: list[str]) -> None:
     worktree (`at sup start-worker <ID> --handoff`, after `claude stop` of the old bg session) and emits `restarted`
     (reason handoff) on the new session; the new row starts with no dead restarts. Config `max_handoffs` (default
     MAX_HANDOFFS) per task: past it the stop becomes `stopped (status GAVE_UP)`, which _notices reports to the owner.
+    The row is found by the event's session, else by its task (as sup_event: a bg-spare hook may carry another session
+    id). Before the start the task's unread `context budget:` notes are acknowledged and notes/<TASK> removed, so the
+    fresh session does not hand off again at once.
     A refused start is tried again next pass (`start_refused` once per reason); a start that failed after dropping
     the old row leaves the task to _starts. Runs before _answers, so an unread budget note never wakes the old session."""
     w, cap = _workers(), _int_key(profile, "max_handoffs", MAX_HANDOFFS)
@@ -747,21 +758,26 @@ def _handoffs(profile: str, mem: dict, acts: list[str]) -> None:
         if e.get("kind") != "stopped" or e.get("status") != "HANDOFF" or e["id"] in seen:
             continue
         task, session = e.get("task"), e.get("session")
-        row = sup_state.worker_for(profile, session=session) if session else None
+        row = (sup_state.worker_for(profile, session=session) if session else None) or \
+            (sup_state.worker_for(profile, task=task) if task else None)  # a bg-spare hook may carry another session id
         if row is None or row.get("task") != task or row.get("state") != "stopped" or row.get("stopped_by") == "owner":
             seen.append(e["id"])  # woken, stopped by the owner, or replaced since: nothing to hand off
             continue
         if w._pack_blocked(profile, task):
             continue  # handed off once the pack runs again
+        session = row["session"]
         if counts.get(task, 0) >= cap:
             seen.append(e["id"])
-            unread = sup_state.inbox(profile, task, unread_only=True)
-            with sup_state.locked(profile):  # `woken`: the unread budget note must not wake the old session
-                sup_state.set_worker(profile, session, **({"woken": unread[-1]["id"]} if unread else {}))
+            with sup_state.locked(profile):  # a budget note is no answer (wake_due), so it never wakes the old session
                 sup_state.emit(profile, "stopped", task, session, status="GAVE_UP",
                                reason=f"context handoff cap of {cap} reached")
             acts.append(f"handoff cap {task}")
             continue
+        with sup_state.locked(profile):  # the budget notes are handled: the fresh session must not hand off again at once
+            for n in sup_state.inbox(profile, task, unread_only=True):
+                if str(n.get("text", "")).startswith("context budget:"):
+                    sup_state.inbox_ack(profile, task, n["id"])
+            sup_state.note_clear(profile, task)
         if row.get("mode") != "headless":
             w._stop_session(session)  # its turn ended; the fresh session takes the worktree
         rc, reason = _run_at(profile, ["sup", "start-worker", task, "--handoff",
@@ -786,12 +802,15 @@ def _ask_busy(profile: str, mem: dict, acts: list[str]) -> None:
     """A `running` worker whose task has an open non-blocking worker question older than config `ask_busy_minutes`
     (default ASK_BUSY_MINUTES, 0 = off), with no event of the task since that question's `ask`, may be polling its inbox
     while `claude agents` shows it busy: one owner notice per question (queue entry, source `watcher`, and `at notify`).
+    Only when its transcript is also silent that long or shows a background command still running
+    (sup_workers.background_jobs, the stall check's test): a worker busy in its own turn writes its transcript.
     The worker is neither woken nor stopped."""
     minutes = _int_key(profile, "ask_busy_minutes", ASK_BUSY_MINUTES)
     if minutes <= 0:
         return
     events = sup_state.events_since(profile, 0)
-    running = {r.get("task") for r in sup_state.workers(profile) if r.get("state") == "running" and r.get("task")}
+    w = _workers()
+    running = {r["task"]: r for r in sup_state.workers(profile) if r.get("state") == "running" and r.get("task")}
     for q in sup_state.queue(profile):
         task, qid = q.get("task"), q.get("id")
         if task not in running or q.get("blocking") or q.get("source", "worker") != "worker" or qid in mem.get("ask_busy", []):
@@ -801,6 +820,13 @@ def _ask_busy(profile: str, mem: dict, acts: list[str]) -> None:
         ask = next((e["id"] for e in events if e.get("kind") == "ask" and e.get("q") == qid), None)
         if ask is None or any(e["id"] > ask and e.get("task") == task for e in events):
             continue
+        path = w.transcript(running[task]["session"]) if w._session_ok(running[task].get("session")) else None
+        try:
+            silent = time.time() - path.stat().st_mtime if path else 0.0
+        except OSError:
+            silent = 0.0
+        if path is None or (silent < minutes * 60 and not w.background_jobs(path)):
+            continue  # no transcript to judge by, or the worker is working in its turn
         text = f"{task} busy with open question {qid} for {minutes}+ minutes and no event since: it may be polling its inbox"
         with sup_state.locked(profile):
             sup_state.queue_add(profile, task, text, source="watcher", blocking=False)

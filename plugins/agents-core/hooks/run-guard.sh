@@ -98,7 +98,7 @@ sup_signal() {
 # The event key is a hash (once per distinct decision; DONE once per arm), never raw text.
 notify_owner() {
   local at ids title key cwd
-  case "$1" in BLOCKED|GAVE_UP|EMPTY|DONE) ;; *) return 0 ;; esac
+  case "$1" in BLOCKED|GAVE_UP|EMPTY|DONE|HANDOFF) ;; *) return 0 ;; esac
   [ -z "${SUP_HANDLED}" ] || return 0
   at="$(cd "$(dirname "${BASH_SOURCE[0]}")/../bin" 2>/dev/null && pwd)/at"
   cwd=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""')  # the harness's cwd, never the marker's (session-writable)
@@ -149,13 +149,17 @@ supervisor_park_id() {
 }
 # A supervised worker past its context budget ends on `Run: HANDOFF` as the last non-empty line (optional surrounding
 # * _ `), with no `Run: BLOCKED|GAVE_UP` declared; the stop is a `stopped status=HANDOFF` event, and only when that
-# event was written does it end the turn (the watcher then starts a fresh session). Anything else falls through.
+# event was written does it end the turn (the watcher then starts a fresh session). sup_event.py writes it only for a
+# registered worker that was sent a context budget note. Anything else falls through.
 supervisor_handoff() {
   [ -n "${AGENTS_SUPERVISOR:-}" ] || return 1
   printf '%s\n' "${MESSAGE}" | grep -qE '^[[:space:]>*_`-]*Run:[*_`]*[[:space:]]*(BLOCKED|GAVE_UP)' && return 1
   printf '%s\n' "${MESSAGE}" | grep -v '^[[:space:]]*$' | tail -1 \
     | grep -qE '^[[:space:]*`_]*Run:[*`_[:space:]]*HANDOFF[*`_[:space:]]*$' || return 1
-  sup_event stopped "status=HANDOFF" >/dev/null
+  local out
+  out=$(sup_event stopped "status=HANDOFF") || return 1
+  [ "${out}" = watcher ] && SUP_HANDLED=1  # no live watcher: notify_owner tells the owner, nobody else would start it
+  return 0
 }
 if [ -z "${MESSAGE}" ]; then
   rm -f "${COUNT_FILE}"

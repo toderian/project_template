@@ -1050,12 +1050,22 @@ sup_fresh
 check "guard: BLOCKED stops and emits stopped" "0 stopped:BLOCKED " "$(sup_hook 'Run: BLOCKED pick a name') $(sup_kinds)"
 sup_fresh
 check "guard: an empty message emits stopped EMPTY" "0 stopped:EMPTY " "$(sup_hook '') $(sup_kinds)"
-sup_fresh
+sup_told() { sup_py "s.set_worker('p1', '${SS}', context_note='A1')"; }  # what the watcher's context budget note records
+sup_fresh; sup_told
 check "guard: Run: HANDOFF as the last line stops, emits stopped HANDOFF and sets the row" "0 HANDOFF stopped:HANDOFF  stopped -" \
   "$(sup_hook $'Phase 2 committed; handoff written.\n**Run: HANDOFF**') $(status_of "${SS}" kind) $(sup_kinds) $(sup_row_state)"
-sup_fresh
+check "guard: a HANDOFF with no live watcher notifies the owner" 1 "$(note_count '^Run HANDOFF' 1)"
+sup_fresh; sup_told
 check "guard: Run: HANDOFF without AGENTS_SUPERVISOR, or followed by more text, is sent back" "2 2 []" \
   "$(SUPV= sup_hook 'Run: HANDOFF') $(sup_hook $'Run: HANDOFF\nnow phase 3') [$(sup_kinds)]"
+sup_fresh
+check "guard: Run: HANDOFF from a worker that got no context budget note is sent back" "2 [] running" \
+  "$(sup_hook 'Run: HANDOFF') [$(sup_kinds)] $(sup_row_state | cut -d' ' -f1)"
+sup_fresh; sup_py "s.drop_worker('p1', '${SS}')"
+check "guard: Run: HANDOFF from an unregistered session is sent back" "2 []" "$(sup_hook 'Run: HANDOFF') [$(sup_kinds)]"
+sup_fresh; sup_told; sup_py "open(str(s.profile_dir('p1') / 'watch.pid'), 'w').write('$$ ' + str(lease.start_time($$)) + '\n')"
+sup_hook 'Run: HANDOFF' >/dev/null
+check "guard: with the watcher alive a HANDOFF does not notify the owner" "stopped:HANDOFF  0" "$(sup_kinds) $(note_count '^Run HANDOFF' 1)"
 # a failed event never parks the stop: the normal guard decides
 sup_fresh; chmod 000 "${SUP_DIR}/p1"
 check "guard: an unwritable supervisor state never changes a BLOCKED stop" 0 "$(sup_hook 'Run: BLOCKED x')"
@@ -1098,6 +1108,21 @@ check "guard: with the watcher alive the event is written and the owner is not n
 sup_fresh; sup_py "open(str(s.profile_dir('p1') / 'watch.pid'), 'w').write('$$ 1\n')"
 sup_hook 'Run: BLOCKED pick a name' >/dev/null
 check "guard: a watch.pid with a reused pid is no watcher: the owner is notified" 1 "$(note_count '^Run BLOCKED' 1)"
+
+# sup-note.sh (PostToolUse, Bash): the watcher's budget note reaches a busy supervised worker once
+NOTE_HOOK="${HOOKS_DIR}/sup-note.sh"
+NOTES="${SUP_DIR}/p1/notes"
+note_run() { printf '{"tool_name":"Bash"}' | AGENTS_SUPERVISOR="${2-p1}" AGENTS_SUP_TASK="${3-GRD-001}" AGENTS_SUP_DIR="${SUP_DIR}" \
+  "${BASH_BIN}" "${NOTE_HOOK}" 2>&1; echo "rc=$?"; }
+mkdir -p "${NOTES}"; rm -f "${NOTES}"/*
+check "sup-note: no note: silent" "rc=0" "$(note_run)"
+printf 'context budget: past it\n' > "${NOTES}/GRD-001"
+check "sup-note: not a worker (no AGENTS_SUP_TASK): silent, the note stays" "rc=0 yes" "$(note_run x p1 '') $([ -f "${NOTES}/GRD-001" ] && echo yes)"
+check "sup-note: a path as the task is refused" "rc=0" "$(note_run x p1 '../p1/notes/GRD-001')"
+check "sup-note: the note is shown once as additionalContext" "PostToolUse|Note from your supervisor (also in at sup inbox): context budget: past it" \
+  "$(note_run | head -1 | jq -r '.hookSpecificOutput.hookEventName + "|" + .hookSpecificOutput.additionalContext')"
+check "sup-note: then it is marked delivered and the next call is silent" "yes rc=0" \
+  "$([ -f "${NOTES}/GRD-001.delivered" ] && [ ! -f "${NOTES}/GRD-001" ] && echo yes) $(note_run)"
 
 # ---------------------------------------------------------------------------
 # run-guard-remind.sh

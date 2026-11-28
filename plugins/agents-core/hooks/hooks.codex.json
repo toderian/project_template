@@ -37,6 +37,15 @@
             "command": "\"${PLUGIN_ROOT}\"/hooks/remind-archive-done-todo.sh"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT}\"/hooks/sup-note.sh"
+          }
+        ]
       }
     ],
     "SessionStart": [

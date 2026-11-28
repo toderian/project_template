@@ -103,7 +103,8 @@ the phase including fix rounds.
 not `committed`, the plugin's Stop hook (`run-guard.sh`) ends a turn only on a `Run: WAITING …` or
 `Run: BLOCKED …` line; a supervised session (`AGENTS_SUPERVISOR` set) past its context budget may also
 end on `Run: HANDOFF` as its last line, which records `kind=HANDOFF` and has the supervisor start a fresh
-session that resumes from `state.md`. It never touches another session and lets the stop through after five
+session that resumes from `state.md`; only after the supervisor sent it a context budget note (which the
+`sup-note.sh` PostToolUse hook shows after its next Bash call), else the stop is sent back. It never touches another session and lets the stop through after five
 sent-backs in a row, or when all that is left open is a state file that no longer exists
 (`kind=GAVE_UP`). At every stop it lets through it writes `<session id>.status` (`last_stop`,
 `kind` = WAITING, BLOCKED, GAVE_UP, EMPTY, DONE or HANDOFF, `text`, `transcript`, `mode`); when nothing is open
@@ -111,7 +112,7 @@ it writes `kind=DONE` and the marker is inactive until a new `arm`. After a comp
 the `run-guard-remind.sh` SessionStart hook prints the open tasks and the first open row, so the run
 is picked up from `state.md`. `at run-guard status` shows the targets and the status; `at run-guard
 disarm` removes all of the session's files, and so does the 14-day prune. When it lets a stop through
-as `BLOCKED`, `GAVE_UP`, `EMPTY` or `DONE`, the hook also runs `at notify` (detached, so it never
+as `BLOCKED`, `GAVE_UP`, `EMPTY` or `DONE` (or `HANDOFF` while no supervisor watcher is alive), the hook also runs `at notify` (detached, so it never
 delays or changes the stop), which calls the owner's `agents.notifyCommand` / `AGENTS_NOTIFY_CMD`:
 a program run without a shell, the title as its last argument, body on stdin, once per event (`<session id>.sent/<key>`).
 

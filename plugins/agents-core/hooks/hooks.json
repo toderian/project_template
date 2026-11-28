@@ -10,7 +10,9 @@
     ],
     "PostToolUse": [
       { "matcher": "Write|Edit|MultiEdit|apply_patch", "hooks": [
-        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/remind-archive-done-todo.sh" } ] }
+        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/remind-archive-done-todo.sh" } ] },
+      { "matcher": "Bash", "hooks": [
+        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/sup-note.sh" } ] }
     ],
     "SessionStart": [
       { "matcher": "startup", "hooks": [

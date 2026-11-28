@@ -22,6 +22,8 @@ Directory: ${AGENTS_SUP_DIR:-${XDG_STATE_HOME:-~/.local/state}/agents-template/s
                      supervisor escalated this worker question), "evidence" (a worker's --source), "notice" + "event"
                      (the watcher's notice kind and event id), "event", "after" (a tick's escalation of an event)
   inbox/<TASK>.json  [{"id": "A1", "ts", "text", "by": "owner"|"sup", "q": "Q1"|null, "ack": bool}]  (answers for a worker)
+  notes/<TASK>       a budget note the watcher added to the inbox, for hooks/sup-note.sh to show the busy worker once
+                     (it renames the file to <TASK>.delivered); NOTE_PREFIXES mark such inbox entries, which are not answers
   instructions.md    the owner's standing instructions, one dated bullet each
   touch.log          one line per owner action through `at sup` (the trial counts them)
 
@@ -521,6 +523,30 @@ def inbox_ack(profile: str, task: str, aid: str) -> bool:
     row["ack"] = True
     write_json(_inbox_path(profile, task), rows)
     return True
+
+
+NOTE_PREFIXES = ("context budget:", "token budget:")  # the watcher's budget notes: told, not answered; never a wake
+
+
+def is_note(entry: dict) -> bool:
+    return str(entry.get("text", "")).startswith(NOTE_PREFIXES)
+
+
+def note_flag(profile: str, task: str, text: str) -> None:
+    """Append `text` to notes/<TASK>, which hooks/sup-note.sh shows the worker after its next Bash call."""
+    if not TASK.match(task):
+        raise ValueError(f"task id {task!r} is not a task id")
+    d = profile_dir(profile) / "notes"
+    d.mkdir(exist_ok=True)
+    with open(d / task, "a", encoding="utf-8") as fh:
+        fh.write(text.rstrip("\n") + "\n")
+
+
+def note_clear(profile: str, task: str) -> None:
+    if not TASK.match(task):
+        return
+    for name in (task, f"{task}.delivered"):
+        (profile_dir(profile) / "notes" / name).unlink(missing_ok=True)
 
 
 # ---- instructions and the touch log ----------------------------------------------------
