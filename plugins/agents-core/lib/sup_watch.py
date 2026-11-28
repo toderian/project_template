@@ -419,16 +419,18 @@ EXPIRY_NOTICE = 3600.0  # seconds before a chat token expires when the owner is 
 
 
 def _chat_expiry(profile: str, mem: dict, acts: list[str]) -> None:
-    """`at notify` once per token and expiry, an hour before the profile's chat token expires; a renewal is a new expiry."""
+    """`at notify` once per token and expiry, an hour before the profile's chat token expires; a renewal is a new expiry.
+    The notice names the session prefix: a closed chat's token still expires, and the owner tells them apart by it."""
     import sup_tick
     now = time.time()
     for _, rec in sup_tick.chat_tokens(profile):
         exp = float(rec["expires"])
-        if now < exp <= now + EXPIRY_NOTICE and _once(mem, "chat_expiry", f"{str(rec.get('session_id'))[:8]}:{int(exp)}"):
+        short = str(rec.get("session_id"))[:8]
+        if now < exp <= now + EXPIRY_NOTICE and _once(mem, "chat_expiry", f"{short}:{int(exp)}"):
             at = time.strftime("%H:%M", time.localtime(exp))
-            _run_at(profile, ["notify", f"{profile}: chat token expires at {at}: run at sup chat --renew"], timeout=30,
-                    with_profile=False)
-            acts.append(f"chat token expires {at}")
+            _run_at(profile, ["notify", f"{profile}: chat {short} token expires at {at}: run at sup chat --renew --session {short}"],
+                    timeout=30, with_profile=False)
+            acts.append(f"chat {short} token expires {at}")
 
 
 def _budget(profile: str, mem: dict, acts: list[str]) -> None:
@@ -446,12 +448,12 @@ def _budget(profile: str, mem: dict, acts: list[str]) -> None:
         use = sup_digest.worker_usage(row)
         if not use or use["ieq"] <= budget:
             continue
-        _once(mem, "budget", task)
         spent = sup_digest.short_tokens(use["ieq"])
         with sup_state.locked(profile):
             sup_state.inbox_add(profile, task, f"token budget: {spent} input-equivalent tokens spent, past the task budget of "
                                 f"{sup_digest.short_tokens(budget)}. Start no more review rounds: finish the step you are on, "
                                 "park the rest with a note in the task file, and close out.")
+        _once(mem, "budget", task)  # only after the note is written: a failed add is tried again next pass
         _run_at(profile, ["notify", f"{profile}: {task} spent {spent} tokens, past its budget; told to park"], timeout=30,
                 with_profile=False)
         acts.append(f"budget {task} {spent}")

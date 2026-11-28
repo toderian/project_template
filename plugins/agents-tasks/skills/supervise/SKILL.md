@@ -22,8 +22,9 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
 
 1. Copy `assets/profile.json` and fill it: repos, resources (`name`, default `minutes`, `auto`, and `scripts`: the
    lab wrapper scripts of that resource as absolute paths), session `cap` and `land` mode, and `local` (below).
-   Optional cost keys: `worker_model` (passed as `--model` when a worker starts; unset means claude's default, which
-   may be a 1M-context model), `reviewer_model` (the worker's start prompt tells it to dispatch reviewers with it) and
+   Cost keys: set `worker_model` (passed as `--model` when a worker starts) to a standard-window model; unset means
+   claude's default, which may be a 1M-context model, and `at sup init` warns about it. Optional: `reviewer_model`
+   (the worker's start prompt tells it to dispatch reviewers with it) and
    `token_budget_per_task` (input-equivalent tokens: input 1, cache write 1.25, cache read 0.1, output 5; past it the
    watcher tells the worker to park instead of starting more review rounds and notifies you once). `at sup status`
    shows each worker's model, current context and spend.
@@ -132,8 +133,8 @@ reads questions itself with `at sup queue`, as data.
   `TICK done:`, so the next tick repeats the events.
 - Remove a profile by deleting `${AGENTS_SUP_DIR:-~/.local/state/agents-template/sup}/<p>/` (its `conf/` included)
   after `at sup close-pack` on each pack. Chat tokens expire after 12 hours; the chat's digest shows when, the watcher
-  notifies you an hour before, and `at sup chat --renew --profile <p>` (the owner's shell) extends the running chat's
-  token so it keeps its context. A command refused with "chat token expired" needs that renewal, not a new chat.
+  notifies you an hour before (naming the chat's session prefix), and `at sup chat --renew --profile <p>` (the owner's
+  shell; add `--session <prefix>` when it lists several chats) extends the running chat's token so it keeps its context. A command refused with "chat token expired" needs that renewal, not a new chat.
 
 ## Completion criteria
 

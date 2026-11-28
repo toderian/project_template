@@ -150,7 +150,10 @@ class Status(Base):
                 "input_tokens": i, "cache_creation_input_tokens": cw, "cache_read_input_tokens": cr, "output_tokens": o}}}) + "\n"
         (proj / f"{sid}.jsonl").write_text(line("m1", "opus-x", 100, 1000, 0, 10) + line("m2", "opus-x", 4, 200, 10000, 20)
                                            + line("m2", "opus-x", 4, 200, 10000, 20) + "not json\n")  # m2 twice: one message, two blocks
-        (proj / sid / "subagents" / "agent-1.jsonl").write_text(line("s1", "sonnet-y", 1000, 0, 0, 100, side=True))
+        (proj / sid / "subagents" / "agent-1.jsonl").write_text(line("s1", "sonnet-y", 1000, 0, 0, 100, side=True)
+                                                               + line("m1", "opus-x", 100, 1000, 0, 10, side=True))  # m1 again: counted once
+        with open(proj / f"{sid}.jsonl", "a") as fh:
+            fh.write(line("m3", "<synthetic>", 0, 0, 0, 0))  # not a model: skipped
         use = dg.worker_usage({"session": sid, "cwd": cwd}, base)
         # main: 100 + 1250 + 50 and 4 + 250 + 1000 + 100; subagent: 1000 + 500
         self.assertEqual(use, {"model": "opus-x", "context": 10204, "ieq": 1400 + 1354 + 1500})

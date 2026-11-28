@@ -13,9 +13,10 @@
          worker text: one JSON line per event with validated ids only (see `_line`).
   chat   creates a chat token and execs an interactive supervisor session (the commands only the owner's chat may
          run check that token); its opening digest ends with the token's expiry. `--print-command` prints the argv and
-         the environment additions instead. `--renew` (owner's shell) gives the profile's newest token (the running
-         chat) a fresh expiry of TOKEN_TTL, same token and session id, so the chat keeps its context; the watcher
-         notifies the owner an hour before a token expires.
+         the environment additions instead. `--renew [--session <prefix>]` (owner's shell) gives the running chat's
+         token a fresh expiry of TOKEN_TTL, same token and session id, so the chat keeps its context; without
+         --session it refuses and lists the candidates when several recent tokens exist. The watcher notifies the
+         owner, naming the session prefix, an hour before a token expires. `init` warns when worker_model is unset.
   board  writes board.md (digest plus the owner's open queue in full) and prints its path.
   op     `at sup op <resource> <script> [args...]`: the operator's only way to run a lab script. The script must be
          one of the resource's `scripts` in conf/profile.json; the lease on the resource is taken for its default
@@ -283,6 +284,9 @@ def cmd_init(args) -> int:
         st.set_config(profile, cap=out["profile"]["cap"], land=out["profile"]["land"], hub=str(hub),
                       auto=[r["name"] for r in resources if r.get("auto")], **budget)
     print(f"initialised {profile}: {len(files)} files in {conf}; hub {hub}")
+    if not budget["worker_model"]:
+        print(f"warning: profile {profile} sets no worker_model: workers inherit your default model, which may be a 1M-context "
+              'one; set e.g. "worker_model": "claude-opus-4-1" (a standard-window model) in the profile', file=sys.stderr)
     return 0
 
 
@@ -446,7 +450,7 @@ def cmd_chat(args) -> int:
     if hub is None:
         return _err(f"profile {profile} has no hub: run `at sup init` first")
     if args.renew:
-        return _renew(profile)
+        return _renew(profile, args.session)
     token, session = secrets.token_hex(16), str(uuid.uuid4())
     tdir = st.root() / "_tokens"
     tdir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -486,12 +490,22 @@ def chat_tokens(profile: str) -> list[tuple[Path, dict]]:
     return sorted(out, key=lambda x: -float(x[1]["expires"]))
 
 
-def _renew(profile: str) -> int:
-    """Give the profile's newest chat token (the running chat) a fresh expiry: same token, same session, so the chat
-    keeps its context. Owner's shell only: the guard has no rule for `at sup chat`, so a tick or the chat cannot run it."""
-    found = chat_tokens(profile)
+def _renew(profile: str, prefix: str | None) -> int:
+    """Give the running chat's token a fresh expiry: same token, same session, so the chat keeps its context. `prefix`
+    picks the token by session id prefix; without it the one token that is unexpired or expired within TOKEN_TTL is
+    taken, and several such tokens are listed and refused. Owner's shell only: the guard has no rule for `at sup chat`,
+    so a tick or the chat cannot run it."""
+    if prefix is not None:
+        found = [x for x in chat_tokens(profile) if str(x[1].get("session_id", "")).startswith(prefix)] if prefix else []
+    else:
+        found = [x for x in chat_tokens(profile) if float(x[1]["expires"]) > time.time() - TOKEN_TTL]
     if not found:
-        return _err(f"no chat token of profile {profile}: start a chat with `at sup chat --profile {profile}`")
+        return _err(f"no chat token of profile {profile}" + (f" for session {prefix}" if prefix else "")
+                    + f": start a chat with `at sup chat --profile {profile}`")
+    if len(found) > 1:
+        rows = "; ".join(f"{x[1].get('session_id')} expires {time.strftime('%Y-%m-%d %H:%M', time.localtime(float(x[1]['expires'])))}"
+                         for x in found)
+        return _err(f"{len(found)} chat tokens match: {rows}; pass --session <id prefix>")
     path, rec = found[0]
     rec["expires"] = int(time.time()) + TOKEN_TTL
     tmp = path.with_name(f".{path.name}.tmp")
@@ -556,6 +570,7 @@ def register(sup_sub) -> None:
     p.add_argument("--print-command", action="store_true")
     p.add_argument("--renew", action="store_true",
                    help="give the running chat's token a fresh 12 h expiry, so the chat keeps its context (owner's shell only)")
+    p.add_argument("--session", default=None, help="with --renew: the chat's session id prefix, when several tokens match")
     add("board", cmd_board, "write board.md and print its path")
     p = add("op", cmd_op, "run one of a resource's lab scripts under its lease (the operator's command)")
     p.add_argument("resource")

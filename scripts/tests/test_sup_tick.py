@@ -336,13 +336,32 @@ class Sup(unittest.TestCase):
         os.environ["AGENTS_SUP_CHAT_TOKEN"] = tok
         self.assertTrue(sup_guard.decide(cmd, None, {"main": sup_guard.DEFAULT_MAIN}, rec["session_id"])[0])
         self.assertEqual(self.calls(), [])
-        st.root().joinpath("_tokens").joinpath(tok).unlink()
+        other = st.root() / "_tokens" / ("c" * 32)  # a second recent chat: --renew must be told which
+        other.write_text(json.dumps({"session_id": "feed0000-0000-4000-8000-000000000000", "expires": int(time.time()) - 60, "profile": "rm"}))
+        other.chmod(0o600)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_cmd("chat", "--profile", "rm", "--renew"), 3)
+        self.assertIn(rec["session_id"], err.getvalue()); self.assertIn("feed0000", err.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_cmd("chat", "--profile", "rm", "--renew", "--session", "feed0000"), 0)
+        self.assertGreater(json.loads(other.read_text())["expires"], time.time() + 11 * 3600)
+        for p in (f, other):
+            p.unlink()
         self.assertEqual(self.run_cmd("chat", "--profile", "rm", "--renew"), 3)  # no chat to renew
 
     def test_init_records_the_cost_keys_and_refuses_bad_values(self):
         spec = json.loads(Path(self.spec).read_text())
+        import io, contextlib
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.init(), 0)
+        self.assertIn("sets no worker_model", err.getvalue())  # unset: workers inherit the owner's default model
         Path(self.spec).write_text(json.dumps({**spec, "worker_model": "claude-opus-4-1", "token_budget_per_task": 1500000}))
-        self.assertEqual(self.init(), 0)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.init("--force"), 0)
+        self.assertNotIn("worker_model", err.getvalue())
         cfg = st.config("rm")
         self.assertEqual((cfg["worker_model"], cfg["reviewer_model"], cfg["token_budget_per_task"]), ("claude-opus-4-1", None, 1500000))
         for bad in ({"worker_model": "x; rm"}, {"reviewer_model": 3}, {"token_budget_per_task": "1M"}, {"token_budget_per_task": 0}):

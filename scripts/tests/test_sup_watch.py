@@ -413,11 +413,11 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None, tick=False), [])  # two hours left; another profile's token is not ours
         token("a" * 32, time.time() + 1800)
         acts = sw.step(P, None, tick=False)
-        self.assertEqual(len(acts), 1); self.assertRegex(acts[0], r"^chat token expires \d\d:\d\d$")
+        self.assertEqual(len(acts), 1); self.assertRegex(acts[0], r"^chat s-aaaaaa token expires \d\d:\d\d$")
         self.assertEqual(sw.step(P, None, tick=False), [])
         token("a" * 32, time.time() + 1700)  # a renewal is a new expiry
         self.assertEqual(len(sw.step(P, None, tick=False)), 1)
-        self.assertEqual(len([a for a in self.argv() if a.startswith(f"notify {P}: chat token expires")]), 2)
+        self.assertEqual(len([a for a in self.argv() if a.startswith(f"notify {P}: chat s-aaaaaa token expires")]), 2)
 
     def test_watch_json_is_saved_after_the_step_that_changed_it(self):
         self.pack("RM-1"); (self.fake / "rc-sup-start-worker").write_text("no\n"); seen = []

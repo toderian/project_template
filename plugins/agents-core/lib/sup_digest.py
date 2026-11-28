@@ -287,10 +287,11 @@ def _ahead_lines(profile: str, hub: Path, T, W) -> list[str]:
 IEQ_WEIGHTS = {"input_tokens": 1.0, "cache_creation_input_tokens": 1.25, "cache_read_input_tokens": 0.1, "output_tokens": 5.0}
 
 
-def _transcript_usage(path: Path) -> list[tuple[str, dict, bool]]:
+def _transcript_usage(path: Path, seen: dict) -> list[tuple[str, dict, bool]]:
     """(model, usage, sidechain) of each assistant API message in one transcript, in order; one entry per message id
-    (claude writes a line per content block, each with the same usage)."""
-    seen: dict = {}
+    (claude writes a line per content block, each with the same usage). `seen` holds the ids of every transcript read
+    so far, so a message in two files counts once. A synthetic entry (model `<synthetic>`) is skipped."""
+    out: dict = {}
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             for line in fh:
@@ -302,11 +303,15 @@ def _transcript_usage(path: Path) -> list[tuple[str, dict, bool]]:
                     usage = msg["usage"]
                 except (ValueError, KeyError, TypeError):
                     continue
-                if isinstance(usage, dict):
-                    seen[msg.get("id") or len(seen)] = (str(msg.get("model") or "?"), usage, bool(rec.get("isSidechain")))
+                model, mid = str(msg.get("model") or "?"), msg.get("id")
+                if not isinstance(usage, dict) or model.startswith("<") or (mid and mid in seen and mid not in out):
+                    continue
+                if mid:
+                    seen[mid] = True
+                out[mid or len(out)] = (model, usage, bool(rec.get("isSidechain")))
     except OSError:
         return []
-    return list(seen.values())
+    return list(out.values())
 
 
 def worker_usage(row: dict, base: Path | None = None) -> dict | None:
@@ -326,10 +331,11 @@ def worker_usage(row: dict, base: Path | None = None) -> dict | None:
         main = next(iter(sorted(base.glob(f"*/{session}.jsonl"))), None)
         if main is None:
             return None
-    entries = _transcript_usage(main)
+    seen: dict = {}
+    entries = _transcript_usage(main, seen)
     own = [e for e in entries if not e[2]]
     for sub in sorted((main.parent / session / "subagents").glob("*.jsonl")):
-        entries += _transcript_usage(sub)
+        entries += _transcript_usage(sub, seen)
     def _n(u, k):
         v = u.get(k)
         return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
