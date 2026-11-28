@@ -249,6 +249,21 @@ class Done(Base):
         st.write_pack(P, {"name": "pk", "tasks": ["RM-1"], "branches": {self.hub.name: "feat/x"}})
         self.assertEqual(dg.done_check(P, "pk", self.hub), [])
 
+    def test_a_pack_branch_reset_off_its_tip_says_so_with_the_command_and_no_commit_count(self):
+        self.commit_tasks(["RM-1"]); self.close_out("RM-1"); self.land("RM-1")
+        sib = self.hub.parent / "sib"; sib.mkdir(); pw = self.hub.parent / "sib-pk"
+        g = lambda *a, at=sib: subprocess.run([*GIT, "-C", str(at), *a], check=True, capture_output=True, text=True).stdout.strip()
+        g("init", "-q", "-b", "dev"); g("commit", "-q", "--allow-empty", "-m", "base"); g("worktree", "add", "-q", "-b", "feat/x", str(pw), "dev")
+        g("commit", "-q", "--allow-empty", "-m", "landed", at=pw); tip = g("rev-parse", "HEAD", at=pw)
+        for n in range(3): g("commit", "-q", "--allow-empty", "-m", f"dev {n}")
+        g("reset", "-q", "--hard", "dev", at=pw)
+        (self.hub / ".config").mkdir(); (self.hub / ".config/repos.project.md").write_text(
+            "| Repo | Required | Role | Default branch | Integration branch | Work mode |\n|---|---|---|---|---|---|\n| sib | no | x | dev | dev | d |\n")
+        st.write_pack(P, {"name": "pk", "tasks": ["RM-1"], "state": "running", "branches": {"sib": "feat/x"}, "tips": {"sib": tip}})
+        self.assertEqual(dg.done_check(P, "pk", self.hub), [f"sib: feat/x was reset: the landed tip {tip[:12]} is not on it (`at sup accept-tip pk sib` takes the branch head)"])
+        status = self.cli("status", "--profile", P, "--hub", str(self.hub))[1]
+        self.assertIn("pk/sib: - feat/x was reset off the landed tip (at sup accept-tip pk sib)", status); self.assertNotIn("commit(s) above", status)
+
     def test_pack_repos_need_the_tip_and_a_clean_worktree_then_done_names_the_branch(self):
         self.commit_tasks(["RM-1"]); self.close_out("RM-1"); self.land("RM-1")
         sib = self.hub.parent / "sib"; sib.mkdir()

@@ -372,6 +372,25 @@ class Watch(unittest.TestCase):
         st.touch(P, "again"); self.assertEqual(sw.step(P, None, tick=False), ["landed RM-1", "settled RM-1"])  # the open land_refused entry is closed
         self.assertEqual(self.kinds().count("landed"), 1); self.assertEqual(sw.step(P, None, tick=False), [])
 
+    def test_a_dirty_hub_refusal_is_retried_once_the_hub_is_committed_without_a_touch(self):
+        self.pack("RM-1"); self.row(state="done"); (self.fake / "rc-sup-land").write_text("landing checkout has uncommitted changes\n")
+        git(self.hub, "branch", "task/RM-1"); (self.hub / "old.txt").write_text("x")
+        lands = lambda: [l for l in self.argv() if l.startswith("sup land")]
+        sw.step(P, None, tick=False); sw.step(P, None, tick=False); self.assertEqual(len(lands()), 1)
+        (self.fake / "rc-sup-land").unlink(); git(self.hub, "add", "old.txt"); git(self.hub, "commit", "-q", "-m", "old files")
+        self.assertIn("landed RM-1", sw.step(P, None, tick=False)); self.assertEqual(len(lands()), 2)
+        self.assertIsNone(sw.hub_dirty_warning(self.hub)); (self.hub / "new.txt").write_text("y")
+        self.assertIn("1 uncommitted change(s)", sw.hub_dirty_warning(self.hub))  # what `init` and `watch start` print
+
+    def test_stale_tips_are_repaired_before_the_starts_of_the_pass(self):
+        st.write_pack(P, {"name": "pk", "tasks": ["RM-1"], "parallel": True, "state": "running", "branches": {"sib": "feat/x"}})
+        calls = []
+        def repair(profile, name):
+            calls.append(len(self.argv())); return [f"tip {name}/sib: feat/x was reset; landed tip is now its head abc"]
+        old = self.sw.repair_tips; self.sw.repair_tips = repair; self.addCleanup(setattr, self.sw, "repair_tips", old)
+        acts = sw.step(P, None, tick=False)
+        self.assertEqual(acts[0], "tip pk/sib: feat/x was reset; landed tip is now its head abc"); self.assertEqual(calls, [0])  # before start-worker ran
+
     def test_landing_of_a_done_or_dead_final_worker_when_land_is_auto_and_land_manual_skips(self):
         self.row(state="done"); self.row(2, "RM-2"); self.row(3, "RM-3", restarts=2, alive=False)
         self.assertEqual(sw.step(P, None, tick=False), ["dead RM-3", "landed RM-1", "landed RM-3", "settled RM-3", "notified dead RM-3"])

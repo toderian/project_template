@@ -5,6 +5,7 @@ SUP = ROOT / "plugins/agents-core/lib/sup.py"
 ARCH = "docs/tasks_manager/_todos_archived"
 TODO = "docs/tasks_manager/_todos"
 FIX = ROOT / "scripts/tests/fixtures/task-brief"
+SYNC = ROOT / "plugins/agents-tasks/skills/task-ledger/scripts/sync_todo_ledgers.py"
 
 
 def g(path, *a, check=True):
@@ -324,6 +325,32 @@ class Land(Base):
         self.ledger_hub(); p = self.sup("worktree", "TST-001"); self.archive(pathlib.Path(p.stdout.strip()), "x"); before = self.snapshot()
         self.env["AT_TASKS_ROOT"] = str(self.tmp / "none"); p = self.sup("land", "TST-001")
         self.assertEqual(p.returncode, 3); self.assertIn("agents-tasks", p.stderr); self.assertEqual(self.snapshot(), before)
+
+    def close_synced(self, tid, extra=""):
+        """A task worktree that archives `tid` (with `extra` appended) and commits the synced ledgers, as complete-task does."""
+        wt = pathlib.Path(self.sup("worktree", tid).stdout.strip()); src = next((wt / TODO).glob(f"{tid}-*.md"))
+        write(wt / ARCH / src.name, re.sub(r"(\| Status\s+\| )open", r"\1done", src.read_text()) + extra); src.unlink()
+        subprocess.run([sys.executable, str(SYNC), "--root", str(wt)], check=True, capture_output=True)
+        g(wt, "add", "-A"); g(wt, "commit", "-q", "-m", f"close {tid}")
+        return wt
+
+    def test_two_tasks_off_one_hub_commit_both_land_and_the_area_pages_equal_a_fresh_sync(self):
+        self.ledger_hub(); self.close_synced("TST-001"); wt = self.close_synced("TST-003")
+        ov = wt / "docs/areas/_overview.md"; write(ov, ov.read_text().replace("# Areas Overview\n", "# Areas Overview\n\nIntro.\n"))
+        g(wt, "commit", "-qam", "intro")  # a hand-written edit outside the block merges as usual
+        for tid in ("TST-001", "TST-003"):
+            p = self.sup("land", tid); self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("Intro.", (self.hub / "docs/areas/_overview.md").read_text())
+        self.assertEqual(subprocess.run([sys.executable, str(SYNC), "--root", str(self.hub), "--check"], capture_output=True).returncode, 0)
+        self.assertEqual(g(self.hub, "status", "--porcelain").stdout, "")
+
+    def test_a_check_not_run_refuses_the_landing_unless_a_defaults_line_allows_it(self):
+        self.ledger_hub(); summary = "\n## Completion summary\n\nDone.\nCheck not run: full-suite: the lease was busy\n"
+        self.close_synced("TST-001", summary); before = self.snapshot(); p = self.sup("land", "TST-001")
+        self.assertEqual(p.returncode, 3); self.assertIn("required check not run: full-suite", p.stderr); self.assertEqual(self.snapshot(), before)
+        wt = self.close_synced("TST-003", "\n### Unattended run\n\nDefaults: Check not run: full-suite is fine tonight\n" + summary
+                               + "Check not run: none\n")  # `none` names no check
+        p = self.sup("land", "TST-003"); self.assertEqual(p.returncode, 0, p.stderr)
 
     def no_merge_tree(self):
         """A `git` first on PATH that fails `merge-tree`, as git before 2.38 does."""

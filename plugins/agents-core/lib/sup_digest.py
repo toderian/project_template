@@ -174,7 +174,7 @@ def _pack_repo_problems(hub: Path, pack: dict) -> list[str]:
     import sup_workers as w
     out = []
     try:
-        mp = w._repos(hub)[1]
+        reg, mp = w._repos(hub)
         for slug, branch in (pack.get("branches") or {}).items():
             tip, checkout = (pack.get("tips") or {}).get(slug), w._checkout(hub, slug, mp)
             if not _branch_exists(hub, slug, branch, mp):
@@ -182,7 +182,9 @@ def _pack_repo_problems(hub: Path, pack: dict) -> list[str]:
                 continue
             if not tip or not checkout.is_dir():
                 continue  # a pack of 1.17.0 has no tips
-            if w._tip(checkout, branch) != tip:
+            if w.tip_reset(checkout, tip, branch, w._base(reg, slug)):
+                out.append(f"{slug}: {branch} was reset: the landed tip {tip[:12]} is not on it (`at sup accept-tip {pack['name']} {slug}` takes the branch head)")
+            elif w._tip(checkout, branch) != tip:
                 out.append(f"{slug}: {branch} has {w.pack_ahead(hub, pack).get(slug, ('', '?'))[1]} commit(s) above the landed tip {tip[:12]} (`at sup accept-tip {pack['name']} {slug}` takes the branch head)")
             wt = w._pack_wt(checkout, pack)
             if wt.exists() and not w._clean(wt):
@@ -269,7 +271,8 @@ def _waits(profile: str, hub: Path, pack: dict, task: str, state: str, T) -> str
 
 
 def _ahead_lines(profile: str, hub: Path, T, W) -> list[str]:
-    """One row per pack repo whose branch is above its landed tip: the repo, the task holding it, the count (at most 4 rows); the accept-tip hint only on a row nobody holds."""
+    """One row per pack repo whose branch is above its landed tip (the repo, the task holding it, the count) or was reset off it
+    (at most 4 rows); the accept-tip hint only on a row nobody holds."""
     import sup_workers as w
     rows = []
     for p in sup_state.list_packs(profile):
@@ -279,6 +282,9 @@ def _ahead_lines(profile: str, hub: Path, T, W) -> list[str]:
                 rows += [f"  {W(p['name'])}/{W(slug)}: {T(held.get(slug))} {n} commit(s) above the landed tip on {W(b)}"
                          + ("" if held.get(slug) else f" (at sup accept-tip {W(p['name'])} {W(slug)})")
                          for slug, (b, n) in w.pack_ahead(hub, p).items()]
+                rows += [f"  {W(p['name'])}/{W(slug)}: {T(held.get(slug))} {W(b)} was reset off the landed tip"
+                         + (" (the watcher takes its head once that task lands)" if held.get(slug) else f" (at sup accept-tip {W(p['name'])} {W(slug)})")
+                         for slug, b in w.pack_reset(hub, p).items()]
             except w.Refused as e:
                 rows.append(f"  {W(p['name'])}: {_cut(str(e))}")
     return (["COMMITS ABOVE THE LANDED TIP"] + _capped(rows, 4)) if rows else []

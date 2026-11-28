@@ -5,6 +5,7 @@
          `.claude/agents/<profile>-supervisor|adviser|operator.md`. Existing files need --force. The hub is only
          recorded as config key `hub`; the profile's `worker_model`, `reviewer_model` and `token_budget_per_task`
          (each optional) go to config keys of the same names. Owner's shell or chat only (sup_ask.require_chat); refused in a worker session.
+         Warns when the hub checkout has uncommitted changes (`land` refuses then) and when no `worker_model` is set.
   tick   one stateless headless supervisor turn on the unhandled events; advances the cursor only when the
          session ends with `TICK done:` AND, for each event that needed judgement, the queue or the events show
          something done after the tick started (see `_handled`); it stops before the first unhandled event. An event
@@ -226,7 +227,7 @@ def _cost_keys(spec: dict) -> dict:
     out = {k: spec.get(k) for k in COST_KEYS}
     for k in ("worker_model", "reviewer_model"):
         if out[k] is not None and not (isinstance(out[k], str) and sup_workers.MODEL.match(out[k])):
-            raise ValueError(f"{k} must be a model name, e.g. claude-opus-4-1")
+            raise ValueError(f"{k} must be a model name, e.g. opus")
     b = out["token_budget_per_task"]
     if b is not None and (not isinstance(b, int) or isinstance(b, bool) or b <= 0):
         raise ValueError("token_budget_per_task must be a positive integer (input-equivalent tokens)")
@@ -286,7 +287,10 @@ def cmd_init(args) -> int:
     print(f"initialised {profile}: {len(files)} files in {conf}; hub {hub}")
     if not budget["worker_model"]:
         print(f"warning: profile {profile} sets no worker_model: workers inherit your default model, which may be a 1M-context "
-              'one; set e.g. "worker_model": "claude-opus-4-1" (a standard-window model) in the profile', file=sys.stderr)
+              'one; set e.g. "worker_model": "opus" (a standard-window model) in the profile', file=sys.stderr)
+    import sup_watch
+    if warn := sup_watch.hub_dirty_warning(hub):
+        print(warn)
     return 0
 
 
