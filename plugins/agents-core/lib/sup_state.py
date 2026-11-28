@@ -3,6 +3,8 @@
 Directory: ${AGENTS_SUP_DIR:-${XDG_STATE_HOME:-~/.local/state}/agents-template/sup}/<profile>/
 
   config.json        {"cap": 3, "auto": ["full-suite"], "land": "auto"}   (all keys optional)
+                     also, unset by default: worker_model (`--model` of a worker start), reviewer_model (named in the
+                     worker's start prompt), token_budget_per_task (ieq; the watcher's park note past it)
   packs/<name>.json  {"name", "tasks": [id…], "state": "new|running|paused|closed", "parallel": bool,
                       "branches": {repo: branch}, "tips": {repo: first tip sha}, "prs": {repo: url}}
   workers.json       [{"session", "task", "pack", "cwd", "mode": "bg|headless", "started",

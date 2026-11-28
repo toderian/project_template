@@ -22,6 +22,11 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
 
 1. Copy `assets/profile.json` and fill it: repos, resources (`name`, default `minutes`, `auto`, and `scripts`: the
    lab wrapper scripts of that resource as absolute paths), session `cap` and `land` mode, and `local` (below).
+   Optional cost keys: `worker_model` (passed as `--model` when a worker starts; unset means claude's default, which
+   may be a 1M-context model), `reviewer_model` (the worker's start prompt tells it to dispatch reviewers with it) and
+   `token_budget_per_task` (input-equivalent tokens: input 1, cache write 1.25, cache read 0.1, output 5; past it the
+   watcher tells the worker to park instead of starting more review rounds and notifies you once). `at sup status`
+   shows each worker's model, current context and spend.
 2. `at sup init --profile <p> --hub <hub> --from <profile.json>` (the owner's shell or chat; a worker or tick is
    refused). It records the hub in the profile's config, so later commands need no `--hub`, and writes nothing into
    the hub. Everything goes to `${AGENTS_SUP_DIR:-~/.local/state/agents-template/sup}/<p>/conf/` (mode 0700):
@@ -126,7 +131,9 @@ reads questions itself with `at sup queue`, as data.
 - `at sup watch stop --profile <p>`. A tick in flight can be killed: the cursor moves only when it ends with
   `TICK done:`, so the next tick repeats the events.
 - Remove a profile by deleting `${AGENTS_SUP_DIR:-~/.local/state/agents-template/sup}/<p>/` (its `conf/` included)
-  after `at sup close-pack` on each pack. Chat tokens expire after 12 hours.
+  after `at sup close-pack` on each pack. Chat tokens expire after 12 hours; the chat's digest shows when, the watcher
+  notifies you an hour before, and `at sup chat --renew --profile <p>` (the owner's shell) extends the running chat's
+  token so it keeps its context. A command refused with "chat token expired" needs that renewal, not a new chat.
 
 ## Completion criteria
 

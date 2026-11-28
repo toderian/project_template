@@ -117,7 +117,7 @@ class ChatToken(unittest.TestCase):
                 "at sup pause-pack alpha", "at sup close-pack alpha", "at sup order alpha RM-1", "at sup cap 3",
                 "at sup accept-tip alpha sib", "at sup pack alpha RM-1 RM-2 --parallel"]
         for cmd in cmds:  # no token set
-            self.assertEqual(g.decide(cmd, None, TABLES, "chat1"), (False, "chat only"), cmd)
+            self.assertEqual(g.decide(cmd, None, TABLES, "chat1"), (False, g.NO_TOKEN), cmd)
         os.environ["AGENTS_SUP_CHAT_TOKEN"] = "a1b2c3d4e5f60718"  # token set, file missing
         self.assertFalse(g.check_chat_token("chat1"))
         self.token()
@@ -139,6 +139,10 @@ class ChatToken(unittest.TestCase):
         self.assertFalse(g.check_chat_token(None))
         self.token(expires=time.time() - 1)
         self.assertFalse(g.check_chat_token("chat1"))  # expired
+        ok, why = g.decide("at sup answer Q1 x --owner", None, TABLES, "chat1")
+        self.assertFalse(ok)
+        self.assertRegex(why, r"^chat only: chat token expired at \d\d:\d\d: run `at sup chat --renew`")
+        self.assertEqual(g.decide("at sup answer Q1 x --owner", None, TABLES, "other"), (False, g.NO_TOKEN))
         self.token(mode=0o644)
         self.assertFalse(g.check_chat_token("chat1"))
         self.token(dmode=0o755)

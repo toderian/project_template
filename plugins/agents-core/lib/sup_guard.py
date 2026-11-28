@@ -40,8 +40,11 @@ The command must equal shlex.join of its own parse: single quotes only, one spac
 tokens, so bash sees no glob, tilde, history or other parse differential. Max 8 KB.
 
 Chat token: file <sup dir>/_tokens/<AGENTS_SUP_CHAT_TOKEN>, mode 0600 in a 0700 directory, owned
-by the uid, JSON {"session_id": ..., "expires": epoch}; check_chat_token(session_id) checks it. `at sup chat`
-writes it and starts claude with `--session-id <that id>`; sup_ask.require_chat uses the same check.
+by the uid, JSON {"session_id": ..., "expires": epoch, "profile": ...}; check_chat_token(session_id) checks it. `at sup chat`
+writes it and starts claude with `--session-id <that id>`; sup_ask.require_chat uses the same check. A refused chat command
+says why: "chat token expired at HH:MM: run at sup chat --renew" for this session's expired token (the owner's
+`at sup chat --renew` gives the same token and session a new expiry, so the chat keeps its context), else "no chat
+token (a tick or a worker)"; both start with "chat only:".
 
 The launcher must start the session with launcher_env(os.environ): GIT_CONFIG_COUNT overrides
 (core.fsmonitor=false, log.showSignature=false, gpg.program=/bin/false, core.hooksPath=/dev/null),
@@ -145,25 +148,58 @@ def sup_dir():
     return os.environ.get("AGENTS_SUP_DIR") or os.path.join(base, "agents-template", "sup")
 
 
-def check_chat_token(session_id):
-    """True when AGENTS_SUP_CHAT_TOKEN names a private, unexpired token file of this chat session."""
+def _read_token():
+    """The JSON of the private token file AGENTS_SUP_CHAT_TOKEN names, or None (no token, unsafe file, bad JSON)."""
     try:
         tok = os.environ.get("AGENTS_SUP_CHAT_TOKEN", "")
         d = os.path.join(sup_dir(), "_tokens")
         ds = os.lstat(d)
-        if not (TOKEN_RE.fullmatch(tok) and session_id and stat.S_ISDIR(ds.st_mode)
+        if not (TOKEN_RE.fullmatch(tok) and stat.S_ISDIR(ds.st_mode)
                 and ds.st_uid == os.getuid() and stat.S_IMODE(ds.st_mode) == 0o700):
-            return False
+            return None
         fd = os.open(os.path.join(d, tok), os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd) as f:
             fs = os.fstat(f.fileno())
             if not (stat.S_ISREG(fs.st_mode) and fs.st_uid == os.getuid()
                     and stat.S_IMODE(fs.st_mode) == 0o600):
-                return False
+                return None
             data = json.load(f)
-        return data["session_id"] == session_id and float(data["expires"]) > time.time()
+        return data if isinstance(data, dict) else None
     except Exception:
-        return False
+        return None
+
+
+NO_TOKEN = "chat only: no chat token (a tick or a worker)"
+
+
+def chat_token_status(session_id):
+    """(True, "") for a valid token of this session, else (False, reason): an expired token of this session says when it
+    expired and how to renew it; anything else is NO_TOKEN."""
+    data = _read_token()
+    try:
+        if not (data and session_id and data["session_id"] == session_id):
+            return False, NO_TOKEN
+        expires = float(data["expires"])
+    except Exception:
+        return False, NO_TOKEN
+    if expires > time.time():
+        return True, ""
+    at = time.strftime("%H:%M", time.localtime(expires))
+    return False, f"chat only: chat token expired at {at}: run `at sup chat --renew` in the owner's shell"
+
+
+def check_chat_token(session_id):
+    """True when AGENTS_SUP_CHAT_TOKEN names a private, unexpired token file of this chat session."""
+    return chat_token_status(session_id)[0]
+
+
+def chat_token_expires():
+    """Expiry epoch of the token this process holds (no session check), or None: for the chat's digest line."""
+    data = _read_token()
+    try:
+        return float(data["expires"]) if data else None
+    except Exception:
+        return None
 
 
 TOOL_NAMES = ("at", "claude", "git", "gh", "python3", "jq")
@@ -309,8 +345,10 @@ def decide(command, agent_type, tables, session_id=None):
         if argv[:len(rule["argv"])] == rule["argv"] and match(rule, argv):
             chat = (rule.get("chat") or any(argv[:len(p)] == p for p in CHAT_PREFIXES)
                     or (argv[:3] == ["at", "sup", "answer"] and "--owner" in argv))
-            if chat and not check_chat_token(session_id):
-                return False, "chat only"
+            if chat:
+                ok, why = chat_token_status(session_id)
+                if not ok:
+                    return False, why
             return True, "matched " + " ".join(rule["argv"])
     return False, "no rule matches"
 

@@ -184,6 +184,20 @@ class Workers(unittest.TestCase):
         ev = st.events_since("p", 0)
         self.assertEqual([(e["kind"], e["session"]) for e in ev], [("started", row["session"])])
 
+    def test_worker_model_is_fixed_at_launch_and_reviewer_model_reaches_the_prompt(self):
+        self.running_pack()
+        st.set_config("p", worker_model="claude-opus-4-1", reviewer_model="claude-sonnet-4-5")
+        self.assertEqual(self.cli("start-worker", "RM-1")[0], 0)
+        row = st.worker_for("p", task="RM-1")
+        bg = self.log()[0]["argv"]
+        self.assertEqual(bg[bg.index("--model") + 1], "claude-opus-4-1")
+        self.assertIn("Dispatch every reviewer subagent with model claude-sonnet-4-5.", bg[-1])
+        st.set_worker("p", row["session"], state="waiting", waiting_for="lab")
+        self.assertTrue(sw.wake("p", row["session"], "go"))
+        self.assertEqual(self.log()[-1]["argv"], ["--bg", "--resume", row["session"], "go"])  # a bg resume keeps the launch model
+        st.set_config("p", worker_model=None, reviewer_model="bad model; x")
+        self.assertEqual((sw.model_flags("p"), sw.worker_prompt("p", "RM-2")), ([], sw.WORKER_PROMPT.format(task="RM-2", profile="p")))
+
     def test_a_failed_start_leaves_no_row_and_the_retry_reuses_the_worktree(self):
         self.running_pack()
         git(self.hub, "worktree", "add", "-q", "-b", "task/RM-1", str(self.t / "hub-rm-1"))

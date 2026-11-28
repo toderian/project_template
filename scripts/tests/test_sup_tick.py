@@ -313,6 +313,42 @@ class Sup(unittest.TestCase):
         self.assertTrue(sup_guard.check_chat_token(rec["session_id"])); self.assertFalse(sup_guard.check_chat_token("other"))
         self.assertEqual(self.calls(), [])
 
+    def test_renew_gives_the_running_chat_a_fresh_expiry_so_its_owner_answer_passes_again(self):
+        self.init()
+        import io, contextlib, sup_guard
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(self.run_cmd("chat", "--profile", "rm", "--print-command"), 0)
+        out = json.loads(buf.getvalue()); tok = out["env"]["AGENTS_SUP_CHAT_TOKEN"]
+        self.assertIn("CHAT TOKEN expires ", out["argv"][-1])  # the opening digest states the expiry
+        f = st.root() / "_tokens" / tok; rec = json.loads(f.read_text()); self.assertEqual(rec["profile"], "rm")
+        f.write_text(json.dumps({**rec, "expires": int(time.time()) - 60}))
+        os.environ["AGENTS_SUP_CHAT_TOKEN"], os.environ["AGENTS_SUPERVISOR"] = tok, "rm"
+        cmd = "at sup answer Q1 yes --owner"
+        ok, why = sup_guard.decide(cmd, None, {"main": sup_guard.DEFAULT_MAIN}, rec["session_id"])
+        self.assertFalse(ok); self.assertIn("chat token expired", why)
+        del os.environ["AGENTS_SUP_CHAT_TOKEN"]  # the owner's shell holds no token
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.run_cmd("chat", "--profile", "rm", "--renew"), 0)
+        new = json.loads(f.read_text())
+        self.assertEqual(new["session_id"], rec["session_id"]); self.assertGreater(new["expires"], time.time() + 11 * 3600)
+        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
+        os.environ["AGENTS_SUP_CHAT_TOKEN"] = tok
+        self.assertTrue(sup_guard.decide(cmd, None, {"main": sup_guard.DEFAULT_MAIN}, rec["session_id"])[0])
+        self.assertEqual(self.calls(), [])
+        st.root().joinpath("_tokens").joinpath(tok).unlink()
+        self.assertEqual(self.run_cmd("chat", "--profile", "rm", "--renew"), 3)  # no chat to renew
+
+    def test_init_records_the_cost_keys_and_refuses_bad_values(self):
+        spec = json.loads(Path(self.spec).read_text())
+        Path(self.spec).write_text(json.dumps({**spec, "worker_model": "claude-opus-4-1", "token_budget_per_task": 1500000}))
+        self.assertEqual(self.init(), 0)
+        cfg = st.config("rm")
+        self.assertEqual((cfg["worker_model"], cfg["reviewer_model"], cfg["token_budget_per_task"]), ("claude-opus-4-1", None, 1500000))
+        for bad in ({"worker_model": "x; rm"}, {"reviewer_model": 3}, {"token_budget_per_task": "1M"}, {"token_budget_per_task": 0}):
+            Path(self.spec).write_text(json.dumps({**spec, **bad}))
+            self.assertEqual(self.init("--force"), 3, bad)
+
     def test_board_writes_digest_and_the_whole_queue(self):
         self.init(); st.queue_add("rm", "RM-1", "Use A or B?", ["A", "B"], "A")
         import io, contextlib
@@ -358,7 +394,7 @@ class Sup(unittest.TestCase):
         tables = {"main": g.DEFAULT_MAIN, "programs": []}
         for cmd in examples:
             ok, why = g.decide(cmd, None, tables)
-            self.assertTrue(ok or why == "chat only", f"{cmd}: {why}")
+            self.assertTrue(ok or why.startswith("chat only"), f"{cmd}: {why}")
         for cmd in owner_shell:  # and the template tells the owner's-shell-only commands apart
             self.assertFalse(g.decide(cmd, None, tables)[0], cmd)
         self.assertNotIn("at sup --help", text); self.assertNotIn("(source:", text)

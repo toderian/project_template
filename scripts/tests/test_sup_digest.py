@@ -15,8 +15,9 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.old = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.old)))
         t = Path(self.tmp.name)
-        os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_LEASE_DIR=str(t / "leases"))
-        os.environ.pop("AGENTS_SUPERVISOR", None)
+        os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_LEASE_DIR=str(t / "leases"), CLAUDE_CONFIG_DIR=str(t / "claude"))
+        for k in ("AGENTS_SUPERVISOR", "AGENTS_SUP_CHAT_TOKEN"):
+            os.environ.pop(k, None)
         self.hub = t / "hub"; self.hub.mkdir()
         self.git("init", "-q", "-b", "master")
         self.todos = self.hub / "docs/tasks_manager/_todos"; self.todos.mkdir(parents=True)
@@ -140,6 +141,25 @@ class Status(Base):
         notgit = Path(self.tmp.name) / "plain"; notgit.mkdir()
         self.assertEqual(set(dg.task_states(P, st.read_pack(P, "pk"), notgit).values()), {"unknown"})
         self.assertEqual(self.cli("done", "pk", "--profile", P, "--hub", str(notgit))[0], 3)
+
+    def test_worker_usage_sums_main_and_subagent_transcripts_and_status_shows_model_context_and_spend(self):
+        sid, cwd = "0123abcd-0000-4000-8000-000000000001", "/w/hub-RM-1"
+        base = Path(self.tmp.name) / "claude" / "projects"; proj = base / "-w-hub-RM-1"; (proj / sid / "subagents").mkdir(parents=True)
+        def line(mid, model, i, cw, cr, o, side=False):
+            return json.dumps({"type": "assistant", "isSidechain": side, "message": {"id": mid, "model": model, "usage": {
+                "input_tokens": i, "cache_creation_input_tokens": cw, "cache_read_input_tokens": cr, "output_tokens": o}}}) + "\n"
+        (proj / f"{sid}.jsonl").write_text(line("m1", "opus-x", 100, 1000, 0, 10) + line("m2", "opus-x", 4, 200, 10000, 20)
+                                           + line("m2", "opus-x", 4, 200, 10000, 20) + "not json\n")  # m2 twice: one message, two blocks
+        (proj / sid / "subagents" / "agent-1.jsonl").write_text(line("s1", "sonnet-y", 1000, 0, 0, 100, side=True))
+        use = dg.worker_usage({"session": sid, "cwd": cwd}, base)
+        # main: 100 + 1250 + 50 and 4 + 250 + 1000 + 100; subagent: 1000 + 500
+        self.assertEqual(use, {"model": "opus-x", "context": 10204, "ieq": 1400 + 1354 + 1500})
+        self.assertEqual(dg.worker_usage({"session": sid, "cwd": "/moved"}, base)["ieq"], 4254)  # found by session id alone
+        self.assertIsNone(dg.worker_usage({"session": "0123abcd-0000-4000-8000-000000000009", "cwd": cwd}, base))
+        st.set_worker(P, sid, task="RM-1", state="running", cwd=cwd, started=st.now())
+        st.set_worker(P, "0123abcd-0000-4000-8000-000000000009", task="RM-2", state="running", cwd=cwd, started=st.now())
+        text = dg.digest(P, self.hub)
+        self.assertRegex(text, r"RM-1 0123abcd running - \S+ opus-x 10k 4k\n"); self.assertRegex(text, r"RM-2 0123abcd running - \S+ - - -\n")
 
     def test_caps_keep_blocking_questions_and_live_workers_visible(self):
         for i in range(6):

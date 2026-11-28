@@ -7,7 +7,9 @@
 Files in the profile directory: watch.pid ("<pid> <start time>"), watch.log, watch.json (what was already
 emitted, so each notice is sent once), tick.pid (written by the running tick only; the watcher reads it, and emits
 `tick_failed` when a tick exits non-zero). `watch start` and `watch stop` are chat-only (sup_ask.require_chat). One pass is `step(profile, hub)`, in order:
-liveness, reap (stop bg sessions of the profile that sup does not track: sup_workers.reap), leases, answers, free resources, starts, landing, notices, tick. Every change of supervisor state takes
+liveness, reap (stop bg sessions of the profile that sup does not track: sup_workers.reap), leases, answers, free resources, starts, landing, notices,
+chat expiry (an `at notify` an hour before the profile's chat token expires), budget (config `token_budget_per_task`:
+one inbox note to park and one `at notify` when a worker's spend passes it), tick. Every change of supervisor state takes
 `sup_state.locked` briefly; external programs (`at`, `sup_workers`) run outside it, because they lock themselves.
 Policy: a dead worker is woken with a restart text up to sup_workers.DEAD_RESTARTS times before `dead` is final; a bad
 `claude agents` answer never declares anyone dead; paused and closed packs get no start, wake or landing; an owner-stopped
@@ -413,6 +415,48 @@ def _notices(profile: str, mem: dict, acts: list[str]) -> None:
     mem["notice_id"] = last
 
 
+EXPIRY_NOTICE = 3600.0  # seconds before a chat token expires when the owner is told
+
+
+def _chat_expiry(profile: str, mem: dict, acts: list[str]) -> None:
+    """`at notify` once per token and expiry, an hour before the profile's chat token expires; a renewal is a new expiry."""
+    import sup_tick
+    now = time.time()
+    for _, rec in sup_tick.chat_tokens(profile):
+        exp = float(rec["expires"])
+        if now < exp <= now + EXPIRY_NOTICE and _once(mem, "chat_expiry", f"{str(rec.get('session_id'))[:8]}:{int(exp)}"):
+            at = time.strftime("%H:%M", time.localtime(exp))
+            _run_at(profile, ["notify", f"{profile}: chat token expires at {at}: run at sup chat --renew"], timeout=30,
+                    with_profile=False)
+            acts.append(f"chat token expires {at}")
+
+
+def _budget(profile: str, mem: dict, acts: list[str]) -> None:
+    """Config `token_budget_per_task` (input-equivalent tokens, unset = no check): a worker whose spend
+    (sup_digest.worker_usage) passed it gets one inbox note to park instead of starting more review rounds, and the
+    owner one `at notify`, once per task."""
+    budget = sup_state.config(profile).get("token_budget_per_task")
+    if not isinstance(budget, (int, float)) or isinstance(budget, bool) or budget <= 0:
+        return
+    import sup_digest
+    for row in sup_state.workers(profile):
+        task = row.get("task")
+        if row.get("state") in ("done", "starting") or not task or task in mem.get("budget", []):
+            continue
+        use = sup_digest.worker_usage(row)
+        if not use or use["ieq"] <= budget:
+            continue
+        _once(mem, "budget", task)
+        spent = sup_digest.short_tokens(use["ieq"])
+        with sup_state.locked(profile):
+            sup_state.inbox_add(profile, task, f"token budget: {spent} input-equivalent tokens spent, past the task budget of "
+                                f"{sup_digest.short_tokens(budget)}. Start no more review rounds: finish the step you are on, "
+                                "park the rest with a note in the task file, and close out.")
+        _run_at(profile, ["notify", f"{profile}: {task} spent {spent} tokens, past its budget; told to park"], timeout=30,
+                with_profile=False)
+        acts.append(f"budget {task} {spent}")
+
+
 def _pid_file_alive(path: Path) -> bool:
     try:
         pid = int(path.read_text().split()[0])
@@ -463,7 +507,7 @@ def step(profile: str, hub=None, tick: bool = True) -> list[str]:
     _PASS.clear()
     saved = json.dumps(mem, sort_keys=True)
     try:
-        for part in (_liveness, _reap, _leases, _answers, _free, _starts, _landing, _settle, _notices) + ((_tick,) if tick else ()):
+        for part in (_liveness, _reap, _leases, _answers, _free, _starts, _landing, _settle, _notices, _chat_expiry, _budget) + ((_tick,) if tick else ()):
             try:
                 part(profile, mem, acts)
             except Exception:
