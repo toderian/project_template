@@ -385,8 +385,15 @@ class Watch(unittest.TestCase):
 
     def test_landing_of_a_done_or_dead_final_worker_when_land_is_auto_and_land_manual_skips(self):
         self.row(state="done"); self.row(2, "RM-2"); self.row(3, "RM-3", restarts=2, alive=False)
-        self.assertEqual(sw.step(P, None, tick=False), ["dead RM-3", "landed RM-1", "landed RM-3", "settled RM-3", "notified dead RM-3"])
-        self.assertEqual(sw.step(P, None, tick=False), ["settled RM-3"])  # the notice added after the settle is closed next pass
+        self.assertEqual(sw.step(P, None, tick=False), ["dead RM-3", "landed RM-1", "notified dead RM-3"])  # died mid-task: no landing
+        (self.hub / "docs/tasks_manager/_todos_archived").mkdir(parents=True)
+        (self.hub / "docs/tasks_manager/_todos_archived/RM-3-F_x.md").write_text("x")
+        git(self.hub, "add", "-A"); git(self.hub, "commit", "-q", "-m", "archive")
+        st.set_worker(P, sid(3), waiting_for="Q3")
+        self.assertEqual(sw.step(P, None, tick=False), [])  # closed out, but it was waiting: still no landing
+        self.assertFalse([l for l in self.argv() if l.startswith("sup land RM-3")])
+        st.set_worker(P, sid(3), waiting_for=None)
+        self.assertEqual(sw.step(P, None, tick=False), ["landed RM-3", "settled RM-3"])  # the dead notice is closed too
         self.assertEqual(sw.step(P, None, tick=False), []); self.assertEqual(self.kinds().count("landed"), 2)
         self.row(4, "RM-4", state="done"); st.set_config(P, land="manual")
         self.assertEqual(sw.step(P, None, tick=False), [])

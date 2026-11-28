@@ -14,7 +14,7 @@ Policy: a `waiting` worker whose bg session is gone is parked (no restart, no `d
 row is never woken; every `wake failed` line in watch.log carries the reason (sup_workers.WAKE_SAID); a refused start is retried only when the owner touches or the pack or task file changes (a start that
 failed inside `claude` also after 5, then 15 minutes), a bg start refused as "… not trusted" (the workspace, or a
 folder given with `--add-dir`) switches config
-`worker_mode` to headless and retries at once; a dead session whose task is archived on its branch is `done` (inferred); a
+`worker_mode` to headless and retries at once; a dead session whose task is archived on its branch is `done` (inferred), and a final-dead one is landed only once its task is closed out and it waits on nothing; a
 landed task's row is settled to `done` and its watcher queue entries closed; a refused landing only
 when task/<ID> has a new tip or the owner touches; `dead`, `start_refused`, `land_refused`, `owed`, `overdue`,
 `ticks_paused` and a BLOCKED or GAVE_UP stop add a non-blocking queue entry (source `watcher`) and run `at notify`.
@@ -342,13 +342,16 @@ def _tip(profile: str, task: str) -> str:
 
 
 def _landing(profile: str, mem: dict, acts: list[str]) -> None:
-    """A refused landing is tried again only when the tip of task/<ID> changes or the owner touches."""
+    """A refused landing is tried again only when the tip of task/<ID> changes or the owner touches. A final-dead worker
+    is landed only when it was not waiting and its task is closed out on its branch; otherwise it is skipped quietly."""
     if sup_state.config(profile).get("land") != "auto":
         return
     tried = mem.setdefault("land_tried", {})
     for row in sup_state.workers(profile):
         task = row.get("task")
         gone = row.get("state") == "stopped" and row.get("session") in mem.get("dead", [])
+        if gone and (row.get("waiting_for") or not _closed_out(profile, task)):
+            continue  # died mid-task (waiting, or not closed out on its branch): nothing to land, no land_refused
         if not task or task in mem.get("landed", []) or not (row.get("state") == "done" or gone):
             continue
         pack = sup_state.pack_of(profile, task)
