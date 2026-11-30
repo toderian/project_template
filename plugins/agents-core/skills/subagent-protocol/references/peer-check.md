@@ -127,6 +127,8 @@ choose it yourself, and never carry it to another run.
   edits it. Exit 3: unavailable (a failed or timed-out run still counts; check `git status` for its
   edits), ask the owner whether to implement natively. Exit 6: the peer moved `HEAD`; stop, show the owner
   `git log <before>..<after>`, and change nothing until they rule.
+- Never start `codex exec` or `claude -p` by hand for this or any role: only `at peer run` applies the
+  model and Daybreak flags, the depth guard, the scope fence, the branch check and the cap.
 - Reviewers stay native, so the run gets two model families without a review peer. The usual review
   peer gates still apply when the checkout enabled them.
 

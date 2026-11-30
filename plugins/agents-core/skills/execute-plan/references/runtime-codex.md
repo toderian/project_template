@@ -66,6 +66,8 @@ cwd = the checkout that holds the code diff.
   (`--yolo`: no sandbox and no approvals, so reviewers stay read-only by prompt alone; `gpt-6-sol` unless `--model` is set, under
   `--cyber-access-program daybreak_blue`; the role card prepended to the prompt, `-o` for the final message), the identical `_runs/` files, and a commit per phase. It does not adjudicate: at the
   fix-loop cap it marks the row `blocked` and exits 1 for you to add `Ruling:` lines and rerun. See
-  `references/run-state.md` §"Scripted driver".
+  `references/run-state.md` §"Scripted driver". It refuses a run whose `state.md` `code_repo`
+  is another checkout (exit 2); use this skill there. Never start `claude -p` or `codex exec` by hand for a
+  role: `at peer run` and `at task run` carry the model, flags, scope fence and caps.
 - **Inline**: no subagent tooling in this session — switch `runtime:` to `inline` and follow
   `references/inline-execution.md`.

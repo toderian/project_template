@@ -15,6 +15,7 @@ docs/tasks_manager/_runs/<TASK-ID>/
   phase-N/brief.md         at task brief <TASK-ID> --phase N, plus the orchestrator notes you append
   phase-N/report.md        implementer's full report: its reply, saved by the stop hook (`at task run`: the
                            implementer writes it and replies in ≤ 15 lines); report-fix-R.md per fix round R
+  phase-N/implementer-runs counted `at peer run --role implementer` runs for the phase (cap 4)
   phase-N/diff.patch       git diff <BASE> -- <scope fence>; the reviewers' input (git-ignored)
   phase-N/size.md          at task size <TASK-ID> --phase N: lines per file before/after, code/test/docs split,
                            Flagged:. Size files are committed with the run directory (evidence; diff.patch is not)

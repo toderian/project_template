@@ -247,8 +247,9 @@ phase, write the `Note: handoff:` line, commit, and end the turn on
    on `NEEDS_CONTEXT` answer inside the brief's orchestrator notes and re-dispatch, on `BLOCKED`
    triage per `agents-core:subagent-protocol`. Never re-dispatch an identical prompt. With
    `implementer:` in `state.md`, in either mode, the peer implements instead: the same brief goes
-   through `at peer run --role implementer --state <state.md>` → `phase-N/report.md` (fix rounds →
-   `report-fix-R.md`), and you do not edit code yourself.
+   through `at peer run --role implementer --state <state.md> --phase N` → `phase-N/report.md` (fix rounds →
+   `report-fix-R.md`), and you do not edit code yourself. Never start `codex exec` or `claude -p` by hand
+   for any role.
 5. **Package.** `git diff <BASE> -- <scope fence> > _runs/<TASK-ID>/phase-N/diff.patch`
    (git-ignored, regenerable), then `at task size <TASK-ID> --phase N` → `phase-N/size.md`: lines per
    file before and after, code/test/fixture split, a `Flagged:` line for growth that needs a reason (hand-write

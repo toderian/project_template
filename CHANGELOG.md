@@ -2,6 +2,33 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.20.0 — 2026-11-30
+
+### Added
+
+- **Peer implementer, on the owner's word.** When the owner asks in chat ("let Codex implement, you supervise"),
+  execute-plan writes `implementer: <codex|claude>` and a `Decision:` line with their words into that run's
+  `state.md`; `at peer run --role implementer --state <state.md> --phase N` then lets the other CLI implement each
+  phase while this session reviews and commits. It refuses without the `implementer:` line (exit 2), works only in the
+  `code_repo:` checkout on its `branch:`, stops at 4 counted runs per phase (exit 5) and exits 6 if the peer
+  moved `HEAD`. Nothing persists past the run.
+- **Stale plugin cache shown.** `at doctor` (WARN) and the session-start line (`at doctor --drift`) say when the
+  newest Claude or Codex agents-core cache is older than the marketplace, and name `at update`. A machine on a
+  cache older than this release runs that cache's own `at`, so the line appears only after one `at update`.
+
+### Changed
+
+- **Briefs name the code checkout.** `at task brief` adds a `## Code checkout` section (path, branch) when the
+  run's `state.md` sets `code_repo`.
+- **`at task run` refuses a run whose `code_repo` is another checkout** (exit 2, before any dispatch): the driver works only in the hub.
+- **Never call `codex exec` or `claude -p` by hand for a role**; `at peer run` and `at task run` carry the model,
+  Daybreak flags, scope fence and caps.
+
+### Fixed
+
+- `scripts/tests/run-all.sh` unsets `GIT_INDEX_FILE`, which git exports to the pre-commit hook and which broke
+  every worktree test in temporary repos.
+
 ## 1.19.5 — 2026-11-30
 
 ### Added
