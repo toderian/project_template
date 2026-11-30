@@ -255,8 +255,9 @@ Without a supervisor the owner is notified to clear the session and start
    - **Size the review to the phase** (`agents-core:subagent-protocol` §"Review round"). A **small
      phase** (one concern, under ~150 changed lines in `size.md`, nothing that calls the security
      audit below) gets one `reviewer` `Stage: both`, prompt from briefs.md §"Single reviewer" →
-     `review.md`, in either mode.
-   - Any other phase, small mode, in parallel: that reviewer, and `reviewer` with briefs.md §"Second
+     `review.md`, in either mode. So does a phase whose diff touches only docs, plans or run files,
+     whatever its size; a peer run joins it only when `agents.peerRequired` is set.
+   - Any other phase that is not docs-only, small mode, in parallel: that reviewer, and `reviewer` with briefs.md §"Second
      reviewer" (tests and failure paths) → `review-2.md`. Both must pass; together they fill `Spec`
      and `Quality`.
    - The quality judgement (and `Stage: both`) reads `size.md`: a flagged file whose growth no
@@ -264,7 +265,7 @@ Without a supervisor the owner is notified to clear the session and start
      code flag: bulk data growth has no logic to review); a file that grew in a
      phase meant to dedup or shrink it is critical. A `Shape:` line under the phase heading is
      checked like a checklist item.
-   - Any other phase, large mode, in parallel: `reviewer` `Stage: spec` → `review-spec.md`;
+   - Any other phase that is not docs-only, large mode, in parallel: `reviewer` `Stage: spec` → `review-spec.md`;
      `reviewer` `Stage: quality` → `review-quality.md`.
    - `security-auditor` → `review-security.md`, in parallel with the above, only when the phase's diff
      touches auth or sessions, input parsing, secrets, or an external boundary (network, subprocess or

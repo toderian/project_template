@@ -20,7 +20,7 @@ updated: 2026-11-30T15:12:15
 | 3 | committed | 1 | PASS | PASS | PASS | 0 | a400f16 | aa8b311 |
 | 4 | committed | 1 | PASS | PASS | PASS | 0 | ef784c9 | a16de39 |
 | 5 | committed | 1 | PASS | PASS | n/a | 0 | f157a9c | — |
-| 6 | pending | 0 | | | | | | |
+| 6 | reviewing | 1 | | | | | | |
 | 7 | pending | 0 | | | | | | |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
@@ -51,4 +51,6 @@ Ruling: Phase 4 re-review-1 PASS, security re-review PASS. I1/X2 (GNU-only realp
 Phase 5: BASE 90f42da (docs only, orchestrator implements)
 Phase 5: fix round 1/3 (3 open: I2 M1, phase-5/findings-1.md); orchestrator fixed all 3; docs net +1 line (11 added, limit 14)
 Ruling: Phase 5 re-review-1 PASS (sonnet); its M1 (report line count unchecked) was already fixed; orchestrator stub-tested the loop: exits 3,3,1 give 3 runs and rc=1
+Phase 6: BASE 718652a (docs only, orchestrator implements)
+Ruling: Phase 6 review PASS (sonnet); M1 fixed by orchestrator: the two "Any other phase" bullets now say "that is not docs-only"
 Ruling: Phase 3 Q3 (case filter on whole payload, one jq fork) and X1 (session can write its own .ctx, no privilege beyond disarm) accepted

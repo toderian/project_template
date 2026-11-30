@@ -172,6 +172,7 @@ Size the round to the slice; every reviewer is independent, read-only and unseen
 
 - **A small slice** (one concern, under ~150 changed lines, no security surface): one reviewer with
   `Stage: both`, the spec verdict first, then what breaks.
+- **A docs-only slice** (docs, plans or run files, any size): the same single reviewer.
 - **Any other slice:** two reviewers with different focus, in parallel: one checks the spec and
   acceptance criteria, one hunts for what breaks (tests that still pass with the fix reverted,
   failure paths, callers). Do not make every reviewer an attacker: without the spec it misses
