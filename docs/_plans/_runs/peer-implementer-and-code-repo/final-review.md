@@ -1,0 +1,24 @@
+## Status: DONE
+## Verdict: PASS
+## Findings: 2 (C:0 I:0 M:2)
+1. [M] plugins/agents-core/lib/task_run.py:1182: the refusal only fires for a run that already has a `state.md`. A fresh `at task run <ID>`, on a task whose `Repos` row names another checkout, still runs in the hub. `open_state` writes no `code_repo`, so PO-004 can happen again if nobody ran `run-state init --code-repo` first. This is the plan's stated scope ("a run with `code_repo`"), but neither the error text nor the docs mention this gap.
+2. [M] plugins/agents-core/lib/peer.py:338-345: when `code_repo` is set, the HEAD-moved check (`before` / `_moved`) runs only in the code checkout. Example: a `--yolo` Codex peer that commits in the hub exits 0 with no exit-6 warning. This is rare, so documenting it is enough.
+
+## Evidence
+- SC1 (code_repo edits and branch refusal): **met.** `implementer_checkout` (peer.py:284-305) resolves the checkout with `task_brief.code_checkout` from the hub's toplevel. It refuses (exit 2) when the checkout is not git, is a subdirectory, has a detached HEAD, or `branch:` is missing, `unknown` or different. The harness runs with `repo = checkout`, and model and effort still come from the hub's `configured(repo)`. Tests at test-at.sh:315-330 check that the code checkout gets `impl.txt` and the hub does not, that the hub branch is refused, and that a subdirectory is refused.
+- SC2 (brief names the checkout): **met.** task_brief.py:162-166 adds an absolute path and branch before `## Orchestrator notes`, only when `code_repo` is set. `test_brief_names_the_code_checkout_only_when_the_state_sets_code_repo` covers no state, state without `code_repo`, and with `code_repo`, plus the section order.
+- SC3 (driver refuses a foreign code_repo): **met.** `preflight` runs before `run_chain`/`open_state` and returns 2 (task_run.py:1134-1137). The test checks for no `.calls` file, an unchanged `state.md`, and that `code_repo: .` still passes `--dry-run`.
+- SC4 (fifth dispatch exits 5): **met.** `IMPLEMENTER_RUNS=4`, and the count is checked before any dispatch. `NEEDS_CONTEXT`/`BLOCKED` replies are not counted; failed and empty replies are counted as `FAILED`. Tests cover the cap, no CLI starting past the cap, and the `NEEDS_CONTEXT` case.
+- SC5 (stale cache line): **met, wired.** `installed_behind` is called from both `--drift` and `doctor` (WARN), and the hook calls `at doctor --drift`. I checked by hand: in a non-git cwd with a fake HOME (1.14.0 cache, 1.20.0 marketplace), it printed one line and exited 0. A non-numeric cache dir (`weird`) does not crash it. Equal versions print nothing (test-at.sh:944-955). All parse and path errors are caught (OSError, ValueError incl. JSONDecodeError/UnicodeDecodeError, KeyError, TypeError).
+- SC6 (run-all.sh): not run, per the brief. `test-at.sh` passed 571/0, `test_task_brief.py` passed 13 OK, `test_task_run.py` passed 64 OK, and `build.py --check` passed.
+- Cross-phase: `code_checkout` is the one resolver used by `check_state`, `render_brief`, `preflight` and peer.py. The CHANGELOG, peer-check.md, SKILL.md step 3/4, runtime-codex.md, run-state.md (`implementer-runs`, cap 4), the seed routing row and the exit codes (2/3/5/6) all agree with the code. execute-plan SKILL.md is 423 lines (limit 500).
+- Regressions: the review peer path only changed `--timeout` from an argparse default of 900 to `args.timeout or 900`, which behaves the same. With a current cache, `--drift` stays silent (tested). test-hooks.sh now uses a fake HOME, so the real cache cannot leak into drift cases. `at task run` without `code_repo` is unchanged (full test_task_run passes).
+- Consequences 1: `peer.main` and `cmd_run` gained an optional `tasks_scripts` parameter. The only caller is at.py:1716, which passes it.
+- Consequences 2: `cached_plugins_for_harness` sorts by `_version_key` (numeric) and returns {} when the cache dir is missing. `find_tasks_root` returns None when agents-tasks is missing, and peer.py turns that into exit 2.
+- Consequences 3: the new paths write `phase-N/implementer-runs`, the `--out` reply and stdout lines. The preflight path writes nothing.
+- Consequences 4: hub HEAD is not checked when `code_repo` is set (finding 2). peer.py has a second frontmatter parser; that is settled by the Phase 2 M1 ruling.
+- Consequences 5: a failed or empty writable run is counted as `FAILED` and HEAD is checked (exit 6 or 3). Nothing is persisted except the count line.
+- Consequences 6: the off-branch, cap, and foreign-`code_repo` tests each fail if their guard is removed (exit 0, a CLI starts, or `.calls` appears).
+- Simplicity: peer.py grew by 163 lines, which is over the +60 Shape, but that includes the pre-plan implementer change. The Decision on state.md:25 settles this.
+
+Report: docs/_plans/_runs/peer-implementer-and-code-repo/final-review.md

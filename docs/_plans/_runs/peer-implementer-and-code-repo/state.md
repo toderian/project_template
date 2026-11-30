@@ -9,7 +9,7 @@ branch: master
 work_mode: default-branch
 autonomy: L1
 current_phase: 4
-updated: 2026-11-30T20:00:00
+updated: 2026-11-30T22:00:00
 ---
 # Run ledger — peer-implementer-and-code-repo
 
@@ -18,7 +18,7 @@ updated: 2026-11-30T20:00:00
 | 1 | committed | 1 | PASS | PASS | PASS | 0 | 4520105 | aaa14c7 |
 | 2 | committed | 1 | PASS | PASS | n/a | 0 | 5b27fa1 | a5883885 |
 | 3 | committed | 1 | PASS | PASS | n/a | 0 | 685eb5f | aacd763a |
-| 4 | committing | 1 | PASS | PASS | n/a | 0 | PENDING | orchestrator |
+| 4 | committed | 1 | PASS | PASS | n/a | 0 | 01923fd | orchestrator |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
 Note: architecture review = plan-critic round 1 on the plan (PROCEED 3.4, six fixes folded in, plan §Critique history); peer not enabled in this checkout
@@ -44,3 +44,8 @@ Ruling: Phase 3 M1 (session-drift.sh header comment stale) fixed by orchestrator
 Phase 4: BASE 685eb5f (docs-only; orchestrator writes it, small-mode exception for a docs phase)
 Phase 4: docs written by the orchestrator; single reviewer Stage: both PASS (3 M)
 Ruling: Phase 4 M1 (CHANGELOG "that line") and M2 (refusal is for a code_repo that is another checkout) fixed by wording; M3 (runtime-claude.md and run-state.md §Scripted driver do not mention the refusal) parked: the exit-2 message names agents-core:execute-plan, plan scoped runtime-codex.md only
+Note: release 1.20.0 tagged locally (f3c4ba1, v1.20.0); untracked reports/ research_notes/ excluded via .git/info/exclude for the release run only, then restored; push awaits the owner
+Note: final review (unanchored reviewer, 629226f..f3c4ba1) PASS, 2 M; peer not enabled in this checkout
+Ruling: final M1 (a fresh `at task run` on a task whose Repos row names another checkout still runs in the hub: the refusal needs `run-state init --code-repo` first) parked — plan scope was a run with code_repo; cost if wrong: a repeat of PO-004 when nobody opens the run state first
+Ruling: final M2 (with code_repo set, the implementer's moved-HEAD check covers only the code checkout, not the hub) parked — rare; cost if wrong: a peer commit in the hub goes unflagged until review
+Note: run complete: 4/4 committed, release 1.20.0 tagged; push, `at update`, and the RedMesh follow-ups await the owner

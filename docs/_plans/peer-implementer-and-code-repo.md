@@ -173,3 +173,4 @@ Shape: docs only, net under +25 lines.
   caps at four counted runs (failed/timed-out runs count), one `state_front` parser, shared
   `code_checkout` helper. Reviews: spec PASS, quality PASS, security PASS (1 I fixed), re-review PASS.
   See docs/_plans/_runs/peer-implementer-and-code-repo/phase-1/.
+- 2026-11-30: phases 2–4 committed (5b27fa1, 685eb5f, 01923fd), release 1.20.0 tagged (f3c4ba1). Final review PASS; two minor gaps parked as `Ruling:` lines in the run state (fresh `at task run` without `code_repo` in state; hub HEAD unchecked when `code_repo` is set). Push awaits the owner.
