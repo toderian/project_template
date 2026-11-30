@@ -172,8 +172,12 @@ permits it.
 
    then add `mode:` and `mode_reason:` to its frontmatter. When the code diff lives in another checkout
    than the one holding `_runs/` (the task's `Repos` row, paths in `.local/repos.map`), add
-   `--code-repo <path>` to `init` (or `code_repo:` to the frontmatter): step 7 and the peer gate use it. Without `agents-tasks`, write `state.md`
-   by hand from [references/run-state.md](references/run-state.md).
+   `--code-repo <path>` to `init` (or `code_repo:` to the frontmatter): step 7 and the peer gate use it.
+   With `--code-repo`, `--branch` is the code checkout's branch. Without `agents-tasks`, write `state.md`
+   by hand from [references/run-state.md](references/run-state.md). Only when the owner asked, in
+   their words, for the other CLI to implement this run, add `implementer: <codex|claude>` and a
+   `Decision:` line quoting them (`agents-core:subagent-protocol` references/peer-check.md
+   §"Peer implementer"); never on your own judgement.
 4. Arm the run guard, on a resumed run too: `at run-guard arm <TASK-ID>` with every task of an
    authorized chain (`at run-guard arm TASK-280 TASK-282 TASK-276`), or the path of `state.md` for a plan
    without the task ledger. Exit 3 means this harness has no hook for it: keep §"Run to the end" by
@@ -241,7 +245,10 @@ phase, write the `Note: handoff:` line, commit, and end the turn on
    write `phase-N/report.md` in the implementer report shape, `## Test plan` first. Large mode: dispatch a fresh
    `implementer` with the prompt from [references/briefs.md](references/briefs.md) §"Implementer";
    on `NEEDS_CONTEXT` answer inside the brief's orchestrator notes and re-dispatch, on `BLOCKED`
-   triage per `agents-core:subagent-protocol`. Never re-dispatch an identical prompt.
+   triage per `agents-core:subagent-protocol`. Never re-dispatch an identical prompt. With
+   `implementer:` in `state.md`, in either mode, the peer implements instead: the same brief goes
+   through `at peer run --role implementer --state <state.md>` → `phase-N/report.md` (fix rounds →
+   `report-fix-R.md`), and you do not edit code yourself.
 5. **Package.** `git diff <BASE> -- <scope fence> > _runs/<TASK-ID>/phase-N/diff.patch`
    (git-ignored, regenerable), then `at task size <TASK-ID> --phase N` → `phase-N/size.md`: lines per
    file before and after, code/test/fixture split, a `Flagged:` line for growth that needs a reason (hand-write

@@ -204,7 +204,8 @@ the other agent CLI through `at peer run`: at the large-work gates the workflow 
 the user asks for a cross-check. It adds to the native review; its findings are evidence you verify,
 and an unavailable peer never blocks, unless the checkout set `at peer enable <cli> --required`: then
 exit 3 at a gate is BLOCKED (fix the setup; only the owner skips it). Procedure, exit codes and setup:
-[references/peer-check.md](references/peer-check.md).
+[references/peer-check.md](references/peer-check.md). The other CLI implements a run only when the owner
+asks for it in that run: references/peer-check.md §"Peer implementer".
 
 ## Model selection
 

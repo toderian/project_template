@@ -1683,7 +1683,9 @@ def cmd_migrate(args: argparse.Namespace) -> int:
 
 def cmd_peer(args: argparse.Namespace) -> int:
     import peer  # lib/peer.py, next to this file
-    return peer.main(list(args.rest), repo_root(), core_root())
+    found = find_tasks_root()  # only --role implementer needs it; peer.py reports a missing one
+    scripts = found / "skills" / "task-ledger" / "scripts" if found else None
+    return peer.main(list(args.rest), repo_root(), core_root(), scripts)
 
 
 def _enable_extras(repo: Path) -> str:
@@ -1825,8 +1827,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_notify.add_argument("rest", nargs=argparse.REMAINDER)
     p_notify.set_defaults(func=cmd_notify)
 
-    p_peer = sub.add_parser("peer", help="enable <cli>[:<model>]... [--required] | disable | status | run --role R --brief F --out F: "
-                                         "read-only second opinion from the other agent CLI")
+    p_peer = sub.add_parser("peer", help="enable <cli>[:<model>]... [--required] | disable | status | run --role R --brief F --out F [--state S --phase N]: "
+                                         "read-only second opinion from the other agent CLI, or its "
+                                         "implementer when the owner asked (--role implementer --state)")
     p_peer.add_argument("rest", nargs=argparse.REMAINDER)
     p_peer.set_defaults(func=cmd_peer)
 

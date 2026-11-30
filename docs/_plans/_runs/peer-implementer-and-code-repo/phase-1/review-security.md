@@ -1,0 +1,18 @@
+## Status: DONE
+## Verdict: PASS
+## Findings:
+1. [I] plugins/agents-core/lib/peer.py:337. On the failure path the HEAD check and the run count are skipped. `DispatchError` (a timeout after 3600 s, or a dead process) is a subclass of `RunError`, so the code returns `UNAVAILABLE` (exit 3) before line 350 (`after = head_sha`). A writable peer that commits and then times out gets reported as "unavailable", not `MOVED_HEAD`. Its edits stay in the tree with no saved reply. The run also is not counted, so repeated timeouts get past the 4-run cap. Fix: in the `except` branch, compare HEAD and append a `TIMEOUT` line to `implementer-runs` before returning, and return 6 when HEAD moved.
+2. [M] plugins/agents-core/lib/peer.py:263. The gate accepts an `implementer:` line from the body when the frontmatter is never closed. `split("\n---")` then returns the whole file. I confirmed this: `---\ntask: T\n# no close\nimplementer: codex\n` matches. `check_state` would call this state invalid, but this path never calls it. Fix: require a closing `---` before searching, or reuse the `check_state` frontmatter parser.
+3. [M] plugins/agents-core/lib/peer.py:58,315. The cap is advisory only. The peer can reply `BLOCKED` after it did the work, and that reply is not counted. When `code_repo` is unset or the state dir is inside the checkout, `--yolo` can also edit or truncate `implementer-runs` and `state.md`. Document this as a limit; no code change is needed for a single owner.
+
+## Evidence
+- Categories checked: A01 access control (implementer gate, depth guard, calling-CLI refusal), A03 injection (argv lists, no shell; brief and model passed as arguments), A04 insecure design (cap, HEAD-move detection, failure path), A05 config (`acceptEdits`+Bash and `--yolo` unchanged from accepted design), A08 integrity (`task_brief` import from the installed plugin via `find_tasks_root`, not from the target repo), secrets (none in the diff), LLM06/Agentic excessive agency.
+- Wrong-place guard holds. `implementer_checkout` (peer.py:289) resolves `code_repo` against the state file's git toplevel. It refuses when the target is not a git repo, has a detached HEAD, or is on a branch other than `branch:` (refuses `""` and `unknown`). Tests in scripts/tests/test-at.sh cover each refusal and confirm no CLI starts on refusal.
+- Refusals that work: a peer cannot start an implementer (`AT_PEER_DEPTH`, line ~254); the implementer cannot be the calling CLI; no run starts without `--state` or `--phase`.
+- Paths: `--state`, `--brief` and `--out` are caller-chosen and not confined to `_runs/`. `--out` behaves as it did before for reviewer roles. `--phase` is an int, so the counter path cannot get traversal from it. No new exposure for a single local owner.
+- Unchanged risk (not a finding): the `implementer:` line is written by the orchestrator agent. The gate is therefore a policy line, not an owner-only control. An agent with Bash could already run `codex exec --yolo` directly, so this change does not make that worse. execute-plan/SKILL.md:178-180 states "never on your own judgement".
+- Known gaps (not findings): the HEAD check compares the SHA only. It misses commits on another branch, a branch switch at the same SHA, and pushes; the no-push rule lives only in the prompt fence.
+- Failure-path data: the saved reply holds the peer's own output and goes to the caller's `--out`. The log sits in a temp dir that is deleted. No credentials are added to logs.
+- Security tests: none deleted or weakened; 20+ new refusal and accept assertions were added.
+
+Report: docs/_plans/_runs/peer-implementer-and-code-repo/phase-1/review-security.md

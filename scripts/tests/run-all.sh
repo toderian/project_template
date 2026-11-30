@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# As a pre-commit hook, git exports GIT_INDEX_FILE (relative: .git/index); every test that runs git in
+# a temporary repository would then open that path and fail. The tests read the working tree, not the index.
+unset GIT_INDEX_FILE
 python3 scripts/build.py --check
 # Inside the release test (test-release.sh releases a throwaway copy of this tree) the suite has
 # already run once on the same files, in the run that started the test. A release changes only the

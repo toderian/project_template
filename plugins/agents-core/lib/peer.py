@@ -1,4 +1,4 @@
-"""`at peer` — a read-only second opinion from the other agent CLI.
+"""`at peer` — a read-only second opinion from the other agent CLI, or, by the owner's request, its implementer.
 
 A session running in Claude Code can ask Codex to review, and the reverse, when this checkout has
 opted in: `git config agents.peers "<cli>[:<model>[:<effort>]] ..."` (local git config, so per repo and never
@@ -16,6 +16,11 @@ reviewer run counts toward its push gate (<git-common-dir>/agents/peer-gates/<br
 `--rerun` is the gate's first review and starts the count; after two `--rerun` runs a third exits 5 without
 starting the peer, until a push or a first review starts a new count.
 
+`--role implementer` is the one writable role. It ignores `agents.peers`: it runs only when the run
+state named by `--state` carries `implementer: <cli>`, a line the orchestrator writes when the owner
+asked for that CLI to implement this run, never on its own judgement. The peer edits the working tree
+and must not commit; the caller reviews and commits. Exit 6: the implementer moved HEAD.
+
 Python 3 stdlib only. Imported by lib/at.py; do not run directly.
 """
 from __future__ import annotations
@@ -32,17 +37,24 @@ from pathlib import Path
 import task_run  # lib/task_run.py, next to this file
 
 CLIS = ("claude", "codex")
-ROLES = ("reviewer", "plan-critic", "security-auditor")
+IMPLEMENTER = "implementer"  # the writable role; gated by the run state, not by agents.peers
+ROLES = ("reviewer", "plan-critic", "security-auditor", IMPLEMENTER)
 CONFIG_KEY = "agents.peers"
 REQUIRED_KEY = "agents.peerRequired"  # "true": a gate needs the peer; unavailable means BLOCKED
 DEPTH_ENV = "AT_PEER_DEPTH"  # set on the peer process; a peer never starts a peer of its own
 UNAVAILABLE = 3
 MISMATCH = 4  # reply saved, but its findings header and the parsed lines disagree: no stamp
 CAPPED = 5  # required checkout: a --rerun after the gate's first review and GATE_RERUNS re-runs
+MOVED_HEAD = 6  # the implementer committed or moved HEAD; its reply is saved, the caller inspects
 GATE_RERUNS = 2  # peer-check.md "Push stamp in a required checkout": at most two runs after the first
 # The only shell commands a Claude peer may run; Codex runs with --yolo and only its brief keeps it read-only.
 READ_ONLY_GIT = ["git show:*", "git diff:*", "git log:*", "git status:*"]
 SCOPE_FENCE = "Scope fence: read-only; do not edit files, commit, or start agents.\n\n"
+IMPLEMENTER_FENCE = ("Scope fence: edit only the files the brief allows; do not commit, push, reset, stash, "
+                     "or start agents. The caller reviews and commits your work.\n\n")
+IMPLEMENTER_TIMEOUT = 3600
+IMPLEMENTER_RUNS = 4  # first run + three fix rounds per phase; a fifth counted dispatch exits CAPPED
+UNCOUNTED = ("NEEDS_CONTEXT", "BLOCKED")  # replies that did no implementer work do not count
 # `## Verdict: PASS`, `## Plan verdict: REVISE`, `## Architecture verdict: PROCEED` ...
 ANY_VERDICT_RE = re.compile(r"^\s*(?:#+\s*)?(?:\w+ )?[Vv]erdict:\s*([A-Z_]+)\b", re.M)
 
@@ -237,10 +249,139 @@ def cmd_status(args: argparse.Namespace, repo: Path) -> int:
     return 0
 
 
-def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path) -> int:
+def state_front(text: str) -> dict[str, str] | None:
+    """The run state's frontmatter as a dict; None unless it opens and closes with `---`."""
+    if not text.startswith("---\n") or "\n---" not in text[3:]:
+        return None
+    lines = text[4:].split("\n---", 1)[0].splitlines()
+    return {k.strip(): v.strip() for k, sep, v in (ln.partition(":") for ln in lines) if sep}
+
+
+def implementer_peer(args: argparse.Namespace, repo: Path) -> tuple[tuple[str, str | None, str | None] | None, str, int]:
+    """((cli, model, effort), "", 0) when the run state names the implementer; else (None, reason, exit code)."""
+    if os.environ.get(DEPTH_ENV):
+        return None, "this session is itself a peer", UNAVAILABLE
+    if not args.state:
+        return None, "--role implementer needs --state <_runs/<TASK-ID>/state.md>", 2
+    try:
+        text = Path(args.state).read_text(encoding="utf-8")
+    except OSError as exc:
+        return None, f"cannot read --state: {exc}", 2
+    cli = (state_front(text) or {}).get("implementer", "")
+    if not cli:
+        return None, (f"{args.state} has no `implementer: <cli>` line in its frontmatter; only the owner's request "
+                      "for this run sets it"), 2
+    if cli not in CLIS:
+        return None, f"implementer: {cli} is not one of {', '.join(CLIS)}", 2
+    if cli == caller(args.from_cli):
+        return None, f"implementer: {cli} is the calling CLI; dispatch the native implementer instead", 2
+    if not shutil.which(cli):
+        return None, f"{cli} is not on PATH", UNAVAILABLE
+    return next((e for e in configured(repo) if e[0] == cli), (cli, None, None)), "", 0
+
+
+def implementer_checkout(state: Path, tasks_scripts: Path | None) -> tuple[Path | None, str, str]:
+    """(code checkout, its branch, "") when it is on the run's `branch:`; else (None, "", reason)."""
+    if not tasks_scripts or not (tasks_scripts / "task_brief.py").is_file():
+        return None, "", "agents-tasks is not installed; --role implementer needs it to read the run state"
+    sys.path.insert(0, str(tasks_scripts))
+    import task_brief  # noqa: E402  (agents-tasks skill script)
+    front = state_front(state.read_text(encoding="utf-8")) or {}  # implementer_peer already required it
+    hub = _git_out(state.resolve().parent, "rev-parse", "--show-toplevel")
+    if not hub:
+        return None, "", f"{state} is not inside a git repository"
+    code = task_brief.code_checkout(front, Path(hub)).resolve()
+    want, seen = front.get("branch", ""), _git_out(code, "symbolic-ref", "-q", "--short", "HEAD") if code.is_dir() else None
+    top = _git_out(code, "rev-parse", "--show-toplevel") if code.is_dir() else None
+    if not top or Path(top).resolve() != code:  # a subdirectory of another repo is not a checkout
+        problem = "is not a git repository"
+    elif not seen:
+        problem = "has a detached HEAD"
+    elif want in ("", "unknown") or seen != want:
+        problem = f"is on branch `{seen}`, but the run state says branch: `{want or '(missing)'}`"
+    else:
+        return code, seen, ""
+    return None, "", f"code checkout {code} {problem}; fix: edit `branch:` in {state} to the code checkout's branch"
+
+
+def run_implementer(args: argparse.Namespace, repo: Path, core_root: Path, brief: str,
+                    tasks_scripts: Path | None) -> int:
+    peer, reason, code = implementer_peer(args, repo)
+    if peer and args.phase is None:
+        peer, reason, code = None, "--role implementer needs --phase N (the fix-loop cap counts per phase)", 2
+    checkout, branch = None, ""
+    if peer:
+        checkout, branch, reason = implementer_checkout(Path(args.state), tasks_scripts)
+        if not checkout:
+            peer, code = None, 2
+    if not peer:
+        print(f"at peer run: {' '.join(reason.split())}", file=sys.stderr if code == 2 else sys.stdout)
+        return code
+    runs = Path(args.state).parent / f"phase-{args.phase}" / "implementer-runs"
+    done = len(runs.read_text(encoding="utf-8").splitlines()) if runs.is_file() else 0
+    if done >= IMPLEMENTER_RUNS:
+        print(f"at peer run: phase {args.phase} already had {done} implementer runs; fix-loop cap reached: rule on "
+              "the open findings (`Ruling:` lines), do not re-dispatch")
+        return CAPPED
+    brief = f"Code checkout: {checkout}, branch {branch}. Work only there.\n\n{brief}"
+    repo = checkout  # the harness runs and HEAD is checked in the code checkout; model defaults came from the caller
+    cli, model, effort = peer[0], args.model or peer[1], args.effort or peer[2]
+    env = {DEPTH_ENV: "1"}
+    before, failure = head_sha(repo), ""
+    with tempfile.TemporaryDirectory() as tmp:
+        harness = task_run.Harness(cli, repo, core_root, model, None, None, Path(tmp) / "peer.log",
+                                   args.timeout or IMPLEMENTER_TIMEOUT, None, effort=effort)
+        try:
+            message, session = harness.run(IMPLEMENTER, IMPLEMENTER_FENCE + brief, writable=True, env=env)
+            # Only a resumable session gets the reminder: a fresh writable run would redo the work.
+            if session and message.strip() and task_run.parse_status(message) == "MISSING":
+                again, _ = harness.run(IMPLEMENTER, task_run.STATUS_REMINDER, writable=True,
+                                       session=session, env=env)
+                if task_run.parse_status(again) != "MISSING":
+                    message = again
+        except task_run.RunError as exc:
+            message, failure = "", " ".join(str(exc).split())
+    if not message.strip():  # a writable run that failed may still have edited or committed: count it, check HEAD
+        failure = failure or f"{cli} returned an empty reply"
+        print(f"peer: unavailable ({failure})")
+        _count_run(runs, "FAILED")
+        return MOVED_HEAD if _moved(repo, before) else UNAVAILABLE
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(f"Peer: {cli} ({describe(*_codex_defaults(cli, model, effort))}), role {IMPLEMENTER}, "
+                   f"{task_run.now_iso()}\n\n{message.rstrip()}\n", encoding="utf-8")
+    status = task_run.parse_status(message)
+    print(f"peer {cli} ({IMPLEMENTER}): {status} -> {out}")
+    if status not in UNCOUNTED:
+        _count_run(runs, status)
+    return MOVED_HEAD if _moved(repo, before) else 0
+
+
+def _count_run(runs: Path, status: str) -> None:
+    runs.parent.mkdir(parents=True, exist_ok=True)
+    with runs.open("a", encoding="utf-8") as fh:
+        fh.write(f"{task_run.now_iso()} {status}\n")
+
+
+def _moved(repo: Path, before: str | None) -> bool:
+    after = head_sha(repo)
+    if after != before:
+        print(f"peer: the implementer moved HEAD from {before} to {after}; inspect `git log {before}..{after}` "
+              "before any review, and undo it only on the owner's word")
+    return after != before
+
+
+def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts: Path | None = None) -> int:
     if not caller(args.from_cli) and not os.environ.get(DEPTH_ENV):
         print("at peer run: cannot tell which CLI is calling; pass --from claude|codex", file=sys.stderr)
         return 2
+    if args.role == IMPLEMENTER:
+        try:
+            brief = Path(args.brief).read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"at peer run: cannot read --brief: {exc}", file=sys.stderr)
+            return 2
+        return run_implementer(args, repo, core_root, brief, tasks_scripts)
     try:
         brief = SCOPE_FENCE + Path(args.brief).read_text(encoding="utf-8")
     except OSError as exc:
@@ -260,7 +401,7 @@ def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path) -> int:
     reviewed = head_sha(repo)  # the commit under review; HEAD may move while the peer runs
     with tempfile.TemporaryDirectory() as tmp:
         harness = task_run.Harness(cli, repo, core_root, model, None, None, Path(tmp) / "peer.log",
-                                   args.timeout, None, checks=READ_ONLY_GIT, effort=effort)
+                                   args.timeout or 900, None, checks=READ_ONLY_GIT, effort=effort)
         try:
             message, session = harness.run(args.role, brief, writable=False, env=env)
             if message.strip() and task_run.parse_status(message) == "MISSING":
@@ -305,7 +446,8 @@ def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="at peer", description="read-only second opinion from the other agent CLI")
+    p = argparse.ArgumentParser(prog="at peer", description="read-only second opinion from the other agent CLI, "
+                                                        "or its implementer when the owner asked for one")
     sub = p.add_subparsers(dest="action", required=True)
     enable = sub.add_parser("enable", help="allow these CLIs as peers in this checkout")
     enable.add_argument("cli", nargs="+", metavar="<cli>[:<model>[:<effort>]]")
@@ -320,18 +462,23 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--role", required=True, choices=ROLES)
     run.add_argument("--brief", required=True, help="file with the dispatch brief")
     run.add_argument("--out", required=True, help="file the peer's reply is saved to")
+    run.add_argument("--state", help="--role implementer only: the run's state.md; its frontmatter must say "
+                                     "`implementer: <cli>`, written only when the owner asked for that CLI")
+    run.add_argument("--phase", type=int, help=f"--role implementer only: the phase; a fifth counted run of one "
+                                                f"phase exits {CAPPED} (fix-loop cap)")
     run.add_argument("--model", help="model for this call; default is the one in agents.peers, else the CLI's own")
     run.add_argument("--effort", help="reasoning effort for this call, as the peer CLI names it (e.g. low, medium, "
                                       "high); default is the one in agents.peers, else the CLI's own")
-    run.add_argument("--timeout", type=int, default=900, help="seconds before the peer is killed (default 900)")
+    run.add_argument("--timeout", type=int, help="seconds before the peer is killed "
+                                                 f"(default 900; {IMPLEMENTER_TIMEOUT} for --role implementer)")
     run.add_argument("--rerun", action="store_true",
                      help="required checkout: a stamp re-run on a fix diff in the same push gate; a gate allows its "
                           f"first review and {GATE_RERUNS} re-runs, and exit {CAPPED} refuses one more")
     return p
 
 
-def main(argv: list[str], repo: Path, core_root: Path) -> int:
+def main(argv: list[str], repo: Path, core_root: Path, tasks_scripts: Path | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.action == "run":
-        return cmd_run(args, repo, core_root)
+        return cmd_run(args, repo, core_root, tasks_scripts)
     return {"enable": cmd_enable, "disable": cmd_disable, "status": cmd_status}[args.action](args, repo)

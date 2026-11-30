@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stand-in for `claude` / `codex` in the `at peer` tests (test-at.sh copies it under both names).
 
-Recognises the two read-only argv shapes `at peer run` produces (codex: `exec ... --yolo
+Recognises the argv shapes `at peer run` produces (codex: `exec ... --yolo
 -o FILE -`, brief on stdin; claude: `-p <brief> --output-format json ...`). Each call appends
 `<cli>|depth=<AT_PEER_DEPTH>|<argv>[|fenced]` to FAKE_PEER_CALLS. FAKE_PEER picks the behaviour:
   ok         a review with a FAIL verdict, one critical finding listed twice and one minor
@@ -14,13 +14,17 @@ Recognises the two read-only argv shapes `at peer run` produces (codex: `exec ..
   empty      an empty reply
   error      exit 1 with a login error on stderr
   hang       sleep 5 s (use with --timeout 1)
+  implement  writes impl.txt in the repo, replies with a DONE status block
+  implcommit as implement, then commits (HEAD moves)
+  implneeds  an implementer reply with `## Status: NEEDS_CONTEXT`, no edits
 """
 import json, os, pathlib, sys, time
 argv = sys.argv[1:]
 codex = argv[:1] == ["exec"]
 prompt = sys.stdin.read() if codex else argv[argv.index("-p") + 1]
+checkout = next(("|" + ln.split(",")[0] for ln in prompt.splitlines() if ln.startswith("Code checkout: ")), "")
 with pathlib.Path(os.environ["FAKE_PEER_CALLS"]).open("a") as fh:
-    fh.write(f"{'codex' if codex else 'claude'}|depth={os.environ.get('AT_PEER_DEPTH', '')}|{' '.join(a.splitlines()[0] if a else a for a in argv)}{'|fenced' if 'Scope fence: read-only' in prompt else ''}\n")
+    fh.write(f"{'codex' if codex else 'claude'}|depth={os.environ.get('AT_PEER_DEPTH', '')}|{' '.join(a.splitlines()[0] if a else a for a in argv)}{'|fenced' if 'Scope fence: read-only' in prompt else ''}{'|implfenced' if 'do not commit, push' in prompt else ''}{checkout}\n")
 scenario = os.environ.get("FAKE_PEER", "ok")
 if scenario == "hang":
     time.sleep(5)
@@ -30,6 +34,14 @@ if scenario == "movehead" and codex:
     import subprocess
     subprocess.run(["git", "-C", argv[argv.index("-C") + 1], "-c", "user.name=t", "-c", "user.email=t@t",
                     "commit", "-q", "--allow-empty", "-m", "moved"], check=True)
+if scenario in ("implement", "implcommit"):
+    import subprocess
+    repo = pathlib.Path(argv[argv.index("-C") + 1]) if codex else pathlib.Path.cwd()
+    (repo / "impl.txt").write_text("done\n")
+    if scenario == "implcommit":
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "add", "impl.txt"], check=True)
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "-q", "-m", "peer commit"], check=True)
 finding = "1. [C] src/a.py:3 — unchecked input reaches the shell"
 if scenario == "empty":
     reply = ""
@@ -43,6 +55,10 @@ elif scenario == "ptags":
 elif scenario == "mismatch":
     reply = ("## Status: DONE_WITH_CONCERNS\n## Verdict: FAIL\n## Findings: 3 (C:2 I:1)\n"
              "1. [C] a.py:1 — one\nthe other two are in prose")
+elif scenario in ("implement", "implcommit"):
+    reply = "## Status: DONE\n## Summary: wrote impl.txt"
+elif scenario == "implneeds":
+    reply = "## Status: NEEDS_CONTEXT\n## Summary: which file?"
 elif scenario == "critic":
     reply = "## Status: DONE_WITH_CONCERNS\n## Plan verdict: REVISE\n## Findings\n1. [I] plan.md:9 — phase 2 has no check"
 else:

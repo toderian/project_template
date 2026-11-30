@@ -53,6 +53,7 @@ branch: master
 work_mode: default-branch | same-branch | task-branch | read-only | ask
 autonomy: L0 | L1 | L2 | L3
 code_repo: ../edge_node         # optional: checkout holding the code diff; default: this checkout
+implementer: codex              # optional, owner's request only: the other CLI implements (at peer run --role implementer)
 current_phase: 2
 updated: 2026-09-15T14:02:00
 ---

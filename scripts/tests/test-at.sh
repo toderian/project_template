@@ -1142,6 +1142,100 @@ peer 1 ok disable >/dev/null
 assert_eq "$(git -C "$PEER_REPO" config --get agents.peerRequired || echo unset)" "unset" "disable clears agents.peerRequired"
 peer 1 ok enable codex:gpt-test claude >/dev/null
 
+# --role implementer: writable, gated by the run state (`implementer: <cli>`), not by agents.peers.
+IMPL_DIR="$PEER_REPO/_runs/T-1"; IMPL_STATE="$IMPL_DIR/state.md"; IMPL_OUT="$WORKDIR/peer-out/impl.md"
+IMPL_BR="$(git -C "$PEER_REPO" branch --show-current)"; mkdir -p "$IMPL_DIR"
+impl_state() { printf -- '---\ntask: T-1\n%s\n---\n# Run ledger\n' "$(printf '%s\n' "$@")" > "$IMPL_STATE"; }
+printf -- '---\ntask: T-1\nruntime: claude\n---\n# Run ledger\n' > "$IMPL_STATE"
+peer_impl() { local m="$1" sc="$2"; shift 2; peer "$m" "$sc" run --role implementer --brief "$WORKDIR/peer-brief.md" --out "$IMPL_OUT" "$@"; }
+rm -f "$PEER_CALLS"
+PEER_OUT="$(peer_impl 1 implement --phase 1)"; PEER_RC=$?
+assert_eq "$PEER_RC" "2" "implementer needs --state"
+PEER_OUT="$(peer_impl 1 implement --phase 1 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "2" "implementer refuses a run state without an implementer line"
+assert_stdout_contains "$PEER_OUT" "only the owner's request for this run sets it" "the refusal says who sets the line"
+printf -- '---\ntask: T-1\n---\n# Run ledger\nimplementer: codex\n' > "$IMPL_STATE"
+PEER_OUT="$(peer_impl 1 implement --phase 1 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "2" "an implementer line outside the frontmatter does not count"
+printf -- '---\ntask: T-1\nimplementer: codex\n# frontmatter never closed\n' > "$IMPL_STATE"
+PEER_OUT="$(peer_impl 1 implement --phase 1 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "2" "an unclosed frontmatter does not count"
+impl_state "implementer: claude" "branch: $IMPL_BR"
+PEER_OUT="$(peer_impl 1 implement --phase 1 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "2" "implementer refuses the calling CLI"
+impl_state "implementer: codex" "branch: $IMPL_BR"
+PEER_OUT="$(peer_impl 1 implement --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "2" "implementer needs --phase"
+impl_state "implementer: codex" "branch: unknown"
+PEER_OUT="$(peer_impl 1 implement --phase 1 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "2" "implementer refuses branch: unknown"
+assert_stdout_contains "$PEER_OUT" "is on branch \`$IMPL_BR\`, but the run state says branch: \`unknown\`" "the refusal names the branch seen"
+impl_state "implementer: codex" "branch: other"
+PEER_OUT="$(peer_impl 1 implement --phase 1 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "2" "implementer refuses a checkout on another branch"
+assert_stdout_contains "$PEER_OUT" "fix: edit \`branch:\` in $IMPL_STATE" "the refusal names the fix"
+assert_missing "$PEER_CALLS" "no CLI is started by a refused implementer run"
+impl_state "implementer: codex" "branch: $IMPL_BR"
+peer 1 ok disable >/dev/null
+PEER_OUT="$(peer_impl 1 implement --phase 1 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "0" "implementer runs without agents.peers: $PEER_OUT"
+assert_stdout_contains "$PEER_OUT" "peer codex (implementer): DONE -> $IMPL_OUT" "the implementer status is reported"
+assert_contains "$IMPL_OUT" "role implementer" "the saved reply names the role"
+assert_exists "$PEER_REPO/impl.txt" "the implementer edits the working tree"
+assert_contains "$PEER_CALLS" "|implfenced" "the implementer brief carries the no-commit fence"
+assert_contains "$PEER_CALLS" "|Code checkout: $(cd "$PEER_REPO" && pwd -P)" "the brief names the code checkout"
+assert_contains "$PEER_CALLS" "-m gpt-6-sol" "a codex implementer defaults to gpt-6-sol"
+rm -f "$PEER_REPO/impl.txt"; : > "$PEER_CALLS"
+impl_state "implementer: claude" "branch: $IMPL_BR"
+PEER_OUT="$(peer_impl "" implement --from codex --phase 2 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "0" "a codex session can dispatch a claude implementer: $PEER_OUT"
+assert_contains "$PEER_CALLS" "--permission-mode acceptEdits" "a claude implementer may edit"
+rm -f "$PEER_REPO/impl.txt"
+impl_state "implementer: codex" "branch: $IMPL_BR"
+IMPL_HEAD="$(git -C "$PEER_REPO" rev-parse HEAD)"
+PEER_OUT="$(peer_impl 1 implcommit --phase 2 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "6" "an implementer that commits exits 6"
+assert_stdout_contains "$PEER_OUT" "moved HEAD from $IMPL_HEAD" "the moved HEAD is named"
+assert_exists "$IMPL_OUT" "the reply is still saved"
+git -C "$PEER_REPO" reset -q --hard "$IMPL_HEAD"
+# code_repo: the implementer runs in the code checkout on its branch, never in the hub.
+IMPL_CODE="$WORKDIR/impl-code"; git init -q -b feat-x "$IMPL_CODE"
+git -C "$IMPL_CODE" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+impl_state "implementer: codex" "code_repo: ../impl-code" "branch: $IMPL_BR"
+PEER_OUT="$(peer_impl 1 implement --phase 3 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "2" "the hub's branch does not satisfy the code checkout"
+assert_stdout_contains "$PEER_OUT" "code checkout $(cd "$IMPL_CODE" && pwd -P) is on branch \`feat-x\`" "the refusal names the code checkout"
+impl_state "implementer: codex" "code_repo: ../impl-code" "branch: feat-x"
+PEER_OUT="$(peer_impl 1 implement --phase 3 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "0" "a code_repo implementer runs: $PEER_OUT"
+assert_exists "$IMPL_CODE/impl.txt" "the code_repo implementer edits the code checkout"
+assert_missing "$PEER_REPO/impl.txt" "the code_repo implementer leaves the hub alone"
+mkdir -p "$PEER_REPO/sub"; impl_state "implementer: codex" "code_repo: sub" "branch: $IMPL_BR"
+PEER_OUT="$(peer_impl 1 implement --phase 3 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "2" "a subdirectory of another repo is not a code checkout"
+assert_stdout_contains "$PEER_OUT" "is not a git repository" "the refusal says why"
+impl_state "implementer: codex" "code_repo: ../impl-code" "branch: feat-x"
+# A failed (timed-out) writable run is counted and exits 3.
+PEER_OUT="$(peer_impl 1 hang --timeout 1 --phase 4 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "3" "a timed-out implementer is unavailable"
+assert_contains "$IMPL_DIR/phase-4/implementer-runs" "FAILED" "a timed-out implementer run is counted"
+# Fix-loop cap: four counted runs per phase; NEEDS_CONTEXT is not counted.
+assert_eq "$(wc -l < "$IMPL_DIR/phase-3/implementer-runs" | tr -d ' ')" "1" "a DONE run is counted for its phase"
+printf 'r\nr\nr\n' > "$IMPL_DIR/phase-3/implementer-runs"
+PEER_OUT="$(peer_impl 1 implneeds --phase 3 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "0" "a NEEDS_CONTEXT implementer run exits 0: $PEER_OUT"
+assert_stdout_contains "$PEER_OUT" "peer codex (implementer): NEEDS_CONTEXT" "the NEEDS_CONTEXT status is reported"
+assert_eq "$(wc -l < "$IMPL_DIR/phase-3/implementer-runs" | tr -d ' ')" "3" "a NEEDS_CONTEXT reply is not counted"
+PEER_OUT="$(peer_impl 1 implement --phase 3 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$(wc -l < "$IMPL_DIR/phase-3/implementer-runs" | tr -d ' ')" "4" "a DONE reply is counted"
+rm -f "$PEER_CALLS"
+PEER_OUT="$(peer_impl 1 implement --phase 3 --state "$IMPL_STATE")"; PEER_RC=$?
+assert_eq "$PEER_RC" "5" "a fifth counted implementer run is refused"
+assert_stdout_contains "$PEER_OUT" "fix-loop cap reached: rule on the open findings (\`Ruling:\` lines), do not re-dispatch" "the cap says what to do"
+assert_missing "$PEER_CALLS" "no CLI is started past the cap"
+rm -rf "$PEER_REPO/_runs"
+peer 1 ok enable codex:gpt-test claude >/dev/null
+
 peer_doctor() { ( cd "$PEER_REPO" && PATH="$PEER_PATH" at doctor 2>&1 ); }
 assert_stdout_contains "$(peer_doctor)" "peer check: codex is on PATH" "at doctor confirms a listed peer CLI"
 rm "$PEER_BIN/codex"

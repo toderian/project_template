@@ -104,6 +104,32 @@ Peer findings are evidence, not orders, and the peer's verdict does not overrule
 Record the outcome where the gate records its own, one line:
 `Note: peer <role> (<cli>): <verdict>, <n> finding(s), <m> confirmed`.
 
+## Peer implementer (owner's request only)
+
+The other CLI can also *implement* a run's phases while this session supervises: it writes the
+brief, reviews natively, and makes every commit. Only the owner starts it, in their own words for
+one run ("let Codex implement, you supervise"; from Codex: "let Claude implement"). Never propose or
+choose it yourself, and never carry it to another run.
+
+- Record the request in the run's `state.md`: frontmatter `implementer: <codex|claude>` and a
+  `Decision: owner asked for a <cli> implementer: "<their words>"` line. `agents.peers` plays no part;
+  the frontmatter line is the gate, and only the owner's words may write it.
+- Dispatch each implementer brief, and each fix round, with
+  `at peer run --from <claude|codex> --role implementer --state <state.md> --phase <N> --brief <brief> --out <report>`.
+  It runs in the code checkout (`code_repo:`, else the repo holding `state.md`), which must be on `branch:`.
+  The peer runs writable (Codex `--yolo`, Claude `acceptEdits`), told not to commit; default timeout
+  3600 s. It has no resume: a fix round is a fresh run whose brief names the earlier reports.
+- Exit 0: the reply is saved, its `## Status:` printed; continue as with a native implementer. Exit 2:
+  refused (no `--state` or `--phase`, no `implementer:` line, it names the calling CLI, or the checkout is
+  detached, not git, or off `branch:`: edit `branch:`). Exit 5: four counted runs (not `NEEDS_CONTEXT` or
+  `BLOCKED`) for the phase; rule on the open findings (`Ruling:` lines), do not re-dispatch. The count
+  lives in `phase-N/implementer-runs` beside `state.md`: a guard against drift, not against a peer that
+  edits it. Exit 3: unavailable (a failed or timed-out run still counts; check `git status` for its
+  edits), ask the owner whether to implement natively. Exit 6: the peer moved `HEAD`; stop, show the owner
+  `git log <before>..<after>`, and change nothing until they rule.
+- Reviewers stay native, so the run gets two model families without a review peer. The usual review
+  peer gates still apply when the checkout enabled them.
+
 ## Setup and limits
 
 - **Required mode:** `at peer enable codex --required` also sets `agents.peerRequired=true` (local git

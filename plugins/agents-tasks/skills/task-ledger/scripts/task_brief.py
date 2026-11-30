@@ -222,6 +222,12 @@ def peer_required(repo: Path) -> bool:
     return rc.returncode == 0 and rc.stdout.strip() == "true"
 
 
+def code_checkout(front: dict, root: Path) -> Path:
+    """The run's code checkout: `code_repo:` relative to `root` unless absolute; `root` when unset."""
+    code = Path(front.get("code_repo") or ".")
+    return code if code.is_absolute() else root / code
+
+
 def check_state(path: Path, task: Task, root: Path, final: bool = False) -> tuple[list[str], list[str]]:
     """`final=True` (the run is at its end) also demands final-review-peer.md when the code checkout requires a peer."""
     errors: list[str] = []
@@ -268,8 +274,7 @@ def check_state(path: Path, task: Task, root: Path, final: bool = False) -> tupl
     if len(rows) != len(task.phases):
         errors.append(f"{rel}: {len(rows)} phase row(s) but the task has {len(task.phases)} phase(s)")
     code_repo = front.get("code_repo") or ""
-    code = Path(code_repo or ".")
-    code = code if code.is_absolute() else root / code
+    code = code_checkout(front, root)
     code_ok = code.is_dir() and (code / ".git").exists()
     if code_repo and not code_ok and not final:
         warnings.append(f"{rel}: code_repo {code_repo!r} is not a git checkout; phase commits not verified")

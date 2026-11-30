@@ -93,4 +93,11 @@ class RunState(unittest.TestCase):
         self.assertEqual(run(tmp, "run-state", "check", "TST-003").returncode, 0)  # mid-run: warning only
         c = run(tmp, "run-state", "check", "TST-003", "--final")
         self.assertEqual(c.returncode, 1); self.assertIn("not a git checkout", c.stderr)
+class CodeCheckout(unittest.TestCase):
+    def test_code_repo_relative_absolute_and_unset(self):
+        import sys; sys.path.insert(0, str(SCRIPT.parent)); import task_brief
+        hub = pathlib.Path("/hub")
+        self.assertEqual(task_brief.code_checkout({}, hub), hub)
+        self.assertEqual(task_brief.code_checkout({"code_repo": "../code"}, hub), hub / "../code")
+        self.assertEqual(task_brief.code_checkout({"code_repo": "/srv/code"}, hub), pathlib.Path("/srv/code"))
 if __name__ == "__main__": unittest.main()

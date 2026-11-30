@@ -1,0 +1,35 @@
+---
+task: peer-implementer-and-code-repo
+task_file: docs/_plans/peer-implementer-and-code-repo.md
+runtime: claude
+mode: large
+mode_reason: 4 phases; subprocess/harness dispatch (peer implementer runs writable CLIs), session-start hook output
+base_rev: 629226f
+branch: master
+work_mode: default-branch
+autonomy: L1
+current_phase: 1
+updated: 2026-11-30T18:34:00
+---
+# Run ledger — peer-implementer-and-code-repo
+
+| Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
+|---|---|---|---|---|---|---|---|---|
+| 1 | committed | 1 | PASS | PASS | PASS | 0 | PENDING | aaa14c7 |
+| 2 | pending | 0 | | | | | | |
+| 3 | pending | 0 | | | | | | |
+| 4 | pending | 0 | | | | | | |
+
+Note: plan without the task ledger; run directory written by hand per references/run-state.md
+Note: architecture review = plan-critic round 1 on the plan (PROCEED 3.4, six fixes folded in, plan §Critique history); peer not enabled in this checkout
+Decision: phase 1 starts from the uncommitted peer-implementer change already in the working tree (orchestrator-written before the plan; owner asked for it) — why: the plan builds on it — cost if wrong: phase 1 reviewers see a larger diff
+Note: phase 4 (release) pushes only on the owner's yes
+Phase 1: BASE 629226f (working tree already holds the peer-implementer change)
+Note: `at` on PATH resolves to the 1.14.0 cache (defect 3); this run uses plugins/agents-core/bin/at
+Phase 1: implementer DONE (aaa14c7); report saved from output file with jq (stop hook did not save it)
+Phase 1: reviews spec PASS (3 M), quality PASS (4 M), security PASS (1 I, 2 M); all replies saved from output files with jq (SubagentStop hook did not save them; the session's hooks are likely the 1.14.0 cache — defect 3)
+Ruling: Phase 1 S-I1 (timeout/empty reply skipped HEAD check and count) fixed by orchestrator: a failed or empty writable run is counted FAILED, HEAD checked (exit 6 if moved, else 3); mutation-checked
+Ruling: Phase 1 Q-M1 (empty reply counted as exit 0) fixed with S-I1; S-M2 + Q-M2 (unclosed frontmatter, double parse) fixed: one state_front() parser requiring a closing ---, IMPLEMENTER_RE removed; Spec-M1 (subdirectory passes git check) fixed: show-toplevel must equal the checkout; Q-M4 fixed: NEEDS_CONTEXT test asserts exit 0 and status; tests added for unclosed frontmatter, subdirectory, timeout counted
+Ruling: Phase 1 Q-M3 (harness setup repeats cmd_run) accepted: pre-plan code, the two paths differ in writable/checks/stamp; S-M3 (cap advisory) documented in peer-check.md; Spec-M2 accepted (no branch exists to name); Spec-M3 detached/HEAD-in-code_repo tests not added: rare paths, code reviewed (no-overfix rule)
+Ruling: Phase 1 re-review-1 PASS; its M1 (BLOCKED after work is uncounted) accepted: BLOCKED stops the loop for the owner anyway, and exit 0 with BLOCKED is triaged per subagent-protocol
+Decision: run-all.sh unsets GIT_INDEX_FILE — why: as a pre-commit hook git exports GIT_INDEX_FILE=.git/index and 28-40 worktree tests in temp repos fail ("index file open failed"); blocks every commit — cost if wrong: one line reverted
