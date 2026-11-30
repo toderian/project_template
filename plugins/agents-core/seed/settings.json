@@ -18,6 +18,9 @@
     "caveman@caveman": true
   },
   "autoCompactWindow": 300000,
+  "env": {
+    "GIT_EDITOR": "true"
+  },
   "permissions": {
     "deny": [
       "Edit(./.creds/**)",

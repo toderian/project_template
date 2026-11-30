@@ -372,6 +372,16 @@ def missing_permission_rules(settings: dict, seed_json: dict) -> list[str]:
     return missing
 
 
+def missing_seed_env(settings: dict, seed_json: dict) -> list[str]:
+    """Seed `env` names the repo's settings do not set (a repo's own value for a name counts as set).
+
+    `GIT_EDITOR=true`: an agent's shell has no terminal, so a `git commit` without `-m`, a merge or
+    a `rebase --continue` that opens an editor hangs until the command times out."""
+    have = settings.get("env")
+    have = have if isinstance(have, dict) else {}
+    return [name for name in (seed_json.get("env") or {}) if name not in have]
+
+
 def merge_settings_json(dst_path: Path, seed_json: dict) -> str:
     """Deep-merge only the keys this template manages; never drop user keys.
 
@@ -379,7 +389,7 @@ def merge_settings_json(dst_path: Path, seed_json: dict) -> str:
     `permissions.deny` and `permissions.ask` (union, existing order kept; retired
     deny rules dropped),
     `statusLine` and `autoCompactWindow` (each set only if the repo has none — never replaces
-    the repo's own value).
+    the repo's own value), and each `env` name the same way.
     Returns 'created', 'merged' or 'kept'.
     """
     existed = dst_path.exists()
@@ -428,6 +438,13 @@ def merge_settings_json(dst_path: Path, seed_json: dict) -> str:
     for key in ("statusLine", "autoCompactWindow"):
         if key in seed_json and key not in data:
             data[key] = seed_json[key]
+
+    if seed_json.get("env"):
+        env = data.setdefault("env", {})
+        if not isinstance(env, dict):
+            die(f"{dst_path}: fix by hand: `env` must be a JSON object")
+        for name, value in seed_json["env"].items():
+            env.setdefault(name, value)
 
     if existed and json.dumps(data, sort_keys=True) == before:
         return "kept"
@@ -733,6 +750,10 @@ def _repo_doctor_findings(repo: Path) -> list[tuple[str, str]]:
                                          "(run `at init`)"))
             elif seed_settings.get("permissions"):
                 findings.append(("OK", ".claude/settings.json carries the seed permission rules"))
+            missing_env = missing_seed_env(settings, seed_settings)
+            if missing_env:
+                findings.append(("WARN", f".claude/settings.json env does not set {', '.join(missing_env)} "
+                                         "(run `at init`)"))
 
     import peer  # lib/peer.py, next to this file
     findings.extend(peer.doctor_findings(repo))  # nothing unless this checkout enabled peer checks
@@ -918,6 +939,9 @@ def drift_items(repo: Path) -> list[str]:
     rules = missing_permission_rules(settings, seed_settings)
     if rules:
         items.append(f"{len(rules)} permission rule(s)")
+    env = missing_seed_env(settings, seed_settings)
+    if env:
+        items.append(f"env {', '.join(env)}")
     return items
 
 

@@ -133,6 +133,12 @@ example `{"autoCompactWindow": 1000000}`); `"auto"` there does not override the 
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<tokens>` in the shell and `/autocompact` in a session also win.
 `at init` adds the key only when the repo has none.
 
+It also sets `"env": {"GIT_EDITOR": "true"}`: an agent's shell has no terminal, so a git command
+that opens an editor would hang. With it, `git commit` without `-m` aborts at once, `--amend`,
+merges and `rebase --continue` keep the default message. `at init` adds the name only when the
+repo's `env` has none; set your own value in `.claude/settings.local.json` to change it. This covers
+Claude Code only: a Codex session still opens the editor, so pass `-m` there.
+
 ## Keep it up to date
 
 Agents close verified tasks through `agents-tasks:complete-task` as part of authorized execution,

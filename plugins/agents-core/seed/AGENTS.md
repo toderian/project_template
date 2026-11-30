@@ -68,6 +68,9 @@ you can describe in one sentence skips Frame and Critique — never Test.
   `Execution: unattended` writes its report with `at task report <TASK-ID>` to
   `docs/tasks_manager/_reports/`, and a watched run (`Watch: on`) may be restarted with `claude
   --resume` after its process dies: resume from `state.md`, do not start over.
+- Before you report work as blocked or waiting (a status, `Run: BLOCKED`, a parked row), check the
+  blocker again now: the blocking task's status, the merge, the file or the resource. A blocker taken
+  from an earlier turn, a summary or `state.md` is a claim until you have checked it.
 - Commit after each coherent, reviewable slice — one task phase, one fix, one docs batch. Stage only
   the files that belong to that slice; never sweep in unrelated dirty changes.
 - Commit message: a `type: summary` line, then a body with `What changed:` / `Why:` / `Checks:`.

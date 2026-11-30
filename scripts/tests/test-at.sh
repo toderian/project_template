@@ -165,6 +165,46 @@ at init --all >/dev/null 2>&1
 assert_eq "$(python3 -c 'import json;print(json.load(open(".claude/settings.json"))["autoCompactWindow"])')" "500000" \
   "at init never replaces a repo's own autoCompactWindow"
 
+# GIT_EDITOR=true keeps an agent's git from hanging in an editor; doctor flags it missing, a repo's own value survives
+assert_eq "$(python3 -c 'import json;print(json.load(open(".claude/settings.json"))["env"]["GIT_EDITOR"])')" "true" \
+  "at init sets env GIT_EDITOR=true"
+python3 -c 'import json, pathlib
+p = pathlib.Path(".claude/settings.json")
+d = json.loads(p.read_text())
+del d["env"]
+p.write_text(json.dumps(d, indent=2) + "\n")'
+assert_stdout_contains "$(at doctor 2>&1)" "env does not set GIT_EDITOR" "at doctor warns when the seed env is missing"
+assert_stdout_contains "$(at doctor --drift 2>&1)" "env GIT_EDITOR" "the drift line names the missing env"
+python3 -c 'import json, pathlib
+p = pathlib.Path(".claude/settings.json")
+d = json.loads(p.read_text())
+d["env"] = {"GIT_EDITOR": "nano"}
+p.write_text(json.dumps(d, indent=2) + "\n")'
+at init --all >/dev/null 2>&1
+assert_eq "$(python3 -c 'import json;print(json.load(open(".claude/settings.json"))["env"]["GIT_EDITOR"])')" "nano" \
+  "at init never replaces a repo's own GIT_EDITOR"
+python3 -c 'import json, pathlib
+p = pathlib.Path(".claude/settings.json")
+d = json.loads(p.read_text())
+d["env"] = {"FOO": "1"}
+p.write_text(json.dumps(d, indent=2) + "\n")'
+at init --all >/dev/null 2>&1
+assert_eq "$(python3 -c 'import json;e=json.load(open(".claude/settings.json"))["env"];print(e.get("FOO"), e.get("GIT_EDITOR"))')" "1 true" \
+  "at init adds GIT_EDITOR next to a repo's other env names"
+python3 -c 'import json, pathlib
+p = pathlib.Path(".claude/settings.json")
+d = json.loads(p.read_text())
+d["env"] = ["GIT_EDITOR=vi"]
+p.write_text(json.dumps(d, indent=2) + "\n")'
+INIT_OUT="$(at init --all 2>&1)"; INIT_RC=$?
+assert_eq "$INIT_RC" "1" "at init refuses an env that is not an object"
+assert_stdout_contains "$INIT_OUT" "fix by hand: \`env\` must be a JSON object" "and says to fix it by hand"
+python3 -c 'import json, pathlib
+p = pathlib.Path(".claude/settings.json")
+d = json.loads(p.read_text())
+d["env"] = {"GIT_EDITOR": "true"}
+p.write_text(json.dumps(d, indent=2) + "\n")'
+
 # retired deny rules from an already-seeded repo are dropped on re-init
 python3 -c 'import json,pathlib
 p = pathlib.Path(".claude/settings.json")
