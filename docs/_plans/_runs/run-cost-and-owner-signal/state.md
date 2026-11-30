@@ -17,7 +17,7 @@ updated: 2026-11-30T15:12:15
 |---|---|---|---|---|---|---|---|---|
 | 1 | committed | 1 | PASS | PASS | n/a | 0 | ce4d403 | — |
 | 2 | committed | 1 | PASS | PASS | n/a | 0 | 7b40c31 | ae0c05c |
-| 3 | pending | 0 | | | | | | |
+| 3 | implementing | 1 | | | | | | |
 | 4 | pending | 0 | | | | | | |
 | 5 | pending | 0 | | | | | | |
 | 6 | pending | 0 | | | | | | |
@@ -29,6 +29,7 @@ Decision: D1 hand-off with nobody watching — notify the owner (/clear, then /a
 Decision: D2 reviewer write fence — Write tool fenced to _runs/** by a PreToolUse check if hook input carries the agent type, else prompt rule + SubagentStop check — why: plan recommendation — cost if wrong: the fence is swapped for the fallback
 Decision: D3 docs-only phases get one reviewer — yes — why: plan recommendation — cost if wrong: phase 6 reverted
 Decision: D4 context budget default — 150000 — why: the skill's existing number — cost if wrong: one default changed
+Decision: D5 Phase 4 redesigned: the SubagentStop hook saves last_assistant_message to the reply's `Report:` path under _runs/; reviewers get no Write tool, D2 superseded — why: the harness refuses subagent report writes (phase 1 note) — cost if wrong: the orchestrator keeps saving replies with jq
 Note: architecture review: plan-critic REVISE (4 blocking), peer codex REVISE (3 blocking); plan revised and reconciled item by item (plan §Execution log), no rerun
 Phase 1: BASE 9de37a8
 Note: phase 1: the harness refused the implementer's write of phase-1/report.md ("Subagents should return findings as text"); Phase 4's "agent writes its own report" design cannot work in Claude Code. Redesign before Phase 4: the SubagentStop hook writes last_assistant_message to the brief's Report: path, and a background agent's reply is saved from its output file with jq, never retyped
@@ -39,3 +40,4 @@ Phase 2: BASE 792bda5
 Phase 2: fix round 1/3 (4 open: C1 I1 M2, phase-2/findings-1.md)
 Note: Phase 2 fix 1: code net +21 (task_report.py, at.py); new Python 104 lines vs ~90 ceiling
 Ruling: Phase 2 re-review-1 PASS; M1 (table-cell test) and M2 (import style) fixed by orchestrator; M3 (fold roots line, ~2 lines) not required; 104-line overrun accepted, the excess answers C1/I1
+Phase 3: BASE d40b918

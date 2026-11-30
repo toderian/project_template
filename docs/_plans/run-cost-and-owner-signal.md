@@ -254,65 +254,64 @@ Checks:
   - an unknown transcript fails open.
 - `run_watch` test: a `HANDOFF` stop of a dead session gives one notification and no restart.
 
-### Phase 4: subagents write their own reports (finding 2)
+### Phase 4: reports saved by the hook, never retyped (finding 2)
 
 **Problem.** The orchestrator saved 270 reports by retyping them, about 720k characters, and each
 report then sat in its context twice.
 
+**Revised during execution.** The first design gave reviewers the `Write` tool. In Phase 1 the
+Claude Code harness refused a subagent's report write ("Subagents should return findings as text"),
+so a subagent cannot write its own report. The `SubagentStop` hook can: its input carries
+`last_assistant_message`. Decision D2 (the write fence) no longer applies.
+
 Files:
 
-- `plugins/agents-core/agents/reviewer.md`, `plan-critic.md` and `security-auditor.md`: the tools
-  line and a conditional report rule; the generated `codex/agents/*.toml` comes from `build.py`;
-- `plugins/agents-core/hooks/block-write-sensitive.sh`: the review-write fence (it is already the
-  PreToolUse `Write|Edit` hook);
-- `plugins/agents-core/hooks/require-subagent-status.sh`
-- `plugins/agents-core/skills/execute-plan/references/briefs.md` and step 6 of `SKILL.md`
-- `plugins/agents-core/skills/subagent-protocol/SKILL.md`
-- `plugins/agents-core/hooks/tests/test-hooks.sh`
+- `plugins/agents-core/hooks/require-subagent-status.sh`: the report save;
+- `plugins/agents-core/agents/reviewer.md`, `plan-critic.md`, `security-auditor.md` and
+  `implementer.md`: one rule for the `Report:` line; the generated `codex/agents/*.toml` comes from
+  `build.py`;
+- `plugins/agents-core/skills/execute-plan/references/briefs.md`, step 5.4 and step 6 of `SKILL.md`,
+  `references/runtime-claude.md`;
+- `plugins/agents-core/skills/subagent-protocol/SKILL.md`;
+- `plugins/agents-core/hooks/tests/test-hooks.sh`;
 - `task_run.py` tests: they are run, and the module stays unchanged.
 
 Shape:
 
-- each hook grows by at most 25 lines;
-- each agent file grows by at most 6 lines;
+- the hook grows by at most 25 lines;
+- each agent file grows by at most 3 lines;
 - `briefs.md` stays the same size or shrinks.
 
 Steps:
 
-1. **The rule applies only when the brief names `Report: <path>`.** The agent then writes its full
-   report to that path, and its reply is only the status block: Status, Summary, Verdict, the finding
-   counts and the path, at most 15 lines. Without a `Report:` line, the reply is the report, as
-   today.
-   - `at task run` names no `Report:` and keeps `--disallowedTools Write`, so `card_body` and
-     `findings(reply)` in `task_run.py` behave as before.
-2. **Write tool.** `reviewer.md`, `plan-critic.md` and `security-auditor.md` get `Write`. The fence
-   in `block-write-sensitive.sh` refuses a `Write` or `Edit` when both hold:
-   - `agent_type` matches `^(agents-core:)?(reviewer|plan-critic|security-auditor)$`;
-   - the path is not a `.md` under `docs/tasks_manager/_runs/` or `docs/_plans/_runs/`.
-
-   Bash stays unfenced, as it is today, so the fence keeps out mistakes, not abuse.
-3. **Substance check in `require-subagent-status.sh`.** When the reply names `Report: <path>`, the
-   agent is sent back once if any of these holds:
-   - the file is missing;
-   - the file has fewer than 5 lines;
-   - the file's `Verdict` line differs from the reply's.
-
-   `stop_hook_active` makes the second stop pass, so on Codex a sandbox that cannot write fails open,
-   and the orchestrator saves the reply.
-4. **Briefs and step 6.**
-   - `briefs.md`: every review brief names `Report: <phase-N/...md>`.
-   - Step 6 says the reviewer writes its file, and the orchestrator reads the verdict block and opens
-     the file to adjudicate a finding or to write `findings-R.md`.
-   - Peer runs point at their `--out` file and never copy it.
+1. **The rule applies only when the brief names `Report: <path>`.** The agent then ends its reply
+   with the status block plus a `Report: <path>` line. Without a `Report:` line in the brief, the
+   reply is the report, as today. `at task run` names no `Report:`, so `card_body` and
+   `findings(reply)` in `task_run.py` behave as before.
+2. **Save in `require-subagent-status.sh`.** After the status check passes, when
+   `last_assistant_message` has a `Report: <path>` line, the hook writes the whole message to that
+   path, when all of these hold:
+   - the path is relative, ends in `.md`, has no `..` part, and sits under
+     `docs/tasks_manager/_runs/` or `docs/_plans/_runs/` of the hook's cwd repo;
+   - its directory exists.
+   Anything else is skipped silently: the hook fails open, and the orchestrator saves the reply.
+   A harness whose `SubagentStop` input has no `last_assistant_message` also fails open.
+3. **Orchestrator.** Step 6 says the hook saved the reply to its file: the orchestrator checks the
+   file exists, keeps the verdict block in mind, and opens the file only to adjudicate a finding or
+   to write `findings-R.md`. When the file is missing, it saves a background agent's reply from the
+   agent's output file with one `jq` line (`references/runtime-claude.md`), never by retyping. Peer
+   runs point at their `--out` file and never copy it.
+4. **Briefs.** `briefs.md`: every review and implementer brief names `Report: <phase-N/...md>`.
 
 Checks:
 
 - `test-hooks.sh`:
-  - the fence refuses a scoped and a bare reviewer `Write` outside `_runs/`;
-  - it allows one inside `_runs/`;
-  - it allows an implementer `Write` anywhere it was allowed before;
-  - the report check sends back on a missing file, a 2-line file and a mismatched verdict;
-  - the report check lets through a matching file, and lets through on `stop_hook_active`.
+  - a reply with `Report: docs/_plans/_runs/x/phase-1/review.md` is written to that file, byte for
+    byte;
+  - an absolute path, a `..` path, a non-`.md` path, a path outside `_runs/` and a missing directory
+    are each skipped, and the stop still passes;
+  - a reply without the status block is sent back as today and nothing is written;
+  - a reply without `Report:` writes nothing.
 - `bash scripts/tests/test-at.sh`: the `task run` tests still pass unchanged.
 - `build.py --check` passes.
 
