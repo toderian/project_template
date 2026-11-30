@@ -15,7 +15,7 @@ updated: 2026-11-30T15:12:15
 
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
-| 1 | pending | 0 | | | | | | |
+| 1 | reviewing | 1 | | | | | | |
 | 2 | pending | 0 | | | | | | |
 | 3 | pending | 0 | | | | | | |
 | 4 | pending | 0 | | | | | | |
@@ -30,3 +30,8 @@ Decision: D2 reviewer write fence — Write tool fenced to _runs/** by a PreTool
 Decision: D3 docs-only phases get one reviewer — yes — why: plan recommendation — cost if wrong: phase 6 reverted
 Decision: D4 context budget default — 150000 — why: the skill's existing number — cost if wrong: one default changed
 Note: architecture review: plan-critic REVISE (4 blocking), peer codex REVISE (3 blocking); plan revised and reconciled item by item (plan §Execution log), no rerun
+Phase 1: BASE 9de37a8
+Note: phase 1: the harness refused the implementer's write of phase-1/report.md ("Subagents should return findings as text"); Phase 4's "agent writes its own report" design cannot work in Claude Code. Redesign before Phase 4: the SubagentStop hook writes last_assistant_message to the brief's Report: path, and a background agent's reply is saved from its output file with jq, never retyped
+Note: phase 1: orchestrator narrowed the doctor warning to repos with a run state (*/state.md), not just a _runs/ directory, which every seed has
+Phase 1: review (reviewer Stage both) PASS, 3 minor; M1 fixed by orchestrator (leading markup stripped, covered by the bold-question test), M3 fixed (redundant test deleted)
+Ruling: phase 1 M2 — `**Needs you**:` (colon outside bold) does not notify — accepted: the skills give the exact line and the existing `Run:` parser has the same rule; one parser shape for both lines

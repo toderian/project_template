@@ -224,6 +224,20 @@ if grep -q '^WARN .*TODO-FILL' <<<"$DOCTOR_OUT"; then pass; else fail "TODO-FILL
 assert_stdout_lacks "$DOCTOR_OUT" "ERROR" "at doctor reports no errors on a fresh seed"
 assert_stdout_contains "$DOCTOR_OUT" "caveman@caveman is enabled in .claude/settings.json" \
   "at doctor checks every plugin the seed enables"
+# a run state with no notify command: the owner never hears about a blocked run
+NOTIFY_OFF="owner notifications are off: set \`git config agents.notifyCommand\` or \`AGENTS_NOTIFY_CMD\`"
+assert_stdout_lacks "$(AGENTS_NOTIFY_CMD= GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 at doctor 2>&1)" \
+  "$NOTIFY_OFF" "doctor says nothing about notifications before any run exists"
+mkdir -p docs/tasks_manager/_runs/T-1 && : > docs/tasks_manager/_runs/T-1/state.md
+assert_stdout_contains "$(AGENTS_NOTIFY_CMD= GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 at doctor 2>&1)" \
+  "WARN  $NOTIFY_OFF" "doctor warns that owner notifications are off"
+assert_stdout_lacks "$(AGENTS_NOTIFY_CMD=true at doctor 2>&1)" "$NOTIFY_OFF" \
+  "doctor is quiet about notifications once AGENTS_NOTIFY_CMD is set"
+git config agents.notifyCommand true
+assert_stdout_lacks "$(AGENTS_NOTIFY_CMD= at doctor 2>&1)" "$NOTIFY_OFF" \
+  "doctor is quiet about notifications once agents.notifyCommand is set"
+git config --unset agents.notifyCommand
+rm -r docs/tasks_manager/_runs/T-1
 
 # a settings.json from before the companion existed is reported as behind
 python3 - <<'PY'

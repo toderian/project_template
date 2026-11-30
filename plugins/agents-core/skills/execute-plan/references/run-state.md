@@ -115,6 +115,9 @@ disarm` removes all of the session's files, and so does the 14-day prune. When i
 as `BLOCKED`, `GAVE_UP`, `EMPTY` or `DONE` (or `HANDOFF` while no supervisor watcher is alive), the hook also runs `at notify` (detached, so it never
 delays or changes the stop), which calls the owner's `agents.notifyCommand` / `AGENTS_NOTIFY_CMD`:
 a program run without a shell, the title as its last argument, body on stdin, once per event (`<session id>.sent/<key>`).
+A `WAITING` stop with `Needs you: <question>` on the line above its `Run:` line also notifies, kind `ASK`,
+once per distinct question (key `ask-<cksum>`); the stop and `.status` stay `WAITING`, and a supervised
+session asks through `at sup ask` instead. The line stays in every message until the owner answers.
 
 `at run-guard arm --watch [--allow-bypass] [--budget-usd 4] [--max-resumes 4] [--interval 600]
 [--idle 90] [--until HH:MM] <targets>` also starts a detached watchdog (`at run-guard watch`, one per

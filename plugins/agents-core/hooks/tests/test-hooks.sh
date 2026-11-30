@@ -1033,6 +1033,21 @@ check "guard: DONE sends one 'Run finished'" 1 "$(note_count '^Run finished: GRD
 : > "${GUARD_REPO}/docs/tasks_manager/_todos/GRD-001-F_guarded.md"
 note_setup sess-n; : > "${NOTE_LOG}"; note_hook sess-n '' >/dev/null
 check "guard: an empty last message notifies EMPTY" 1 "$(note_count '^Run EMPTY' 1)"
+# a `Needs you:` line above a WAITING stop: one ASK message per distinct question; the stop stays WAITING
+note_setup sess-n; : > "${NOTE_LOG}"
+note_hook sess-n $'Jobs run.\nNeeds you: merge to main now?\nRun: WAITING implementer a12f' >/dev/null
+check "guard: a Needs you line notifies the question once" 1 "$(note_count '^Run ASK: GRD-001 merge to main now?$' 1)"
+check "guard: the ASK key is ask-<cksum of ASK and the question>" 1 \
+  "$(ls "${AGENTS_RUN_GUARD_DIR}/sess-n.sent" | grep -cx "ask-$(printf '%s' 'ASK merge to main now?' | cksum | cut -d' ' -f1)")"
+check "guard: a Needs you stop keeps .status kind WAITING" "WAITING implementer a12f" "$(status_of sess-n kind) $(status_of sess-n text)"
+note_hook sess-n $'Needs you: merge to main now?\n\n**Run: WAITING** reviewer b7' >/dev/null
+check "guard: the same question again sends nothing" 1 "$(note_count '^Run ASK' 2)"
+# markup around the question is stripped on both sides
+note_hook sess-n $'Needs you: **push the tag?**\nRun: WAITING reviewer b7' >/dev/null
+check "guard: a different question notifies again" 1 "$(note_count '^Run ASK: GRD-001 push the tag?$' 1)"
+note_setup sess-n; : > "${NOTE_LOG}"
+AGENTS_SUPERVISOR=p1 AGENTS_SUP_DIR="${WORKDIR}/sup-none" note_hook sess-n $'Needs you: supervised?\nRun: WAITING implementer a12f' >/dev/null
+check "guard: a supervised Needs you line sends nothing" 0 "$(note_count '^Run ASK' 1)"
 # a read-only guard dir: write_status prints nothing (the redirect error must not reach stderr)
 note_setup sess-n; chmod 500 "${AGENTS_RUN_GUARD_DIR}"
 check "guard: a read-only guard dir prints no shell error" $'{}\nexit=0' "$(note_hook sess-n 'Run: BLOCKED ro' '')"

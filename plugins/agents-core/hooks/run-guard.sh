@@ -6,6 +6,9 @@
 #   Run: WAITING <the background job or subagent that will report back>
 #   Run: BLOCKED <what only the owner can decide>
 #
+# A WAITING stop may carry `Needs you: <question>` just above its Run: line: the owner is notified (kind ASK)
+# once per distinct question, and the stop stays WAITING.
+#
 # A supervised worker (AGENTS_SUPERVISOR set) may also end on `Run: HANDOFF` as its last line: it passed its
 # context budget and handed off in state.md; the supervisor's watcher starts a fresh session for the task.
 #
@@ -98,7 +101,7 @@ sup_signal() {
 # The event key is a hash (once per distinct decision; DONE once per arm), never raw text.
 notify_owner() {
   local at ids title key cwd
-  case "$1" in BLOCKED|GAVE_UP|EMPTY|DONE|HANDOFF) ;; *) return 0 ;; esac
+  case "$1" in BLOCKED|GAVE_UP|EMPTY|DONE|HANDOFF|ASK) ;; *) return 0 ;; esac
   [ -z "${SUP_HANDLED}" ] || return 0
   at="$(cd "$(dirname "${BASH_SOURCE[0]}")/../bin" 2>/dev/null && pwd)/at"
   cwd=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""')  # the harness's cwd, never the marker's (session-writable)
@@ -182,7 +185,14 @@ elif [ -n "${DECLARED}" ]; then
   DECL_TEXT=$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED)[*_`]*[[:space:]:-]+//')
   # a park the supervisor refused is an ordinary WAITING: the watchdog must not take it for a parked session
   [ -n "${AGENTS_SUPERVISOR:-}" ] && case "${DECL_TEXT}" in supervisor:*) DECL_TEXT="not parked: ${DECL_TEXT}" ;; esac
-  write_status "$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED).*/\1/')" "${DECL_TEXT}"
+  DECL_KIND=$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED).*/\1/')
+  write_status "${DECL_KIND}" "${DECL_TEXT}"
+  # the question on the last non-empty line above the Run: line; a supervised worker asks through `at sup ask`
+  if [ "${DECL_KIND}" = WAITING ] && [ -z "${AGENTS_SUPERVISOR:-}" ]; then
+    ASK=$(printf '%s\n' "${MESSAGE}" | D="${DECLARED}" awk '$0 == ENVIRON["D"] { print q; exit } NF { q = $0 }' \
+      | sed -nE 's/^[[:space:]>*_`-]*Needs you:[*_`]*[[:space:]]*[*_`]*//p' | ascii | sed -E 's/[*_` ]+$//' | cut -c1-300)
+    [ -n "${ASK}" ] && notify_owner ASK "${ASK}"
+  fi
   echo '{}'
   exit 0
 fi

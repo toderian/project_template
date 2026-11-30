@@ -71,6 +71,10 @@ Full names for files, tasks, hosts and jobs; nothing that needs earlier chat to 
   `Affects` and `If you don't answer` into the question text when they change the choice.
 - **No such tool:** the Markdown block above, then one line that says how to answer
   (`Reply e.g. "1A 2B"`).
+- **A run keeps working while it waits:** ask once. Until the answer, every progress or status message
+  carries `Needs you: <the question, one line>` above its `Run:` line; a status reply starts with it.
+- **A permission classifier denied an action the owner already authorised:** say the harness refused
+  it, not the owner, give the exact `! <command>` line for the owner to run, and ask once.
 
 After the answers: restate each decision in one line, record it where the work keeps decisions (the
 task file, or a `Decision:` line in the run state), and continue.

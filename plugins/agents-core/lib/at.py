@@ -760,6 +760,14 @@ def _repo_doctor_findings(repo: Path) -> list[tuple[str, str]]:
     import addons  # lib/addons.py, next to this file
     findings.extend(addons.doctor_findings(repo))  # nothing unless the repo enabled an add-on
 
+    # a run that stops on an owner question tells the owner only through this command (see `at notify`)
+    run_dirs = (repo / "docs" / "tasks_manager" / "_runs", repo / "docs" / "_plans" / "_runs")
+    if any(any(path.glob("*/state.md")) for path in run_dirs) and not os.environ.get("AGENTS_NOTIFY_CMD", "").strip():
+        done = _run_capture(["git", "-C", str(repo), "config", "agents.notifyCommand"])
+        if not (done and done.returncode == 0 and done.stdout.strip()):
+            findings.append(("WARN", "owner notifications are off: set `git config agents.notifyCommand` "
+                                     "or `AGENTS_NOTIFY_CMD`"))
+
     if (repo / "docs" / "tasks_manager").is_dir():
         _ledger_findings(repo, findings)
     if any((repo / "docs" / "resources").glob("*/design")):

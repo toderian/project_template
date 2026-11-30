@@ -405,3 +405,4 @@ lanes, in the order 1, 2, 3, 4, 5, 6, 7.
   - the lease `--ttl` and wait loop are added;
   - `Shape:` lines are added;
   - the Order section is corrected.
+- 2026-11-30: phase 1 done: `Needs you:` line on a WAITING stop notifies once per question (kind ASK); `at doctor` warns when notifications are off in a repo with a run state; ask/execute-plan rules. Review PASS (3 minor: 2 fixed, 1 ruled). Size +59/-3. See docs/_plans/_runs/run-cost-and-owner-signal/phase-1/.

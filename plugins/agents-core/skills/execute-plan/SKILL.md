@@ -60,7 +60,9 @@ points: report progress in a line and start the next row in the same turn.
 - A task marked `Execution: unattended` is decided by `agents-core:unattended-run`: inside the scope
   the owner authorised you choose and record a `Decision:` line, outside it you park the row and
   continue with what does not depend on it.
-- A question to the owner goes through `agents-core:ask`, never as a bare sentence.
+- A question to the owner goes through `agents-core:ask` once, never as a bare sentence. Until it is
+  answered, every later progress or status message keeps `Needs you: <the question, one line>` just
+  above its `Run:` line, and a status reply starts with that line; the Stop hook notifies the owner.
 
 ## Process
 
