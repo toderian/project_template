@@ -2,6 +2,37 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.19.5 — 2026-11-30
+
+### Added
+
+- **Owner question notified.** A `Run: WAITING` stop whose message carries a `Needs you: <question>` line notifies
+  the owner once per question (kind `ASK`). `at doctor` warns when a repo has a run state and no notify command.
+  Set one with `git config agents.notifyCommand '<command>'` (or `AGENTS_NOTIFY_CMD`); it gets the title as `$1`
+  and the body on stdin.
+- **Status without a model turn.** `at task status [<id>...]` prints one line per run: committed/total, current
+  row, last `Note:`, last stop. `at run-guard status --line` feeds the seed status line. `at init` never
+  overwrites an existing `.claude/statusline.sh`; to add the row by hand, read `session_id` from the status-line
+  input and print the output of `at run-guard status --line --session "$session_id"` as an extra line when the
+  marker `${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agents-template/run-guard}/$session_id`
+  exists (see `plugins/agents-core/seed/statusline.sh`).
+- **Context hand-off without a supervisor.** `agents.contextBudget` (git config, default 150000 tokens, `0` turns
+  it off) is checked after each `git commit` of an armed, unsupervised session. Past it, the session is told to
+  finish the phase, write `Note: handoff:` and end on `Run: HANDOFF`; a new phase brief is refused until a
+  re-arm. The stop is let through and the owner is notified to start a fresh session. The `--watch` watcher never
+  resumes a hand-off.
+- **Reports saved by the hook.** A subagent reply that ends its status block with `Report: <path>` is written
+  byte for byte to that new `.md` under `docs/tasks_manager/_runs/` or `docs/_plans/_runs/`; the orchestrator no
+  longer retypes reports.
+- **Long jobs and shared resources.** execute-plan writes a `Schedule:` line before a batch of long jobs and takes
+  a shared resource with `at lease run <res> --ttl <minutes> -- <cmd>`, retrying only on exit 3.
+- A docs-only phase gets one reviewer.
+
+### Fixed
+
+- `at task status` and `at run-guard status` strip control bytes from session-written text, and ignore a marker
+  `state` path outside the repo or its worktrees.
+
 ## 1.18.1 — 2026-11-27
 
 ### Fixed
