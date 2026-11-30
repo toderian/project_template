@@ -42,7 +42,8 @@ you can describe in one sentence skips Frame and Critique — never Test.
   build) runs as a background command that exits on its end or failure line, and the session ends
   its turn until that one notification arrives. Never wait with a foreground `until …; sleep` or a
   short-timeout poll repeated turn after turn: each poll re-reads the whole context, so a few hours
-  of polling at 200k costs millions of tokens and does no work.
+  of polling at 200k costs millions of tokens and does no work. A resource another session may also use
+  is taken with `at lease run <resource> --ttl <minutes> -- <command>`, never arranged by messages.
 - **Ratchet failures into rules** — turn a repeated mistake into a durable control (hook, test, skill
   step) at the narrowest layer that catches it, and prune rules that became redundant.
 - **Simplicity first** — no feature, option, abstraction, or error handling the request did not ask

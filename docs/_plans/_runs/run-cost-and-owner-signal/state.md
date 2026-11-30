@@ -19,7 +19,7 @@ updated: 2026-11-30T15:12:15
 | 2 | committed | 1 | PASS | PASS | n/a | 0 | 7b40c31 | ae0c05c |
 | 3 | committed | 1 | PASS | PASS | PASS | 0 | a400f16 | aa8b311 |
 | 4 | committed | 1 | PASS | PASS | PASS | 0 | ef784c9 | a16de39 |
-| 5 | pending | 0 | | | | | | |
+| 5 | fixing | 1 | FAIL | FAIL | n/a | 3 | | |
 | 6 | pending | 0 | | | | | | |
 | 7 | pending | 0 | | | | | | |
 
@@ -48,4 +48,7 @@ Phase 4: BASE a41e985
 Phase 4: fix round 1/3 (8 open: C1 I2 M5, phase-4/findings-1.md)
 Note: Phase 4 fix 1: code net +3 (require-subagent-status.sh, task_brief.py)
 Ruling: Phase 4 re-review-1 PASS, security re-review PASS. I1/X2 (GNU-only realpath -m: no save on macOS) fixed by orchestrator: cd -P resolves the existing dir, write goes into the resolved dir (also narrows X1 race); mutation-checked. M2 (silent refusal over a stale report on re-dispatch) accepted: SKILL step 6 says delete a stale report first. M3 (brief header still says Report path:) accepted: implementer.md keys on the dispatch prompt; X1 race accepted: needs concurrent Bash, local trust
+Phase 5: BASE 90f42da (docs only, orchestrator implements)
+Phase 5: fix round 1/3 (3 open: I2 M1, phase-5/findings-1.md); orchestrator fixed all 3; docs net +1 line (11 added, limit 14)
+Ruling: Phase 5 re-review-1 PASS (sonnet); its M1 (report line count unchecked) was already fixed; orchestrator stub-tested the loop: exits 3,3,1 give 3 runs and rc=1
 Ruling: Phase 3 Q3 (case filter on whole payload, one jq fork) and X1 (session can write its own .ctx, no privilege beyond disarm) accepted

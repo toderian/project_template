@@ -182,6 +182,8 @@ more. An `at sup ask --no-block` never ends the turn: keep working, and when onl
 wait for, end the turn with `WAITING supervisor: <Q-id>`. Never wait in a shell loop that polls the
 inbox: the session then looks busy and nothing wakes it. A required check is never dropped because its
 lease is busy: wait for the grant. Only the owner, or an `Authorised:` line, may waive it.
+Without a supervisor, a shared resource is taken with `at lease run` and a batch of long jobs gets a
+`Schedule:` line (`agents-core:execute-plan` step 5.9).
 
 Never end a turn on a status summary. The turn ends only when everything is committed or parked, or
 on the `Run:` line the run guard accepts.

@@ -290,7 +290,13 @@ Without a supervisor the owner is notified to clear the session and start
    instead (step 0).
 9. **Verify and record.** Run the phase checks and the full suite yourself, once, and read the output;
    rerun only what a later fix in this phase changed. Subagents run the tests of the files they touched
-   and nothing longer than two minutes; a longer command they name is yours to run. Tick
+   and nothing longer than two minutes; a longer command they name is yours to run. Before a batch of
+   jobs over ~5 minutes each, list each job and the resource it holds, run those that share none
+   concurrently up to each resource's limit, write `Schedule: <steps, wall time each, total>` to
+   `state.md`, tell the owner the total, and re-estimate when a step runs 30% over. A resource another
+   session may use is taken with `at lease run <resource> --ttl <estimate × 1.5, minutes> -- <command>`.
+   Exit 3 means held: retry only on 3, in the background (`while :; do at lease run …; rc=$?;
+   [ "$rc" -ne 3 ] && break; sleep 60; done`, then read `$rc`), never by messaging the holder. Tick
    the phase checkboxes, update `Updated` and `Last executed`, append a ≤ 10-line execution-log entry
    (what changed, verdicts, rulings, the `Total:`/`Flagged:` lines of `size.md`,
    `see docs/tasks_manager/_runs/<TASK-ID>/phase-N/`). Add any interface later phases depend on as an
