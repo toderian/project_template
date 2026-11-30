@@ -159,6 +159,11 @@ def render_brief(task: Task, n: int, root: Path) -> str:
             if not ref:
                 continue
             out.append("- the Specification / Design sections above" if ref == "self" else f"- `{ref}`")
+    front = state_front(root / RUNS_DIR / task.taskid / "state.md")
+    if front.get("code_repo"):
+        out += ["", "## Code checkout", "",
+                f"`{code_checkout(front, root).resolve()}`, branch `{front.get('branch', 'unknown')}`. "
+                "Work only there; do not commit, switch branches or stash."]
     out += [
         "",
         "## Orchestrator notes",
@@ -226,6 +231,14 @@ def code_checkout(front: dict, root: Path) -> Path:
     """The run's code checkout: `code_repo:` relative to `root` unless absolute; `root` when unset."""
     code = Path(front.get("code_repo") or ".")
     return code if code.is_absolute() else root / code
+
+
+def state_front(path: Path) -> dict[str, str]:
+    """A run state's frontmatter as a dict; {} when the file is missing or has none."""
+    lines = read_lines(path) if path.is_file() else []
+    if not lines or lines[0].strip() != "---" or "---" not in lines[1:]:
+        return {}
+    return {k.strip(): v.strip() for k, sep, v in (ln.partition(":") for ln in lines[1:lines.index("---", 1)]) if sep}
 
 
 def check_state(path: Path, task: Task, root: Path, final: bool = False) -> tuple[list[str], list[str]]:

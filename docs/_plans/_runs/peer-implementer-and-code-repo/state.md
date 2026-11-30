@@ -9,14 +9,14 @@ branch: master
 work_mode: default-branch
 autonomy: L1
 current_phase: 2
-updated: 2026-11-30T19:40:00
+updated: 2026-11-30T20:00:00
 ---
 # Run ledger — peer-implementer-and-code-repo
 
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
 | 1 | committed | 1 | PASS | PASS | PASS | 0 | 4520105 | aaa14c7 |
-| 2 | pending | 0 | | | | | | |
+| 2 | committing | 1 | PASS | PASS | n/a | 0 | PENDING | a5883885 |
 | 3 | pending | 0 | | | | | | |
 | 4 | pending | 0 | | | | | | |
 
@@ -34,3 +34,6 @@ Ruling: Phase 1 Q-M3 (harness setup repeats cmd_run) accepted: pre-plan code, th
 Ruling: Phase 1 re-review-1 PASS; its M1 (BLOCKED after work is uncounted) accepted: BLOCKED stops the loop for the owner anyway, and exit 0 with BLOCKED is triaged per subagent-protocol
 Decision: run-all.sh unsets GIT_INDEX_FILE — why: as a pre-commit hook git exports GIT_INDEX_FILE=.git/index and 28-40 worktree tests in temp repos fail ("index file open failed"); blocks every commit — cost if wrong: one line reverted
 Note: handoff: next row is phase 2 (pending); its brief is already written at phase-2/brief.md (dispatch a fresh implementer with it, after `at task brief`-equivalent check that phase 1's code_checkout helper is at task_brief.py). Open findings: none. Context for a fresh session: use plugins/agents-core/bin/at, not the `at` on PATH (1.14.0 cache, defect 3); the SubagentStop hook does not save reviewer replies in this session — save them from the agent output file with the jq line in runtime-claude.md §Failure handling; commits run the full suite in the pre-commit hook (~5 min), run them in the background
+Phase 2: BASE da2c032
+Phase 2: implementer DONE (a5883885); single reviewer Stage: both PASS (1 M); reports saved (jq fallback where missing)
+Ruling: Phase 2 M1 (second state_front parser beside peer.py's) accepted: peer.py must work when agents-tasks is absent (tasks_scripts may be None), so it keeps its own text parser; the code_checkout path already shares task_brief

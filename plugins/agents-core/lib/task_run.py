@@ -1179,6 +1179,10 @@ def preflight(repo: Path, tasks_scripts: Path, ids: list[str]) -> list[str]:
         try:
             task = task_brief.load_task(repo, tid)
             problems += [f"{tid}: {p}" for p in after_problems(task)]
+            front = task_brief.state_front(repo / task_brief.RUNS_DIR / tid / "state.md")  # resumed run only
+            if front.get("code_repo") and task_brief.code_checkout(front, repo).resolve() != repo.resolve():
+                problems.append(f"{tid}: at task run does not support code_repo yet; run agents-core:execute-plan, "
+                                "with `implementer:` for a peer implementer")
         except SystemExit as exc:  # load_task exits when the file is missing
             problems.append(f"{tid}: no task file ({exc})")
     return problems

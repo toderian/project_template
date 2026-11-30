@@ -86,6 +86,15 @@ class TaskRun(unittest.TestCase):
         tmp = repo(); self.assertEqual(run(tmp, "--phase", "1").returncode, 0)
         p = run(tmp); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertNotIn("phase 1: implementer", p.stdout); self.assertEqual(sum("TST-003 phase" in c for c in log(tmp).splitlines()), 3)
+    def test_a_resumed_run_with_a_foreign_code_repo_exits_2_before_any_dispatch(self):
+        tmp = repo(); code = pathlib.Path(tempfile.mkdtemp())
+        tb = ROOT / "plugins/agents-tasks/skills/task-ledger/scripts/task_brief.py"
+        subprocess.run(["python3", str(tb), "--root", str(tmp), "run-state", "init", "TST-003", "--code-repo", str(code)], check=True)
+        before = (tmp / STATE).read_text(); p = run(tmp)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr); self.assertIn("does not support code_repo yet", p.stderr)
+        self.assertFalse((tmp.parent / (tmp.name + ".calls")).exists()); self.assertEqual((tmp / STATE).read_text(), before)
+        (tmp / STATE).write_text(before.replace(f"code_repo: {code}", "code_repo: ."))  # the hub itself is supported
+        self.assertEqual(run(tmp, "--dry-run").returncode, 0)
     def test_permissions_budget_and_status_retry(self):
         tmp = repo(); p = run(tmp, "--phase", "1", scenario="status-retry"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         calls = (tmp.parent / (tmp.name + ".calls")).read_text().splitlines()

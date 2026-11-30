@@ -33,6 +33,15 @@ class Brief(unittest.TestCase):
         tmp = fresh()
         self.assertEqual(run(tmp, "brief", "TST-003", "--phase", "4").returncode, 2)
         p = run(tmp, "brief", "TST-999", "--phase", "1"); self.assertEqual(p.returncode, 1); self.assertIn("no task file", p.stderr)
+    def test_brief_names_the_code_checkout_only_when_the_state_sets_code_repo(self):
+        tmp = fresh(); b = run(tmp, "brief", "TST-003", "--phase", "1", "--out", "-").stdout
+        self.assertNotIn("## Code checkout", b)  # no state file
+        run(tmp, "run-state", "init", "TST-003", "--branch", "feat/x")
+        self.assertNotIn("## Code checkout", run(tmp, "brief", "TST-003", "--phase", "1", "--out", "-").stdout)
+        (tmp / STATE).write_text((tmp / STATE).read_text().replace("branch: feat/x", "branch: feat/x\ncode_repo: ../code"))
+        b = run(tmp, "brief", "TST-003", "--phase", "1", "--out", "-").stdout
+        self.assertIn(f"## Code checkout\n\n`{(tmp / '../code').resolve()}`, branch `feat/x`. Work only there; do not commit", b)
+        self.assertLess(b.index("## Code checkout"), b.index("## Orchestrator notes"))
 class RunState(unittest.TestCase):
     def test_init_writes_one_row_per_phase_and_check_passes(self):
         tmp = fresh(git=True); p = run(tmp, "run-state", "init", "TST-003", "--runtime", "claude", "--base", "abc1234")
