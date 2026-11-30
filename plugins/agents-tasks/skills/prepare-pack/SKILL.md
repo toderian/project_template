@@ -27,7 +27,7 @@ file. Read `.config/repos.project.md` for the repo slugs and `.local/repos.map` 
 
 A pack orders whole tasks, never phases. Split a child when its phases belong to different steps of the parent's
 order, or to different code repos. Hand off to `agents-tasks:add-task` for each new task, and move the phases and
-criteria over. A `Blocked by` cell that names a phase (`<ID> Phase <n>`, as `RM-281 Phase 1`) is refused: name the task.
+criteria over. A `Blocked by` cell that names a phase (`<ID> Phase <n>`, as `TASK-281 Phase 1`) is refused: name the task.
 
 ### 3. Write each child
 

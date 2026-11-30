@@ -205,8 +205,8 @@ A phase names the files it edits with its `Files:` lines. A bare path is in the 
 another repo of the `Repos` row is written `<repo-slug>:<path>` (`Files: edge-node:extensions/x.py`); the slug must
 be in the task's `Repos` row, and a `.` or `..` path segment is refused. Two entries overlap only inside one repo.
 
-When the task is meant for a supervisor pack, a `Blocked by` cell names whole tasks (`RM-281`), never a phase
-(`<ID> Phase <n>`, as `RM-281 Phase 1`): a pack orders tasks. Split a task whose phases belong to different steps
+When the task is meant for a supervisor pack, a `Blocked by` cell names whole tasks (`TASK-281`), never a phase
+(`<ID> Phase <n>`, as `TASK-281 Phase 1`): a pack orders tasks. Split a task whose phases belong to different steps
 (`agents-tasks:prepare-pack`).
 
 ### Optional metadata rows

@@ -3,7 +3,7 @@
 ## Test plan
 | Behaviour | Layer | Test |
 |---|---|---|
-| parallel pack: blocked task offered only after its blocker landed; a started or done-unlanded blocker does not free it; hand start-worker refused naming the blocker; cell "`RM-1` Phase 1, RM-1" parses | next_tasks + cmd_start_worker | test_sup_workers: test_blocked_by_offers_the_task_after_its_blocker_landed_and_a_started_blocker_alone_does_not_free_it |
+| parallel pack: blocked task offered only after its blocker landed; a started or done-unlanded blocker does not free it; hand start-worker refused naming the blocker; cell "`TASK-1` Phase 1, TASK-1" parses | next_tasks + cmd_start_worker | test_sup_workers: test_blocked_by_offers_the_task_after_its_blocker_landed_and_a_started_blocker_alone_does_not_free_it |
 | archived blocker outside the pack does not block; `—`/`none` name no blocker | next_tasks | test_an_archived_blocker_outside_the_pack_does_not_block_and_dash_or_none_names_no_blocker |
 | three refusals (open blocker outside the pack; serial order against an edge; cycle and self-blocker); start-pack re-checks | cmd_pack / cmd_start_pack | test_pack_and_start_pack_refuse_an_open_blocker_outside_the_pack_a_serial_order_against_an_edge_and_a_cycle |
 | unreadable task file refused by name, never offered | next_tasks + _refusal | test_an_unreadable_task_file_is_refused_by_name_and_never_offered |

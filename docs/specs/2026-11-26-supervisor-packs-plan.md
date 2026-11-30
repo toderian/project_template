@@ -9,12 +9,12 @@ A parent task whose children have an order, write code in sibling repos and need
 run as one pack under `at sup`, without the owner doing git by hand and without two workers
 damaging each other's work.
 
-Not the goal: running an umbrella like RedMesh RM-276 (tightly ordered, one lab, tooling shared by
+Not the goal: running an umbrella like RedMesh TASK-276 (tightly ordered, one lab, tooling shared by
 every child) faster than its one session does today. See "Fit" at the end.
 
 ## Where we are
 
-Two read-only studies on 2026-11-26: the template code, and how the RedMesh hub ran RM-276.
+Two read-only studies on 2026-11-26: the template code, and how the RedMesh hub ran TASK-276.
 
 | Gap | What exists | What is missing |
 |---|---|---|
@@ -27,7 +27,7 @@ Two read-only studies on 2026-11-26: the template code, and how the RedMesh hub 
 
 Decided against, with the reason:
 
-- Phase ranges in a pack (`RM-281:1`). A landing of an open task breaks "landed means closed out"
+- Phase ranges in a pack (`TASK-281:1`). A landing of an open task breaks "landed means closed out"
   in seven modules. The task convention already says a separately ordered unit is a task
   (`todo-convention.md`); the fix is to split the task.
 - One sibling worktree per task, merged into the pack branch at landing. It makes `land` a
@@ -112,7 +112,7 @@ list (absolute paths the supervisor may read) is not changed and not used for th
   `plugins/agents-core/lib/sup_digest.py`, `scripts/tests/test_sup_workers.py`,
   `scripts/tests/test_sup_digest.py`. Ceiling: 60 code lines.
 - `next_tasks` skips a task whose `Blocked by` names a task that is neither landed in this profile
-  nor archived on the default branch. A blocker with a phase ("RM-281 Phase 1") counts as the
+  nor archived on the default branch. A blocker with a phase ("TASK-281 Phase 1") counts as the
   whole task.
 - No silent wait: `at sup pack` and `at sup start-pack` refuse, naming the edge, when a blocker is
   open and outside the pack, when a serial order contradicts an edge, or when the edges form a
@@ -196,7 +196,7 @@ sessions in a scratch hub that has a repo registry and one sibling repo.
 ## Hub work (RedMesh), not part of this repo
 
 - A script for the node code swap on the lab nodes (record the commit, check the tree is clean,
-  switch, restart, restore). Today it is prose in RM-276.
+  switch, restart, restore). Today it is prose in TASK-276.
 - A gate wrapper over `scan_run.py webapps-run` and `score_webapps.py` that takes base and head
   commits, uses a fresh output directory, and exits non-zero on a must-not violation or a lost
   cell. The part of "pass" that is a judgement stays a line the worker writes in the log.

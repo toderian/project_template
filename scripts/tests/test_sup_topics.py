@@ -205,7 +205,7 @@ class Topics(unittest.TestCase):
         os.environ["AGENTS_SUP_TOPIC"] = "a"
         rc, _, err = self.cli("topics")
         self.assertEqual(rc, 3); self.assertIn("not for a topic session", err)
-        os.environ.pop("AGENTS_SUP_TOPIC"); os.environ["AGENTS_SUP_TASK"] = "RM-1"
+        os.environ.pop("AGENTS_SUP_TOPIC"); os.environ["AGENTS_SUP_TASK"] = "TASK-1"
         self.assertEqual(self.cli("delegate", "a", "x")[0], 3)
         os.environ.pop("AGENTS_SUP_TASK"); os.environ["AGENTS_SUPERVISOR"] = "p"  # a tick: no session, no token
         self.assertEqual(self.cli("delegate", "a", "x")[0], 3)

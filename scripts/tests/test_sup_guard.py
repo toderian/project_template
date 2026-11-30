@@ -19,14 +19,14 @@ os.environ["AGENTS_SUPERVISOR"] = "rm"  # the only profile the guard lets a comm
 
 ALLOWED = [
     "at sup status", "at sup status --json", "at sup board", "at sup queue --json",
-    "at sup ready RM-1", "at sup ready --pack alpha", "at sup ready --pack alpha --profile rm", "at sup answer Q1 yes go ahead", "at sup answer Q12 'use the second one?' --profile rm",
-    "at sup start-worker RM-1", "at sup stop-worker RM-1", "at sup land RM-1 --dry-run",
-    "at sup grant RM-1 lab", "at sup grant RM-1 lab --minutes 60", "at sup deny RM-1 lab 'not now'", "at sup done alpha", "at sup packs --profile rm",
+    "at sup ready TASK-1", "at sup ready --pack alpha", "at sup ready --pack alpha --profile rm", "at sup answer Q1 yes go ahead", "at sup answer Q12 'use the second one?' --profile rm",
+    "at sup start-worker TASK-1", "at sup stop-worker TASK-1", "at sup land TASK-1 --dry-run",
+    "at sup grant TASK-1 lab", "at sup grant TASK-1 lab --minutes 60", "at sup deny TASK-1 lab 'not now'", "at sup done alpha", "at sup packs --profile rm",
     "at sup measure --json --since 2026-11-01", "at sup watch status", "at sup instructions", "at sup queue --all",
-    "at sup escalate nothing", "at sup escalate 'needs a schema choice' --task RM-1 --blocking",
-    "at sup escalate 'RM-4 needs (a schema) choice: \"x\", y; z? yes! [a] a=b/c+d-e' --task RM-4 --q Q3",
-    "at sup answer Q3 'use the \u00e9tat (v2); it is fine'", "at sup escalate 'it'\"'\"'s here' --task RM-4",
-    "at lease list --json", "at lease list", "at sup task RM-4", "at sup task RM-4 --profile rm",
+    "at sup escalate nothing", "at sup escalate 'needs a schema choice' --task TASK-1 --blocking",
+    "at sup escalate 'TASK-4 needs (a schema) choice: \"x\", y; z? yes! [a] a=b/c+d-e' --task TASK-4 --q Q3",
+    "at sup answer Q3 'use the \u00e9tat (v2); it is fine'", "at sup escalate 'it'\"'\"'s here' --task TASK-4",
+    "at lease list --json", "at lease list", "at sup task TASK-4", "at sup task TASK-4 --profile rm",
 ]
 DENIED = [
     "at sup status; rm -rf x", "at sup status && x", "at sup status | x", "at sup status > f",
@@ -39,25 +39,25 @@ DENIED = [
     "claude agents --json", "claude -p x", "claude --bg x", "at run-guard status",
     "at lease take lab --ttl 30", "at lease take hub-ledger --ttl 999999999", "at lease release lab",
     "at sup status\nrm x", "at sup status\rx", "at sup status 'unterminated", "", "   ",
-    'at sup answer RM-1 "text with $(x)"', "at sup answer rm-1 x", "at sup answer RM-1",
+    'at sup answer TASK-1 "text with $(x)"', "at sup answer rm-1 x", "at sup answer TASK-1",
     "at sup status --json --json", "at sup status --bogus", "at sup status --", "at sup status extra",
-    "at sup ready -x", "at sup ready", "at sup ready --pack", "at sup ready RM-1 --pack alpha", "at sup ready --pack Bad_Name", "at sup ready --pack a b", "at sup inbox RM-1", "at sup answer RM-1 yes", "at sup stop-worker RM-1 --stuck",
-    "at sup op deploy now", "at sup measure alpha", "at sup worktree RM-1", "at sup status --hub /tmp",
-    "at sup land RM-1 --into x", "at sup init --hub /tmp", "at sup tick", "at sup chat", "at sup watch once",
+    "at sup ready -x", "at sup ready", "at sup ready --pack", "at sup ready TASK-1 --pack alpha", "at sup ready --pack Bad_Name", "at sup ready --pack a b", "at sup inbox TASK-1", "at sup answer TASK-1 yes", "at sup stop-worker TASK-1 --stuck",
+    "at sup op deploy now", "at sup measure alpha", "at sup worktree TASK-1", "at sup status --hub /tmp",
+    "at sup land TASK-1 --into x", "at sup init --hub /tmp", "at sup tick", "at sup chat", "at sup watch once",
     "at sup watch start", "at sup watch stop", "at sup watch start --no-tick",
     "at sup ask 'q'", "at sup need lab --minutes 5", "at sup release lab", "at sup status --profile Bad",
-    "at sup status --profile other", "at sup land --profile other RM-1", "at sup answer --profile other Q1 yes",
+    "at sup status --profile other", "at sup land --profile other TASK-1", "at sup answer --profile other Q1 yes",
     "at sup status --profile=other", "at sup --help", "at lease --help", "at sup help",
-    'at sup answer RM-1 "double quoted"', "at sup answer Q3 'no'", "at sup  status", "at sup escalate",
-    "at sup escalate x --task rm-1", "at sup escalate x --bogus", "at sup grant RM-1 lab --minutes 1h", "at sup grant RM-1 lab --minutes",
-    "at sup task", "at sup task rm-4", "at sup task RM-4 RM-5", "at sup task RM-4 --profile other",
+    'at sup answer TASK-1 "double quoted"', "at sup answer Q3 'no'", "at sup  status", "at sup escalate",
+    "at sup escalate x --task rm-1", "at sup escalate x --bogus", "at sup grant TASK-1 lab --minutes 1h", "at sup grant TASK-1 lab --minutes",
+    "at sup task", "at sup task rm-4", "at sup task TASK-4 TASK-5", "at sup task TASK-4 --profile other",
     "at sup escalate (x)", "at sup escalate x;y", "at sup escalate 'x'; rm y", "at sup escalate 'a' | cat",
     "at sup escalate 'a' && x", "at sup escalate 'a' > f", "at sup escalate $(x)", "at sup escalate 'a'$(x)",
     "at sup escalate '$(x)'", "at sup escalate '`x`'", "at sup escalate 'a\nb'", "at sup escalate 'a'\\''b'",
     "at sup escalate 'a' \"(b)\"", "at sup escalate \"a (b)\"", "at sup escalate 'a'(b)", "at sup escalate a(b)",
     "at sup escalate 'a\x01b'", "at sup escalate 'a'\"$(x)\"'b'",
     "at sup instruct x", "at sup answer Q1 x --owner", "at sup start-pack alpha", "at sup cap 3",
-    "at sup pack alpha RM-1", "at sup close-pack alpha", "at sup accept-tip alpha sib", "at sup status " + "a" * 9000,
+    "at sup pack alpha TASK-1", "at sup close-pack alpha", "at sup accept-tip alpha sib", "at sup status " + "a" * 9000,
 ]
 
 
@@ -102,11 +102,11 @@ class ChatToken(unittest.TestCase):
 
     def test_pack_branch_takes_slug_equals_branch_repeated_and_refuses_metacharacters(self):
         self.token()
-        ok = ["at sup pack a RM-1 --branch a-b=feat/x", "at sup pack a RM-1 --branch sib=dev --branch hub=main --parallel",
-              "at sup pack a RM-1 --branch=sib=release-1.2"]
-        bad = ["at sup pack a RM-1 --branch a-b=feat/x;ls", "at sup pack a RM-1 --branch 'a=b c'", "at sup pack a RM-1 --branch a-b",
-               "at sup pack a RM-1 --branch a=-x", "at sup pack a RM-1 --branch A=x", "at sup pack a RM-1 --branch 'a=$(x)'",
-               "at sup pack a RM-1 --parallel --parallel", "at sup start-pack a --branch a=b"]
+        ok = ["at sup pack a TASK-1 --branch a-b=feat/x", "at sup pack a TASK-1 --branch sib=dev --branch hub=main --parallel",
+              "at sup pack a TASK-1 --branch=sib=release-1.2"]
+        bad = ["at sup pack a TASK-1 --branch a-b=feat/x;ls", "at sup pack a TASK-1 --branch 'a=b c'", "at sup pack a TASK-1 --branch a-b",
+               "at sup pack a TASK-1 --branch a=-x", "at sup pack a TASK-1 --branch A=x", "at sup pack a TASK-1 --branch 'a=$(x)'",
+               "at sup pack a TASK-1 --parallel --parallel", "at sup start-pack a --branch a=b"]
         for cmd in ok:
             self.assertTrue(g.decide(cmd, None, TABLES, "chat1")[0], cmd)
         for cmd in bad:
@@ -114,8 +114,8 @@ class ChatToken(unittest.TestCase):
 
     def test_chat_commands(self):
         cmds = ["at sup instruct x", "at sup answer Q1 x --owner", "at sup start-pack alpha",
-                "at sup pause-pack alpha", "at sup close-pack alpha", "at sup order alpha RM-1", "at sup cap 3",
-                "at sup accept-tip alpha sib", "at sup pack alpha RM-1 RM-2 --parallel"]
+                "at sup pause-pack alpha", "at sup close-pack alpha", "at sup order alpha TASK-1", "at sup cap 3",
+                "at sup accept-tip alpha sib", "at sup pack alpha TASK-1 TASK-2 --parallel"]
         for cmd in cmds:  # no token set
             self.assertEqual(g.decide(cmd, None, TABLES, "chat1"), (False, g.NO_TOKEN), cmd)
         os.environ["AGENTS_SUP_CHAT_TOKEN"] = "a1b2c3d4e5f60718"  # token set, file missing

@@ -29,7 +29,7 @@ in task_lanes.py, not from three `partition(":")` calls.
    resources known".
 8. [M] Q8: a task whose file is in the archive directory counts as done for the pack check, as `_blockers`
    already counts it. Test: paused pack, one task archived by hand, `start-pack` restarts.
-9. [M] S3: the phase test matches `Phase <number>` after a task id (`RM-281 Phase 1`, `RM-281 phase 2`), not the
+9. [M] S3: the phase test matches `Phase <number>` after a task id (`TASK-281 Phase 1`, `TASK-281 phase 2`), not the
    bare word anywhere in the cell. Test `TST-2 (after its phase-out)` passes.
 10. [M] X1: a phase heading printed in a problem line goes through the cut-and-clean used elsewhere
     (`sup_state._clean` or the local `_cut`), so no control character and at most 60 characters reach the output.

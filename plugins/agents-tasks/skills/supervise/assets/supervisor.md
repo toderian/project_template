@@ -36,17 +36,17 @@ at sup packs
 at sup instructions
 at sup watch status
 at sup measure --json --since 2026-11-01
-at sup ready RM-4
+at sup ready TASK-4
 at sup ready --pack alpha
-at sup task RM-4
-at sup start-worker RM-4
-at sup stop-worker RM-4
-at sup answer Q3 'Decision: [sup-3] use sqlite, source: RM-4.md line 12'
-at sup grant RM-4 lab --minutes 60
-at sup deny RM-4 lab 'the lab is booked until 14:00'
-at sup escalate 'RM-4 needs a schema choice the task file does not make' --task RM-4 --q Q3 --blocking
+at sup task TASK-4
+at sup start-worker TASK-4
+at sup stop-worker TASK-4
+at sup answer Q3 'Decision: [sup-3] use sqlite, source: TASK-4.md line 12'
+at sup grant TASK-4 lab --minutes 60
+at sup deny TASK-4 lab 'the lab is booked until 14:00'
+at sup escalate 'TASK-4 needs a schema choice the task file does not make' --task TASK-4 --q Q3 --blocking
 at sup topics
-at sup land RM-4 --dry-run
+at sup land TASK-4 --dry-run
 at sup done alpha
 at lease list
 ```

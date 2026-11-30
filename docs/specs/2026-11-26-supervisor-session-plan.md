@@ -412,19 +412,19 @@ Downstream work, not this repo, done after the release that carries Phases 1 and
 main checkout needs the owner.
 
 - One resource policy, decided (D13): the supervisor's operators control rm1, rm2, the canary and
-  the target under leases, with standing approval. The hub documents that disagree (RM-268, RM-276,
+  the target under leases, with standing approval. The hub documents that disagree (TASK-268, TASK-276,
   `scan-target.md`) are rewritten to say so, with the restore step of each resource.
 - The main hub checkout is committed or cleaned (191 entries), and the split run state is reconciled.
 - The hub's `AGENTS.md` rule "work on the default branch" gets the exception for task worktrees.
 - About 35 dead worktrees are pruned; the roadmap's Now and Next are rebuilt.
 - The profile `redmesh`: every area (RM, RMP, RMM, EG, EGM); resources `lab`, `canary`, `target-mode`,
   `tunnel-35543`, `edge-node-ver`, `full-suite`; the branch pattern.
-- The hub rule "children stay open until the owner's merge" (RM-268 D41) is replaced by: a child
+- The hub rule "children stay open until the owner's merge" (TASK-268 D41) is replaced by: a child
   closes when its work is done, and the parent closes after the merges.
 - The lab operations become wrapper scripts; `scan_run.py monitor` runs detached; the lab binding
   file is reachable from a task worktree.
-- Two packs are prepared. Candidates from the dry run: RM-152 (edge only, no lab) and RM-275 (edge
-  only, lab). RM-276 stays out; a live session holds it.
+- Two packs are prepared. Candidates from the dry run: TASK-152 (edge only, no lab) and TASK-275 (edge
+  only, lab). TASK-276 stays out; a live session holds it.
 
 ## Order
 
@@ -561,7 +561,7 @@ found: eleven statements the Claude Code documentation contradicts (among them t
 not bound Bash, that no per-subagent Bash allow-list exists, that plugin agents ignore
 `permissionMode` and `hooks`, and that the prompt cache is 5 minutes); no worker-side protocol; a
 timer wake slower than the owner is today; a days-long session as the measured anti-pattern; no
-endgame; and a pack model that would have made RM-268's 25 tasks serial and broken four of the hub's
+endgame; and a pack model that would have made TASK-268's 25 tasks serial and broken four of the hub's
 rules. Version 2 is the reshape. Version 1 was never committed.
 
 Build (2026-11-26): Phases 1 to 4 were built in one day as parallel lanes: `sup.py` and the guard

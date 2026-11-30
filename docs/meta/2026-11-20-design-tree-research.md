@@ -47,7 +47,7 @@ submodules, including UI and UX rules, so that every task points at the design f
   `Resource updates` appears in 220 of 221 archived tasks; 83 name a contract.
 - **Truth layering is the main defect.** `contracts/engagements.md` stacks Target v3, v4, v2 and a
   340-line v1 body, with the rule "a later target wins". No file has a "current behaviour" heading.
-- **Docs already contradict each other.** `multi-tenant-workspaces.md:6-9` says RM-107 is not merged;
+- **Docs already contradict each other.** `multi-tenant-workspaces.md:6-9` says TASK-107 is not merged;
   `engagements.md:4-6` says it merged on 2026-09-29. ADR 0002 describes an engagement that carries
   Rules of Engagement; `engagements.md:62-65` (Target v4) removed them.
 - **Decisions are scattered.** An estimated 150 to 250 dated decisions sit in contract prose, numbered

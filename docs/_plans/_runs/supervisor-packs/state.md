@@ -40,7 +40,7 @@ Ruling: a worker that removes its Repos row before landing leaves pack tips behi
 Note: Phase 2 fix 1: code net +49 (sup_workers.py, sup_digest.py)
 Phase 2: complete; fix round 1 (9 addressed), re-review: security PASS, quality 3 open, fixed by the orchestrator in round 2 with tests
 Ruling: phase 2 code net 176 against the ceiling of 120 — accepted, the excess is pack_for_land, tips read from the hub commit, close-pack keeping ignored files and Refused handling in the digest, each asked for by a review finding — cost if wrong: the final simplicity review names what to merge
-Interface: sup_state.landing_message(hub_dir, branch, task) -> message of the commit with the whole line `Archive: refs/archive/task/<ID>`, or ''  (phase 2; also fixes a 1.17.0 defect: RM-1 matched the commit of RM-10)
+Interface: sup_state.landing_message(hub_dir, branch, task) -> message of the commit with the whole line `Archive: refs/archive/task/<ID>`, or ''  (phase 2; also fixes a 1.17.0 defect: TASK-1 matched the commit of TASK-10)
 Interface: sup_workers.pack_for_land(main, profile|None, task) -> (profile, pack) or (None, None); Refused when a pack with branches holds the task under another profile  (phase 2)
 Interface: sup_workers.land_ranges(main, pack, task) -> {slug: (branch, old, new)}; advance_tips(profile, pack, main, hub_commit_message); pack_ahead(hub, pack) -> {slug: (branch, n)}; _pack_wt(checkout, pack); _clean(path); _tip(checkout, branch)  (phase 2)
 Interface: sup_digest._pack_repo_problems / _pack_ready_lines / _ahead_lines return lines, never raise Refused; _branch_exists(hub, repo, branch, mp)  (phase 2)

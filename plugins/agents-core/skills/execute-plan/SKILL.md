@@ -171,7 +171,7 @@ permits it.
    `--code-repo <path>` to `init` (or `code_repo:` to the frontmatter): step 7 and the peer gate use it. Without `agents-tasks`, write `state.md`
    by hand from [references/run-state.md](references/run-state.md).
 4. Arm the run guard, on a resumed run too: `at run-guard arm <TASK-ID>` with every task of an
-   authorized chain (`at run-guard arm RM-280 RM-282 RM-276`), or the path of `state.md` for a plan
+   authorized chain (`at run-guard arm TASK-280 TASK-282 TASK-276`), or the path of `state.md` for a plan
    without the task ledger. Exit 3 means this harness has no hook for it: keep §"Run to the end" by
    hand. The guard ends itself when the tasks are archived; `at run-guard disarm` is the owner's.
    When the task's `### Unattended run` section says `Watch: on`, arm with the watchdog instead:

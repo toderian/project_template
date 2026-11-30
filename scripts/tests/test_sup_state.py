@@ -22,21 +22,21 @@ class State(unittest.TestCase):
         with self.assertRaises(ValueError): st.inbox("p", "../x")
 
     def test_packs_round_trip_with_defaults_and_find_their_task(self):
-        st.write_pack("p", {"name": "rm-152", "tasks": ["RM-152", "RM-153"]})
+        st.write_pack("p", {"name": "rm-152", "tasks": ["TASK-152", "TASK-153"]})
         self.assertEqual(st.read_pack("p", "rm-152")["state"], "new"); self.assertIsNone(st.read_pack("p", "none"))
-        self.assertEqual(st.pack_of("p", "RM-153")["name"], "rm-152"); self.assertIsNone(st.pack_of("p", "RM-9"))
+        self.assertEqual(st.pack_of("p", "TASK-153")["name"], "rm-152"); self.assertIsNone(st.pack_of("p", "TASK-9"))
         self.assertEqual([x["name"] for x in st.list_packs("p")], ["rm-152"])
 
     def test_workers_are_added_changed_found_and_dropped(self):
-        st.set_worker("p", "s1", task="RM-1", pack="a"); st.set_worker("p", "s2", task="RM-2", state="done")
+        st.set_worker("p", "s1", task="TASK-1", pack="a"); st.set_worker("p", "s2", task="TASK-2", state="done")
         st.set_worker("p", "s1", state="waiting", waiting_for="lab")
-        self.assertEqual(st.worker_for("p", task="RM-1")["waiting_for"], "lab"); self.assertEqual(len(st.workers("p")), 2)
+        self.assertEqual(st.worker_for("p", task="TASK-1")["waiting_for"], "lab"); self.assertEqual(len(st.workers("p")), 2)
         self.assertEqual([w["session"] for w in st.live_workers("p")], ["s1"])
         with self.assertRaises(ValueError): st.set_worker("p", "s1", state="asleep")
         st.drop_worker("p", "s1"); self.assertIsNone(st.worker_for("p", session="s1"))
 
     def test_events_get_rising_ids_and_the_cursor_only_moves_forward(self):
-        a = st.emit("p", "ask", task="RM-1", q="Q1"); b = st.emit("p", "done", task="RM-1", session="sess-0001")
+        a = st.emit("p", "ask", task="TASK-1", q="Q1"); b = st.emit("p", "done", task="TASK-1", session="sess-0001")
         self.assertEqual((a, b), (1, 2)); self.assertEqual([e["kind"] for e in st.events_since("p")], ["ask", "done"])
         st.advance("p", 1); self.assertEqual([e["id"] for e in st.events_since("p")], [2])
         st.advance("p", 0); self.assertEqual(st.cursor("p"), 1)
@@ -65,12 +65,12 @@ class State(unittest.TestCase):
         (d / "events.seq").write_text("1\n"); self.assertEqual(st.emit("p", "dead"), 3)
 
     def test_need_open_is_the_newest_need_after_the_last_grant_denial_or_release(self):
-        self.assertFalse(st.need_open("p", "RM-1", "lab"))
-        st.emit("p", "need", task="RM-1", resource="lab"); self.assertTrue(st.need_open("p", "RM-1", "lab"))
-        self.assertFalse(st.need_open("p", "RM-2", "lab")); self.assertFalse(st.need_open("p", "RM-1", "web"))
+        self.assertFalse(st.need_open("p", "TASK-1", "lab"))
+        st.emit("p", "need", task="TASK-1", resource="lab"); self.assertTrue(st.need_open("p", "TASK-1", "lab"))
+        self.assertFalse(st.need_open("p", "TASK-2", "lab")); self.assertFalse(st.need_open("p", "TASK-1", "web"))
         for kind in ("granted", "denied", "released"):
-            st.emit("p", kind, task="RM-1", resource="lab"); self.assertFalse(st.need_open("p", "RM-1", "lab"), kind)
-            st.emit("p", "need", task="RM-1", resource="lab"); self.assertTrue(st.need_open("p", "RM-1", "lab"), kind)
+            st.emit("p", kind, task="TASK-1", resource="lab"); self.assertFalse(st.need_open("p", "TASK-1", "lab"), kind)
+            st.emit("p", "need", task="TASK-1", resource="lab"); self.assertTrue(st.need_open("p", "TASK-1", "lab"), kind)
 
     def test_emit_does_not_parse_the_log(self):
         st.emit("p", "dead"); (st.profile_dir("p") / "events.jsonl").write_text("x" * 100)
@@ -88,23 +88,23 @@ class State(unittest.TestCase):
         hub = Path(self.tmp.name) / "hub"; hub.mkdir()
         g = lambda *a: subprocess.run(["git", "-C", str(hub), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
         g("init", "-q", "-b", "main"); g("commit", "-q", "--allow-empty", "-m", "base")
-        self.assertFalse(st.landed("p", "RM-1", hub))
-        g("update-ref", "refs/archive/task/RM-1", "HEAD"); self.assertFalse(st.landed("p", "RM-1", hub))
-        g("commit", "-q", "--allow-empty", "-m", "done\n\nArchive: refs/archive/task/RM-1"); self.assertTrue(st.landed("p", "RM-1", hub))
-        st.emit("p", "landed", task="RM-2"); self.assertTrue(st.landed("p", "RM-2", hub))
+        self.assertFalse(st.landed("p", "TASK-1", hub))
+        g("update-ref", "refs/archive/task/TASK-1", "HEAD"); self.assertFalse(st.landed("p", "TASK-1", hub))
+        g("commit", "-q", "--allow-empty", "-m", "done\n\nArchive: refs/archive/task/TASK-1"); self.assertTrue(st.landed("p", "TASK-1", hub))
+        st.emit("p", "landed", task="TASK-2"); self.assertTrue(st.landed("p", "TASK-2", hub))
         with self.assertRaises(ValueError): st.landed("p", "../x", hub)
 
     def test_a_question_is_closed_by_its_first_answer_only(self):
-        q = st.queue_add("p", "RM-1", "which branch?", ["a", "b"], "a"); self.assertEqual(q, "Q1")
+        q = st.queue_add("p", "TASK-1", "which branch?", ["a", "b"], "a"); self.assertEqual(q, "Q1")
         self.assertTrue(st.queue_close("p", q, "a", "sup")); self.assertFalse(st.queue_close("p", q, "b", "owner"))
         self.assertFalse(st.queue_close("p", "Q9", "a", "sup")); self.assertEqual(st.queue("p"), [])
         self.assertEqual(st.queue("p", open_only=False)[0]["answer"], "a"); self.assertEqual(st.queue_add("p", None, "x"), "Q2")
 
     def test_inbox_entries_are_numbered_per_task_and_acknowledged(self):
-        a = st.inbox_add("p", "RM-1", "use develop", q="Q1"); b = st.inbox_add("p", "RM-1", "no push", by="owner")
-        self.assertEqual((a, b), ("A1", "A2")); self.assertTrue(st.inbox_ack("p", "RM-1", "A1")); self.assertFalse(st.inbox_ack("p", "RM-1", "A7"))
-        self.assertEqual([r["id"] for r in st.inbox("p", "RM-1", unread_only=True)], ["A2"]); self.assertEqual(st.inbox("p", "RM-2"), [])
-        with self.assertRaises(ValueError): st.inbox_add("p", "RM-1", "x", by="worker")
+        a = st.inbox_add("p", "TASK-1", "use develop", q="Q1"); b = st.inbox_add("p", "TASK-1", "no push", by="owner")
+        self.assertEqual((a, b), ("A1", "A2")); self.assertTrue(st.inbox_ack("p", "TASK-1", "A1")); self.assertFalse(st.inbox_ack("p", "TASK-1", "A7"))
+        self.assertEqual([r["id"] for r in st.inbox("p", "TASK-1", unread_only=True)], ["A2"]); self.assertEqual(st.inbox("p", "TASK-2"), [])
+        with self.assertRaises(ValueError): st.inbox_add("p", "TASK-1", "x", by="worker")
 
     def test_config_has_defaults_and_instructions_and_touches_are_appended(self):
         self.assertEqual(st.config("p")["cap"], 3); self.assertEqual(st.set_config("p", cap=5)["cap"], 5); self.assertEqual(st.config("p")["land"], "auto")

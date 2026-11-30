@@ -42,7 +42,7 @@ adjudicate reviews. Extra units wait for the next wave. A child task with severa
 that runs its phases in order.
 
 Record the result in the run state before any dispatch:
-`Note: wave 1: lane A = phase 2; lane B = phase 3; lane C = RM-282`. If every wave has one lane,
+`Note: wave 1: lane A = phase 2; lane B = phase 3; lane C = TASK-282`. If every wave has one lane,
 stop here and use `agents-core:execute-plan`.
 
 ### 2. Open the run on the integration checkout

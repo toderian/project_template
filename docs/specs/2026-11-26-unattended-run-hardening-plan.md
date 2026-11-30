@@ -17,7 +17,7 @@ Built on 2026-11-26 (commit `54ad321`), `run-all.sh` green:
 - `agents-core:unattended-run` (readiness check, playback and grilling, scope, decision rule),
   `agents-core:execute-parallel`, `agents-core:ask`, `Decision:` lines.
 
-What it does not cover, from the RM-276 run of 2026-11-25 and from reading the design:
+What it does not cover, from the TASK-276 run of 2026-11-25 and from reading the design:
 
 | Gap | Seen as |
 |---|---|

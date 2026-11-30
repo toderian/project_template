@@ -64,7 +64,7 @@ elif a[:2] == ["sup", "worktree"]:
 """
 TASK = """| Field | Value |
 |---|---|
-| Task ID | RM-0 |
+| Task ID | TASK-0 |
 {rows}
 ## Ready task
 
@@ -74,7 +74,7 @@ Resources: none
 
 #### Phase 1: Build
 
-Files: `src/RM-0.py`
+Files: `src/TASK-0.py`
 - Checks: `true`
 - [ ] do it
 
@@ -119,7 +119,7 @@ class Workers(unittest.TestCase):
     def write_task(self, task, root=None, **rows):
         """A task file that passes `at sup ready`, with the meta rows given (`Repos`, `Blocked by`)."""
         d = (root or self.hub) / "docs/tasks_manager/_todos"; d.mkdir(parents=True, exist_ok=True)
-        (d / f"{task}-x.md").write_text(TASK.replace("RM-0", task).format(rows="".join(f"| {k.replace('_', ' ')} | {v} |\n" for k, v in rows.items())))
+        (d / f"{task}-x.md").write_text(TASK.replace("TASK-0", task).format(rows="".join(f"| {k.replace('_', ' ')} | {v} |\n" for k, v in rows.items())))
 
     def cli(self, *argv, profile=True):
         if argv[:1] == ("start-pack",) and self.fill and (pack := st.read_pack("p", argv[1])):  # start-pack reads every task file: write the ones a test did not
@@ -140,7 +140,7 @@ class Workers(unittest.TestCase):
         p = self.t / "at.log"
         return p.read_text().splitlines() if p.exists() else []
 
-    def running_pack(self, tasks=("RM-1", "RM-2", "RM-3"), parallel=False, name="a"):
+    def running_pack(self, tasks=("TASK-1", "TASK-2", "TASK-3"), parallel=False, name="a"):
         self.assertEqual(self.cli("pack", name, *tasks, *(["--parallel"] if parallel else []))[0], 0)
         rc, _, err = self.cli("start-pack", name); self.assertEqual(rc, 0, err)
 
@@ -148,41 +148,41 @@ class Workers(unittest.TestCase):
         with open(self.t / "sessions", "a") as f:
             f.write(sid + "\n")
 
-    def live_row(self, n=1, task="RM-1", **kw):
+    def live_row(self, n=1, task="TASK-1", **kw):
         st.set_worker("p", SID % n, **{"task": task, "mode": "bg", "cwd": str(self.t / "wt"), "state": "running", **kw})
         self.add_session(SID % n)
 
     def test_start_worker_refusals_each_give_exit_3_and_one_reason(self):
-        rc, _, err = self.cli("start-worker", "RM-1")
+        rc, _, err = self.cli("start-worker", "TASK-1")
         self.assertEqual((rc, err.count("\n")), (3, 1)); self.assertIn("no pack", err)
-        self.cli("pack", "a", "RM-1", "RM-2")
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn("new, not running", err)
+        self.cli("pack", "a", "TASK-1", "TASK-2")
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn("new, not running", err)
         self.cli("start-pack", "a")
         os.environ["FAKE_READY_RC"] = "1"
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn("Files: fence", err)
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn("Files: fence", err)
         self.assertEqual(st.workers("p"), [])  # a refused start leaves no row
         os.environ.pop("FAKE_READY_RC")
-        st.set_worker("p", SID % 9, task="RM-1", state="running")
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn("live worker", err)
+        st.set_worker("p", SID % 9, task="TASK-1", state="running")
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn("live worker", err)
         self.cli("cap", "1")
-        rc, _, err = self.cli("start-worker", "RM-2"); self.assertEqual(rc, 3); self.assertIn("cap 1", err)
+        rc, _, err = self.cli("start-worker", "TASK-2"); self.assertEqual(rc, 3); self.assertIn("cap 1", err)
         self.assertEqual(self.log(), [])
 
     def test_start_worker_registers_the_row_sets_the_environment_and_emits_started(self):
         self.running_pack()
         os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0="/dev/null",
                           AGENTS_SUP_ORIG_PATH="/usr/bin:/bin", PATH="/restricted:" + os.path.dirname(shutil.which("git")))  # git stays reachable for the landed check
-        rc, out, _ = self.cli("start-worker", "RM-1")
-        row = st.worker_for("p", task="RM-1")
-        self.assertEqual((rc, out), (0, f"started RM-1 {row['session']}\n"))
+        rc, out, _ = self.cli("start-worker", "TASK-1")
+        row = st.worker_for("p", task="TASK-1")
+        self.assertEqual((rc, out), (0, f"started TASK-1 {row['session']}\n"))
         self.assertRegex(row["session"], r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$")
         bg = self.log()[0]
-        self.assertEqual(bg["argv"][:5], ["--bg", "--name", "p-RM-1", "--permission-mode", "auto"])
+        self.assertEqual(bg["argv"][:5], ["--bg", "--name", "p-TASK-1", "--permission-mode", "auto"])
         self.assertEqual(open(self.t / "sessions").read().split(), [row["session"]])
-        self.assertEqual((bg["sup"], bg["task"], bg["cwd"]), ("p", "RM-1", os.path.realpath(self.t / "wt")))
+        self.assertEqual((bg["sup"], bg["task"], bg["cwd"]), ("p", "TASK-1", os.path.realpath(self.t / "wt")))
         self.assertEqual((bg["gitcfg"], bg["path"]), ([], "/usr/bin:/bin"))  # finding security-10
         for text in ("WAITING supervisor", "profile p", "at sup inbox --ack", "at sup release", "--minutes", "run the resource's script yourself",
-                     "You are on task/RM-1 in a task worktree on purpose"):
+                     "You are on task/TASK-1 in a task worktree on purpose"):
             self.assertIn(text, bg["argv"][-1])
         self.assertEqual((row["mode"], row["state"], row["pack"]), ("bg", "running", "a"))
         ev = st.events_since("p", 0)
@@ -191,8 +191,8 @@ class Workers(unittest.TestCase):
     def test_worker_model_is_fixed_at_launch_and_reviewer_model_reaches_the_prompt(self):
         self.running_pack()
         st.set_config("p", worker_model="claude-opus-4-1", reviewer_model="claude-sonnet-4-5")
-        self.assertEqual(self.cli("start-worker", "RM-1")[0], 0)
-        row = st.worker_for("p", task="RM-1")
+        self.assertEqual(self.cli("start-worker", "TASK-1")[0], 0)
+        row = st.worker_for("p", task="TASK-1")
         bg = self.log()[0]["argv"]
         self.assertEqual(bg[bg.index("--model") + 1], "claude-opus-4-1")
         self.assertIn("Dispatch every reviewer subagent with model claude-sonnet-4-5.", bg[-1])
@@ -200,82 +200,82 @@ class Workers(unittest.TestCase):
         self.assertTrue(sw.wake("p", row["session"], "go"))
         self.assertEqual(self.log()[-1]["argv"], ["--bg", "--resume", row["session"], "go"])  # a bg resume keeps the launch model
         st.set_config("p", worker_model=None, reviewer_model="bad model; x")
-        self.assertEqual((sw.model_flags("p"), sw.worker_prompt("p", "RM-2")),  # unset: opus, never the owner's default
-                         (["--model", "opus"], sw.WORKER_PROMPT.format(task="RM-2", profile="p")))
+        self.assertEqual((sw.model_flags("p"), sw.worker_prompt("p", "TASK-2")),  # unset: opus, never the owner's default
+                         (["--model", "opus"], sw.WORKER_PROMPT.format(task="TASK-2", profile="p")))
         st.set_config("p", worker_model="inherit")
         self.assertEqual(sw.model_flags("p"), [])
 
     def test_a_failed_start_leaves_no_row_and_the_retry_reuses_the_worktree(self):
         self.running_pack()
-        git(self.hub, "worktree", "add", "-q", "-b", "task/RM-1", str(self.t / "hub-rm-1"))
+        git(self.hub, "worktree", "add", "-q", "-b", "task/TASK-1", str(self.t / "hub-rm-1"))
         (self.t / "bg.fail").write_text("")
-        rc, _, err = self.cli("start-worker", "RM-1")
+        rc, _, err = self.cli("start-worker", "TASK-1")
         self.assertEqual(rc, 3); self.assertIn("Workspace not trusted", err)
         self.assertEqual((st.workers("p"), st.events_since("p", 0)), ([], []))
         (self.t / "bg.fail").unlink()
-        self.assertEqual(self.cli("start-worker", "RM-1")[0], 0)
-        self.assertEqual(st.worker_for("p", task="RM-1")["cwd"], str(self.t / "hub-rm-1"))
+        self.assertEqual(self.cli("start-worker", "TASK-1")[0], 0)
+        self.assertEqual(st.worker_for("p", task="TASK-1")["cwd"], str(self.t / "hub-rm-1"))
         self.assertFalse([l for l in self.at_log() if l.startswith("sup worktree")])
 
     def test_a_session_not_yet_in_agents_is_waited_for_and_one_that_never_shows_is_stopped(self):
         self.running_pack()
         (self.t / "agents.skip").write_text("2")
-        self.assertEqual(self.cli("start-worker", "RM-1")[0], 0)  # two empty answers, then the session shows
-        self.assertEqual(st.worker_for("p", task="RM-1")["state"], "running")
-        st.drop_worker("p", st.worker_for("p", task="RM-1")["session"])
+        self.assertEqual(self.cli("start-worker", "TASK-1")[0], 0)  # two empty answers, then the session shows
+        self.assertEqual(st.worker_for("p", task="TASK-1")["state"], "running")
+        st.drop_worker("p", st.worker_for("p", task="TASK-1")["session"])
         (self.t / "agents.fail").write_text("")
-        rc, _, err = self.cli("start-worker", "RM-1")
+        rc, _, err = self.cli("start-worker", "TASK-1")
         self.assertEqual(rc, 3); self.assertIn("not in `claude agents`", err)
         self.assertEqual(st.workers("p"), [])
         self.assertEqual(self.log()[-1]["argv"][0], "stop")  # the orphan is stopped, not left running
 
     def test_a_starting_row_counts_against_the_cap_so_two_starts_cannot_both_pass(self):
-        self.running_pack(("RM-1", "RM-2"), parallel=True); self.cli("cap", "1")
-        st.set_worker("p", SID % 1, task="RM-1", state="starting")
-        rc, _, err = self.cli("start-worker", "RM-2"); self.assertEqual(rc, 3); self.assertIn("cap 1", err)
+        self.running_pack(("TASK-1", "TASK-2"), parallel=True); self.cli("cap", "1")
+        st.set_worker("p", SID % 1, task="TASK-1", state="starting")
+        rc, _, err = self.cli("start-worker", "TASK-2"); self.assertEqual(rc, 3); self.assertIn("cap 1", err)
 
     def test_headless_start_uses_claude_p_with_a_session_id_and_records_the_pid(self):
         self.running_pack()
-        rc, out, _ = self.cli("start-worker", "RM-1", "--headless"); self.assertEqual(rc, 0)
-        row = st.worker_for("p", task="RM-1")
+        rc, out, _ = self.cli("start-worker", "TASK-1", "--headless"); self.assertEqual(rc, 0)
+        row = st.worker_for("p", task="TASK-1")
         self.assertEqual(row["mode"], "headless"); self.assertRegex(row["session"], r"^[0-9a-f-]{36}$"); self.assertGreater(row["pid"], 0)
         self.assertTrue((st.profile_dir("p") / "logs").is_dir())
         for _ in range(100):
             if self.log(): break
             time.sleep(0.05)
         self.assertEqual(self.log()[0]["argv"][:6], ["-p", "--session-id", row["session"], "--permission-mode", "auto", "--model"])
-        self.assertEqual(self.cli("stop-worker", "RM-1")[0], 0)
+        self.assertEqual(self.cli("stop-worker", "TASK-1")[0], 0)
         st.set_config("p", worker_model="claude-opus-4-1")
-        self.assertEqual(self.cli("start-worker", "RM-2", "--headless")[0], 0)
+        self.assertEqual(self.cli("start-worker", "TASK-2", "--headless")[0], 0)
         for _ in range(100):
             if len(self.log()) > 1 and self.log()[-1]["argv"][0] == "-p": break
             time.sleep(0.05)
         self.assertEqual(self.log()[-1]["argv"][3:7], ["--permission-mode", "auto", "--model", "claude-opus-4-1"])
 
     def test_stop_worker_marks_the_row_first_then_stops_the_short_id(self):
-        self.running_pack(); self.cli("start-worker", "RM-1"); sid = st.worker_for("p", task="RM-1")["session"]
-        rc, _, _ = self.cli("stop-worker", "RM-1"); self.assertEqual(rc, 0)
+        self.running_pack(); self.cli("start-worker", "TASK-1"); sid = st.worker_for("p", task="TASK-1")["session"]
+        rc, _, _ = self.cli("stop-worker", "TASK-1"); self.assertEqual(rc, 0)
         self.assertEqual(self.log()[-1]["argv"], ["stop", sid[:8]])
-        row = st.worker_for("p", task="RM-1"); self.assertEqual((row["state"], row["stopped_by"]), ("stopped", "owner"))
-        self.assertEqual(self.cli("stop-worker", "RM-1")[0], 3)
+        row = st.worker_for("p", task="TASK-1"); self.assertEqual((row["state"], row["stopped_by"]), ("stopped", "owner"))
+        self.assertEqual(self.cli("stop-worker", "TASK-1")[0], 3)
         self.assertNotIn("sup:", (st.profile_dir("p") / "touch.log").read_text())
 
     def test_stop_worker_from_a_supervisor_session_is_not_the_owner_and_a_failed_stop_restores_the_row(self):
         self.live_row(1, state="waiting", waiting_for="lab")
         os.environ["CLAUDE_CODE_SESSION_ID"] = "some-supervisor-session"
-        self.assertEqual(self.cli("stop-worker", "RM-1")[0], 0)
-        row = st.worker_for("p", task="RM-1"); self.assertEqual((row["state"], row["stopped_by"]), ("stopped", "sup"))
-        self.assertIn("\tsup: stop-worker RM-1", (st.profile_dir("p") / "touch.log").read_text())
+        self.assertEqual(self.cli("stop-worker", "TASK-1")[0], 0)
+        row = st.worker_for("p", task="TASK-1"); self.assertEqual((row["state"], row["stopped_by"]), ("stopped", "sup"))
+        self.assertIn("\tsup: stop-worker TASK-1", (st.profile_dir("p") / "touch.log").read_text())
         st.set_worker("p", SID % 1, state="waiting", waiting_for="lab", stopped_by=None)
         (self.t / "stop.fail").write_text("")
-        self.assertEqual(self.cli("stop-worker", "RM-1")[0], 3)
-        row = st.worker_for("p", task="RM-1"); self.assertEqual((row["state"], row["waiting_for"]), ("waiting", "lab"))
+        self.assertEqual(self.cli("stop-worker", "TASK-1")[0], 3)
+        row = st.worker_for("p", task="TASK-1"); self.assertEqual((row["state"], row["waiting_for"]), ("waiting", "lab"))
 
     def test_a_bg_start_carries_the_identity_in_settings_and_blanks_stale_values(self):
         os.environ["AGENTS_SUP_CHAT_TOKEN"] = "x" * 32; os.environ["AGENTS_SUP_ORIG_PATH"] = "/usr/bin:/bin"
-        flags = sw.bg_env_flags(sw.clean_env(AGENTS_SUPERVISOR="p", AGENTS_SUP_TASK="RM-1"))
+        flags = sw.bg_env_flags(sw.clean_env(AGENTS_SUPERVISOR="p", AGENTS_SUP_TASK="TASK-1"))
         self.assertEqual(flags[0], "--settings")
-        self.assertEqual(json.loads(flags[1])["env"], {"AGENTS_SUPERVISOR": "p", "AGENTS_SUP_TASK": "RM-1", "AGENTS_SUP_TOPIC": "",
+        self.assertEqual(json.loads(flags[1])["env"], {"AGENTS_SUPERVISOR": "p", "AGENTS_SUP_TASK": "TASK-1", "AGENTS_SUP_TOPIC": "",
                                                        "AGENTS_SUP_CHAT_TOKEN": "", "AGENTS_SUP_ORIG_PATH": "", "PATH": "/usr/bin:/bin"})
 
     def test_wake_stops_then_resumes_in_the_row_cwd_with_the_task_environment(self):
@@ -288,9 +288,9 @@ class Workers(unittest.TestCase):
                                                       ["--bg", "--resume", SID % 1, "go"]])
         for c in calls:
             if c["argv"][0] == "stop":  # the global listing needs no task environment
-                self.assertEqual((c["cwd"], c["sup"], c["task"], c["path"]), (str(self.t / "wt"), "p", "RM-1", "/usr/bin:/bin"))
+                self.assertEqual((c["cwd"], c["sup"], c["task"], c["path"]), (str(self.t / "wt"), "p", "TASK-1", "/usr/bin:/bin"))
         self.assertEqual(calls[-1]["cwd"], str(self.t / "wt"))  # the resume: its env is the one saved at launch (--settings)
-        self.assertEqual(st.worker_for("p", task="RM-1")["state"], "waiting")  # the caller (the watcher) sets `running`
+        self.assertEqual(st.worker_for("p", task="TASK-1")["state"], "waiting")  # the caller (the watcher) sets `running`
         os.environ["FAKE_RESUME_RC"] = "1"
         self.assertFalse(sw.wake("p", SID % 1, "go"))
 
@@ -304,16 +304,16 @@ class Workers(unittest.TestCase):
         self.assertTrue(sw.wake("p", SID % 1, "go"))  # stop failed but the session is already stopped
 
     def test_wake_never_puts_a_bad_session_into_argv(self):
-        st.set_worker("p", "--dangerously-skip-permissions", task="RM-3", mode="bg", state="stopped", cwd=str(self.t / "wt"))
+        st.set_worker("p", "--dangerously-skip-permissions", task="TASK-3", mode="bg", state="stopped", cwd=str(self.t / "wt"))
         self.assertFalse(sw.wake("p", "--dangerously-skip-permissions", "go")); self.assertEqual(self.log(), [])
         self.live_row(1)
-        self.assertEqual(self.cli("stop-worker", "RM-1")[0], 0)
-        st.set_worker("p", "-bad", task="RM-2", state="running", mode="bg")
-        before = len(self.log()); self.assertEqual(self.cli("stop-worker", "RM-2")[0], 3); self.assertEqual(len(self.log()), before)
-        self.assertEqual(st.worker_for("p", task="RM-2")["state"], "running")
+        self.assertEqual(self.cli("stop-worker", "TASK-1")[0], 0)
+        st.set_worker("p", "-bad", task="TASK-2", state="running", mode="bg")
+        before = len(self.log()); self.assertEqual(self.cli("stop-worker", "TASK-2")[0], 3); self.assertEqual(len(self.log()), before)
+        self.assertEqual(st.worker_for("p", task="TASK-2")["state"], "running")
 
     def test_headless_wake_resumes_with_claude_p(self):
-        st.set_worker("p", SID % 1, task="RM-1", mode="headless", state="waiting", cwd=str(self.t / "wt"), pid=999999999)
+        st.set_worker("p", SID % 1, task="TASK-1", mode="headless", state="waiting", cwd=str(self.t / "wt"), pid=999999999)
         pid = sw.wake("p", SID % 1, "go")
         self.assertGreater(pid, 1)  # the Popen pid, for the row
         for _ in range(100):
@@ -324,13 +324,13 @@ class Workers(unittest.TestCase):
         self.assertEqual(sw.wake("p", SID % 1, "go2") > 1, True)
         time.sleep(0.3)  # each wake has its own log file, so each stays JSON
         logs = sorted(p.name for p in (st.profile_dir("p") / "logs").iterdir())
-        self.assertEqual(logs, ["RM-1.wake-1.json", "RM-1.wake-2.json"])
+        self.assertEqual(logs, ["TASK-1.wake-1.json", "TASK-1.wake-2.json"])
         self.assertEqual(self.log()[-1]["argv"][3:7], ["--permission-mode", "auto", "--model", "claude-opus-4-1"])
 
     def test_a_headless_start_follows_worker_mode_and_the_prompt_says_arm_and_never_disarm(self):
         self.running_pack(); st.set_config("p", worker_mode="headless")
-        self.assertEqual(self.cli("start-worker", "RM-1")[0], 0)
-        self.assertEqual(st.worker_for("p", task="RM-1")["mode"], "headless")
+        self.assertEqual(self.cli("start-worker", "TASK-1")[0], 0)
+        self.assertEqual(st.worker_for("p", task="TASK-1")["mode"], "headless")
         for _ in range(100):
             if self.log(): break
             time.sleep(0.05)
@@ -343,17 +343,17 @@ class Workers(unittest.TestCase):
             self.assertIn(rule, p)
 
     def test_wake_due_wakes_once_per_inbox_id_and_never_on_a_final_dead_or_a_fresh_claim(self):
-        row = lambda **kw: {"session": SID % 1, "task": "RM-1", "state": "stopped", **kw}
-        st.inbox_add("p", "RM-1", "go")
+        row = lambda **kw: {"session": SID % 1, "task": "TASK-1", "state": "stopped", **kw}
+        st.inbox_add("p", "TASK-1", "go")
         self.assertIsNotNone(sw.wake_due("p", row()))
         self.assertIsNone(sw.wake_due("p", row(woken="A1")))  # already woken for A1
         self.assertIsNone(sw.wake_due("p", row(dead_key="A1")))
         self.assertIsNone(sw.wake_due("p", row(waking=st.now())))
         self.assertIsNotNone(sw.wake_due("p", row(waking="2020-01-01T00:00:00+0000")))  # an old claim expires
         self.assertIsNotNone(sw.wake_due("p", row(woken="A1", restart_pending=True, restarts=1)))
-        st.inbox_add("p", "RM-1", "more")
+        st.inbox_add("p", "TASK-1", "more")
         self.assertIsNotNone(sw.wake_due("p", row(woken="A1", dead_key="A1")))  # a new entry
-        st.set_worker("p", SID % 2, task="RM-2", state="stopped", waking=st.now())
+        st.set_worker("p", SID % 2, task="TASK-2", state="stopped", waking=st.now())
         self.assertEqual(sw.slots_used("p"), 1)  # a claim counts against the cap
 
     def test_is_alive_checks_the_agents_pid_and_a_failing_call_is_unknown(self):
@@ -369,80 +369,80 @@ class Workers(unittest.TestCase):
         self.assertTrue(sw.is_alive({"session": SID % 1, "mode": "headless", "pid": 999999999, "state": "waiting"}))
 
     def test_next_tasks_serial_moves_on_only_when_the_previous_task_is_landed(self):
-        self.running_pack(("RM-1", "RM-2", "RM-3"), name="s")
-        self.assertEqual(sw.next_tasks("p"), ["RM-1"])
-        st.set_worker("p", SID % 1, task="RM-1", state="running")
+        self.running_pack(("TASK-1", "TASK-2", "TASK-3"), name="s")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-1"])
+        st.set_worker("p", SID % 1, task="TASK-1", state="running")
         self.assertEqual(sw.next_tasks("p"), [])
         st.set_worker("p", SID % 1, state="done")
         self.assertEqual(sw.next_tasks("p"), [])  # done is not landed (finding 10)
-        st.emit("p", "landed", task="RM-1")
-        self.assertEqual(sw.next_tasks("p"), ["RM-2"])
-        st.set_worker("p", SID % 2, task="RM-2", state="stopped")
+        st.emit("p", "landed", task="TASK-1")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-2"])
+        st.set_worker("p", SID % 2, task="TASK-2", state="stopped")
         self.assertEqual(sw.next_tasks("p"), [])
         self.cli("pause-pack", "s")
         self.assertEqual(sw.next_tasks("p"), [])
 
     def test_next_tasks_parallel_gives_all_under_the_cap_and_a_row_due_for_a_wake_holds_a_slot(self):
-        self.running_pack(("RM-7", "RM-8", "RM-9", "RM-10"), parallel=True, name="q")
-        self.assertEqual(sw.next_tasks("p"), ["RM-7", "RM-8", "RM-9"])
-        st.set_worker("p", SID % 1, task="RM-7", state="running")
-        self.assertEqual(sw.next_tasks("p"), ["RM-8", "RM-9"])
+        self.running_pack(("TASK-7", "TASK-8", "TASK-9", "TASK-10"), parallel=True, name="q")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-7", "TASK-8", "TASK-9"])
+        st.set_worker("p", SID % 1, task="TASK-7", state="running")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-8", "TASK-9"])
         self.cli("cap", "2")
-        self.assertEqual(sw.next_tasks("p"), ["RM-8"])
-        st.set_worker("p", SID % 1, state="stopped"); st.set_worker("p", SID % 2, task="RM-8", state="running")
-        st.inbox_add("p", "RM-7", "go")
-        self.assertEqual(sw.next_tasks("p"), [])  # RM-7 is stopped with an answer: its slot is kept for the wake
-        st.inbox_ack("p", "RM-7", "A1")
-        self.assertEqual(sw.next_tasks("p"), ["RM-9"])
+        self.assertEqual(sw.next_tasks("p"), ["TASK-8"])
+        st.set_worker("p", SID % 1, state="stopped"); st.set_worker("p", SID % 2, task="TASK-8", state="running")
+        st.inbox_add("p", "TASK-7", "go")
+        self.assertEqual(sw.next_tasks("p"), [])  # TASK-7 is stopped with an answer: its slot is kept for the wake
+        st.inbox_ack("p", "TASK-7", "A1")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-9"])
 
     def test_wake_due_skips_owner_stops_paused_packs_acked_entries_and_exhausted_causes(self):
-        self.running_pack(("RM-1",), name="q")
-        row = lambda **kw: {"session": SID % 1, "task": "RM-1", "state": "stopped", **kw}
+        self.running_pack(("TASK-1",), name="q")
+        row = lambda **kw: {"session": SID % 1, "task": "TASK-1", "state": "stopped", **kw}
         self.assertIsNone(sw.wake_due("p", row()))
-        st.inbox_add("p", "RM-1", "go")
-        self.assertEqual(sw.wake_due("p", row())[0], "Read your answers with: at sup inbox --task RM-1")
+        st.inbox_add("p", "TASK-1", "go")
+        self.assertEqual(sw.wake_due("p", row())[0], "Read your answers with: at sup inbox --task TASK-1")
         self.assertIsNone(sw.wake_due("p", row(stopped_by="owner")))
         self.assertIsNone(sw.wake_due("p", row(wake_fail=3, wake_key="A1")))
         self.assertIsNotNone(sw.wake_due("p", row(wake_fail=3, wake_key="A0")))  # a new inbox entry is a new cause
         self.assertEqual(sw.wake_due("p", row(state="running")), None)
         self.cli("pause-pack", "q"); self.assertIsNone(sw.wake_due("p", row()))
-        self.cli("start-pack", "q"); st.inbox_ack("p", "RM-1", "A1"); self.assertIsNone(sw.wake_due("p", row()))
+        self.cli("start-pack", "q"); st.inbox_ack("p", "TASK-1", "A1"); self.assertIsNone(sw.wake_due("p", row()))
         self.assertTrue(sw.wake_due("p", row(restart_pending=True))[0].startswith("Continue the task."))
 
     def test_every_command_but_packs_refuses_in_a_worker_session(self):
-        os.environ["AGENTS_SUP_TASK"] = "RM-1"
-        for argv in (("pack", "a", "RM-1"), ("cap", "2"), ("start-worker", "RM-1"), ("stop-worker", "RM-1")):
+        os.environ["AGENTS_SUP_TASK"] = "TASK-1"
+        for argv in (("pack", "a", "TASK-1"), ("cap", "2"), ("start-worker", "TASK-1"), ("stop-worker", "TASK-1")):
             rc, _, err = self.cli(*argv); self.assertEqual(rc, 3, argv); self.assertIn("not for a worker", err)
         self.assertEqual(self.cli("packs")[0], 0)
 
     def test_an_agent_session_without_a_chat_token_may_write_a_new_pack_but_not_start_or_replace_a_started_one(self):
         os.environ["CLAUDE_CODE_SESSION_ID"] = "agent-session"
-        rc, _, err = self.cli("pack", "a", "RM-1", "RM-2"); self.assertEqual(rc, 0, err)
+        rc, _, err = self.cli("pack", "a", "TASK-1", "TASK-2"); self.assertEqual(rc, 0, err)
         rc, _, err = self.cli("start-pack", "a"); self.assertEqual(rc, 3); self.assertIn("only the owner's chat", err)
-        os.environ.pop("CLAUDE_CODE_SESSION_ID"); self.running_pack(("RM-1", "RM-2"))
+        os.environ.pop("CLAUDE_CODE_SESSION_ID"); self.running_pack(("TASK-1", "TASK-2"))
         os.environ["CLAUDE_CODE_SESSION_ID"] = "agent-session"
         for state in ("running", "paused"):
             st.write_pack("p", {**st.read_pack("p", "a"), "state": state})
-            rc, _, err = self.cli("pack", "a", "RM-1"); self.assertEqual(rc, 3, state); self.assertIn(f"is {state}", err)
-        st.set_worker("p", "agent-session", task="RM-1", state="running", mode="bg")  # now a registered worker
-        rc, _, err = self.cli("pack", "b", "RM-3"); self.assertEqual(rc, 3); self.assertIn("worker session", err)
+            rc, _, err = self.cli("pack", "a", "TASK-1"); self.assertEqual(rc, 3, state); self.assertIn(f"is {state}", err)
+        st.set_worker("p", "agent-session", task="TASK-1", state="running", mode="bg")  # now a registered worker
+        rc, _, err = self.cli("pack", "b", "TASK-3"); self.assertEqual(rc, 3); self.assertIn("worker session", err)
         self.assertIsNone(st.read_pack("p", "b"))
 
     def test_pack_order_and_cap_validation_and_touch_log(self):
-        self.assertEqual(self.cli("pack", "a", "RM-1", "bad")[0], 2)
-        self.assertEqual(self.cli("pack", "a", "RM-1", "RM-1")[0], 2)
-        self.assertEqual(self.cli("pack", "a", "RM-1", "RM-2", "RM-3")[0], 0)
-        self.assertEqual(self.cli("pack", "b", "RM-3")[0], 3)
-        self.assertEqual(self.cli("pack", "a", "RM-1", "RM-2")[0], 0)
-        self.assertEqual(self.cli("order", "a", "RM-2", "RM-3")[0], 2)
-        self.assertEqual(self.cli("order", "a", "RM-2", "RM-1")[0], 0)
-        self.assertEqual(st.read_pack("p", "a")["tasks"], ["RM-2", "RM-1"])
-        self.assertEqual(self.cli("order", "zz", "RM-1")[0], 3)
+        self.assertEqual(self.cli("pack", "a", "TASK-1", "bad")[0], 2)
+        self.assertEqual(self.cli("pack", "a", "TASK-1", "TASK-1")[0], 2)
+        self.assertEqual(self.cli("pack", "a", "TASK-1", "TASK-2", "TASK-3")[0], 0)
+        self.assertEqual(self.cli("pack", "b", "TASK-3")[0], 3)
+        self.assertEqual(self.cli("pack", "a", "TASK-1", "TASK-2")[0], 0)
+        self.assertEqual(self.cli("order", "a", "TASK-2", "TASK-3")[0], 2)
+        self.assertEqual(self.cli("order", "a", "TASK-2", "TASK-1")[0], 0)
+        self.assertEqual(st.read_pack("p", "a")["tasks"], ["TASK-2", "TASK-1"])
+        self.assertEqual(self.cli("order", "zz", "TASK-1")[0], 3)
         self.cli("start-pack", "a")
-        st.set_worker("p", SID % 3, task="RM-1", state="running")
-        self.assertEqual(self.cli("order", "a", "RM-2")[0], 0)
-        self.assertEqual(st.read_pack("p", "a")["tasks"], ["RM-1", "RM-2"])
-        self.assertEqual(self.cli("pack", "a", "RM-1")[0], 3)
+        st.set_worker("p", SID % 3, task="TASK-1", state="running")
+        self.assertEqual(self.cli("order", "a", "TASK-2")[0], 0)
+        self.assertEqual(st.read_pack("p", "a")["tasks"], ["TASK-1", "TASK-2"])
+        self.assertEqual(self.cli("pack", "a", "TASK-1")[0], 3)
         self.assertEqual(self.cli("close-pack", "a")[0], 3)
         for bad in (0, 9):
             self.assertEqual(self.cli("cap", str(bad))[0], 2)
@@ -451,7 +451,7 @@ class Workers(unittest.TestCase):
         for what in ("pack a", "start-pack a", "order a", "cap 8"):
             self.assertIn(what, log)
         self.assertNotIn("cap 9", log)
-        out = self.cli("packs")[1]; self.assertIn("a running serial RM-1 RM-2", out)
+        out = self.cli("packs")[1]; self.assertIn("a running serial TASK-1 TASK-2", out)
 
     # pack branches, pack worktrees, the worker's map and the one-task-per-repo rule
     def repos(self):
@@ -470,9 +470,9 @@ class Workers(unittest.TestCase):
 
     def test_start_pack_makes_branch_and_worktree_and_is_safe_twice_and_refuses_a_foreign_path(self):
         self.repos()
-        self.assertEqual(self.cli("pack", "a", "RM-1", "--branch", "sib=feat/x")[0], 0)
+        self.assertEqual(self.cli("pack", "a", "TASK-1", "--branch", "sib=feat/x")[0], 0)
         self.assertEqual(st.read_pack("p", "a")["branches"], {"sib": "feat/x"})
-        self.assertEqual(self.cli("pack", "a", "RM-1", "RM-2")[0], 0)  # written again without --branch: kept
+        self.assertEqual(self.cli("pack", "a", "TASK-1", "TASK-2")[0], 0)  # written again without --branch: kept
         self.assertEqual(st.read_pack("p", "a")["branches"], {"sib": "feat/x"})
         for _ in range(2):
             self.assertEqual(self.cli("start-pack", "a")[0], 0)
@@ -486,28 +486,28 @@ class Workers(unittest.TestCase):
     def test_start_pack_attaches_to_an_existing_branch_and_falls_back_to_the_checked_out_one_for_na(self):
         self.repos()
         git(self.sib, "branch", "feat/old"); git(self.sib, "commit", "-q", "--allow-empty", "-m", "later")
-        self.cli("pack", "a", "RM-1", "--branch", "sib=feat/old"); self.assertEqual(self.cli("start-pack", "a")[0], 0)
+        self.cli("pack", "a", "TASK-1", "--branch", "sib=feat/old"); self.assertEqual(self.cli("start-pack", "a")[0], 0)
         self.assertEqual(git(self.t / "sib-a", "symbolic-ref", "--short", "HEAD"), "feat/old")
         r = self.hub / ".config" / "repos.project.md"; r.write_text(r.read_text().replace("| dev | dev |", "| dev | N/A |"))
         git(self.sib, "checkout", "-q", "-b", "elsewhere")
-        self.cli("pack", "b", "RM-2", "--branch", "sib=feat/new")
+        self.cli("pack", "b", "TASK-2", "--branch", "sib=feat/new")
         rc, out, _ = self.cli("start-pack", "b")
         self.assertEqual(rc, 0); self.assertIn("branching from elsewhere", out)
         self.assertEqual(git(self.t / "sib-b", "rev-parse", "HEAD"), git(self.sib, "rev-parse", "elsewhere"))
 
     def test_hand_start_refuses_a_task_whose_repo_is_held_and_a_relative_map_path_and_a_linked_map_dir(self):
         self.repos()
-        for t in ("RM-1", "RM-2"):
+        for t in ("TASK-1", "TASK-2"):
             self.task_file(t, "`sib`")
-        self.cli("pack", "a", "RM-1", "RM-2", "--parallel", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
-        st.set_worker("p", SID % 1, task="RM-1", state="running")
-        rc, _, err = self.cli("start-worker", "RM-2"); self.assertEqual(rc, 3); self.assertIn("RM-1 holds repo 'sib'", err)
+        self.cli("pack", "a", "TASK-1", "TASK-2", "--parallel", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
+        st.set_worker("p", SID % 1, task="TASK-1", state="running")
+        rc, _, err = self.cli("start-worker", "TASK-2"); self.assertEqual(rc, 3); self.assertIn("TASK-1 holds repo 'sib'", err)
         (self.hub / ".local" / "repos.map").write_text("sib: rel/path\n")
-        rc, _, err = self.cli("pack", "c", "RM-5", "--branch", "sib=f/z"); self.assertEqual(rc, 3); self.assertIn("'sib' is not absolute", err)
+        rc, _, err = self.cli("pack", "c", "TASK-5", "--branch", "sib=f/z"); self.assertEqual(rc, 3); self.assertIn("'sib' is not absolute", err)
         (self.hub / ".local" / "repos.map").write_text(f"sib: {self.sib}\n")
-        st.drop_worker("p", SID % 1); self.task_file("RM-2", "hub", self.wt)
+        st.drop_worker("p", SID % 1); self.task_file("TASK-2", "hub", self.wt)
         (self.t / "elsewhere").mkdir(); (self.wt / ".local").symlink_to(self.t / "elsewhere")
-        rc, _, err = self.cli("start-worker", "RM-2"); self.assertEqual(rc, 3); self.assertIn("symbolic link", err)
+        rc, _, err = self.cli("start-worker", "TASK-2"); self.assertEqual(rc, 3); self.assertIn("symbolic link", err)
         self.assertEqual(list((self.t / "elsewhere").iterdir()), [])
 
     def test_pack_branch_refuses_an_unknown_slug_a_slug_without_a_map_line_and_a_bad_branch(self):
@@ -515,24 +515,24 @@ class Workers(unittest.TestCase):
         for argv, word in ((("--branch", "nope=x"), "'nope'"), (("--branch", "a-b=x"), "'a-b' has no path"),
                            (("--branch", "sib=-x"), "not a usable"), (("--branch", "sib=dev"), "default or integration"),
                            (("--branch", "sib=f/x", "--branch", "sib=f/y"), "twice"), (("--branch", "sib=a..b"), "not a usable")):
-            rc, _, err = self.cli("pack", "a", "RM-1", *argv)
+            rc, _, err = self.cli("pack", "a", "TASK-1", *argv)
             self.assertEqual(rc, 3, argv); self.assertIn(word, err)
         self.assertIsNone(st.read_pack("p", "a"))
 
     def test_start_worker_writes_a_map_that_resolves_and_keeps_the_first_tip_in_the_pack(self):
         self.repos()
-        self.task_file("RM-1", "sib", self.wt)
-        self.cli("pack", "a", "RM-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
-        self.assertEqual(self.cli("start-worker", "RM-1")[0], 0)
+        self.task_file("TASK-1", "sib", self.wt)
+        self.cli("pack", "a", "TASK-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
+        self.assertEqual(self.cli("start-worker", "TASK-1")[0], 0)
         lines = (self.wt / ".local" / "repos.map").read_text().splitlines()
         self.assertIn(f"sib: {self.t / 'sib-a'}", lines); self.assertIn(f"hub: {self.hub}", lines)
-        row = st.worker_for("p", task="RM-1")
+        row = st.worker_for("p", task="TASK-1")
         tip = git(self.sib, "rev-parse", "dev")
         self.assertEqual(st.read_pack("p", "a")["tips"], {"sib": tip})
         git(self.t / "sib-a", "commit", "-q", "--allow-empty", "-m", "phase 1")
         self.cli("pause-pack", "a"); self.assertEqual(self.cli("start-pack", "a")[0], 0)
         self.assertEqual(st.read_pack("p", "a")["tips"], {"sib": tip})  # a second start-pack keeps the first tip
-        os.environ["FAKE_READY_RC"] = "1"; self.assertEqual(self.cli("start-worker", "RM-1")[0], 3); os.environ.pop("FAKE_READY_RC")
+        os.environ["FAKE_READY_RC"] = "1"; self.assertEqual(self.cli("start-worker", "TASK-1")[0], 3); os.environ.pop("FAKE_READY_RC")
         self.assertEqual(st.read_pack("p", "a")["tips"], {"sib": tip})  # and so does a failed worker start
         self.assertIn("one commit per phase", next(l for l in self.log() if l["argv"][0] == "--bg")["argv"][-1])
 
@@ -541,43 +541,43 @@ class Workers(unittest.TestCase):
         git(self.wt, "init", "-q", "-b", "main"); (self.wt / ".gitignore").write_text("lab\nnotes.txt\nout\n")  # the branch's own ignore lines decide
         conf = st.profile_dir("p") / "conf"; conf.mkdir()
         local = lambda *e: (conf / "profile.json").write_text(json.dumps({"local": list(e)}))
-        self.running_pack(); self.write_task("RM-1")
+        self.running_pack(); self.write_task("TASK-1")
         local("lab/results/", "notes.txt", "out/")  # a directory entry is created in the hub; a missing file entry is skipped, said
         (self.hub / "out").mkdir(); (self.hub / "out" / "a").write_text("x"); (self.wt / "out").mkdir()
-        rc, _, err = self.cli("start-worker", "RM-1")  # a real directory in the way
+        rc, _, err = self.cli("start-worker", "TASK-1")  # a real directory in the way
         self.assertEqual(rc, 3); self.assertIn(str(self.wt / "out"), err); self.assertEqual(st.workers("p"), [])
         (self.wt / "out").rmdir()
-        rc, out, _ = self.cli("start-worker", "RM-1")
+        rc, out, _ = self.cli("start-worker", "TASK-1")
         self.assertEqual(rc, 0); self.assertIn("local notes.txt: not in the hub, skipped", out)
         self.assertEqual(((self.wt / "lab/results").resolve(), (self.wt / "out/a").read_text()), (self.hub / "lab/results", "x"))
         self.assertFalse((self.wt / "notes.txt").exists())
-        st.drop_worker("p", st.worker_for("p", task="RM-1")["session"])
-        self.assertEqual(self.cli("start-worker", "RM-1")[0], 0)  # a restart keeps the links
-        st.drop_worker("p", st.worker_for("p", task="RM-1")["session"])
+        st.drop_worker("p", st.worker_for("p", task="TASK-1")["session"])
+        self.assertEqual(self.cli("start-worker", "TASK-1")[0], 0)  # a restart keeps the links
+        st.drop_worker("p", st.worker_for("p", task="TASK-1")["session"])
         (self.wt / "out").unlink(); (self.wt / "out").symlink_to(self.t)  # a link to elsewhere is never followed or replaced
-        self.assertEqual(self.cli("start-worker", "RM-1")[0], 3); self.assertEqual((self.wt / "out").resolve(), self.t)
+        self.assertEqual(self.cli("start-worker", "TASK-1")[0], 3); self.assertEqual((self.wt / "out").resolve(), self.t)
         for bad in ("../x", "/abs", ".local/repos.map", ".local", "a//b", "nope/", ":x"):  # not valid, or not ignored by git in the hub
-            local(bad); self.assertEqual(self.cli("start-worker", "RM-1")[0], 3, bad)
-        local("lab", "lab/x"); self.assertIn("parent of another", self.cli("start-worker", "RM-1")[2])
-        (conf / "profile.json").write_text("{bad"); self.assertIn("profile.json cannot be read", self.cli("start-worker", "RM-1")[2])
+            local(bad); self.assertEqual(self.cli("start-worker", "TASK-1")[0], 3, bad)
+        local("lab", "lab/x"); self.assertIn("parent of another", self.cli("start-worker", "TASK-1")[2])
+        (conf / "profile.json").write_text("{bad"); self.assertIn("profile.json cannot be read", self.cli("start-worker", "TASK-1")[2])
 
     def test_a_link_is_made_only_where_the_task_worktree_ignores_it_and_never_through_a_link_or_a_file(self):
         self.repos(); (self.hub / ".gitignore").write_text("shared/\nlab\nd\nf/x\nd/x\n"); (self.hub / "shared").mkdir()
         git(self.wt, "init", "-q", "-b", "main"); (self.wt / ".gitignore").write_text("shared/\nlab\nf\nf/x\n")
         conf = st.profile_dir("p") / "conf"; conf.mkdir()
         local = lambda e: (conf / "profile.json").write_text(json.dumps({"local": [e]}))
-        self.running_pack(); self.write_task("RM-1")
+        self.running_pack(); self.write_task("TASK-1")
         local("shared")  # `shared/` ignores a directory, not the link: the link would be committable
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn("does not ignore shared", err)
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn("does not ignore shared", err)
         self.assertFalse(os.path.lexists(self.wt / "shared")); self.assertTrue((self.hub / "shared").is_dir())
         (self.wt / "f").write_text("x"); local("f/x/")  # a file at a parent of the link
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn("cannot link", err)
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn("cannot link", err)
         (self.t / "other").mkdir(); (self.wt / "d").symlink_to(self.t / "other"); local("d/x/")  # a link at a parent
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn("would lie outside", err)
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn("would lie outside", err)
         self.assertEqual(list((self.t / "other").iterdir()), []); self.assertFalse((self.hub / "d").exists())
 
     def test_close_pack_removes_only_a_clean_worktree_at_the_tip_and_keeps_the_branch(self):
-        self.repos(); self.cli("pack", "a", "RM-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
+        self.repos(); self.cli("pack", "a", "TASK-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
         wt = self.t / "sib-a"; (wt / "half.py").write_text("x")
         rc, out, _ = self.cli("close-pack", "a"); self.assertEqual(rc, 0); self.assertIn("kept", out); self.assertIn("uncommitted changes", out); self.assertTrue(wt.exists())
         (wt / "half.py").unlink(); git(wt, "commit", "-q", "--allow-empty", "-m", "phase 1")
@@ -592,112 +592,112 @@ class Workers(unittest.TestCase):
 
     def test_a_pack_without_branches_writes_no_map_and_no_worktree(self):
         self.repos()
-        self.running_pack(("RM-1",))
-        self.assertEqual(self.cli("start-worker", "RM-1")[0], 0)
+        self.running_pack(("TASK-1",))
+        self.assertEqual(self.cli("start-worker", "TASK-1")[0], 0)
         self.assertFalse((self.wt / ".local").exists()); self.assertFalse((self.t / "sib-a").exists())
 
     def test_two_tasks_on_one_pack_repo_are_never_offered_together_and_the_second_follows_the_first_landing(self):
         self.repos()
-        for t, r in (("RM-1", "sib"), ("RM-2", "sib"), ("RM-3", "hub")):
+        for t, r in (("TASK-1", "sib"), ("TASK-2", "sib"), ("TASK-3", "hub")):
             self.task_file(t, r)
-        self.cli("pack", "a", "RM-1", "RM-2", "RM-3", "--parallel", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
-        self.assertEqual(sw.next_tasks("p"), ["RM-1", "RM-3"])
-        st.set_worker("p", SID % 1, task="RM-1", state="running")
-        self.assertEqual(sw.next_tasks("p"), ["RM-3"])
+        self.cli("pack", "a", "TASK-1", "TASK-2", "TASK-3", "--parallel", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-1", "TASK-3"])
+        st.set_worker("p", SID % 1, task="TASK-1", state="running")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-3"])
         st.set_worker("p", SID % 1, state="done")
-        self.assertEqual(sw.next_tasks("p"), ["RM-3"])
-        st.emit("p", "landed", task="RM-1")
-        self.assertEqual(sw.next_tasks("p"), ["RM-2", "RM-3"])
+        self.assertEqual(sw.next_tasks("p"), ["TASK-3"])
+        st.emit("p", "landed", task="TASK-1")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-2", "TASK-3"])
 
     def blocked(self, task, cell):
         self.write_task(task, Blocked_by=cell)
 
     def test_blocked_by_offers_the_task_after_its_blocker_landed_and_a_started_blocker_alone_does_not_free_it(self):
-        self.running_pack(("RM-1", "RM-2"), parallel=True)
-        self.blocked("RM-2", "`RM-1` Phase 1, RM-1")  # after start-pack: a phase in the cell is refused by the pack check, and offers must still read it
-        self.assertEqual(sw.next_tasks("p"), ["RM-1"])
-        st.set_worker("p", SID % 1, task="RM-1", state="done")
+        self.running_pack(("TASK-1", "TASK-2"), parallel=True)
+        self.blocked("TASK-2", "`TASK-1` Phase 1, TASK-1")  # after start-pack: a phase in the cell is refused by the pack check, and offers must still read it
+        self.assertEqual(sw.next_tasks("p"), ["TASK-1"])
+        st.set_worker("p", SID % 1, task="TASK-1", state="done")
         self.assertEqual(sw.next_tasks("p"), [])
-        rc, _, err = self.cli("start-worker", "RM-2")
-        self.assertNotEqual(rc, 0); self.assertIn("RM-2 is blocked by RM-1", err)
-        st.emit("p", "landed", task="RM-1")
-        self.assertEqual(sw.next_tasks("p"), ["RM-2"])
+        rc, _, err = self.cli("start-worker", "TASK-2")
+        self.assertNotEqual(rc, 0); self.assertIn("TASK-2 is blocked by TASK-1", err)
+        st.emit("p", "landed", task="TASK-1")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-2"])
 
     def test_an_archived_blocker_outside_the_pack_does_not_block_and_dash_or_none_names_no_blocker(self):
-        arch = self.hub / "docs/tasks_manager/_todos_archived"; arch.mkdir(parents=True); (arch / "RM-9-x.md").write_text("# x\n")
+        arch = self.hub / "docs/tasks_manager/_todos_archived"; arch.mkdir(parents=True); (arch / "TASK-9-x.md").write_text("# x\n")
         self.running_pack(parallel=True)
-        self.blocked("RM-1", "RM-9 Phase 2"); self.blocked("RM-2", "\u2014"); self.blocked("RM-3", "none")  # after start-pack: see above
-        self.assertEqual(sw._blockers("p", self.hub, "RM-1"), [])  # the archive of the hub is read, not only the landed events
-        self.assertEqual(sw.next_tasks("p"), ["RM-1", "RM-2", "RM-3"])
+        self.blocked("TASK-1", "TASK-9 Phase 2"); self.blocked("TASK-2", "\u2014"); self.blocked("TASK-3", "none")  # after start-pack: see above
+        self.assertEqual(sw._blockers("p", self.hub, "TASK-1"), [])  # the archive of the hub is read, not only the landed events
+        self.assertEqual(sw.next_tasks("p"), ["TASK-1", "TASK-2", "TASK-3"])
 
     def test_pack_and_start_pack_refuse_an_open_blocker_outside_the_pack_a_serial_order_against_an_edge_and_a_cycle(self):
-        self.blocked("RM-2", "RM-1"); self.blocked("RM-3", "RM-7")
-        for argv, edge in ((("RM-3",), "RM-3 is blocked by RM-7"), (("RM-2", "RM-1"), "RM-2 is blocked by RM-1")):
+        self.blocked("TASK-2", "TASK-1"); self.blocked("TASK-3", "TASK-7")
+        for argv, edge in ((("TASK-3",), "TASK-3 is blocked by TASK-7"), (("TASK-2", "TASK-1"), "TASK-2 is blocked by TASK-1")):
             rc, _, err = self.cli("pack", "a", *argv); self.assertEqual(rc, 3, err); self.assertIn(edge, err)
-        self.assertEqual(self.cli("pack", "a", "RM-2", "RM-1", "--parallel")[0], 0)  # parallel: the order is free
-        self.blocked("RM-4", "RM-5"); self.blocked("RM-5", "RM-4")
-        rc, _, err = self.cli("pack", "b", "RM-4", "RM-5", "--parallel"); self.assertEqual(rc, 3); self.assertIn("cycle", err)
+        self.assertEqual(self.cli("pack", "a", "TASK-2", "TASK-1", "--parallel")[0], 0)  # parallel: the order is free
+        self.blocked("TASK-4", "TASK-5"); self.blocked("TASK-5", "TASK-4")
+        rc, _, err = self.cli("pack", "b", "TASK-4", "TASK-5", "--parallel"); self.assertEqual(rc, 3); self.assertIn("cycle", err)
         self.assertIn("is blocked by", err)
-        self.blocked("RM-6", "RM-6")
-        rc, _, err = self.cli("pack", "c", "RM-6"); self.assertEqual(rc, 3); self.assertIn("RM-6 is blocked by RM-6", err)
-        self.blocked("RM-1", "RM-5")  # the task file changed after `pack`: start-pack checks again
-        rc, _, err = self.cli("start-pack", "a"); self.assertEqual(rc, 3); self.assertIn("RM-1 is blocked by RM-5", err)
+        self.blocked("TASK-6", "TASK-6")
+        rc, _, err = self.cli("pack", "c", "TASK-6"); self.assertEqual(rc, 3); self.assertIn("TASK-6 is blocked by TASK-6", err)
+        self.blocked("TASK-1", "TASK-5")  # the task file changed after `pack`: start-pack checks again
+        rc, _, err = self.cli("start-pack", "a"); self.assertEqual(rc, 3); self.assertIn("TASK-1 is blocked by TASK-5", err)
 
     def test_an_unreadable_task_file_in_a_serial_pack_is_offered_and_start_worker_refuses_it_by_name(self):
-        self.running_pack(("RM-1", "RM-2"))
+        self.running_pack(("TASK-1", "TASK-2"))
         (self.hub / "docs/tasks_manager/_todos").mkdir(parents=True, exist_ok=True)
-        (self.hub / "docs/tasks_manager/_todos/RM-1-x.md").write_bytes(b"\xff\xfe")
-        self.assertEqual(sw.next_tasks("p"), ["RM-1"])
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn("RM-1-x.md cannot be read", err)
+        (self.hub / "docs/tasks_manager/_todos/TASK-1-x.md").write_bytes(b"\xff\xfe")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-1"])
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn("TASK-1-x.md cannot be read", err)
 
     def test_a_non_ascii_digit_in_a_blocked_by_cell_neither_raises_nor_blocks(self):
-        self.blocked("RM-2", "RM-\u0661")
-        self.running_pack(("RM-1", "RM-2"), parallel=True)
-        self.assertEqual(sw.next_tasks("p"), ["RM-1", "RM-2"])
+        self.blocked("TASK-2", "RM-\u0661")
+        self.running_pack(("TASK-1", "TASK-2"), parallel=True)
+        self.assertEqual(sw.next_tasks("p"), ["TASK-1", "TASK-2"])
 
     def test_an_edge_written_after_start_pack_is_offered_and_refused_with_the_edge_named(self):
-        self.running_pack(("RM-1", "RM-2"), parallel=True)
-        self.blocked("RM-1", "RM-7")
-        self.assertEqual(sw.next_tasks("p"), ["RM-1", "RM-2"])
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn("RM-1 is blocked by RM-7", err)
-        self.blocked("RM-1", "RM-2"); self.blocked("RM-2", "RM-1")
-        self.assertEqual(sw.next_tasks("p"), ["RM-1", "RM-2"])
-        rc, _, err = self.cli("start-worker", "RM-2"); self.assertEqual(rc, 3); self.assertIn("RM-2 is blocked by RM-1, and", err)
+        self.running_pack(("TASK-1", "TASK-2"), parallel=True)
+        self.blocked("TASK-1", "TASK-7")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-1", "TASK-2"])
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn("TASK-1 is blocked by TASK-7", err)
+        self.blocked("TASK-1", "TASK-2"); self.blocked("TASK-2", "TASK-1")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-1", "TASK-2"])
+        rc, _, err = self.cli("start-worker", "TASK-2"); self.assertEqual(rc, 3); self.assertIn("TASK-2 is blocked by TASK-1, and", err)
 
     def test_the_cycle_message_names_an_edge_on_the_cycle_for_a_serial_self_edge_and_a_task_that_only_waits_on_it(self):
-        self.blocked("RM-1", "RM-1")
-        rc, _, err = self.cli("pack", "a", "RM-1"); self.assertEqual(rc, 3); self.assertIn("RM-1 is blocked by RM-1, and the blockers of the pack form a cycle", err)
-        self.blocked("RM-1", "RM-2"); self.blocked("RM-2", "RM-3"); self.blocked("RM-3", "RM-2")
-        rc, _, err = self.cli("pack", "a", "RM-1", "RM-2", "RM-3", "--parallel"); self.assertEqual(rc, 3)
-        self.assertTrue("RM-2 is blocked by RM-3, and" in err or "RM-3 is blocked by RM-2, and" in err, err)
+        self.blocked("TASK-1", "TASK-1")
+        rc, _, err = self.cli("pack", "a", "TASK-1"); self.assertEqual(rc, 3); self.assertIn("TASK-1 is blocked by TASK-1, and the blockers of the pack form a cycle", err)
+        self.blocked("TASK-1", "TASK-2"); self.blocked("TASK-2", "TASK-3"); self.blocked("TASK-3", "TASK-2")
+        rc, _, err = self.cli("pack", "a", "TASK-1", "TASK-2", "TASK-3", "--parallel"); self.assertEqual(rc, 3)
+        self.assertTrue("TASK-2 is blocked by TASK-3, and" in err or "TASK-3 is blocked by TASK-2, and" in err, err)
 
     def test_a_healthy_pack_listed_after_an_unhealthy_one_still_gets_the_only_slot(self):
-        self.blocked("RM-1", "RM-7")
-        for name, task in (("a", "RM-1"), ("b", "RM-2")):  # written as a running pack, as if the edge came after start-pack
+        self.blocked("TASK-1", "TASK-7")
+        for name, task in (("a", "TASK-1"), ("b", "TASK-2")):  # written as a running pack, as if the edge came after start-pack
             st.write_pack("p", {"name": name, "tasks": [task], "parallel": True, "state": "running"})
         self.cli("cap", "1")
-        self.assertEqual(sw.next_tasks("p"), ["RM-2"])
+        self.assertEqual(sw.next_tasks("p"), ["TASK-2"])
 
     def test_start_pack_refuses_with_a_readiness_line_and_leaves_the_pack_as_it_was(self):
-        self.fill = False; self.write_task("RM-1"); self.cli("pack", "a", "RM-1", "RM-2")  # RM-2 has no task file
+        self.fill = False; self.write_task("TASK-1"); self.cli("pack", "a", "TASK-1", "TASK-2")  # TASK-2 has no task file
         before = st.read_pack("p", "a")
         rc, _, err = self.cli("start-pack", "a")
-        self.assertEqual(rc, 3); self.assertIn("pack 'a' is not ready", err); self.assertIn("RM-2: no task file", err)
+        self.assertEqual(rc, 3); self.assertIn("pack 'a' is not ready", err); self.assertIn("TASK-2: no task file", err)
         self.assertEqual(st.read_pack("p", "a"), before)
 
     def test_start_pack_restarts_a_paused_pack_whose_task_was_archived(self):
-        self.running_pack(("RM-1", "RM-2")); self.cli("pause-pack", "a")
+        self.running_pack(("TASK-1", "TASK-2")); self.cli("pause-pack", "a")
         (self.hub / "docs/tasks_manager/_todos_archived").mkdir(parents=True)
-        (self.hub / "docs/tasks_manager/_todos/RM-1-x.md").rename(self.hub / "docs/tasks_manager/_todos_archived/RM-1-x.md")
+        (self.hub / "docs/tasks_manager/_todos/TASK-1-x.md").rename(self.hub / "docs/tasks_manager/_todos_archived/TASK-1-x.md")
         self.assertEqual(self.cli("start-pack", "a")[0], 0)
-        self.fill = False; (self.hub / "docs/tasks_manager/_todos/RM-2-x.md").unlink()
-        rc, _, err = self.cli("start-pack", "a"); self.assertEqual(rc, 3); self.assertIn("RM-2: no task file", err)
+        self.fill = False; (self.hub / "docs/tasks_manager/_todos/TASK-2-x.md").unlink()
+        rc, _, err = self.cli("start-pack", "a"); self.assertEqual(rc, 3); self.assertIn("TASK-2: no task file", err)
 
     # `local` links, --add-dir, unreadable files, accept-tip
     def local_start(self, *entries, ignore="data/cache.db\nlab/results\n"):
         self.repos(); (self.hub / ".gitignore").write_text(ignore)
         git(self.wt, "init", "-q", "-b", "main"); (self.wt / ".gitignore").write_text(ignore)
-        self.running_pack(("RM-1",)); self.write_task("RM-1")
+        self.running_pack(("TASK-1",)); self.write_task("TASK-1")
         conf = st.profile_dir("p") / "conf"; conf.mkdir()  # after start-pack: its readiness check wants a `resources` key
         (conf / "profile.json").write_text(json.dumps({"local": list(entries)}))
 
@@ -712,37 +712,37 @@ class Workers(unittest.TestCase):
     def test_a_hub_file_entry_is_linked_and_every_start_and_wake_passes_add_dir_for_the_linked_entries_only(self):
         (self.hub / "data").mkdir(); (self.hub / "data/cache.db").write_text("x")
         self.local_start("data/cache.db", "lab/results/", "gone.txt")
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 0, err)
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 0, err)
         self.assertEqual((self.wt / "data/cache.db").resolve(), self.hub / "data/cache.db")
         dirs = ["--add-dir", str(self.hub / "data"), str(self.hub / "lab/results")]  # the file's parent, the directory itself; not the skipped entry
-        self.assertEqual(self.sessions()[0][-3:], dirs); self.assertIn("Execute task RM-1", self.sessions()[0][-4])
-        row = st.worker_for("p", task="RM-1")
+        self.assertEqual(self.sessions()[0][-3:], dirs); self.assertIn("Execute task TASK-1", self.sessions()[0][-4])
+        row = st.worker_for("p", task="TASK-1")
         self.assertTrue(sw.wake("p", row["session"], "go"))
         self.assertEqual(self.sessions()[1], ["--bg", "--resume", row["session"], "go"])  # a bg resume takes no flag: --add-dir is saved
         st.set_worker("p", row["session"], mode="headless", pid=999999999)
         self.assertGreater(sw.wake("p", row["session"], "go2"), 1)
         self.assertEqual(self.sessions(3)[2][-4:], ["go2", *dirs])
         st.drop_worker("p", row["session"])
-        self.assertEqual(self.cli("start-worker", "RM-1", "--headless")[0], 0)
+        self.assertEqual(self.cli("start-worker", "TASK-1", "--headless")[0], 0)
         self.assertEqual(self.sessions(4)[3][-3:], dirs)
 
     def test_no_local_entry_leaves_the_worker_argv_alone_and_a_link_loop_is_refused_by_path(self):
         self.local_start("lab/results/"); loop = self.wt / "lab/results"; loop.parent.mkdir()
         os.symlink(self.wt / "lab/b", loop); os.symlink(loop, self.wt / "lab/b")
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn(f"{loop} is a symbolic link loop", err)
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn(f"{loop} is a symbolic link loop", err)
         loop.unlink(); (self.wt / "lab/b").unlink()
         (st.profile_dir("p") / "conf/profile.json").write_text("{}")
-        self.assertEqual(self.cli("start-worker", "RM-1")[0], 0)
+        self.assertEqual(self.cli("start-worker", "TASK-1")[0], 0)
         self.assertEqual(self.sessions()[-1][-1][:12], "Execute task")  # the prompt is last: no --add-dir
 
     def test_an_unreadable_task_file_in_a_pack_with_branches_makes_the_pack_late_not_a_crash(self):
-        self.repos(); self.task_file("RM-1", "sib"); self.task_file("RM-2", "hub"); self.cli("cap", "5")
-        self.cli("pack", "a", "RM-1", "RM-2", "--parallel", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
-        (self.hub / "docs/tasks_manager/_todos/RM-1-x.md").write_bytes(b"\xff\xfe")
-        self.assertEqual(sw.next_tasks("p"), ["RM-1", "RM-2"])  # both late: the pack is unhealthy
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn("RM-1-x.md cannot be read", err)
-        st.set_worker("p", SID % 1, task="RM-1", state="running")  # a started task whose file cannot be read
-        self.assertEqual(sw.next_tasks("p"), ["RM-2"])
+        self.repos(); self.task_file("TASK-1", "sib"); self.task_file("TASK-2", "hub"); self.cli("cap", "5")
+        self.cli("pack", "a", "TASK-1", "TASK-2", "--parallel", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
+        (self.hub / "docs/tasks_manager/_todos/TASK-1-x.md").write_bytes(b"\xff\xfe")
+        self.assertEqual(sw.next_tasks("p"), ["TASK-1", "TASK-2"])  # both late: the pack is unhealthy
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn("TASK-1-x.md cannot be read", err)
+        st.set_worker("p", SID % 1, task="TASK-1", state="running")  # a started task whose file cannot be read
+        self.assertEqual(sw.next_tasks("p"), ["TASK-2"])
 
     def test_a_map_or_registry_that_is_not_utf8_is_refused_by_name_and_so_is_an_unwritable_worker_map(self):
         self.repos()
@@ -751,21 +751,21 @@ class Workers(unittest.TestCase):
             with self.assertRaises(sw.Refused) as c: sw._repos(self.hub)
             self.assertIn(f"{f} cannot be read", str(c.exception))
             f.write_bytes(good)
-        self.task_file("RM-1", "sib"); self.cli("pack", "a", "RM-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
+        self.task_file("TASK-1", "sib"); self.cli("pack", "a", "TASK-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
         (self.wt / ".local").write_text("x")  # `.local` is a file
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn(str(self.wt / ".local" / "repos.map"), err)
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn(str(self.wt / ".local" / "repos.map"), err)
         (self.wt / ".local").unlink(); (self.wt / ".local/repos.map").mkdir(parents=True)  # the map is a directory
-        rc, _, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 3); self.assertIn(str(self.wt / ".local" / "repos.map"), err)
+        rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn(str(self.wt / ".local" / "repos.map"), err)
 
     def test_accept_tip_records_the_branch_head_and_refuses_what_it_must(self):
-        self.repos(); self.task_file("RM-1", "sib"); self.cli("pack", "a", "RM-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
+        self.repos(); self.task_file("TASK-1", "sib"); self.cli("pack", "a", "TASK-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
         wt = self.t / "sib-a"; git(wt, "commit", "-q", "--allow-empty", "-m", "fixup"); head = git(wt, "rev-parse", "HEAD")
         for argv in (("zz", "sib"), ("a", "hub")):  # an unknown pack, a repo the pack has no branch in
             rc, _, err = self.cli("accept-tip", *argv); self.assertEqual(rc, 3, err)
         (wt / "half.py").write_text("x")
         rc, _, err = self.cli("accept-tip", "a", "sib"); self.assertEqual(rc, 3); self.assertIn("uncommitted changes", err)
-        (wt / "half.py").unlink(); st.set_worker("p", SID % 1, task="RM-1", state="running")
-        rc, _, err = self.cli("accept-tip", "a", "sib"); self.assertEqual(rc, 3); self.assertIn("RM-1 was started and is not landed", err)
+        (wt / "half.py").unlink(); st.set_worker("p", SID % 1, task="TASK-1", state="running")
+        rc, _, err = self.cli("accept-tip", "a", "sib"); self.assertEqual(rc, 3); self.assertIn("TASK-1 was started and is not landed", err)
         self.assertNotEqual(st.read_pack("p", "a")["tips"]["sib"], head)
         st.drop_worker("p", SID % 1)
         rc, out, _ = self.cli("accept-tip", "a", "sib"); self.assertEqual(rc, 0); self.assertIn(head[:12], out)
@@ -774,15 +774,15 @@ class Workers(unittest.TestCase):
     def test_a_hub_root_file_is_linked_but_never_adds_the_hub_as_a_directory_and_start_worker_says_so(self):
         (self.hub / ".env").write_text("x"); (self.hub / "data").mkdir(); (self.hub / "data/cache.db").write_text("x")
         self.local_start(".env", "data/cache.db", ignore=".env\ndata/cache.db\n")
-        rc, out, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 0, err)
+        rc, out, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 0, err)
         self.assertEqual((self.wt / ".env").resolve(), self.hub / ".env")
         self.assertEqual(self.sessions()[0][-2:], ["--add-dir", str(self.hub / "data")]); self.assertNotIn(str(self.hub), self.sessions()[0][:-1])
         self.assertIn(".env: linked, not writable by the worker: a file at the hub root", out); self.assertNotIn("data/cache.db:", out)
 
     def test_a_wake_says_when_local_cannot_be_read_and_finds_the_hub_from_the_worktree_when_the_profile_has_no_hub_key(self):
         (self.hub / "data").mkdir(); (self.hub / "data/cache.db").write_text("x")
-        self.local_start("data/cache.db"); self.assertEqual(self.cli("start-worker", "RM-1")[0], 0)
-        row = st.worker_for("p", task="RM-1"); conf = st.profile_dir("p") / "conf/profile.json"
+        self.local_start("data/cache.db"); self.assertEqual(self.cli("start-worker", "TASK-1")[0], 0)
+        row = st.worker_for("p", task="TASK-1"); conf = st.profile_dir("p") / "conf/profile.json"
         conf.write_text("{"); err = io.StringIO()
         with redirect_stderr(err): self.assertTrue(sw.wake("p", row["session"], "go"))
         self.assertEqual(err.getvalue(), "")  # a bg wake reads no local entries: the session saved its --add-dir
@@ -794,11 +794,11 @@ class Workers(unittest.TestCase):
         self.assertEqual(self.sessions()[-1], ["--bg", "--resume", row["session"], "go"])  # never a flag: it would start a copy
 
     def test_accept_tip_refuses_while_an_unlanded_task_with_a_stopped_worker_holds_the_repo(self):
-        self.repos(); self.task_file("RM-1", "sib"); self.cli("pack", "a", "RM-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
+        self.repos(); self.task_file("TASK-1", "sib"); self.cli("pack", "a", "TASK-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
         wt = self.t / "sib-a"
         for n in (1, 2): git(wt, "commit", "-q", "--allow-empty", "-m", f"c{n}")
-        tip = st.read_pack("p", "a")["tips"]["sib"]; st.set_worker("p", SID % 1, task="RM-1", state="stopped")
-        rc, _, err = self.cli("accept-tip", "a", "sib"); self.assertEqual(rc, 3); self.assertIn("RM-1 was started and is not landed", err)
+        tip = st.read_pack("p", "a")["tips"]["sib"]; st.set_worker("p", SID % 1, task="TASK-1", state="stopped")
+        rc, _, err = self.cli("accept-tip", "a", "sib"); self.assertEqual(rc, 3); self.assertIn("TASK-1 was started and is not landed", err)
         self.assertEqual(st.read_pack("p", "a")["tips"]["sib"], tip)
         self.assertIn("at sup close-pack a", err)  # the way out for a task given up: a closed pack accepts
         self.assertEqual(self.cli("close-pack", "a")[0], 0)
@@ -807,11 +807,11 @@ class Workers(unittest.TestCase):
     def test_a_local_entry_under_the_agent_settings_or_git_of_the_hub_adds_no_directory(self):
         (self.hub / ".claude").mkdir(exist_ok=True); (self.hub / ".claude/settings.local.json").write_text("{}")
         self.local_start(".claude/settings.local.json", ignore=".claude/settings.local.json\n")
-        rc, out, err = self.cli("start-worker", "RM-1"); self.assertEqual(rc, 0, err)
+        rc, out, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 0, err)
         self.assertNotIn("--add-dir", self.sessions()[0])
 
     def test_a_tip_never_moves_backwards_and_a_pack_repo_with_no_tip_refuses_the_landing(self):
-        self.repos(); self.task_file("RM-1", "sib"); self.cli("pack", "a", "RM-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
+        self.repos(); self.task_file("TASK-1", "sib"); self.cli("pack", "a", "TASK-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
         wt = self.t / "sib-a"; pack = st.read_pack("p", "a"); tip0 = pack["tips"]["sib"]
         heads = []
         for n in (1, 2):
@@ -822,12 +822,12 @@ class Workers(unittest.TestCase):
             sw.advance_tips("p", st.read_pack("p", "a"), self.hub, f"sib feat/x {heads[0]}..{heads[0]}")  # older than the stored tip
         self.assertEqual(st.read_pack("p", "a")["tips"], {"sib": heads[1]}); self.assertIn("not an ancestor", out.getvalue())
         self.assertIn("accept-tip a sib", out.getvalue())
-        with self.assertRaises(sw.Refused) as c: sw.land_ranges(self.hub, {**pack, "tips": {}}, "RM-1")
+        with self.assertRaises(sw.Refused) as c: sw.land_ranges(self.hub, {**pack, "tips": {}}, "TASK-1")
         self.assertIn("no recorded tip", str(c.exception))
 
     def stale_tip(self):
         """Pack `a` on sib feat/x whose recorded tip was landed, then the branch reset onto dev two commits later; returns dev."""
-        self.repos(); self.task_file("RM-1", "sib"); self.cli("pack", "a", "RM-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
+        self.repos(); self.task_file("TASK-1", "sib"); self.cli("pack", "a", "TASK-1", "--branch", "sib=feat/x"); self.cli("start-pack", "a")
         wt = self.t / "sib-a"; git(wt, "commit", "-q", "--allow-empty", "-m", "landed work"); st.write_pack("p", {**st.read_pack("p", "a"), "tips": {"sib": git(wt, "rev-parse", "HEAD")}})
         for n in (1, 2): git(self.sib, "commit", "-q", "--allow-empty", "-m", f"dev {n}")
         git(wt, "reset", "-q", "--hard", "dev")
@@ -836,9 +836,9 @@ class Workers(unittest.TestCase):
     def test_a_branch_reset_onto_dev_lands_from_the_merge_base_and_is_repaired_once_nobody_holds_it(self):
         dev = self.stale_tip(); wt = self.t / "sib-a"; pack = st.read_pack("p", "a")
         self.assertEqual((sw.pack_reset(self.hub, pack), sw.pack_ahead(self.hub, pack)), ({"sib": "feat/x"}, {}))  # not "3 commits above"
-        self.assertEqual(sw.land_ranges(self.hub, pack, "RM-1"), {"sib": ("feat/x", dev, dev)})  # no dev history in the range
-        st.set_worker("p", SID % 1, task="RM-1", state="running")
-        self.assertEqual(sw.repair_tips("p", "a"), [])  # RM-1 holds the repo
+        self.assertEqual(sw.land_ranges(self.hub, pack, "TASK-1"), {"sib": ("feat/x", dev, dev)})  # no dev history in the range
+        st.set_worker("p", SID % 1, task="TASK-1", state="running")
+        self.assertEqual(sw.repair_tips("p", "a"), [])  # TASK-1 holds the repo
         st.drop_worker("p", SID % 1); (wt / "half.py").write_text("x")
         self.assertEqual(sw.repair_tips("p", "a"), [])  # a dirty pack worktree
         (wt / "half.py").unlink(); lines = sw.repair_tips("p", "a")
@@ -850,7 +850,7 @@ class Workers(unittest.TestCase):
         git(wt, "commit", "-q", "--allow-empty", "-m", "own work"); head = git(wt, "rev-parse", "HEAD"); pack = st.read_pack("p", "a")
         self.assertEqual(sw.pack_reset(self.hub, pack), {}); self.assertIn("sib", sw.pack_ahead(self.hub, pack))  # commits above: accept-tip's case
         self.assertEqual(sw.repair_tips("p", "a"), []); self.assertEqual(st.read_pack("p", "a")["tips"], pack["tips"])  # nobody holds it, still not taken
-        self.assertEqual(sw.land_ranges(self.hub, pack, "RM-1"), {"sib": ("feat/x", dev, head)})
+        self.assertEqual(sw.land_ranges(self.hub, pack, "TASK-1"), {"sib": ("feat/x", dev, head)})
         sw.advance_tips("p", pack, self.hub, f"sib feat/x {dev}..{head}")  # the landing recorded the commit above the reset point
         self.assertEqual(st.read_pack("p", "a")["tips"], {"sib": head})
 
@@ -888,30 +888,30 @@ class Workers(unittest.TestCase):
         return {"sessionId": sid, "name": name, "pid": pid, "kind": kind, "startedAt": (time.time() - age) * 1000}
 
     def test_reap_stops_only_untracked_bg_sessions_of_the_profile_past_the_grace(self):
-        self.running_pack(("RM-1", "RM-2"))
-        self.live_row(1, "RM-1")
+        self.running_pack(("TASK-1", "TASK-2"))
+        self.live_row(1, "TASK-1")
         orphan, dup = "eeee1111-0000-4000-8000-000000000001", "eeee2222-0000-4000-8000-000000000002"
-        found = [self.agent(SID % 1, "p-RM-1"),                     # tracked
-                 self.agent(dup, "p-RM-1"),                         # a second session of a tracked task
-                 self.agent(orphan, "p-RM-2"),                      # a lost start
-                 self.agent("eeee3333-0000-4000-8000-000000000003", "p-RM-2", age=10),     # a start in progress
-                 self.agent("eeee4444-0000-4000-8000-000000000004", "p-RM-9"),             # not a task of a pack
-                 self.agent("eeee5555-0000-4000-8000-000000000005", "q-RM-2"),             # another profile
-                 self.agent("eeee6666-0000-4000-8000-000000000006", "p-RM-2", pid=None),   # already stopped
-                 self.agent("eeee7777-0000-4000-8000-000000000007", "p-RM-2", kind="interactive"),
+        found = [self.agent(SID % 1, "p-TASK-1"),                     # tracked
+                 self.agent(dup, "p-TASK-1"),                         # a second session of a tracked task
+                 self.agent(orphan, "p-TASK-2"),                      # a lost start
+                 self.agent("eeee3333-0000-4000-8000-000000000003", "p-TASK-2", age=10),     # a start in progress
+                 self.agent("eeee4444-0000-4000-8000-000000000004", "p-TASK-9"),             # not a task of a pack
+                 self.agent("eeee5555-0000-4000-8000-000000000005", "q-TASK-2"),             # another profile
+                 self.agent("eeee6666-0000-4000-8000-000000000006", "p-TASK-2", pid=None),   # already stopped
+                 self.agent("eeee7777-0000-4000-8000-000000000007", "p-TASK-2", kind="interactive"),
                  self.agent("eeee8888-0000-4000-8000-000000000008", "p-topic-x")]          # an untracked topic
         self.assertEqual(sw.reap("p", found, dry=True),
-                         ["would reap p-RM-1 eeee2222", "would reap p-RM-2 eeee1111", "would reap p-topic-x eeee8888"])
+                         ["would reap p-TASK-1 eeee2222", "would reap p-TASK-2 eeee1111", "would reap p-topic-x eeee8888"])
         self.assertEqual(self.log(), [])
         sw.reap("p", found)
         self.assertEqual([c["argv"] for c in self.log()], [["stop", "eeee2222"], ["stop", "eeee1111"], ["stop", "eeee8888"]])
         self.assertEqual(sw.reap("p", None), [])  # `claude agents` failed: nobody is reaped
 
     def test_reap_command_and_watcher_pass(self):
-        self.running_pack(("RM-1",))
+        self.running_pack(("TASK-1",))
         rc, out, _ = self.cli("reap", "--dry-run")
         self.assertEqual((rc, out), (0, "no orphan sessions\n"))
-        self.assertEqual(sw.orphans("p", [self.agent(SID % 1, "p-RM-1")])[0]["sessionId"], SID % 1)
+        self.assertEqual(sw.orphans("p", [self.agent(SID % 1, "p-TASK-1")])[0]["sessionId"], SID % 1)
         os.environ["AGENTS_SUP_TOPIC"] = "x"
         rc, _, err = self.cli("reap")
         self.assertEqual(rc, 3); self.assertIn("not for a topic session", err)

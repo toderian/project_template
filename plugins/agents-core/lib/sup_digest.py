@@ -590,7 +590,7 @@ def cmd_task(args) -> int:
     if profile is None:
         return 2
     if not sup_state.TASK.match(args.task_id):
-        print("at: sup: task ID must look like RM-12", file=sys.stderr)
+        print("at: sup: task ID must look like TASK-12", file=sys.stderr)
         return 2
     try:
         path, text = task_text(profile, sup_state.hub(profile, args.hub), args.task_id)

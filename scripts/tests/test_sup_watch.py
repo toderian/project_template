@@ -60,7 +60,7 @@ class Watch(unittest.TestCase):
             old_v = getattr(sup_workers, name); setattr(sup_workers, name, val); self.addCleanup(setattr, sup_workers, name, old_v)
         old_t = sw.TICK_TIMEOUT; self.addCleanup(lambda: setattr(sw, "TICK_TIMEOUT", old_t))
 
-    def row(self, n=1, task="RM-1", state="running", alive=True, **kw):
+    def row(self, n=1, task="TASK-1", state="running", alive=True, **kw):
         st.set_worker(P, sid(n), **{"task": task, "state": state, "mode": "bg", "cwd": str(self.fake / "wt"), **kw})
         with open(self.fake / "sessions", "a") as f:
             f.write(sid(n) + "\n")
@@ -89,28 +89,28 @@ class Watch(unittest.TestCase):
         return st.worker_for(P, session=sid(n))["state"]
 
     def test_dead_worker_is_restarted_twice_then_dead_once_with_one_queue_entry_and_a_notice(self):
-        st.set_config(P, land="manual"); self.row(alive=False); self.row(2, "RM-2")
+        st.set_config(P, land="manual"); self.row(alive=False); self.row(2, "TASK-2")
         for _ in range(2):
-            self.assertEqual(sw.step(P, None, tick=False)[:2], ["dead RM-1, restart %d" % (_ + 1), "restarted RM-1"])
+            self.assertEqual(sw.step(P, None, tick=False)[:2], ["dead TASK-1, restart %d" % (_ + 1), "restarted TASK-1"])
             self.assertEqual(self.state(), "running")
         self.assertEqual(self.state(2), "running")
-        self.assertEqual(sw.step(P, None, tick=False), ["dead RM-1", "notified dead RM-1"])
+        self.assertEqual(sw.step(P, None, tick=False), ["dead TASK-1", "notified dead TASK-1"])
         self.assertEqual(self.state(), "stopped"); self.assertEqual(sw.step(P, None, tick=False), [])
         self.assertEqual(self.kinds(), ["restarted", "restarted", "dead"])
         self.assertEqual([e.get("reason") for e in st.events_since(P, 0) if e["kind"] == "restarted"], ["dead", "dead"])
-        self.assertEqual([(q["source"], q["blocking"], q["task"]) for q in st.queue(P)], [("watcher", False, "RM-1")])
-        self.assertIn("notify p: dead RM-1", self.argv())
+        self.assertEqual([(q["source"], q["blocking"], q["task"]) for q in st.queue(P)], [("watcher", False, "TASK-1")])
+        self.assertIn("notify p: dead TASK-1", self.argv())
         resumes = [c for c in self.claude() if "--resume" in c["argv"]]
-        self.assertEqual(resumes[0]["argv"][-1], "Continue the task. Read your answers with: at sup inbox --task RM-1")
+        self.assertEqual(resumes[0]["argv"][-1], "Continue the task. Read your answers with: at sup inbox --task TASK-1")
 
     def test_a_waiting_worker_whose_session_is_reaped_is_parked_and_the_answer_wakes_it(self):
         st.set_config(P, land="manual"); self.row(state="waiting", waiting_for="Q1", alive=False)
-        self.assertEqual(sw.step(P, None, tick=False), ["parked RM-1 (session gone while waiting for Q1)"])
+        self.assertEqual(sw.step(P, None, tick=False), ["parked TASK-1 (session gone while waiting for Q1)"])
         self.assertEqual(sw.step(P, None, tick=False), [])
         row = st.worker_for(P, session=sid(1))
         self.assertEqual((row["state"], row.get("restarts", 0), self.kinds()), ("waiting", 0, []))
-        st.inbox_add(P, "RM-1", "yes"); st.set_worker(P, sid(1), state="stopped", waiting_for=None)  # what `at sup answer` does
-        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"]); self.assertEqual(self.kinds(), ["restarted"])
+        st.inbox_add(P, "TASK-1", "yes"); st.set_worker(P, sid(1), state="stopped", waiting_for=None)  # what `at sup answer` does
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted TASK-1"]); self.assertEqual(self.kinds(), ["restarted"])
 
     def transcript(self, n=1, text="Working.", ago=0.0):
         """The session's transcript under $CLAUDE_CONFIG_DIR/projects, its last assistant message `text`, written `ago` s ago."""
@@ -123,39 +123,39 @@ class Watch(unittest.TestCase):
         return f
 
     def test_a_usage_limit_parks_the_worker_with_one_notice_skips_ticks_and_wakes_it_after_the_reset(self):
-        st.set_config(P, land="manual"); self.row(); self.row(2, "RM-2")
+        st.set_config(P, land="manual"); self.row(); self.row(2, "TASK-2")
         at = time.gmtime(time.time() + 3 * 3600)
         clock = f"{(at.tm_hour % 12) or 12}:{at.tm_min:02d}{'pm' if at.tm_hour >= 12 else 'am'}"
         for n in (1, 2):
             self.transcript(n, f"You've hit your 5-hour limit \u00b7 resets {clock} (UTC)", ago=60)
-        with st.locked(P): st.emit(P, "ask", "RM-3", sid(3))  # an event a tick would handle
+        with st.locked(P): st.emit(P, "ask", "TASK-3", sid(3))  # an event a tick would handle
         acts = sw.step(P, None)
-        self.assertEqual([a.split(" until ")[0] for a in acts], ["limited RM-1", "limited RM-2", "notified limited RM-1"])
+        self.assertEqual([a.split(" until ")[0] for a in acts], ["limited TASK-1", "limited TASK-2", "notified limited TASK-1"])
         self.assertEqual(self.kinds(), ["ask", "limited", "limited"]); self.assertEqual(len(st.queue(P)), 1)
         self.assertNotIn("sup tick", " ".join(self.argv()))  # no tick while the account is limited
         self.kill(1)  # a limited session that exits is not dead: it waits for the reset
         self.assertEqual(sw.step(P, None, tick=False), [])
         st.set_worker(P, sid(1), limited=st.now()); st.set_worker(P, sid(2), limited="2020-01-01T00:00:00+0000")
-        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-2 (limit)"])  # RM-1 within the grace after the reset
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted TASK-2 (limit)"])  # TASK-1 within the grace after the reset
         resume = [c["argv"] for c in self.claude() if "--resume" in c["argv"]]
-        self.assertEqual(resume, [["--bg", "--resume", sid(2), self.sw.LIMIT_TEXT.format(task="RM-2")]])
+        self.assertEqual(resume, [["--bg", "--resume", sid(2), self.sw.LIMIT_TEXT.format(task="TASK-2")]])
         self.assertEqual(sw.step(P, None, tick=False), [])  # the same limit message is not read as a new limit
         self.assertEqual(st.worker_for(P, session=sid(2)).get("limited"), None)
 
     def test_an_answer_wake_clears_a_stale_limit_so_no_second_wake_follows(self):
         st.set_config(P, land="manual"); self.row(state="stopped", limited="2020-01-01T00:00:00+0000")
-        st.inbox_add(P, "RM-1", "go")
-        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"])
+        st.inbox_add(P, "TASK-1", "go")
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted TASK-1"])
         self.assertIsNone(st.worker_for(P, session=sid(1)).get("limited"))
         self.assertEqual(sw.step(P, None, tick=False), [])
         self.assertEqual(len([c for c in self.claude() if "--resume" in c["argv"]]), 1)
 
     def test_a_silent_running_worker_gets_one_stalled_wake_unless_its_task_holds_a_lease_or_runs_a_background_command(self):
         st.set_config(P, land="manual", stall_minutes=30); self.row(); self.transcript(1, ago=31 * 60)
-        self.row(2, "RM-2"); self.transcript(2, ago=29 * 60)
+        self.row(2, "TASK-2"); self.transcript(2, ago=29 * 60)
         with lease.locked() as d:
             lease.write(d, "lab", {"pid": os.getpid(), "pid_start": lease.start_time(os.getpid()), "session": None,
-                                   "task": "RM-1", "start": time.time(), "ttl": 60})
+                                   "task": "TASK-1", "start": time.time(), "ttl": 60})
         self.assertEqual(sw.step(P, None, tick=False), [])  # a job of the task holds a lease
         (Path(os.environ["AGENTS_LEASE_DIR"]) / "lab.json").unlink()
         f, old = self.transcript(1, ago=31 * 60), time.time() - 31 * 60
@@ -173,13 +173,13 @@ class Watch(unittest.TestCase):
                                                        "prompt": "<task-notification>\n<task-id>b2</task-id>\n<status>completed</status>"}}
         with open(f, "a") as fh: fh.write(json.dumps(queued) + "\n")
         os.utime(f, (old, old))
-        self.assertEqual(sw.step(P, None, tick=False), ["stalled RM-1", "restarted RM-1 (stalled)"])
+        self.assertEqual(sw.step(P, None, tick=False), ["stalled TASK-1", "restarted TASK-1 (stalled)"])
         self.assertEqual(sw.step(P, None, tick=False), [])  # once per silence
         self.assertEqual(self.kinds(), ["stalled", "restarted"])
         self.assertEqual(len([c for c in self.claude() if "--resume" in c["argv"]]), 1)
 
     def test_a_failing_agents_call_declares_nobody_dead_and_one_call_serves_every_row(self):
-        self.row(); self.row(2, "RM-2")
+        self.row(); self.row(2, "TASK-2")
         self.assertEqual(sw.step(P, None, tick=False), [])
         self.assertEqual(len([c for c in self.claude() if c["argv"][0] == "agents"]), 1)
         (self.fake / "agents.fail").write_text(""); self.kill(1)
@@ -187,15 +187,15 @@ class Watch(unittest.TestCase):
         self.assertEqual((self.state(), self.state(2)), ("running", "running"))
 
     def test_an_unknown_stale_starting_row_is_dropped_and_a_fresh_one_is_left(self):
-        st.set_worker(P, sid(1), task="RM-1", state="starting", started=st.now())
-        st.set_worker(P, sid(2), task="RM-2", state="starting", started="2020-01-01T00:00:00+0000")
-        self.assertEqual(sw.step(P, None, tick=False), ["start abandoned RM-2"])
-        self.assertEqual([w["task"] for w in st.workers(P)], ["RM-1"])
+        st.set_worker(P, sid(1), task="TASK-1", state="starting", started=st.now())
+        st.set_worker(P, sid(2), task="TASK-2", state="starting", started="2020-01-01T00:00:00+0000")
+        self.assertEqual(sw.step(P, None, tick=False), ["start abandoned TASK-2"])
+        self.assertEqual([w["task"] for w in st.workers(P)], ["TASK-1"])
 
     def test_overdue_and_owed_leases_each_give_one_event(self):
         gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
         with lease.locked() as d:
-            me = {"pid": os.getpid(), "pid_start": lease.start_time(os.getpid()), "session": None, "task": "RM-1",
+            me = {"pid": os.getpid(), "pid_start": lease.start_time(os.getpid()), "session": None, "task": "TASK-1",
                   "start": time.time() - 7200, "ttl": 1}
             lease.write(d, "lab", me)
             lease.write(d, "target", {**me, "pid": int(gone.stdout), "pid_start": None, "restore": True})
@@ -204,43 +204,43 @@ class Watch(unittest.TestCase):
         self.assertEqual(sorted(a for a in acts if not a.startswith("notified")), ["overdue lab", "owed target"])
         self.assertEqual(sw.step(P, None, tick=False), [])
         ev = {e["kind"]: e for e in st.events_since(P, 0)}
-        self.assertEqual((ev["overdue"]["resource"], ev["owed"]["resource"], ev["owed"]["task"]), ("lab", "target", "RM-1"))
+        self.assertEqual((ev["overdue"]["resource"], ev["owed"]["resource"], ev["owed"]["task"]), ("lab", "target", "TASK-1"))
         self.assertEqual(len(st.queue(P)), 2)  # both reach the owner without a tick
 
     def test_unread_answer_wakes_a_stopped_row_in_its_cwd_with_the_task_environment_once(self):
-        self.row(state="stopped"); self.row(2, "RM-2", state="stopped"); st.inbox_add(P, "RM-1", "go")
+        self.row(state="stopped"); self.row(2, "TASK-2", state="stopped"); st.inbox_add(P, "TASK-1", "go")
         os.chdir("/")
-        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"])
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted TASK-1"])
         resume = [c for c in self.claude() if "--resume" in c["argv"]]
-        self.assertEqual([c["argv"] for c in resume], [["--bg", "--resume", sid(1), "Read your answers with: at sup inbox --task RM-1"]])
+        self.assertEqual([c["argv"] for c in resume], [["--bg", "--resume", sid(1), "Read your answers with: at sup inbox --task TASK-1"]])
         self.assertEqual(resume[0]["cwd"], str(self.fake / "wt"))  # its env: the --settings saved at launch, not this process's
         self.assertEqual(self.kinds(), ["restarted"]); self.assertEqual(self.state(), "running")
         self.assertEqual(st.events_since(P, 0)[0]["reason"], "answer")
         self.assertEqual(sw.step(P, None, tick=False), [])
 
     def test_an_acknowledged_entry_never_wakes_again(self):
-        self.row(state="stopped"); st.inbox_add(P, "RM-1", "go"); st.inbox_ack(P, "RM-1", "A1")
+        self.row(state="stopped"); st.inbox_add(P, "TASK-1", "go"); st.inbox_ack(P, "TASK-1", "A1")
         self.assertEqual(sw.step(P, None, tick=False), []); self.assertEqual(self.claude(), [])
 
     def test_wake_gives_up_after_three_failures_with_one_dead_event_and_a_new_answer_tries_again(self):
-        self.row(state="stopped"); st.inbox_add(P, "RM-1", "go"); (self.fake / "resume.copy").write_text("")
+        self.row(state="stopped"); st.inbox_add(P, "TASK-1", "go"); (self.fake / "resume.copy").write_text("")
         for _ in range(5): sw.step(P, None, tick=False)
         self.assertEqual(len([c for c in self.claude() if "--resume" in c["argv"]]), 3); self.assertEqual(self.kinds(), ["dead"])
-        st.inbox_add(P, "RM-1", "again")
+        st.inbox_add(P, "TASK-1", "again")
         sw.step(P, None, tick=False)
         self.assertEqual(len([c for c in self.claude() if "--resume" in c["argv"]]), 4)
 
     def test_a_headless_wake_stores_the_pid_so_the_next_pass_sees_a_live_row(self):
         (self.fake / "hold").write_text("4"); self.row(state="stopped", mode="headless", pid=999999999, restarts=2)
-        st.inbox_add(P, "RM-1", "go")
-        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"])
+        st.inbox_add(P, "TASK-1", "go")
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted TASK-1"])
         pid = st.worker_for(P, session=sid(1))["pid"]; self.assertNotEqual(pid, 999999999)
         for _ in range(3): self.assertEqual(sw.step(P, None, tick=False), [])  # alive: no `dead`, no second resume
         time.sleep(0.5); self.assertEqual(len([c for c in self.claude() if "--resume" in c["argv"]]), 1)
         self.assertEqual(self.kinds(), ["restarted"]); os.kill(pid, 9)
 
     def test_an_unacked_answer_wakes_once_and_a_final_dead_is_not_woken_or_declared_again(self):
-        st.set_config(P, land="manual"); self.row(state="stopped"); st.inbox_add(P, "RM-1", "go")
+        st.set_config(P, land="manual"); self.row(state="stopped"); st.inbox_add(P, "TASK-1", "go")
         resumes = lambda: len([c for c in self.claude() if "--resume" in c["argv"]])
         sw.step(P, None, tick=False)
         for _ in range(3):
@@ -248,15 +248,15 @@ class Watch(unittest.TestCase):
             self.assertEqual(sw.step(P, None, tick=False), [])
         self.assertEqual(resumes(), 1)
         self.kill(1); st.set_worker(P, sid(1), state="running", restarts=2)
-        self.assertEqual(sw.step(P, None, tick=False), ["dead RM-1", "notified dead RM-1"])
+        self.assertEqual(sw.step(P, None, tick=False), ["dead TASK-1", "notified dead TASK-1"])
         for _ in range(3): self.assertEqual(sw.step(P, None, tick=False), [])
         self.assertEqual((resumes(), self.kinds().count("dead")), (1, 1))
-        st.inbox_add(P, "RM-1", "new")  # a new entry: the wake makes the dead notice stale
-        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1", "closed Q1: moot: RM-1 restarted (event 3)"])
+        st.inbox_add(P, "TASK-1", "new")  # a new entry: the wake makes the dead notice stale
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted TASK-1", "closed Q1: moot: TASK-1 restarted (event 3)"])
         self.assertEqual(resumes(), 2)
 
     def test_an_owner_touch_gives_a_final_dead_row_its_restarts_back(self):
-        st.set_config(P, land="manual"); self.row(restarts=2, alive=False); st.inbox_add(P, "RM-1", "go"); sw.step(P, None, tick=False)
+        st.set_config(P, land="manual"); self.row(restarts=2, alive=False); st.inbox_add(P, "TASK-1", "go"); sw.step(P, None, tick=False)
         st.touch(P, "answered Q1"); sw.step(P, None, tick=False)
         self.assertEqual(self.state(), "running")
 
@@ -271,90 +271,90 @@ class Watch(unittest.TestCase):
         old = sw._leases; self.addCleanup(setattr, sw, "_leases", old)
         def boom(*a): raise RuntimeError("kaput")
         sw._leases = boom
-        st.set_worker(P, sid(2), task="RM-2", state="starting", started="2020-01-01T00:00:00+0000")
-        self.assertEqual(sw.step(P, None, tick=False), ["start abandoned RM-2"])
+        st.set_worker(P, sid(2), task="TASK-2", state="starting", started="2020-01-01T00:00:00+0000")
+        self.assertEqual(sw.step(P, None, tick=False), ["start abandoned TASK-2"])
         self.assertIn("kaput", (st.profile_dir(P) / "watch.log").read_text())
 
     def test_a_dead_row_whose_task_is_archived_on_its_branch_is_done_not_dead(self):
         st.set_config(P, land="manual")
         (self.hub / "docs/tasks_manager/_todos_archived").mkdir(parents=True)
-        (self.hub / "docs/tasks_manager/_todos_archived/RM-1-F_x.md").write_text("x")
+        (self.hub / "docs/tasks_manager/_todos_archived/TASK-1-F_x.md").write_text("x")
         git(self.hub, "add", "-A"); git(self.hub, "commit", "-q", "-m", "archive")
         self.row(alive=False)
-        self.assertEqual(sw.step(P, None, tick=False), ["done RM-1 (inferred)"])
+        self.assertEqual(sw.step(P, None, tick=False), ["done TASK-1 (inferred)"])
         self.assertEqual((self.state(), self.kinds()), ("done", ["done"])); self.assertTrue(st.events_since(P, 0)[0]["inferred"])
         self.assertEqual([c for c in self.claude() if "--resume" in c["argv"]], [])
 
     def test_a_landed_task_settles_its_row_and_closes_the_watchers_queue_entries(self):
         self.row(state="stopped", restarts=2); st.set_config(P, land="manual")
-        st.queue_add(P, "RM-1", "dead RM-1", source="watcher", blocking=False)
-        st.queue_add(P, "RM-1", "worker question", source="worker")
+        st.queue_add(P, "TASK-1", "dead TASK-1", source="watcher", blocking=False)
+        st.queue_add(P, "TASK-1", "worker question", source="worker")
         self.assertEqual(sw.step(P, None, tick=False), [])
-        with st.locked(P): st.emit(P, "landed", "RM-1", sid(1))
-        self.assertEqual(sw.step(P, None, tick=False), ["settled RM-1"])
+        with st.locked(P): st.emit(P, "landed", "TASK-1", sid(1))
+        self.assertEqual(sw.step(P, None, tick=False), ["settled TASK-1"])
         self.assertEqual(self.state(), "done"); self.assertEqual([q["source"] for q in st.queue(P)], ["worker"])
 
     def test_the_commands_but_run_refuse_in_a_worker_session(self):
-        os.environ["AGENTS_SUP_TASK"] = "RM-1"; a = argparse.Namespace(profile=P, interval=1.0, no_tick=True)
+        os.environ["AGENTS_SUP_TASK"] = "TASK-1"; a = argparse.Namespace(profile=P, interval=1.0, no_tick=True)
         self.assertEqual([sw.cmd_once(a), sw.cmd_status(a), sw.cmd_start(a), sw.cmd_stop(a)], [3, 3, 3, 3])
         self.assertEqual(self.argv(), [])
 
     def test_free_resource_adds_an_inbox_entry_once_and_the_next_pass_wakes(self):
         self.row(state="waiting", waiting_for="full-suite")
-        with st.locked(P): st.emit(P, "need", "RM-1", sid(1), resource="full-suite", minutes=20)
-        self.assertEqual(sw.step(P, None, tick=False), ["free full-suite for RM-1"])
-        self.assertEqual(st.inbox(P, "RM-1")[0]["text"], 'free: run "at sup need full-suite --minutes 20" again')
-        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"])
+        with st.locked(P): st.emit(P, "need", "TASK-1", sid(1), resource="full-suite", minutes=20)
+        self.assertEqual(sw.step(P, None, tick=False), ["free full-suite for TASK-1"])
+        self.assertEqual(st.inbox(P, "TASK-1")[0]["text"], 'free: run "at sup need full-suite --minutes 20" again')
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted TASK-1"])
         st.set_worker(P, sid(1), state="waiting", waiting_for="full-suite")
-        st.inbox_ack(P, "RM-1", "A1")
+        st.inbox_ack(P, "TASK-1", "A1")
         self.assertEqual(sw.step(P, None, tick=False), [])
 
     def test_free_resource_needs_a_grant_or_auto_and_a_free_lease(self):
         self.row(state="waiting", waiting_for="lab")
-        with st.locked(P): st.emit(P, "need", "RM-1", sid(1), resource="lab", minutes=5)
+        with st.locked(P): st.emit(P, "need", "TASK-1", sid(1), resource="lab", minutes=5)
         self.assertEqual(sw.step(P, None, tick=False), [])
-        with st.locked(P): st.emit(P, "granted", "RM-1", sid(1), resource="lab")
+        with st.locked(P): st.emit(P, "granted", "TASK-1", sid(1), resource="lab")
         with lease.locked() as d:
             lease.write(d, "lab", {"pid": os.getpid(), "pid_start": lease.start_time(os.getpid()), "session": None,
                                    "start": time.time(), "ttl": 60})
         self.assertEqual(sw.step(P, None, tick=False), [])
         (Path(os.environ["AGENTS_LEASE_DIR"]) / "lab.json").unlink()
-        self.assertEqual(sw.step(P, None, tick=False), ["free lab for RM-1"])
+        self.assertEqual(sw.step(P, None, tick=False), ["free lab for TASK-1"])
 
     def test_a_queued_grant_wakes_the_waiting_worker_when_the_holder_releases(self):
         held = Path(os.environ["AGENTS_LEASE_DIR"]) / "lab.json"
-        self.row(1, "RM-1", state="waiting", waiting_for="lab")
+        self.row(1, "TASK-1", state="waiting", waiting_for="lab")
         with st.locked(P):
-            st.emit(P, "need", "RM-1", sid(1), resource="lab", minutes=15)
-            st.emit(P, "granted", "RM-1", resource="lab", queued=True, minutes=60)
+            st.emit(P, "need", "TASK-1", sid(1), resource="lab", minutes=15)
+            st.emit(P, "granted", "TASK-1", resource="lab", queued=True, minutes=60)
         with lease.locked() as d:
             lease.write(d, "lab", {"pid": os.getpid(), "pid_start": lease.start_time(os.getpid()), "session": None,
-                                   "task": "RM-9", "start": time.time(), "ttl": 60})
+                                   "task": "TASK-9", "start": time.time(), "ttl": 60})
         self.assertEqual(sw.step(P, None, tick=False), [])  # still held: it stays waiting, nobody is woken
         held.unlink()
-        self.assertEqual(sw.step(P, None, tick=False), ["free lab for RM-1"])
-        self.assertEqual(st.inbox(P, "RM-1")[0]["text"], 'free: run "at sup need lab --minutes 60" again')  # the granted length
+        self.assertEqual(sw.step(P, None, tick=False), ["free lab for TASK-1"])
+        self.assertEqual(st.inbox(P, "TASK-1")[0]["text"], 'free: run "at sup need lab --minutes 60" again')  # the granted length
 
     def test_a_ticks_escalation_closes_once_its_need_is_handled(self):
         self.row(state="waiting", waiting_for="lab")
         with st.locked(P):
-            st.emit(P, "need", "RM-1", sid(1), resource="lab", minutes=5)
-            q = st.queue_add(P, "RM-1", "The tick could not handle event 1", source="tick"); st.queue_mark(P, q, event=1, after=1)
+            st.emit(P, "need", "TASK-1", sid(1), resource="lab", minutes=5)
+            q = st.queue_add(P, "TASK-1", "The tick could not handle event 1", source="tick"); st.queue_mark(P, q, event=1, after=1)
         self.assertEqual(sw.step(P, None, tick=False), ["all packs blocked on you: Q1"])  # its only worker waits on it
-        with st.locked(P): st.emit(P, "denied", "RM-1", resource="lab", reason="not in the task file")
+        with st.locked(P): st.emit(P, "denied", "TASK-1", resource="lab", reason="not in the task file")
         self.assertEqual(sw.step(P, None, tick=False), ["closed Q1: handled: lab was granted, denied or released"])
         self.assertEqual(st.queue(P, open_only=False)[0]["by"], "sup")
 
     def test_one_notice_when_every_live_worker_waits_on_the_owner_then_a_reminder_at_the_interval(self):
-        self.row(1, "RM-1", state="waiting", waiting_for="Q1"); self.row(2, "RM-2", state="waiting", waiting_for="Q2")
-        st.queue_add(P, "RM-1", "which db?", recommendation="pg"); st.queue_add(P, "RM-2", "which port?")
+        self.row(1, "TASK-1", state="waiting", waiting_for="Q1"); self.row(2, "TASK-2", state="waiting", waiting_for="Q2")
+        st.queue_add(P, "TASK-1", "which db?", recommendation="pg"); st.queue_add(P, "TASK-2", "which port?")
         st.queue_mark(P, "Q1", for_owner=True, note="owner call: db")
         notes = lambda: [l for l in self.argv() if l.startswith("notify")]
-        self.assertEqual(sw.step(P, None, tick=False), [])  # RM-2 waits on the supervisor, not the owner
+        self.assertEqual(sw.step(P, None, tick=False), [])  # TASK-2 waits on the supervisor, not the owner
         st.queue_mark(P, "Q2", for_owner=True, note="owner call: port")
         self.assertEqual(sw.step(P, None, tick=False), ["all packs blocked on you: Q1,Q2"])
         self.assertEqual(sw.step(P, None, tick=False), [])  # exactly one notice
-        self.assertEqual(len(notes()), 1); self.assertIn("Q1 RM-1: owner call: db (recommend: pg); Q2 RM-2", notes()[0])
+        self.assertEqual(len(notes()), 1); self.assertIn("Q1 TASK-1: owner call: db (recommend: pg); Q2 TASK-2", notes()[0])
         def age(sec):
             m = json.loads((st.profile_dir(P) / "watch.json").read_text()); m["owner"]["at"] -= sec
             (st.profile_dir(P) / "watch.json").write_text(json.dumps(m))
@@ -364,152 +364,152 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None, tick=False), [])
         age(1801); self.assertEqual(sw.step(P, None, tick=False), ["still waiting on you: Q1,Q2"])
         self.assertEqual(len(notes()), 3)
-        self.row(3, "RM-3")  # a worker that runs: not every worker is blocked, so no reminder
+        self.row(3, "TASK-3")  # a worker that runs: not every worker is blocked, so no reminder
         age(1801); self.assertEqual(sw.step(P, None, tick=False), []); self.assertEqual(len(notes()), 3)
 
     def test_a_refused_start_is_retried_only_after_an_owner_touch_or_a_pack_change(self):
-        self.pack("RM-1", "RM-2"); (self.fake / "rc-sup-start-worker").write_text("over the cap\n")
-        self.assertEqual(sw.step(P, None, tick=False), ["start_refused RM-1", "start_refused RM-2",
-                                                       "notified start_refused RM-1", "notified start_refused RM-2"])
+        self.pack("TASK-1", "TASK-2"); (self.fake / "rc-sup-start-worker").write_text("over the cap\n")
+        self.assertEqual(sw.step(P, None, tick=False), ["start_refused TASK-1", "start_refused TASK-2",
+                                                       "notified start_refused TASK-1", "notified start_refused TASK-2"])
         starts = lambda: [l for l in self.argv() if l.startswith("sup start-worker")]
-        self.assertEqual(starts()[0], f"sup start-worker RM-1 --profile {P}"); self.assertEqual(len(starts()), 2)
+        self.assertEqual(starts()[0], f"sup start-worker TASK-1 --profile {P}"); self.assertEqual(len(starts()), 2)
         self.assertEqual(st.events_since(P, 0)[0]["reason"], "refused: over the cap")
         self.assertEqual(sw.step(P, None, tick=False), []); self.assertEqual(len(starts()), 2)
         self.assertEqual(len((st.profile_dir(P) / "watch.log").read_text().splitlines()), 6)  # no line per pass
         st.touch(P, "answered Q1")
         self.assertEqual(sw.step(P, None, tick=False), []); self.assertEqual(len(starts()), 4)  # same reason: no new event
-        self.pack("RM-1", "RM-2", "RM-3")
+        self.pack("TASK-1", "TASK-2", "TASK-3")
         sw.step(P, None, tick=False); self.assertEqual(len(starts()), 7)
-        self.assertEqual(st.events_since(P, 0)[-1]["task"], "RM-3")
+        self.assertEqual(st.events_since(P, 0)[-1]["task"], "TASK-3")
         (self.fake / "rc-sup-start-worker").unlink(); st.touch(P, "again")
-        self.assertEqual([a for a in sw.step(P, None, tick=False) if a.startswith("started")], ["started RM-1", "started RM-2", "started RM-3"])
+        self.assertEqual([a for a in sw.step(P, None, tick=False) if a.startswith("started")], ["started TASK-1", "started TASK-2", "started TASK-3"])
 
     def test_a_failed_claude_start_leaves_no_row_and_the_retry_after_a_touch_starts_the_worker(self):
-        self.pack("RM-1"); (self.fake / "bg.fail").write_text("no network")
-        self.assertEqual(sw.step(P, None, tick=False), ["start_refused RM-1", "notified start_refused RM-1"])
+        self.pack("TASK-1"); (self.fake / "bg.fail").write_text("no network")
+        self.assertEqual(sw.step(P, None, tick=False), ["start_refused TASK-1", "notified start_refused TASK-1"])
         self.assertEqual(st.workers(P), []); self.assertIn("no network", st.events_since(P, 0)[0]["reason"])
         (self.fake / "bg.fail").unlink(); self.assertEqual(sw.step(P, None, tick=False), [])
         st.touch(P, "answered Q1")
-        self.assertEqual(sw.step(P, None, tick=False), ["started RM-1", "closed Q1: moot: RM-1 started (event 2)"])  # the notice closes itself
+        self.assertEqual(sw.step(P, None, tick=False), ["started TASK-1", "closed Q1: moot: TASK-1 started (event 2)"])  # the notice closes itself
         q = st.queue(P, open_only=False)[0]; self.assertEqual((q["by"], q["notice"]), ("sup", "start_refused")); self.assertEqual(st.queue(P), [])
-        self.assertEqual((st.worker_for(P, task="RM-1")["state"], self.kinds()), ("running", ["start_refused", "started"]))
+        self.assertEqual((st.worker_for(P, task="TASK-1")["state"], self.kinds()), ("running", ["start_refused", "started"]))
 
     def test_an_untrusted_workspace_switches_the_profile_to_headless_and_retries_in_the_same_pass(self):
-        self.pack("RM-1"); (self.fake / "bg.fail").write_text("")
+        self.pack("TASK-1"); (self.fake / "bg.fail").write_text("")
         (self.fake / "hold").write_text("4")  # the headless worker lives across both steps: without it the second step may see it dead
-        self.assertEqual(sw.step(P, None, tick=False), ["started RM-1"])
-        self.assertEqual((st.config(P)["worker_mode"], st.worker_for(P, task="RM-1")["mode"]), ("headless", "headless"))
+        self.assertEqual(sw.step(P, None, tick=False), ["started TASK-1"])
+        self.assertEqual((st.config(P)["worker_mode"], st.worker_for(P, task="TASK-1")["mode"]), ("headless", "headless"))
         self.assertIn("worker_mode is now headless", (st.profile_dir(P) / "watch.log").read_text())
-        self.pack("RM-1", "RM-2")
-        self.assertEqual(sw.step(P, None, tick=False), ["started RM-2"])
-        self.assertIn(f"sup start-worker RM-2 --headless --profile {P}", self.argv())  # the config key is passed on
+        self.pack("TASK-1", "TASK-2")
+        self.assertEqual(sw.step(P, None, tick=False), ["started TASK-2"])
+        self.assertIn(f"sup start-worker TASK-2 --headless --profile {P}", self.argv())  # the config key is passed on
 
     def test_an_untrusted_added_folder_switches_to_headless_too(self):
-        self.pack("RM-1"); (self.fake / "hold").write_text("4")
+        self.pack("TASK-1"); (self.fake / "hold").write_text("4")
         (self.fake / "bg.fail").write_text("Added folder not trusted: /hub/shared (part of the repository at /hub). Leave out its --add-dir")
-        self.assertEqual(sw.step(P, None, tick=False), ["started RM-1"])
-        self.assertEqual(st.worker_for(P, task="RM-1")["mode"], "headless")
+        self.assertEqual(sw.step(P, None, tick=False), ["started TASK-1"])
+        self.assertEqual(st.worker_for(P, task="TASK-1")["mode"], "headless")
 
     def test_a_claude_start_failure_is_retried_after_5_then_15_minutes_and_a_task_file_edit_retries_at_once(self):
-        self.pack("RM-1"); (self.fake / "bg.fail").write_text("no network")
-        todo = self.hub / "docs/tasks_manager/_todos"; todo.mkdir(parents=True); (todo / "RM-1-F_x.md").write_text("a")
+        self.pack("TASK-1"); (self.fake / "bg.fail").write_text("no network")
+        todo = self.hub / "docs/tasks_manager/_todos"; todo.mkdir(parents=True); (todo / "TASK-1-F_x.md").write_text("a")
         starts = lambda: [l for l in self.argv() if l.startswith("sup start-worker")]
         def age(sec):
-            m = json.loads((st.profile_dir(P) / "watch.json").read_text()); m["start_backoff"]["RM-1"]["at"] -= sec
+            m = json.loads((st.profile_dir(P) / "watch.json").read_text()); m["start_backoff"]["TASK-1"]["at"] -= sec
             (st.profile_dir(P) / "watch.json").write_text(json.dumps(m))
         sw.step(P, None, tick=False); sw.step(P, None, tick=False); self.assertEqual(len(starts()), 1)
         age(301); sw.step(P, None, tick=False); self.assertEqual(len(starts()), 2)
         age(301); sw.step(P, None, tick=False); self.assertEqual(len(starts()), 2)  # the second wait is 15 minutes
         age(900); sw.step(P, None, tick=False); self.assertEqual(len(starts()), 3)
         age(10 ** 6); sw.step(P, None, tick=False); self.assertEqual(len(starts()), 3)  # then only on a key change
-        (todo / "RM-1-F_x.md").write_text("b"); sw.step(P, None, tick=False); self.assertEqual(len(starts()), 4)
+        (todo / "TASK-1-F_x.md").write_text("b"); sw.step(P, None, tick=False); self.assertEqual(len(starts()), 4)
         self.assertEqual(self.kinds().count("start_refused"), 1)  # the owner is told once
 
     def test_a_refusal_that_only_names_claude_is_not_a_claude_failure_and_an_old_memory_is_retried(self):
-        self.pack("RM-2", name="claude-hooks")
+        self.pack("TASK-2", name="claude-hooks")
         todo = self.hub / "docs/tasks_manager/_todos"; todo.mkdir(parents=True)
-        (todo / "RM-2-x.md").write_text("# x\n\n| Blocked by | RM-9 |\n")
-        starts = lambda: [l for l in self.argv() if l.startswith("sup start-worker RM-2")]
+        (todo / "TASK-2-x.md").write_text("# x\n\n| Blocked by | TASK-9 |\n")
+        starts = lambda: [l for l in self.argv() if l.startswith("sup start-worker TASK-2")]
         mem = lambda: json.loads((st.profile_dir(P) / "watch.json").read_text())
         for n in range(1, 5):  # four refusals, each after 5 minutes: never the 15 minutes or the stop of a claude failure
-            sw.step(P, None, tick=False); self.assertEqual(len(starts()), n); self.assertEqual(mem()["start_backoff"]["RM-2"]["n"], 0)
-            m = mem(); m["start_backoff"]["RM-2"]["at"] -= 301; (st.profile_dir(P) / "watch.json").write_text(json.dumps(m))
-        m = mem(); del m["start_backoff"]["RM-2"]; (st.profile_dir(P) / "watch.json").write_text(json.dumps(m))  # as 1.17.0 left it
+            sw.step(P, None, tick=False); self.assertEqual(len(starts()), n); self.assertEqual(mem()["start_backoff"]["TASK-2"]["n"], 0)
+            m = mem(); m["start_backoff"]["TASK-2"]["at"] -= 301; (st.profile_dir(P) / "watch.json").write_text(json.dumps(m))
+        m = mem(); del m["start_backoff"]["TASK-2"]; (st.profile_dir(P) / "watch.json").write_text(json.dumps(m))  # as 1.17.0 left it
         sw.step(P, None, tick=False); self.assertEqual(len(starts()), 5)
 
     def test_a_start_refused_before_claude_is_retried_every_5_minutes_and_starts_once_the_cause_is_gone(self):
-        self.pack("RM-2")
+        self.pack("TASK-2")
         todo = self.hub / "docs/tasks_manager/_todos"; todo.mkdir(parents=True)
-        (todo / "RM-2-x.md").write_text("# x\n\n| Blocked by | RM-9 |\n")  # open and outside the pack: offered, refused
-        starts = lambda: [l for l in self.argv() if l.startswith("sup start-worker RM-2")]
+        (todo / "TASK-2-x.md").write_text("# x\n\n| Blocked by | TASK-9 |\n")  # open and outside the pack: offered, refused
+        starts = lambda: [l for l in self.argv() if l.startswith("sup start-worker TASK-2")]
         def age(sec):
-            m = json.loads((st.profile_dir(P) / "watch.json").read_text()); m["start_backoff"]["RM-2"]["at"] -= sec
+            m = json.loads((st.profile_dir(P) / "watch.json").read_text()); m["start_backoff"]["TASK-2"]["at"] -= sec
             (st.profile_dir(P) / "watch.json").write_text(json.dumps(m))
         sw.step(P, None, tick=False); sw.step(P, None, tick=False); self.assertEqual(len(starts()), 1)
-        st.emit(P, "landed", task="RM-9")  # the cause goes away; nothing the key sees changes
+        st.emit(P, "landed", task="TASK-9")  # the cause goes away; nothing the key sees changes
         sw.step(P, None, tick=False); self.assertEqual(len(starts()), 1)
-        age(301); self.assertEqual(sw.step(P, None, tick=False), ["started RM-2", "closed Q1: moot: RM-2 started (event 3)"])
+        age(301); self.assertEqual(sw.step(P, None, tick=False), ["started TASK-2", "closed Q1: moot: TASK-2 started (event 3)"])
         self.assertEqual(len(starts()), 2)
         self.assertEqual(self.kinds().count("start_refused"), 1)  # the owner is told once
 
     def test_a_session_not_yet_in_agents_is_waited_for_and_one_that_never_shows_is_not_orphaned(self):
-        self.pack("RM-1"); (self.fake / "agents.skip").write_text("2")
-        self.assertEqual(sw.step(P, None, tick=False), ["started RM-1"])
-        self.assertEqual(st.worker_for(P, task="RM-1")["state"], "running")
-        st.drop_worker(P, st.worker_for(P, task="RM-1")["session"]); (self.fake / "agents.fail").write_text("")
+        self.pack("TASK-1"); (self.fake / "agents.skip").write_text("2")
+        self.assertEqual(sw.step(P, None, tick=False), ["started TASK-1"])
+        self.assertEqual(st.worker_for(P, task="TASK-1")["state"], "running")
+        st.drop_worker(P, st.worker_for(P, task="TASK-1")["session"]); (self.fake / "agents.fail").write_text("")
         st.touch(P, "x")
         acts = sw.step(P, None, tick=False)
-        self.assertEqual(acts[0], "start_refused RM-1"); self.assertEqual(st.workers(P), [])
+        self.assertEqual(acts[0], "start_refused TASK-1"); self.assertEqual(st.workers(P), [])
         self.assertEqual(self.claude()[-1]["argv"][0], "stop")
 
     def test_the_cap_is_never_exceeded_across_a_wake_and_a_start(self):
-        st.set_config(P, cap=1); self.pack("RM-1", "RM-2"); self.row(state="stopped"); st.inbox_add(P, "RM-1", "go")
-        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1"])
+        st.set_config(P, cap=1); self.pack("TASK-1", "TASK-2"); self.row(state="stopped"); st.inbox_add(P, "TASK-1", "go")
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted TASK-1"])
         self.assertEqual(len(st.live_workers(P)), 1); self.assertFalse([l for l in self.argv() if "start-worker" in l])
-        st.set_worker(P, sid(1), state="stopped"); st.inbox_add(P, "RM-1", "again"); (self.fake / "resume.copy").write_text("")
-        why = "wake failed RM-1: resume: claude started a copy e8ad3784 instead (stopped)"
+        st.set_worker(P, sid(1), state="stopped"); st.inbox_add(P, "TASK-1", "again"); (self.fake / "resume.copy").write_text("")
+        why = "wake failed TASK-1: resume: claude started a copy e8ad3784 instead (stopped)"
         self.assertEqual(sw.step(P, None, tick=False), [why])
         self.assertIn(why, (st.profile_dir(P) / "watch.log").read_text())  # the reason reaches the log
         self.assertFalse([l for l in self.argv() if "start-worker" in l])  # a row due for a wake keeps its slot
 
     def test_a_paused_pack_gets_no_start_wake_or_landing_and_an_owner_stop_is_never_woken(self):
-        self.pack("RM-1", "RM-2", "RM-3", state="paused")
-        self.row(1, "RM-1", state="stopped"); st.inbox_add(P, "RM-1", "go")
-        self.row(2, "RM-2", state="done")
+        self.pack("TASK-1", "TASK-2", "TASK-3", state="paused")
+        self.row(1, "TASK-1", state="stopped"); st.inbox_add(P, "TASK-1", "go")
+        self.row(2, "TASK-2", state="done")
         self.assertEqual(sw.step(P, None, tick=False), [])
         self.assertEqual(self.argv(), []); self.assertEqual(self.claude(), [])
-        self.pack("RM-1", "RM-2", "RM-3")
+        self.pack("TASK-1", "TASK-2", "TASK-3")
         st.set_config(P, land="manual")
         st.set_worker(P, sid(1), stopped_by="owner")
-        self.assertEqual(sw.step(P, None, tick=False), ["started RM-3"]); self.assertEqual(self.state(), "stopped")
+        self.assertEqual(sw.step(P, None, tick=False), ["started TASK-3"]); self.assertEqual(self.state(), "stopped")
         self.assertEqual([c for c in self.claude() if "--resume" in c["argv"]], [])
 
     def test_a_refused_landing_is_retried_only_when_the_branch_tip_changes_or_the_owner_touches(self):
-        self.pack("RM-1"); self.row(state="done"); (self.fake / "rc-sup-land").write_text("conflict\n")
-        git(self.hub, "branch", "task/RM-1")
+        self.pack("TASK-1"); self.row(state="done"); (self.fake / "rc-sup-land").write_text("conflict\n")
+        git(self.hub, "branch", "task/TASK-1")
         lands = lambda: [l for l in self.argv() if l.startswith("sup land")]
-        self.assertEqual(sw.step(P, None, tick=False), ["land_refused RM-1", "notified land_refused RM-1"])
+        self.assertEqual(sw.step(P, None, tick=False), ["land_refused TASK-1", "notified land_refused TASK-1"])
         self.assertEqual(sw.step(P, None, tick=False), []); self.assertEqual(len(lands()), 1)
-        git(self.hub, "checkout", "-q", "task/RM-1"); git(self.hub, "commit", "-q", "--allow-empty", "-m", "fix"); git(self.hub, "checkout", "-q", "main")
-        self.assertEqual(sw.step(P, None, tick=False)[0], "land_refused RM-1"); self.assertEqual(len(lands()), 2)
+        git(self.hub, "checkout", "-q", "task/TASK-1"); git(self.hub, "commit", "-q", "--allow-empty", "-m", "fix"); git(self.hub, "checkout", "-q", "main")
+        self.assertEqual(sw.step(P, None, tick=False)[0], "land_refused TASK-1"); self.assertEqual(len(lands()), 2)
         sw.step(P, None, tick=False); self.assertEqual(len(lands()), 2)
         st.touch(P, "answered Q1"); sw.step(P, None, tick=False); self.assertEqual(len(lands()), 3)
         (self.fake / "rc-sup-land").unlink()
-        st.touch(P, "again"); self.assertEqual(sw.step(P, None, tick=False), ["landed RM-1", "settled RM-1"])  # the open land_refused entry is closed
+        st.touch(P, "again"); self.assertEqual(sw.step(P, None, tick=False), ["landed TASK-1", "settled TASK-1"])  # the open land_refused entry is closed
         self.assertEqual(self.kinds().count("landed"), 1); self.assertEqual(sw.step(P, None, tick=False), [])
 
     def test_a_dirty_hub_refusal_is_retried_once_the_hub_is_committed_without_a_touch(self):
-        self.pack("RM-1"); self.row(state="done"); (self.fake / "rc-sup-land").write_text("landing checkout has uncommitted changes\n")
-        git(self.hub, "branch", "task/RM-1"); (self.hub / "old.txt").write_text("x")
+        self.pack("TASK-1"); self.row(state="done"); (self.fake / "rc-sup-land").write_text("landing checkout has uncommitted changes\n")
+        git(self.hub, "branch", "task/TASK-1"); (self.hub / "old.txt").write_text("x")
         lands = lambda: [l for l in self.argv() if l.startswith("sup land")]
         sw.step(P, None, tick=False); sw.step(P, None, tick=False); self.assertEqual(len(lands()), 1)
         (self.fake / "rc-sup-land").unlink(); git(self.hub, "add", "old.txt"); git(self.hub, "commit", "-q", "-m", "old files")
-        self.assertIn("landed RM-1", sw.step(P, None, tick=False)); self.assertEqual(len(lands()), 2)
+        self.assertIn("landed TASK-1", sw.step(P, None, tick=False)); self.assertEqual(len(lands()), 2)
         self.assertIsNone(sw.hub_dirty_warning(self.hub)); (self.hub / "new.txt").write_text("y")
         self.assertIn("1 uncommitted change(s)", sw.hub_dirty_warning(self.hub))  # what `init` and `watch start` print
 
     def test_stale_tips_are_repaired_before_the_starts_of_the_pass(self):
-        st.write_pack(P, {"name": "pk", "tasks": ["RM-1"], "parallel": True, "state": "running", "branches": {"sib": "feat/x"}})
+        st.write_pack(P, {"name": "pk", "tasks": ["TASK-1"], "parallel": True, "state": "running", "branches": {"sib": "feat/x"}})
         calls = []
         def repair(profile, name):
             calls.append(len(self.argv())); return [f"tip {name}/sib: feat/x was reset; landed tip is now its head abc"]
@@ -518,25 +518,25 @@ class Watch(unittest.TestCase):
         self.assertEqual(acts[0], "tip pk/sib: feat/x was reset; landed tip is now its head abc"); self.assertEqual(calls, [0])  # before start-worker ran
 
     def test_landing_of_a_done_or_dead_final_worker_when_land_is_auto_and_land_manual_skips(self):
-        self.row(state="done"); self.row(2, "RM-2"); self.row(3, "RM-3", restarts=2, alive=False)
-        self.assertEqual(sw.step(P, None, tick=False), ["dead RM-3", "landed RM-1", "notified dead RM-3"])  # died mid-task: no landing
+        self.row(state="done"); self.row(2, "TASK-2"); self.row(3, "TASK-3", restarts=2, alive=False)
+        self.assertEqual(sw.step(P, None, tick=False), ["dead TASK-3", "landed TASK-1", "notified dead TASK-3"])  # died mid-task: no landing
         (self.hub / "docs/tasks_manager/_todos_archived").mkdir(parents=True)
-        (self.hub / "docs/tasks_manager/_todos_archived/RM-3-F_x.md").write_text("x")
+        (self.hub / "docs/tasks_manager/_todos_archived/TASK-3-F_x.md").write_text("x")
         git(self.hub, "add", "-A"); git(self.hub, "commit", "-q", "-m", "archive")
         st.set_worker(P, sid(3), waiting_for="Q3")
         self.assertEqual(sw.step(P, None, tick=False), [])  # closed out, but it was waiting: still no landing
-        self.assertFalse([l for l in self.argv() if l.startswith("sup land RM-3")])
+        self.assertFalse([l for l in self.argv() if l.startswith("sup land TASK-3")])
         st.set_worker(P, sid(3), waiting_for=None)
-        self.assertEqual(sw.step(P, None, tick=False), ["landed RM-3", "settled RM-3"])  # the dead notice is closed too
+        self.assertEqual(sw.step(P, None, tick=False), ["landed TASK-3", "settled TASK-3"])  # the dead notice is closed too
         self.assertEqual(sw.step(P, None, tick=False), []); self.assertEqual(self.kinds().count("landed"), 2)
-        self.row(4, "RM-4", state="done"); st.set_config(P, land="manual")
+        self.row(4, "TASK-4", state="done"); st.set_config(P, land="manual")
         self.assertEqual(sw.step(P, None, tick=False), [])
 
     def test_a_blocked_stop_and_ticks_paused_reach_the_owner_without_a_tick(self):
         with st.locked(P):
-            st.emit(P, "stopped", "RM-1", sid(1), status="BLOCKED"); st.emit(P, "stopped", "RM-2", sid(2), status="EMPTY")
-        self.assertEqual(sw.step(P, None, tick=False), ["notified stopped BLOCKED RM-1"])
-        self.assertEqual(self.argv(), [f"notify {P}: stopped BLOCKED RM-1"])
+            st.emit(P, "stopped", "TASK-1", sid(1), status="BLOCKED"); st.emit(P, "stopped", "TASK-2", sid(2), status="EMPTY")
+        self.assertEqual(sw.step(P, None, tick=False), ["notified stopped BLOCKED TASK-1"])
+        self.assertEqual(self.argv(), [f"notify {P}: stopped BLOCKED TASK-1"])
         self.assertEqual(sw.step(P, None, tick=False), [])
 
     def test_a_worker_past_its_token_budget_gets_one_park_note_and_the_owner_one_notice(self):
@@ -551,11 +551,11 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None, tick=False), [])  # 510 ieq, under the budget
         usage["output_tokens"] = 300
         (proj / f"{sid(1)}.jsonl").write_text(json.dumps({"message": {"id": "m1", "model": "m", "usage": usage}}) + "\n")
-        self.assertEqual(sw.step(P, None, tick=False), ["budget RM-1 2k"])
+        self.assertEqual(sw.step(P, None, tick=False), ["budget TASK-1 2k"])
         self.assertEqual(sw.step(P, None, tick=False), [])
-        notes = st.inbox(P, "RM-1")
+        notes = st.inbox(P, "TASK-1")
         self.assertEqual(len(notes), 1); self.assertIn("Start no more review rounds", notes[0]["text"])
-        self.assertEqual([a for a in self.argv() if a.startswith("notify")], [f"notify {P}: RM-1 spent 2k tokens, past its budget; told to park"])
+        self.assertEqual([a for a in self.argv() if a.startswith("notify")], [f"notify {P}: TASK-1 spent 2k tokens, past its budget; told to park"])
 
     def usage(self, n, context):
         """Session n's main transcript where it is looked for first, its last usage entry holding `context` tokens."""
@@ -569,25 +569,25 @@ class Watch(unittest.TestCase):
         st.set_config(P, land="manual"); self.row(); self.usage(1, 149000)
         self.assertEqual(sw.step(P, None, tick=False), [])  # under the default budget of 150k
         self.usage(1, 160000)
-        self.assertEqual(sw.step(P, None, tick=False), ["context RM-1 160k"])
+        self.assertEqual(sw.step(P, None, tick=False), ["context TASK-1 160k"])
         self.assertEqual(sw.step(P, None, tick=False), [])
-        notes = st.inbox(P, "RM-1")
+        notes = st.inbox(P, "TASK-1")
         self.assertEqual(len(notes), 1); self.assertIn("end your turn with the line `Run: HANDOFF`", notes[0]["text"])
-        flag = st.profile_dir(P) / "notes" / "RM-1"  # what hooks/sup-note.sh shows the busy worker
+        flag = st.profile_dir(P) / "notes" / "TASK-1"  # what hooks/sup-note.sh shows the busy worker
         self.assertEqual((flag.read_text().strip(), st.worker_for(P, session=sid(1))["context_note"]), (notes[0]["text"], "A1"))
         st.set_worker(P, sid(1), state="waiting", waiting_for="Q1")  # parked: the note is no answer and wakes nothing
         self.assertEqual(sw.step(P, None, tick=False), [])
-        st.set_config(P, context_budget=0); self.row(2, "RM-2"); self.usage(2, 900000)
+        st.set_config(P, context_budget=0); self.row(2, "TASK-2"); self.usage(2, 900000)
         self.assertEqual(sw.step(P, None, tick=False), [])  # 0: off
 
     def test_a_handoff_stop_starts_a_fresh_session_of_the_task_that_resumes_from_state_md(self):
-        st.set_config(P, land="manual"); self.pack("RM-1")
+        st.set_config(P, land="manual"); self.pack("TASK-1")
         self.row(state="stopped", restarts=1)
-        st.inbox_add(P, "RM-1", "context budget: ..."); st.note_flag(P, "RM-1", "context budget: ...")
+        st.inbox_add(P, "TASK-1", "context budget: ..."); st.note_flag(P, "TASK-1", "context budget: ...")
         with st.locked(P):
-            st.emit(P, "stopped", "RM-1", sid(1), status="HANDOFF")
-        self.assertEqual(sw.step(P, None, tick=False), ["restarted RM-1 (handoff)"])
-        new = st.worker_for(P, task="RM-1")
+            st.emit(P, "stopped", "TASK-1", sid(1), status="HANDOFF")
+        self.assertEqual(sw.step(P, None, tick=False), ["restarted TASK-1 (handoff)"])
+        new = st.worker_for(P, task="TASK-1")
         self.assertNotEqual(new["session"], sid(1)); self.assertEqual((new["state"], new.get("restarts", 0)), ("running", 0))
         self.assertIsNone(st.worker_for(P, session=sid(1)))
         self.assertEqual([(e["kind"], e.get("reason")) for e in st.events_since(P, 0)][1:],
@@ -600,54 +600,54 @@ class Watch(unittest.TestCase):
         self.assertTrue(start["argv"][-1].endswith(self.sw.HANDOFF_TEXT))
         self.assertNotIn("--resume", [a for c in calls for a in c["argv"]])
         self.assertIn("Earlier context budget notes in your inbox are handled", self.sw.HANDOFF_TEXT)
-        self.assertEqual((st.inbox(P, "RM-1", unread_only=True), (st.profile_dir(P) / "notes" / "RM-1").exists()), ([], False))
+        self.assertEqual((st.inbox(P, "TASK-1", unread_only=True), (st.profile_dir(P) / "notes" / "TASK-1").exists()), ([], False))
         self.assertEqual(sw.step(P, None, tick=False), [])  # handled once
 
     def test_a_handoff_event_with_another_session_id_finds_the_row_by_its_task_and_a_refused_start_is_retried(self):
-        st.set_config(P, land="manual"); self.pack("RM-1"); self.row(state="stopped")
+        st.set_config(P, land="manual"); self.pack("TASK-1"); self.row(state="stopped")
         with st.locked(P):  # a bg-spare session: the hook's session id is not the row's
-            st.emit(P, "stopped", "RM-1", sid(9), status="HANDOFF")
+            st.emit(P, "stopped", "TASK-1", sid(9), status="HANDOFF")
         (self.fake / "rc-sup-start-worker").write_text("session cap 3 reached\n")
-        self.assertEqual(sw.step(P, None, tick=False)[:1], ["start_refused RM-1"])
-        self.assertEqual(st.worker_for(P, task="RM-1")["session"], sid(1))
+        self.assertEqual(sw.step(P, None, tick=False)[:1], ["start_refused TASK-1"])
+        self.assertEqual(st.worker_for(P, task="TASK-1")["session"], sid(1))
         self.assertEqual(sw.step(P, None, tick=False), [])  # tried again, the same reason is not told twice
-        self.assertEqual(len([a for a in self.argv() if a.startswith("sup start-worker RM-1 --handoff")]), 2)
+        self.assertEqual(len([a for a in self.argv() if a.startswith("sup start-worker TASK-1 --handoff")]), 2)
         (self.fake / "rc-sup-start-worker").unlink()
-        self.assertIn("restarted RM-1 (handoff)", sw.step(P, None, tick=False))
-        self.assertNotEqual(st.worker_for(P, task="RM-1")["session"], sid(1))
+        self.assertIn("restarted TASK-1 (handoff)", sw.step(P, None, tick=False))
+        self.assertNotEqual(st.worker_for(P, task="TASK-1")["session"], sid(1))
         self.assertIn(["stop", sid(1)[:8]], [c["argv"][:2] for c in self.claude()])
 
     def test_past_max_handoffs_the_stop_is_gave_up_for_the_owner_and_no_session_starts(self):
-        st.set_config(P, land="manual", max_handoffs=1); self.pack("RM-1")
-        mem = sw._memory(P); mem["handoffs"] = {"RM-1": 1}; sw._remember(P, mem)
+        st.set_config(P, land="manual", max_handoffs=1); self.pack("TASK-1")
+        mem = sw._memory(P); mem["handoffs"] = {"TASK-1": 1}; sw._remember(P, mem)
         self.row(state="stopped")
         with st.locked(P):
-            st.emit(P, "stopped", "RM-1", sid(1), status="HANDOFF")
-        self.assertEqual(sw.step(P, None, tick=False), ["handoff cap RM-1", "notified stopped GAVE_UP RM-1"])
+            st.emit(P, "stopped", "TASK-1", sid(1), status="HANDOFF")
+        self.assertEqual(sw.step(P, None, tick=False), ["handoff cap TASK-1", "notified stopped GAVE_UP TASK-1"])
         self.assertEqual([c for c in self.claude() if c["argv"][0] == "--bg"], [])
-        self.assertEqual(st.worker_for(P, task="RM-1")["session"], sid(1))
-        self.assertEqual([(q["source"], q["task"]) for q in st.queue(P)], [("watcher", "RM-1")])
+        self.assertEqual(st.worker_for(P, task="TASK-1")["session"], sid(1))
+        self.assertEqual([(q["source"], q["task"]) for q in st.queue(P)], [("watcher", "TASK-1")])
         self.assertIn("context handoff cap of 1 reached", st.queue(P)[0]["question"])
 
     def test_a_running_worker_silent_since_an_old_non_blocking_ask_gives_the_owner_one_notice_and_is_not_woken(self):
-        st.set_config(P, land="manual", stall_minutes=120); self.row(); self.row(2, "RM-2"); self.row(3, "RM-3"); self.row(4, "RM-4")
+        st.set_config(P, land="manual", stall_minutes=120); self.row(); self.row(2, "TASK-2"); self.row(3, "TASK-3"); self.row(4, "TASK-4")
         for n in (1, 2, 3):
             self.transcript(n, ago=31 * 60)
-        self.transcript(4, ago=60)  # RM-4 writes its transcript: busy in its own turn, not polling
+        self.transcript(4, ago=60)  # TASK-4 writes its transcript: busy in its own turn, not polling
         old = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 31 * 60))
         with st.locked(P):
-            for task, n, blocking in (("RM-1", 1, False), ("RM-3", 3, True), ("RM-2", 2, False), ("RM-4", 4, False)):
+            for task, n, blocking in (("TASK-1", 1, False), ("TASK-3", 3, True), ("TASK-2", 2, False), ("TASK-4", 4, False)):
                 qid = st.queue_add(P, task, "which name?", blocking=blocking)
                 st.emit(P, "ask", task, sid(n), q=qid, blocking=blocking)
-            st.emit(P, "need", "RM-2", sid(2), resource="db", minutes=5)  # RM-2 did something since its ask
+            st.emit(P, "need", "TASK-2", sid(2), resource="db", minutes=5)  # TASK-2 did something since its ask
             rows = st.queue(P)
             for r in rows:
                 r["ts"] = old
             st.write_json(st.profile_dir(P) / "queue.json", rows)
-        self.assertEqual(sw.step(P, None, tick=False), ["ask busy RM-1 Q1"])  # Q2 blocks: its worker waits on it openly
+        self.assertEqual(sw.step(P, None, tick=False), ["ask busy TASK-1 Q1"])  # Q2 blocks: its worker waits on it openly
         self.assertEqual(sw.step(P, None, tick=False), [])
         q = st.queue(P)[-1]
-        self.assertEqual((q["source"], q["blocking"], q["task"]), ("watcher", False, "RM-1"))
+        self.assertEqual((q["source"], q["blocking"], q["task"]), ("watcher", False, "TASK-1"))
         self.assertEqual([a for a in self.argv() if a.startswith("notify")], [f"notify {P}: {q['question']}"])
         self.assertEqual(([c for c in self.claude() if c["argv"][0] in ("stop", "--bg") or "--resume" in c["argv"]], self.state()),
                          ([], "running"))
@@ -667,26 +667,26 @@ class Watch(unittest.TestCase):
         self.assertEqual(len([a for a in self.argv() if a.startswith(f"notify {P}: chat s-aaaaaa token expires")]), 2)
 
     def test_watch_json_is_saved_after_the_step_that_changed_it(self):
-        self.pack("RM-1"); (self.fake / "rc-sup-start-worker").write_text("no\n"); seen = []
+        self.pack("TASK-1"); (self.fake / "rc-sup-start-worker").write_text("no\n"); seen = []
         def spy(profile, mem, acts): seen.append(json.loads((st.profile_dir(profile) / "watch.json").read_text()))
         old = sw._landing; sw._landing = spy; self.addCleanup(setattr, sw, "_landing", old)
         sw.step(P, None, tick=False)
-        self.assertIn("RM-1", seen[0]["start_tried"])  # on disk before the landing step ran
+        self.assertIn("TASK-1", seen[0]["start_tried"])  # on disk before the landing step ran
 
     def test_tick_runs_on_events_not_on_an_empty_log_and_not_with_no_tick(self):
         self.assertEqual(sw.step(P, None), [])
-        with st.locked(P): st.emit(P, "ask", "RM-1", sid(1))
+        with st.locked(P): st.emit(P, "ask", "TASK-1", sid(1))
         self.assertEqual(sw.step(P, None, tick=False), []); self.assertEqual(self.argv(), [])
         self.assertEqual(sw.step(P, None), ["tick"]); self.assertEqual(self.argv(), [f"sup tick --profile {P}"])
         self.assertFalse((st.profile_dir(P) / "tick.pid").exists())
 
     def test_no_second_tick_while_one_runs(self):
-        with st.locked(P): st.emit(P, "ask", "RM-1", sid(1))
+        with st.locked(P): st.emit(P, "ask", "TASK-1", sid(1))
         (st.profile_dir(P) / "tick.pid").write_text(f"{os.getpid()}\n")
         self.assertEqual(sw.step(P, None), [])
 
     def test_three_failed_ticks_pause_until_an_owner_touch(self):
-        with st.locked(P): st.emit(P, "ask", "RM-1", sid(1))
+        with st.locked(P): st.emit(P, "ask", "TASK-1", sid(1))
         ticks = lambda: [l for l in self.argv() if l.startswith("sup tick")]
         (self.fake / "rc-sup-tick").write_text("boom\n")
         self.assertEqual(sw.step(P, None), ["tick_failed"]); self.assertEqual(sw.step(P, None), ["tick_failed"])
@@ -697,14 +697,14 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None), ["tick_failed"]); self.assertEqual(len(ticks()), 4)
 
     def test_a_good_tick_resets_the_failure_count(self):
-        with st.locked(P): st.emit(P, "ask", "RM-1", sid(1))
+        with st.locked(P): st.emit(P, "ask", "TASK-1", sid(1))
         rc = self.fake / "rc-sup-tick"; rc.write_text("boom\n")
         sw.step(P, None); sw.step(P, None); rc.unlink()
         self.assertEqual(sw.step(P, None), ["tick"]); rc.write_text("boom\n")
         self.assertEqual(sw.step(P, None), ["tick_failed"]); self.assertEqual(sw.step(P, None), ["tick_failed"])
 
     def test_a_tick_past_the_timeout_is_killed_and_fails(self):
-        with st.locked(P): st.emit(P, "ask", "RM-1", sid(1))
+        with st.locked(P): st.emit(P, "ask", "TASK-1", sid(1))
         (self.fake / "sleep-sup-tick").write_text("30"); sw.TICK_TIMEOUT = 0.5
         t0 = time.time(); self.assertEqual(sw.step(P, None), ["tick_failed"]); self.assertLess(time.time() - t0, 10)
 

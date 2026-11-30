@@ -1185,7 +1185,7 @@ def preflight(repo: Path, tasks_scripts: Path, ids: list[str]) -> list[str]:
 
 
 def blocker_ids(cell: str) -> list[str]:
-    """The task ids a `Blocked by` cell names, once each in order; a phase (`RM-1 Phase 2`), backticks, `—` and `none` add nothing."""
+    """The task ids a `Blocked by` cell names, once each in order; a phase (`TASK-1 Phase 2`), backticks, `—` and `none` add nothing."""
     return list(dict.fromkeys(re.findall(r"[A-Z][A-Z0-9]*-[0-9]+", cell)))
 
 

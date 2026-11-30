@@ -226,7 +226,7 @@ def write_pack(profile: str, pack: dict) -> None:
     if not NAME.match(pack.get("name", "")) or pack.get("state", "new") not in PACK_STATES:
         raise ValueError("a pack needs a valid name and state")
     if not pack.get("tasks") or not all(TASK.match(t) for t in pack["tasks"]):
-        raise ValueError("a pack needs task IDs like RM-12")
+        raise ValueError("a pack needs task IDs like TASK-12")
     pack = {"state": "new", "parallel": False, "branches": {}, "tips": {}, "prs": {}, **pack}
     write_json(profile_dir(profile) / "packs" / f"{pack['name']}.json", pack)
 
@@ -359,7 +359,7 @@ def emit(profile: str, kind: str, task: str | None = None, session: str | None =
     if kind not in EVENT_KINDS:
         raise ValueError(f"event kind {kind!r} must be one of {EVENT_KINDS}")
     if task is not None and not (isinstance(task, str) and TASK.match(task)):
-        raise ValueError(f"task ID {task!r} must look like RM-12")
+        raise ValueError(f"task ID {task!r} must look like TASK-12")
     if session is not None and not (isinstance(session, str) and SESSION.match(session)):
         raise ValueError(f"session {session!r} must match {SESSION.pattern}")
     if any(not isinstance(k, str) or not KEY.match(k) for k in data):
@@ -404,7 +404,7 @@ def advance(profile: str, last_id: int) -> None:
 
 def landing_message(hub_dir, branch: str, task: str) -> str:
     """The message of the commit on `branch` that landed `task`: the one with the whole line
-    `Archive: refs/archive/task/<ID>` (RM-1 is not RM-10); '' when there is none."""
+    `Archive: refs/archive/task/<ID>` (TASK-1 is not TASK-10); '' when there is none."""
     line = f"Archive: refs/archive/task/{task}"
     log = subprocess.run(["git", "-C", str(hub_dir), "log", branch, "--format=%B%x00", "--fixed-strings", f"--grep={line}"],
                          capture_output=True, text=True)
@@ -415,7 +415,7 @@ def landed(profile: str, task: str, hub_dir) -> bool:
     """True when a `landed` event exists for the task, or the hub has refs/archive/task/<ID> and the default branch
     log carries `Archive: refs/archive/task/<ID>`."""
     if not TASK.match(task):
-        raise ValueError(f"task ID {task!r} must look like RM-12")
+        raise ValueError(f"task ID {task!r} must look like TASK-12")
     if any(e.get("kind") == "landed" and e.get("task") == task for e in _events(profile)):
         return True
     ref = f"refs/archive/task/{task}"
@@ -496,7 +496,7 @@ def queue_close(profile: str, qid: str, answer: str, by: str) -> bool:
 
 def _inbox_path(profile: str, task: str) -> Path:
     if not TASK.match(task):
-        raise ValueError(f"task ID {task!r} must look like RM-12")
+        raise ValueError(f"task ID {task!r} must look like TASK-12")
     return profile_dir(profile) / "inbox" / f"{task}.json"
 
 

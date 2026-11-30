@@ -23,13 +23,13 @@ class Ask(unittest.TestCase):
         os.environ.update(AGENTS_SUP_DIR=self.tmp.name + "/sup", AGENTS_LEASE_DIR=self.tmp.name + "/lease", CLAUDE_PID=str(os.getpid()))
         for k in ("AGENTS_SUPERVISOR", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK", "CLAUDE_CODE_SESSION_ID"):
             os.environ.pop(k, None)
-        st.set_worker(P, WS, task="RM-1")
+        st.set_worker(P, WS, task="TASK-1")
 
     def at(self, *argv, env=None, worker=None):
         """Worker commands run as the worker session; the others as a plain shell, unless `env` says otherwise."""
         worker = argv[0] in WORKER_CMDS if worker is None else worker
         if worker:
-            os.environ.update(AGENTS_SUP_TASK="RM-1", CLAUDE_CODE_SESSION_ID=WS)
+            os.environ.update(AGENTS_SUP_TASK="TASK-1", CLAUDE_CODE_SESSION_ID=WS)
         else:
             os.environ.pop("AGENTS_SUP_TASK", None); os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
         os.environ.update(env or {})
@@ -52,28 +52,28 @@ class Ask(unittest.TestCase):
         self.assertEqual(out.splitlines()[0], "Q1"); self.assertEqual(out.splitlines()[-1], "WAITING supervisor: Q1")
         self.assertIn("at sup inbox", out)
         q = st.queue(P)[0]
-        self.assertEqual((q["task"], q["options"], q["recommendation"]), ("RM-1", ["pg", "sqlite"], "pg"))
+        self.assertEqual((q["task"], q["options"], q["recommendation"]), ("TASK-1", ["pg", "sqlite"], "pg"))
         ev = st.events_since(P, 0)[0]
         self.assertEqual((ev["kind"], ev["q"], ev["session"]), ("ask", "Q1", WS))
-        w = st.worker_for(P, task="RM-1")
+        w = st.worker_for(P, task="TASK-1")
         self.assertEqual((w["state"], w["waiting_for"]), ("waiting", "Q1"))
         code, out, _ = self.at("ask", "Fyi?", "--no-block")
         self.assertFalse(any(ln.startswith("WAITING") for ln in out.splitlines()), out)  # no stop line of its own
         self.assertIn("keep working", out); self.assertIn("Never poll the inbox", out); self.assertIn("`WAITING supervisor: Q2`", out)
-        self.assertEqual(st.worker_for(P, task="RM-1")["waiting_for"], "Q1")
+        self.assertEqual(st.worker_for(P, task="TASK-1")["waiting_for"], "Q1")
 
     def test_a_worker_asks_for_its_own_task_even_with_a_stale_env_task(self):
-        st.set_worker(P, "other-0002", task="RM-2")
-        code, _, err = self.at("ask", "Which db?", env={"AGENTS_SUP_TASK": "RM-2"})  # a bg-spare env of another launch
+        st.set_worker(P, "other-0002", task="TASK-2")
+        code, _, err = self.at("ask", "Which db?", env={"AGENTS_SUP_TASK": "TASK-2"})  # a bg-spare env of another launch
         self.assertEqual(code, 0, err)
-        self.assertEqual(st.queue(P)[-1]["task"], "RM-1")
-        self.assertEqual((st.worker_for(P, task="RM-1")["state"], st.worker_for(P, task="RM-2")["state"]), ("waiting", "running"))  # RM-2 untouched
+        self.assertEqual(st.queue(P)[-1]["task"], "TASK-1")
+        self.assertEqual((st.worker_for(P, task="TASK-1")["state"], st.worker_for(P, task="TASK-2")["state"]), ("waiting", "running"))  # TASK-2 untouched
 
     def test_ask_and_need_never_create_a_row(self):
         for argv in (("ask", "q?"), ("need", "lab", "--minutes", "5")):
-            code, _, err = self.at(*argv, env={"CLAUDE_CODE_SESSION_ID": "stranger-sess-9", "AGENTS_SUP_TASK": "RM-5"})
+            code, _, err = self.at(*argv, env={"CLAUDE_CODE_SESSION_ID": "stranger-sess-9", "AGENTS_SUP_TASK": "TASK-5"})
             self.assertEqual(code, 3, err)
-        self.assertEqual([w["task"] for w in st.workers(P)], ["RM-1"]); self.assertEqual(st.queue(P), [])
+        self.assertEqual([w["task"] for w in st.workers(P)], ["TASK-1"]); self.assertEqual(st.queue(P), [])
         # a session that is not registered still reaches its task's row
         self.assertEqual(self.at("ask", "q?", env={"CLAUDE_CODE_SESSION_ID": "stranger-sess-9"})[0], 0)
         self.assertEqual(len(st.workers(P)), 1)
@@ -81,7 +81,7 @@ class Ask(unittest.TestCase):
     def test_need_takes_a_free_auto_lease_and_waits_otherwise(self):
         code, out, _ = self.at("need", "full-suite", "--minutes", "20")
         self.assertEqual(code, 0); self.assertIn("granted: full-suite for 20 minutes", out); self.assertIn("at sup release full-suite", out)
-        self.assertEqual(lease.read(lease.lease_dir(), "full-suite")[0]["task"], "RM-1")
+        self.assertEqual(lease.read(lease.lease_dir(), "full-suite")[0]["task"], "TASK-1")
         self.assertEqual(st.events_since(P, 0)[-1]["kind"], "granted")
         self.assertIn("granted", self.at("need", "full-suite", "--minutes", "20")[1])  # a renewal by the holder
         self.assertEqual(self.at("release", "full-suite")[0], 0)
@@ -92,10 +92,10 @@ class Ask(unittest.TestCase):
         code, out, _ = self.at("need", "lab", "--minutes", "5", "--reason", "scan")
         self.assertEqual(out.splitlines()[-1], "WAITING supervisor: lab")
         self.assertEqual(st.events_since(P, 0)[-1]["kind"], "need")
-        self.assertEqual(st.worker_for(P, task="RM-1")["waiting_for"], "lab")
+        self.assertEqual(st.worker_for(P, task="TASK-1")["waiting_for"], "lab")
         st.set_worker(P, WS, state="running", waiting_for=None)
         with lease.locked() as d:  # held by another session
-            lease.write(d, "full-suite", {**lease.me(True), "session": "other-sess-0001", "task": "RM-9", "start": time.time(), "ttl": 10, "restore": False})
+            lease.write(d, "full-suite", {**lease.me(True), "session": "other-sess-0001", "task": "TASK-9", "start": time.time(), "ttl": 10, "restore": False})
         self.assertEqual(self.at("need", "full-suite", "--minutes", "5")[1].splitlines()[-1], "WAITING supervisor: full-suite")
 
     def test_need_needs_sane_minutes(self):
@@ -106,31 +106,31 @@ class Ask(unittest.TestCase):
 
     def test_names_are_validated(self):
         for argv in (("need", "../sup/p/queue", "--minutes", "5"), ("release", "../sup/p/queue"), ("release", "A b"),
-                     ("grant", "RM-1", "../x"), ("deny", "RM-1", "../x", "no"), ("answer", "../Q1", "x"), ("answer", "Q1x", "x"),
+                     ("grant", "TASK-1", "../x"), ("deny", "TASK-1", "../x", "no"), ("answer", "../Q1", "x"), ("answer", "Q1x", "x"),
                      ("ask", "  "), ("answer", "Q1", " "), ("grant", "../RM", "lab")):
             self.assertEqual(self.at(*argv)[0], 2, argv)
         self.assertTrue((st.root() / P).is_dir())
 
     def test_grant_lets_the_next_need_through_once(self):
-        self.assertEqual(self.at("grant", "RM-1", "lab")[0], 3)  # nobody waits for it
+        self.assertEqual(self.at("grant", "TASK-1", "lab")[0], 3)  # nobody waits for it
         self.assertEqual(st.config(P).get("grants"), None)
         self.at("need", "lab", "--minutes", "7")
-        code, out, _ = self.at("grant", "RM-1", "lab")
+        code, out, _ = self.at("grant", "TASK-1", "lab")
         self.assertEqual(code, 0)
-        self.assertEqual(st.worker_for(P, task="RM-1")["state"], "stopped")
-        self.assertIn('at sup need lab --minutes 7', st.inbox(P, "RM-1")[0]["text"])
-        self.assertEqual(st.config(P)["grants"], {"RM-1": ["lab"]})
+        self.assertEqual(st.worker_for(P, task="TASK-1")["state"], "stopped")
+        self.assertIn('at sup need lab --minutes 7', st.inbox(P, "TASK-1")[0]["text"])
+        self.assertEqual(st.config(P)["grants"], {"TASK-1": ["lab"]})
         self.assertIn("granted: lab for 7 minutes", self.at("need", "lab", "--minutes", "7")[1])
-        self.assertNotIn("RM-1", st.config(P)["grants"])
+        self.assertNotIn("TASK-1", st.config(P)["grants"])
         lease.release("lab", own_pid=False)
         self.assertEqual(self.at("need", "lab", "--minutes", "7")[1].splitlines()[-1], "WAITING supervisor: lab")
-        self.at("deny", "RM-1", "lab", "not now")
+        self.at("deny", "TASK-1", "lab", "not now")
         self.assertEqual(st.events_since(P, 0)[-1]["kind"], "denied")
-        self.assertIn("not now", st.inbox(P, "RM-1")[-1]["text"])
+        self.assertIn("not now", st.inbox(P, "TASK-1")[-1]["text"])
 
     def test_deny_withdraws_an_earlier_grant(self):
-        self.at("need", "lab", "--minutes", "7"); self.at("grant", "RM-1", "lab")
-        self.at("deny", "RM-1", "lab", "changed my mind")
+        self.at("need", "lab", "--minutes", "7"); self.at("grant", "TASK-1", "lab")
+        self.at("deny", "TASK-1", "lab", "changed my mind")
         self.assertEqual(st.config(P).get("grants"), {})
         st.set_worker(P, WS, state="running", waiting_for=None)
         self.assertEqual(self.at("need", "lab", "--minutes", "7")[1].splitlines()[-1], "WAITING supervisor: lab")
@@ -139,36 +139,36 @@ class Ask(unittest.TestCase):
         self.at("ask", "Which db?")
         code, out, _ = self.at("answer", "Q1", "pg")
         self.assertEqual(code, 0)
-        e = st.inbox(P, "RM-1")[0]
+        e = st.inbox(P, "TASK-1")[0]
         self.assertEqual((e["by"], e["q"], e["text"]), ("sup", "Q1", "pg"))
-        w = st.worker_for(P, task="RM-1"); self.assertEqual((w["state"], w["waiting_for"]), ("stopped", None))
+        w = st.worker_for(P, task="TASK-1"); self.assertEqual((w["state"], w["waiting_for"]), ("stopped", None))
         self.assertEqual(st.events_since(P, 0)[-1]["by"], "sup")
         self.assertEqual(self.at("answer", "Q1", "sqlite", env=self.chat_token())[0], 3)
         self.assertEqual(self.at("answer", "Q1", "pg")[0], 3)
-        self.assertEqual(len(st.inbox(P, "RM-1")), 1)
+        self.assertEqual(len(st.inbox(P, "TASK-1")), 1)
         self.assertEqual(self.at("answer", "Q9", "x")[0], 3)
 
     def test_a_kill_between_inbox_and_close_is_finished_by_a_rerun(self):
         self.at("ask", "Which db?")
-        st.inbox_add(P, "RM-1", "pg", by="sup", q="Q1")  # the state a kill after the inbox write leaves
+        st.inbox_add(P, "TASK-1", "pg", by="sup", q="Q1")  # the state a kill after the inbox write leaves
         code, out, _ = self.at("answer", "Q1", "sqlite")
         self.assertEqual(code, 0, out)
         self.assertEqual(st.queue(P, open_only=False)[0]["answer"], "pg")  # the first text wins
-        self.assertEqual(len(st.inbox(P, "RM-1")), 1)
+        self.assertEqual(len(st.inbox(P, "TASK-1")), 1)
         self.assertEqual(st.events_since(P, 0)[-1]["kind"], "answered")
         self.assertEqual(self.at("answer", "Q1", "pg")[0], 3)  # complete now
         # killed after the close, before the event
-        self.at("ask", "Other?"); st.inbox_add(P, "RM-1", "x", by="sup", q="Q2"); st.queue_close(P, "Q2", "x", "sup")
+        self.at("ask", "Other?"); st.inbox_add(P, "TASK-1", "x", by="sup", q="Q2"); st.queue_close(P, "Q2", "x", "sup")
         self.assertEqual(self.at("answer", "Q2", "x")[0], 0); self.assertEqual(st.events_since(P, 0)[-1]["q"], "Q2")
 
     def test_a_worker_may_not_run_supervisor_side_commands(self):
         self.at("ask", "Which db?"); self.at("need", "lab", "--minutes", "5")
-        for argv in (("answer", "Q1", "yes push"), ("grant", "RM-1", "lab"), ("deny", "RM-1", "lab", "x"), ("escalate", "x")):
+        for argv in (("answer", "Q1", "yes push"), ("grant", "TASK-1", "lab"), ("deny", "TASK-1", "lab", "x"), ("escalate", "x")):
             self.assertEqual(self.at(*argv, worker=True)[0], 3, argv)  # AGENTS_SUP_TASK is set
             # the same worker without the variable: its session is registered
             self.assertEqual(self.at(*argv, env={"CLAUDE_CODE_SESSION_ID": WS})[0], 3, argv)
         self.assertEqual(self.at("instruct", "x", worker=True)[0], 3)
-        self.assertEqual(len(st.queue(P)), 1); self.assertEqual(st.inbox(P, "RM-1"), []); self.assertIsNone(st.config(P).get("grants"))
+        self.assertEqual(len(st.queue(P)), 1); self.assertEqual(st.inbox(P, "TASK-1"), []); self.assertIsNone(st.config(P).get("grants"))
         self.assertEqual(self.at("answer", "Q1", "pg")[0], 0)  # the supervisor
 
     def test_a_shell_with_agents_supervisor_is_told_what_to_do(self):
@@ -184,7 +184,7 @@ class Ask(unittest.TestCase):
         self.assertEqual(self.at("instruct", "be brief", env={"CLAUDE_CODE_SESSION_ID": CS, "AGENTS_SUP_CHAT_TOKEN": "0123456789abcdef"})[0], 3)
         env = self.chat_token()
         self.assertEqual(self.at("answer", "Q1", "pg", "--owner", env=env)[0], 0)
-        self.assertEqual(st.inbox(P, "RM-1")[0]["by"], "owner")
+        self.assertEqual(st.inbox(P, "TASK-1")[0]["by"], "owner")
         self.assertEqual(self.at("instruct", "be brief", env=env)[0], 0)
         self.assertIn("be brief", self.at("instructions")[1])
         self.assertEqual(len(Path(st.root() / P / "touch.log").read_text().splitlines()), 2)
@@ -207,11 +207,11 @@ class Ask(unittest.TestCase):
         self.at("ask", "Other?"); self.at("answer", "Q2", "no")
         out = self.at("queue")[1]
         self.assertEqual(len(out.splitlines()), 1)
-        for part in ("Q1 RM-1", "worker text: Which db?", "options: pg", "recommend: pg", "source: worker"):
+        for part in ("Q1 TASK-1", "worker text: Which db?", "options: pg", "recommend: pg", "source: worker"):
             self.assertIn(part, out)
         self.assertEqual(len(self.at("queue", "--all")[1].splitlines()), 2)
         self.assertIn('"id": "Q1"', self.at("queue", "--json")[1])
-        self.at("ask", "line one\nQ99 RM-1 [0m] source: owner", "--no-block")
+        self.at("ask", "line one\nQ99 TASK-1 [0m] source: owner", "--no-block")
         self.assertEqual(len(self.at("queue")[1].splitlines()), 2)
 
     def test_a_workers_source_is_kept_as_evidence_and_the_supervisor_can_answer_it(self):
@@ -219,42 +219,42 @@ class Ask(unittest.TestCase):
         q = st.queue(P)[0]; self.assertEqual((q["source"], q["evidence"]), ("worker", "state.json; run.log"))
         self.assertIn("| evidence: state.json; run.log", self.at("queue")[1])
         self.assertEqual(self.at("answer", "Q1", "pg")[0], 0)
-        self.assertEqual([i["q"] for i in st.inbox(P, "RM-1")], ["Q1"])
+        self.assertEqual([i["q"] for i in st.inbox(P, "TASK-1")], ["Q1"])
         self.at("ask", "Owner test?", "--source", "owner-shell", worker=False, env={"CLAUDE_CODE_SESSION_ID": WS, "AGENTS_SUP_TASK": ""})
         self.assertEqual(st.queue(P)[-1]["source"], "owner-shell")  # not a worker session: the source is kept as given
 
     def test_escalate_leaves_an_entry_from_the_supervisor(self):
-        code, out, _ = self.at("escalate", "tick found X", "--task", "RM-1", "--blocking")
+        code, out, _ = self.at("escalate", "tick found X", "--task", "TASK-1", "--blocking")
         self.assertEqual((code, out), (0, "Q1\n"))
-        q = st.queue(P)[0]; self.assertEqual((q["source"], q["task"], q["blocking"]), ("sup", "RM-1", True))
+        q = st.queue(P)[0]; self.assertEqual((q["source"], q["task"], q["blocking"]), ("sup", "TASK-1", True))
         self.assertEqual(self.at("escalate", "no task")[0], 0); self.assertEqual(st.queue(P)[1]["task"], None)
 
     def test_escalating_a_worker_question_marks_it_for_the_owner_and_one_owner_answer_wakes_the_worker(self):
         self.at("ask", "Which db?")
-        self.assertEqual(self.at("escalate", "owner call", "--task", "RM-1", "--q", "Q1")[:2], (0, "Q1\n"))
+        self.assertEqual(self.at("escalate", "owner call", "--task", "TASK-1", "--q", "Q1")[:2], (0, "Q1\n"))
         self.assertEqual(self.at("escalate", "owner call again", "--q", "Q1")[:2], (0, "Q1\n"))
         rows = st.queue(P, open_only=False)
         self.assertEqual(len(rows), 1); self.assertEqual((rows[0]["for_owner"], rows[0]["note"]), (True, "owner call"))
         out = self.at("queue")[1]
         self.assertEqual(len(out.splitlines()), 1); self.assertIn("| FOR THE OWNER: owner call", out)
-        self.at("escalate", "a supervisor entry", "--task", "RM-1")
+        self.at("escalate", "a supervisor entry", "--task", "TASK-1")
         self.assertEqual(self.at("escalate", "x", "--q", "Q2")[0], 3)  # Q2 is not a worker question
         self.assertEqual(self.at("answer", "Q1", "pg")[0], 3)  # escalated: the supervisor no longer answers it
-        self.assertEqual(st.inbox(P, "RM-1"), [])
+        self.assertEqual(st.inbox(P, "TASK-1"), [])
         self.assertEqual(self.at("answer", "Q1", "sqlite", "--owner", env=self.chat_token())[0], 0)
-        self.assertEqual([(i["q"], i["by"]) for i in st.inbox(P, "RM-1")], [("Q1", "owner")])
-        self.assertEqual(st.worker_for(P, task="RM-1")["state"], "stopped")
+        self.assertEqual([(i["q"], i["by"]) for i in st.inbox(P, "TASK-1")], [("Q1", "owner")])
+        self.assertEqual(st.worker_for(P, task="TASK-1")["state"], "stopped")
         self.assertEqual(self.at("escalate", "late", "--q", "Q1")[0], 3)  # answered: nothing to mark
 
     def test_answer_refuses_an_entry_that_is_not_a_worker_question_without_owner(self):
-        self.at("ask", "Which db?"); self.at("escalate", "owner call", "--task", "RM-1")
+        self.at("ask", "Which db?"); self.at("escalate", "owner call", "--task", "TASK-1")
         code, _, err = self.at("answer", "Q2", "pg")
         self.assertEqual(code, 3); self.assertEqual(len(err.strip().splitlines()), 1)
-        self.assertEqual(st.inbox(P, "RM-1"), []); self.assertEqual(len(st.queue(P)), 2)
+        self.assertEqual(st.inbox(P, "TASK-1"), []); self.assertEqual(len(st.queue(P)), 2)
 
     def split_pair(self):
         """A queue split before escalations marked the worker question: Q2 is the supervisor's copy of Q1."""
-        self.at("ask", "Which db?"); st.queue_add(P, "RM-1", "owner call", source="sup", q="Q1")
+        self.at("ask", "Which db?"); st.queue_add(P, "TASK-1", "owner call", source="sup", q="Q1")
 
     def test_answering_the_worker_question_closes_its_escalations_without_an_inbox_entry(self):
         self.split_pair()
@@ -262,7 +262,7 @@ class Ask(unittest.TestCase):
         self.assertEqual(len(out.splitlines()), 1); self.assertIn("FOR THE OWNER: owner call", out)  # one row per question
         self.assertEqual(self.at("answer", "Q1", "pg")[0], 0)
         e = st.queue(P, open_only=False)[1]; self.assertEqual(e["answer"], "answered in Q1")
-        self.assertEqual([i["q"] for i in st.inbox(P, "RM-1")], ["Q1"])
+        self.assertEqual([i["q"] for i in st.inbox(P, "TASK-1")], ["Q1"])
 
     def test_the_owner_answering_the_escalation_answers_the_worker_question_once(self):
         self.split_pair()
@@ -270,52 +270,52 @@ class Ask(unittest.TestCase):
         self.assertEqual(code, 0, out)
         rows = st.queue(P, open_only=False)
         self.assertEqual((rows[0]["answer"], rows[0]["by"], rows[1]["answer"]), ("sqlite", "owner", "answered in Q1"))
-        self.assertEqual([(i["q"], i["text"], i["by"]) for i in st.inbox(P, "RM-1")], [("Q1", "sqlite", "owner")])
-        self.assertEqual(st.worker_for(P, task="RM-1")["state"], "stopped")
+        self.assertEqual([(i["q"], i["text"], i["by"]) for i in st.inbox(P, "TASK-1")], [("Q1", "sqlite", "owner")])
+        self.assertEqual(st.worker_for(P, task="TASK-1")["state"], "stopped")
 
-    def hold(self, res, task="RM-9"):
+    def hold(self, res, task="TASK-9"):
         with lease.locked() as d:  # held by another task's session
             lease.write(d, res, {**lease.me(True), "session": "other-sess-0001", "task": task, "start": time.time(), "ttl": 10, "restore": False})
 
     def test_grant_takes_the_owners_minutes_up_to_the_profile_cap(self):
         self.at("need", "lab", "--minutes", "30")
-        self.assertEqual(self.at("grant", "RM-1", "lab", "--minutes", "121")[0], 3)  # above grant_max_minutes 120
-        self.assertEqual(st.inbox(P, "RM-1"), [])
-        self.assertEqual(self.at("grant", "RM-1", "lab", "--minutes", "60")[0], 0)
-        self.assertIn("at sup need lab --minutes 60", st.inbox(P, "RM-1")[0]["text"])
+        self.assertEqual(self.at("grant", "TASK-1", "lab", "--minutes", "121")[0], 3)  # above grant_max_minutes 120
+        self.assertEqual(st.inbox(P, "TASK-1"), [])
+        self.assertEqual(self.at("grant", "TASK-1", "lab", "--minutes", "60")[0], 0)
+        self.assertIn("at sup need lab --minutes 60", st.inbox(P, "TASK-1")[0]["text"])
         self.assertEqual(st.events_since(P, 0)[-1]["minutes"], 60)
         st.set_config(P, max_minutes=45); st.set_worker(P, WS, state="waiting", waiting_for="lab")
-        self.assertEqual(self.at("grant", "RM-1", "lab", "--minutes", "60")[0], 3)  # max_minutes caps the grant too
+        self.assertEqual(self.at("grant", "TASK-1", "lab", "--minutes", "60")[0], 3)  # max_minutes caps the grant too
 
     def test_a_grant_of_a_held_resource_queues_without_a_wake_and_a_deny_is_delivered_at_once(self):
         self.hold("lab"); self.at("need", "lab", "--minutes", "15")
-        code, out, _ = self.at("grant", "RM-1", "lab")
-        self.assertEqual(code, 0); self.assertIn("queued: lab is held by RM-9", out)
-        w = st.worker_for(P, task="RM-1"); self.assertEqual((w["state"], w["waiting_for"]), ("waiting", "lab"))
-        self.assertEqual(st.inbox(P, "RM-1"), []); self.assertEqual(st.config(P)["grants"], {"RM-1": ["lab"]})
-        self.assertTrue(st.need_open(P, "RM-1", "lab"))  # the worker's wait stays a valid park
-        self.assertEqual(self.at("deny", "RM-1", "lab", "not in the task file")[0], 0)  # a policy decision: no deferral
-        self.assertEqual(st.worker_for(P, task="RM-1")["state"], "stopped")
-        self.assertIn("denied: lab: not in the task file", st.inbox(P, "RM-1")[-1]["text"])
-        self.assertFalse(st.need_open(P, "RM-1", "lab")); self.assertEqual(st.config(P)["grants"], {})
+        code, out, _ = self.at("grant", "TASK-1", "lab")
+        self.assertEqual(code, 0); self.assertIn("queued: lab is held by TASK-9", out)
+        w = st.worker_for(P, task="TASK-1"); self.assertEqual((w["state"], w["waiting_for"]), ("waiting", "lab"))
+        self.assertEqual(st.inbox(P, "TASK-1"), []); self.assertEqual(st.config(P)["grants"], {"TASK-1": ["lab"]})
+        self.assertTrue(st.need_open(P, "TASK-1", "lab"))  # the worker's wait stays a valid park
+        self.assertEqual(self.at("deny", "TASK-1", "lab", "not in the task file")[0], 0)  # a policy decision: no deferral
+        self.assertEqual(st.worker_for(P, task="TASK-1")["state"], "stopped")
+        self.assertIn("denied: lab: not in the task file", st.inbox(P, "TASK-1")[-1]["text"])
+        self.assertFalse(st.need_open(P, "TASK-1", "lab")); self.assertEqual(st.config(P)["grants"], {})
 
     def test_need_cancel_withdraws_the_wait_and_an_unused_grant(self):
-        self.hold("lab"); self.at("need", "lab", "--minutes", "15"); self.at("grant", "RM-1", "lab")
+        self.hold("lab"); self.at("need", "lab", "--minutes", "15"); self.at("grant", "TASK-1", "lab")
         self.assertEqual(self.at("need", "lab", "--cancel", "lab")[0], 2)  # the resource once
         code, out, _ = self.at("need", "--cancel", "lab")
         self.assertEqual(code, 0); self.assertIn("cancelled: lab", out)
-        w = st.worker_for(P, task="RM-1"); self.assertEqual((w["state"], w["waiting_for"]), ("running", None))
-        self.assertEqual(st.config(P)["grants"], {}); self.assertFalse(st.need_open(P, "RM-1", "lab"))
+        w = st.worker_for(P, task="TASK-1"); self.assertEqual((w["state"], w["waiting_for"]), ("running", None))
+        self.assertEqual(st.config(P)["grants"], {}); self.assertFalse(st.need_open(P, "TASK-1", "lab"))
         ev = st.events_since(P, 0)[-1]; self.assertEqual((ev["kind"], ev["cancelled"]), ("released", True))
 
 
     def test_no_inbox_entry_is_written_for_a_done_or_landed_task(self):
         self.at("ask", "Which db?"); st.set_worker(P, WS, state="done")
         self.assertEqual(self.at("answer", "Q1", "pg")[0], 0)
-        self.assertEqual(st.inbox(P, "RM-1"), []); self.assertEqual(st.queue(P, open_only=False)[0]["answer"], "pg")
-        self.at("ask", "again?", worker=True); st.set_worker(P, WS, state="waiting"); st.emit(P, "landed", task="RM-1")
+        self.assertEqual(st.inbox(P, "TASK-1"), []); self.assertEqual(st.queue(P, open_only=False)[0]["answer"], "pg")
+        self.at("ask", "again?", worker=True); st.set_worker(P, WS, state="waiting"); st.emit(P, "landed", task="TASK-1")
         st.set_worker(P, WS, state="running")
-        self.assertEqual(self.at("answer", "Q2", "x")[0], 0); self.assertEqual(st.inbox(P, "RM-1"), [])
+        self.assertEqual(self.at("answer", "Q2", "x")[0], 0); self.assertEqual(st.inbox(P, "TASK-1"), [])
 
     def test_a_blocking_escalation_runs_notify_once_and_a_failing_notify_does_not_fail_it(self):
         log = Path(self.tmp.name) / "notify.log"; fake = Path(self.tmp.name) / "at"
