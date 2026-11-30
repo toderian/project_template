@@ -8,7 +8,7 @@ base_rev: 8c6b2a0
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 6
+current_phase: 7
 updated: 2026-11-30T15:12:15
 ---
 # Run ledger — run-cost-and-owner-signal
@@ -20,7 +20,7 @@ updated: 2026-11-30T15:12:15
 | 3 | committed | 1 | PASS | PASS | PASS | 0 | a400f16 | aa8b311 |
 | 4 | committed | 1 | PASS | PASS | PASS | 0 | ef784c9 | a16de39 |
 | 5 | committed | 1 | PASS | PASS | n/a | 0 | f157a9c | — |
-| 6 | reviewing | 1 | | | | | | |
+| 6 | committed | 1 | PASS | PASS | n/a | 0 | f6baa44 | — |
 | 7 | pending | 0 | | | | | | |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
