@@ -11,6 +11,10 @@
 # skipped (rate_limits only exists for Claude.ai Pro/Max after the first API
 # response), and the line is omitted entirely when nothing is available.
 #
+# Line 3 shows an armed run (`run <ids> · <last stop>`), only while this
+# session has a run-guard marker: the marker test is inline, so a session with
+# no run starts no extra process.
+#
 # Customize freely — `at init` never overwrites this file once it exists.
 set -euo pipefail
 
@@ -118,4 +122,11 @@ if [[ "$USE_GSD" == "1" ]]; then
   printf '%s' "$INPUT" | AT_STATUSLINE_SKIP_LINE1=1 python3 -c "$FALLBACK_PY"
 else
   printf '%s' "$INPUT" | python3 -c "$FALLBACK_PY"
+fi
+
+# Same guard directory rule as `at` (run_guard_dir) and hooks/run-guard.sh.
+GUARD_DIR="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME:-}/.local/state}/agents-template/run-guard}"
+SID_RE='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9][A-Za-z0-9._-]*)"'
+if [[ "$INPUT" =~ $SID_RE ]] && [[ -f "$GUARD_DIR/${BASH_REMATCH[1]}" ]] && command -v at >/dev/null 2>&1; then
+  at run-guard status --line --session "${BASH_REMATCH[1]}" 2>/dev/null || true
 fi

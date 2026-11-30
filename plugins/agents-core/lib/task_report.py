@@ -8,6 +8,10 @@ task without a run directory: the `Base: <rev>` line of its completion summary, 
 neither, exit 2). No clock, no absolute paths, git config neutralised: a rerun is byte-identical.
 Exit 0 on success, 2 on usage, input or filesystem errors. Imported by lib/at.py.
 
+`at task status [<ID>...]` (status_main) prints one line per open run, with no model call: every state.md
+under docs/tasks_manager/_runs/ and docs/_plans/_runs/ plus the `state` lines of run-guard markers armed in
+this repo, kept when a row is not `committed`.
+
 "Needs you" is what is open now: rows that are `parked` or `blocked`, each with its ledger lines
 (`Phase N: ...`, `Note: parked phase N: ...` or, in a run not marked unattended, `Note: blocked phase N: ...`,
 with the reason and the kept worktree path), and `Note: parked: <question>` lines while some row is
@@ -33,6 +37,8 @@ ID_RE = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
 HEX_RE = re.compile(r"[0-9a-f]{4,40}")
 KEPT = re.compile(r"(Decision|Ruling):|Note: (parked|blocked)")
 USAGE = "usage: at task report <TASK-ID>... [--since <rev>]"
+PLANS_RUNS = "docs/_plans/_runs"
+MARKER_SIDE = re.compile(r"\.(status|count|watch|sent|arm)(\.|$)")  # side files next to a run-guard marker
 # user config must not change the output
 GIT = ["git", "-c", "core.quotePath=false", "-c", "i18n.logOutputEncoding=UTF-8", "-c", "log.showSignature=false"]
 
@@ -213,4 +219,93 @@ def main(argv: list[str], repo: Path) -> int:
     except (ReportError, OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    return 0
+
+
+# ---- at task status ------------------------------------------------------------
+
+def printable(text: str) -> str:
+    """Drop control and other non-printable characters: a session can write state.md and .status, and their text
+    reaches a terminal (and the status line)."""
+    return "".join(c for c in text if c.isprintable())
+
+
+def marker_rows(marker: Path) -> list[list[str]]:
+    """The tab-split lines of a run-guard marker (hooks/run-guard.sh documents them); [] for anything else."""
+    if MARKER_SIDE.search(marker.name) or not marker.is_file():
+        return []
+    try:
+        rows = [x.split("\t") for x in marker.read_text(errors="replace").split("\n") if x]
+    except OSError:
+        return []
+    return rows if all(r[0] in ("task", "state", "meta") and len(r) > 1 for r in rows) else []
+
+
+def marker_stop(marker: Path) -> tuple[float, str, str] | None:
+    """(mtime, kind, text) of the last stop the Stop hook let through, from `<marker>.status`."""
+    p = marker.with_name(marker.name + ".status")
+    try:
+        kv = dict(x.partition("=")[::2] for x in p.read_text(errors="replace").split("\n") if "=" in x)
+        return p.stat().st_mtime, printable(kv.get("kind", "")), printable(kv.get("text", ""))
+    except OSError:
+        return None
+
+
+def marker_ids(rows: list[list[str]]) -> list[str]:
+    return [r[2] if r[0] == "task" else Path(r[1]).parent.name for r in rows
+            if (r[0] == "state" and len(r) > 1) or (r[0] == "task" and len(r) > 2)]  # a malformed line is skipped
+
+
+def status_main(argv: list[str], repo: Path, guard: Path) -> int:
+    if any(a.startswith("-") for a in argv):
+        print("usage: at task status [<TASK-ID|run id>...]", file=sys.stderr)
+        return 2
+    repo = repo.resolve()
+    markers = []
+    try:
+        entries = sorted(guard.iterdir()) if guard.is_dir() else []
+    except OSError:  # an unreadable guard dir hides only the marker runs
+        entries = []
+    for m in entries:
+        rows = marker_rows(m)
+        cwd = next((Path(r[2]) for r in rows if r[0] == "meta" and r[1] == "cwd" and len(r) > 2), None)
+        if cwd and (cwd == repo or repo in cwd.parents):
+            markers.append((m, rows))
+    paths = sorted((repo / TASKS / "_runs").glob("*/state.md")) + sorted((repo / PLANS_RUNS).glob("*/state.md"))
+    # a marker `state` path counts only as a state.md inside this repo or one of its worktrees
+    try:
+        roots = [Path(x[9:]).resolve() for x in git(repo, "worktree", "list", "--porcelain").split("\n") if x.startswith("worktree ")]
+    except ReportError:
+        roots = []
+    roots = [repo] + roots
+    paths += [Path(r[1]) for _, rows in markers for r in rows if r[0] == "state" and Path(r[1]).name == "state.md"]
+    shown = 0
+    for sp in dict.fromkeys(p.resolve() for p in paths if p.is_file()):
+        root = next((x for x in roots if x in sp.parents), None)
+        if root is None:
+            continue
+        rid = sp.parent.name
+        if argv and rid not in argv:
+            continue
+        try:
+            st = State(sp)
+        except (OSError, ValueError, IndexError):
+            print(printable(f"{rid} · unreadable state.md ({sp.relative_to(root)})"))
+            shown += 1
+            continue
+        todo = [r for r in st.rows if len(r) > 1 and r[1] != "committed"]
+        if not todo:
+            continue
+        parts = [rid, f"{len(st.rows) - len(todo)}/{len(st.rows)} committed", f"phase {todo[0][0]} {todo[0][1]}"]
+        parts += [printable(x)[:80] for x in reversed(st.ledger) if x.startswith("Note:")][:1]
+        mine = [m for m, rows in markers if any((r[0] == "task" and r[2:3] == [rid])
+                                                or (r[0] == "state" and Path(r[1]).resolve() == sp) for r in rows)]
+        stops = [s for s in map(marker_stop, mine) if s and s[1] and s[1] != "DONE"]
+        if stops:
+            _, kind, text = max(stops)
+            parts.append(f"{kind} {text[:80]}".rstrip())
+        print(printable(" · ".join(parts)))
+        shown += 1
+    if not shown:
+        print("no open run")
     return 0

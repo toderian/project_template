@@ -406,3 +406,4 @@ lanes, in the order 1, 2, 3, 4, 5, 6, 7.
   - `Shape:` lines are added;
   - the Order section is corrected.
 - 2026-11-30: phase 1 done: `Needs you:` line on a WAITING stop notifies once per question (kind ASK); `at doctor` warns when notifications are off in a repo with a run state; ask/execute-plan rules. Review PASS (3 minor: 2 fixed, 1 ruled). Size +59/-3. See docs/_plans/_runs/run-cost-and-owner-signal/phase-1/.
+- 2026-11-30: phase 2 done: `at task status [<id>]` prints one line per run (committed/total, current row, last Note, last stop); `at run-guard status --line` and the seed statusline show the session run; session-written text is stripped of control bytes, marker state paths outside the repo/worktrees are ignored. Review FAIL (C1 I1 M2) then fix 1, re-review PASS (3 minor: 2 fixed, 1 ruled). New Python 104 lines (ceiling ~90, overrun ruled). See docs/_plans/_runs/run-cost-and-owner-signal/phase-2/.

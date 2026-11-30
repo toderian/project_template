@@ -62,7 +62,9 @@ points: report progress in a line and start the next row in the same turn.
   continue with what does not depend on it.
 - A question to the owner goes through `agents-core:ask` once, never as a bare sentence. Until it is
   answered, every later progress or status message keeps `Needs you: <the question, one line>` just
-  above its `Run:` line, and a status reply starts with that line; the Stop hook notifies the owner.
+  above its `Run:` line; the Stop hook notifies the owner.
+- A status reply starts with `<parent or run id> › <child> phase N: <row state>`, then the `Needs you:`
+  line when a question is open. `at task status` prints the same facts with no model turn.
 
 ## Process
 

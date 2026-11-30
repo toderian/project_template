@@ -1,0 +1,6 @@
+# Phase 2 fix round 1 (from review.md; repros in /tmp/claude-1000/-home-vi-work-repos-project-template/dcf05d1c-289b-4ce0-b945-f81919666133/scratchpad/rv2)
+1. [C] task_report.py:281,287 + at.py:1484: strip non-printable characters from every printed field of `at task status` and `--line` in one shared helper (state.md Note:, .status kind/text, ids, paths). Also apply it to plain `at run-guard status` output (at.py ~1490-1494), same class. Test: a control byte in a Note: line and in .status kind does not reach stdout.
+2. [I] task_report.py:265: keep a marker `state` path only if its name is `state.md` and it resolves under the repo (or a worktree of it: `git worktree list --porcelain`); never echo an absolute path for an unreadable one beyond the repo-relative form. Test: an outside path is not listed.
+3. [M] task_report.py:249: marker_ids must not raise on a malformed line (bare `state`); `--line` exits 0 printing nothing or the valid part. Test: malformed marker line.
+4. [M] task_report.py:260: wrap guard.iterdir() in try/except OSError; the repo-tree runs still list. Test optional (chmod 000 in test is fine if cheap).
+Minor, optional: the statusline marker test re-asserts the full --line string already proven at test-at.sh:+505; assert only that a third line appears.

@@ -16,7 +16,7 @@ updated: 2026-11-30T15:12:15
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
 | 1 | committed | 1 | PASS | PASS | n/a | 0 | ce4d403 | — |
-| 2 | pending | 0 | | | | | | |
+| 2 | fixing | 1 | | | | | | |
 | 3 | pending | 0 | | | | | | |
 | 4 | pending | 0 | | | | | | |
 | 5 | pending | 0 | | | | | | |
@@ -35,3 +35,7 @@ Note: phase 1: the harness refused the implementer's write of phase-1/report.md 
 Note: phase 1: orchestrator narrowed the doctor warning to repos with a run state (*/state.md), not just a _runs/ directory, which every seed has
 Phase 1: review (reviewer Stage both) PASS, 3 minor; M1 fixed by orchestrator (leading markup stripped, covered by the bold-question test), M3 fixed (redundant test deleted)
 Ruling: phase 1 M2 — `**Needs you**:` (colon outside bold) does not notify — accepted: the skills give the exact line and the existing `Run:` parser has the same rule; one parser shape for both lines
+Phase 2: BASE 792bda5
+Phase 2: fix round 1/3 (4 open: C1 I1 M2, phase-2/findings-1.md)
+Note: Phase 2 fix 1: code net +21 (task_report.py, at.py); new Python 104 lines vs ~90 ceiling
+Ruling: Phase 2 re-review-1 PASS; M1 (table-cell test) and M2 (import style) fixed by orchestrator; M3 (fold roots line, ~2 lines) not required; 104-line overrun accepted, the excess answers C1/I1

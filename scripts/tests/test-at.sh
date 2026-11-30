@@ -80,6 +80,17 @@ if [[ -x .claude/statusline.sh ]]; then pass; else fail ".claude/statusline.sh i
 STATUSLINE_FALLBACK="$(echo '{"model":{"display_name":"Sonnet 5"},"workspace":{"current_dir":"/x/y/z"}}' | HOME=/tmp/at-test-no-gsd-$$ .claude/statusline.sh)"
 assert_stdout_contains "$STATUSLINE_FALLBACK" "Sonnet 5" "statusline.sh fallback shows the model name"
 assert_stdout_contains "$STATUSLINE_FALLBACK" "z" "statusline.sh fallback shows the directory"
+# line 3: `at` runs only when this session has a run-guard marker; the stub fails the test if it is called
+SL_TMP="$(mktemp -d)"; mkdir -p "$SL_TMP/bin" "$SL_TMP/guard"
+printf '#!/bin/sh\ntouch "%s/called"\nexit 1\n' "$SL_TMP" > "$SL_TMP/bin/at"; chmod +x "$SL_TMP/bin/at"
+SL_IN='{"session_id":"sess-sl","model":{"display_name":"Sonnet 5"},"workspace":{"current_dir":"/x/y/z"}}'
+SL_OUT="$(echo "$SL_IN" | HOME="$SL_TMP" AGENTS_RUN_GUARD_DIR="$SL_TMP/guard" PATH="$SL_TMP/bin:$PATH" .claude/statusline.sh)"
+assert_eq "$(printf '%s\n' "$SL_OUT" | wc -l | tr -d ' ')" "1" "statusline.sh with no marker prints no run line: $SL_OUT"
+assert_missing "$SL_TMP/called" "statusline.sh with no marker never runs at"
+printf 'task\t/r\tTST-009\nmeta\tcwd\t/r\n' > "$SL_TMP/guard/sess-sl"; printf 'kind=WAITING\ntext=reviewer on phase 2\n' > "$SL_TMP/guard/sess-sl.status"
+SL_OUT="$(echo "$SL_IN" | HOME="$SL_TMP" AGENTS_RUN_GUARD_DIR="$SL_TMP/guard" .claude/statusline.sh)"
+assert_eq "$(printf '%s\n' "$SL_OUT" | wc -l | tr -d ' ')" "2" "statusline.sh with a marker adds the run line: $SL_OUT"
+rm -rf "$SL_TMP"
 
 assert_contains .gitignore "# BEGIN agents-template" ".gitignore has BEGIN marker"
 assert_contains .gitignore "# END agents-template" ".gitignore has END marker"
@@ -486,7 +497,65 @@ assert_missing "$GUARD_TMP/sess-t.status" "run-guard disarm removes the status"
 assert_missing "$GUARD_TMP/sess-t.sent" "run-guard disarm removes the sent events"
 assert_missing "$GUARD_TMP/sess-t.watch" "run-guard disarm removes the watch file"
 assert_missing "$GUARD_TMP/sess-t.status.99" "run-guard disarm removes a leftover status temp file"
+# run-guard status --line: nothing without a marker, `run <ids> · <kind> <text, 60 chars>` with one
+assert_eq "$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" at run-guard status --line --session sess-none 2>&1)" "" \
+  "run-guard status --line prints nothing without a marker"
+printf 'task\t%s\tTST-003\nstate\t/p/docs/_plans/_runs/slug-a/state.md\nmeta\tcwd\t%s\n' "$PWD" "$PWD" > "$GUARD_TMP/sess-l"
+printf 'kind=WAITING\ntext=%s\n' "$(printf 'w%.0s' $(seq 70))" > "$GUARD_TMP/sess-l.status"
+assert_eq "$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" at run-guard status --line --session sess-l 2>&1)" \
+  "run TST-003 slug-a · WAITING $(printf 'w%.0s' $(seq 60))" "run-guard status --line prints the ids and the stop cut to 60"
 rm -rf "$GUARD_TMP"
+# at task status: open runs in both run trees, one line each, fields from state.md and the marker's last stop
+ST_REPO="$WORKDIR/status-repo"; ST_GUARD="$(mktemp -d)"
+mkdir -p "$ST_REPO"/docs/tasks_manager/_runs/{TST-010,TST-011} "$ST_REPO/docs/_plans/_runs/plan-x"
+git -C "$ST_REPO" init -q .
+st_state() { # ST_FILE=<file> st_state <row status>...: a state.md with one row per status
+  { printf -- '---\ntask: x\n---\n# Run ledger\n\n| Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |\n|---|---|---|---|---|---|---|---|---|\n'
+    local n=0 s; for s in "$@"; do n=$((n + 1)); printf '| %s | %s | 1 | | | | | | |\n' "$n" "$s"; done
+    printf '\nNote: first note\nNote: %s\n' "$(printf 'n%.0s' $(seq 90))"; } > "$ST_FILE"
+}
+ST_FILE="$ST_REPO/docs/tasks_manager/_runs/TST-010/state.md" st_state committed implementing pending
+ST_FILE="$ST_REPO/docs/tasks_manager/_runs/TST-011/state.md" st_state committed committed
+ST_FILE="$ST_REPO/docs/_plans/_runs/plan-x/state.md" st_state reviewing
+printf 'task\t%s\tTST-010\nmeta\tcwd\t%s\n' "$ST_REPO" "$ST_REPO" > "$ST_GUARD/sess-s"
+printf 'kind=BLOCKED\ntext=which schema\n' > "$ST_GUARD/sess-s.status"
+ST_OUT="$(cd "$ST_REPO" && AGENTS_RUN_GUARD_DIR="$ST_GUARD" at task status 2>&1)"
+assert_eq "$(printf '%s\n' "$ST_OUT" | wc -l | tr -d ' ')" "2" "at task status lists the two open runs only: $ST_OUT"
+assert_eq "$(printf '%s\n' "$ST_OUT" | grep '^TST-010')" \
+  "TST-010 · 1/3 committed · phase 2 implementing · Note: $(printf 'n%.0s' $(seq 74)) · BLOCKED which schema" \
+  "at task status fields: id, committed/total, current row, last Note cut to 80, last stop"
+assert_eq "$(printf '%s\n' "$ST_OUT" | grep '^plan-x')" "plan-x · 0/1 committed · phase 1 reviewing · Note: $(printf 'n%.0s' $(seq 74))" \
+  "at task status lists a run under docs/_plans/_runs/"
+assert_eq "$(cd "$ST_REPO" && AGENTS_RUN_GUARD_DIR="$ST_GUARD" at task status plan-x 2>&1 | wc -l | tr -d ' ')" "1" \
+  "at task status <id> shows only that run"
+# session-written text reaches a terminal: control bytes in a row cell, a Note: line, a .status kind or a marker line are dropped
+mkdir -p "$ST_REPO/docs/tasks_manager/_runs/TST-012"
+ST_FILE="$ST_REPO/docs/tasks_manager/_runs/TST-012/state.md" st_state $'pend\033[2Jing'
+printf 'Note: evil \033]0;pwned\007\n' >> "$ST_REPO/docs/tasks_manager/_runs/TST-012/state.md"
+printf 'task\t%s\tTST-012\x1b[2J\ntask\t%s\tTST-012\nmeta\tcwd\t%s\n' "$ST_REPO" "$ST_REPO" "$ST_REPO" > "$ST_GUARD/sess-c"
+printf 'kind=WAIT\033[31mING\ntext=x\n' > "$ST_GUARD/sess-c.status"
+ST_OUT="$(cd "$ST_REPO" && AGENTS_RUN_GUARD_DIR="$ST_GUARD" at task status TST-012 2>&1
+  AGENTS_RUN_GUARD_DIR="$ST_GUARD" at run-guard status --line --session sess-c 2>&1
+  AGENTS_RUN_GUARD_DIR="$ST_GUARD" at run-guard status --session sess-c 2>&1)"
+assert_stdout_lacks "$ST_OUT" $'\033' "status output carries no escape byte from state.md, .status or the marker"
+assert_stdout_contains "$ST_OUT" "Note: evil ]0;pwned" "the Note: text is kept without its control bytes"
+assert_stdout_contains "$ST_OUT" "WAIT[31mING x" "the .status kind is kept without its control bytes"
+# a marker `state` path outside the repo (or not named state.md) is never read
+mkdir -p "$WORKDIR/outside-run"; ST_FILE="$WORKDIR/outside-run/state.md" st_state pending; echo 'Note: secret' >> "$WORKDIR/outside-run/state.md"
+cp "$WORKDIR/outside-run/state.md" "$ST_REPO/notes.txt"
+printf 'state\t%s\nstate\t%s\nmeta\tcwd\t%s\n' "$WORKDIR/outside-run/state.md" "$ST_REPO/notes.txt" "$ST_REPO" > "$ST_GUARD/sess-o"
+ST_OUT="$(cd "$ST_REPO" && AGENTS_RUN_GUARD_DIR="$ST_GUARD" at task status 2>&1)"
+assert_stdout_lacks "$ST_OUT" "secret" "at task status ignores a marker state path outside the repo or not named state.md: $ST_OUT"
+# a malformed marker line: --line prints the valid part and exits 0
+printf 'state\ntask\t/r\tTST-013\n' > "$ST_GUARD/sess-m"
+assert_eq "$(AGENTS_RUN_GUARD_DIR="$ST_GUARD" at run-guard status --line --session sess-m 2>&1; echo "rc=$?")" "run TST-013
+rc=0" "run-guard status --line skips a malformed marker line"
+# an unreadable guard dir still lists the repo's runs
+chmod 000 "$ST_GUARD"
+assert_stdout_contains "$(cd "$ST_REPO" && AGENTS_RUN_GUARD_DIR="$ST_GUARD" at task status 2>&1)" "plan-x · 0/1 committed" \
+  "at task status lists the repo runs when the guard dir is unreadable"
+chmod 700 "$ST_GUARD"
+rm -rf "$ST_GUARD"
 # at notify: title is $1, stdin is the body, the command comes from AGENTS_NOTIFY_CMD or `git config` in the cwd
 NT="$(mktemp -d)"; NLOG="$NT/log"; NAT="$REPO/plugins/agents-core/bin/at"
 printf '#!/bin/sh\n{ echo "$1"; cat; } >> "%s"\n' "$NLOG" > "$NT/send.sh"; chmod +x "$NT/send.sh"

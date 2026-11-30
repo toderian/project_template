@@ -9,7 +9,7 @@ Subcommands:
   ledger       wrapper: `sync` | `check` (both include the design trees) | `rotate-log <TASK_ID>|--all`
   design       wrapper: `sync` | `check` the design trees under docs/resources/<area>/design/
   explore      wrapper: exploratory-test ledger (`build` | `next` | `record`) and findings (`fingerprint` | `known`)
-  task         `brief <TASK_ID> --phase N` | `run-state init|check <TASK_ID>` | `run <TASK_ID>` (scripted execute-plan) | `size <TASK_ID> --phase N|--final` | `report <TASK_ID>... [--since REV]`
+  task         `brief <TASK_ID> --phase N` | `run-state init|check <TASK_ID>` | `run <TASK_ID>` (scripted execute-plan) | `size <TASK_ID> --phase N|--final` | `report <TASK_ID>... [--since REV]` | `status [<ID>...]` (open runs, one line each)
   run-guard    `arm [--watch ...] <TASK_ID|state.md>...` | `status` | `disarm` | `watch`: keep this session from ending a
                turn mid-run; `--watch` adds a detached watchdog that restarts the session if its process dies
   notify       `<title> [--event KEY --session ID]`: send title + stdin body through the owner's notify command
@@ -1404,7 +1404,7 @@ def cmd_lease(args: argparse.Namespace) -> int:
 
 def cmd_task(args: argparse.Namespace) -> int:
     if not args.rest:
-        die("usage: at task brief <TASK_ID> --phase N | at task run-state init|check <TASK_ID> | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final", code=2)
+        die("usage: at task brief <TASK_ID> --phase N | at task run-state init|check <TASK_ID> | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final | at task status [<ID>...]", code=2)
     if args.rest[0] == "run":
         import task_run  # lib/task_run.py, next to this file
         scripts = tasks_root() / "skills" / "task-ledger" / "scripts"
@@ -1415,6 +1415,9 @@ def cmd_task(args: argparse.Namespace) -> int:
     if args.rest[0] == "report":
         import task_report  # lib/task_report.py, next to this file
         return task_report.main(list(args.rest[1:]), repo_root())
+    if args.rest[0] == "status":
+        import task_report  # lib/task_report.py, next to this file
+        return task_report.status_main(list(args.rest[1:]), repo_root(), run_guard_dir())
     return _run_tasks_script("task_brief.py", list(args.rest))
 
 
@@ -1444,7 +1447,7 @@ def _run_guard_clear(marker: Path, everything: bool = False, keep_watch: bool = 
 def cmd_run_guard(args: argparse.Namespace) -> int:
     """Arm, show or drop the Stop-hook marker of this session (hooks/run-guard.sh reads it)."""
     usage = ("usage: at run-guard arm [--watch [--allow-bypass] [--budget-usd N] [--max-resumes N] [--interval S] "
-             "[--until HH:MM] [--idle MIN] [--pause S]] <TASK_ID|path/to/state.md>... | status | disarm | watch [caps]"
+             "[--until HH:MM] [--idle MIN] [--pause S]] <TASK_ID|path/to/state.md>... | status [--line] | disarm | watch [caps]"
              "  [--session ID]")
     rest = list(args.rest)
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
@@ -1458,6 +1461,8 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
         die(usage, code=2)
     import run_watch  # lib/run_watch.py, next to this file: the watchdog
     if not run_watch.ID_RE.fullmatch(session or ""):
+        if rest[0] == "status" and "--line" in rest:
+            return 0  # the status line asks quietly
         print("at: run-guard: this harness exposes no session id (CLAUDE_CODE_SESSION_ID), so no hook "
               "can hold the turn open. Follow the `Run:` declaration rule by hand.", file=sys.stderr)
         return 3
@@ -1471,19 +1476,27 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
         return 0
     # split on \n only: Python's splitlines() also breaks on U+2028 and friends, which a session could plant
     lines = [x for x in marker.read_text(errors="replace").split("\n") if x] if marker.is_file() else []
+    import task_report  # lib/task_report.py, next to this file: the marker and its side files are session-writable
+    printable = task_report.printable
+    if rest[0] == "status" and "--line" in rest:  # one short line for statusline.sh, or nothing
+        stop = task_report.marker_stop(marker)
+        ids = task_report.marker_ids([x.split("\t") for x in lines])
+        if ids and not (stop and stop[1] == "DONE"):
+            print(printable(f"run {' '.join(ids)}") + (f" · {stop[1]} {stop[2][:60]}".rstrip() if stop and stop[1] else ""))
+        return 0
     if rest[0] == "status":
         if not lines:
             print("run-guard: off for this session")
         for line in lines:
-            print("run-guard: " + line.replace("\t", " "))
+            print("run-guard: " + printable(line.replace("\t", " ")))
         status = marker.with_name(marker.name + ".status")
         if status.is_file():
-            print("run-guard: status " + " | ".join(x for x in status.read_text(errors="replace").split("\n") if x))
+            print("run-guard: status " + printable(" | ".join(x for x in status.read_text(errors="replace").split("\n") if x)))
         count, sent, watch = (marker.with_name(marker.name + x) for x in (".count", ".sent", ".watch"))
         if count.is_file():
-            print("run-guard: sent back " + count.read_text(errors="replace").strip()[:10] + " time(s) in a row")
+            print("run-guard: sent back " + printable(count.read_text(errors="replace").strip()[:10]) + " time(s) in a row")
         if sent.is_dir():
-            print("run-guard: notified " + (", ".join(sorted(e.name for e in sent.iterdir())) or "nothing"))
+            print("run-guard: notified " + printable(", ".join(sorted(e.name for e in sent.iterdir())) or "nothing"))
         if watch.exists():
             pid = run_watch.watcher_pid(marker)
             print(f"run-guard: watcher pid {pid} is running (log: {marker.name}.watch.log)" if pid
@@ -1763,7 +1776,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_reserve.add_argument("rest", nargs=argparse.REMAINDER)
     p_reserve.set_defaults(func=cmd_reserve)
 
-    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | run-state init|check <TASK_ID> | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV]")
+    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | run-state init|check <TASK_ID> | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...]")
     p_task.add_argument("rest", nargs=argparse.REMAINDER)
     p_task.set_defaults(func=cmd_task)
 
