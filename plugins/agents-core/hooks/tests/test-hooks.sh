@@ -853,9 +853,10 @@ check() {
 RPT_REPO="${WORKDIR}/rpt repo"
 mkdir -p "${RPT_REPO}/docs/_plans/_runs/x/phase-1" "${RPT_REPO}/docs/notes"
 RPT_OK=$'## Status: DONE\n## Verdict: PASS\nReport: docs/_plans/_runs/x/phase-1/review.md\n\n## Evidence\n- a line; $(touch pwn)\n'
-# report_hook <message>: runs the hook from cwd RPT_REPO, prints "exit=<code>"
+# report_hook <message> [stop_hook_active]: runs the hook from cwd RPT_REPO, prints "exit=<code>"
 report_hook() {
-  jq -n --arg m "$1" --arg c "${RPT_REPO}" '{agent_type: "reviewer", last_assistant_message: $m, cwd: $c, stop_hook_active: false}' \
+  jq -n --arg m "$1" --arg c "${RPT_REPO}" --argjson a "${2:-false}" \
+    '{agent_type: "reviewer", last_assistant_message: $m, cwd: $c, stop_hook_active: $a}' \
     | "${BASH_BIN}" "${STATUS_HOOK}" >/dev/null 2>&1
   echo "exit=$?"
 }
@@ -889,6 +890,11 @@ rm -f "${RPT_DIR}/right.md"
 mkdir -p "${WORKDIR}/outside/phase-1"; ln -s "${WORKDIR}/outside" "${RPT_REPO}/docs/_plans/_runs/y"
 report_hook $'## Status: DONE\nReport: docs/_plans/_runs/y/phase-1/r.md' >/dev/null
 check "report: a symlinked directory leaving docs/ is refused" "" "$(ls "${WORKDIR}/outside/phase-1")"
+check "report: a corrected reply on the second stop passes" "exit=0" \
+  "$(report_hook $'## Status: DONE\nReport: docs/_plans/_runs/x/phase-1/fixed.md' true)"
+check "report: a corrected reply on the second stop is written" "yes" \
+  "$([ -f "${RPT_DIR}/fixed.md" ] && echo yes || echo no)"
+rm -f "${RPT_DIR}/fixed.md"
 
 # ---------------------------------------------------------------------------
 # run-guard.sh

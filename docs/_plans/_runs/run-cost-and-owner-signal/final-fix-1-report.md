@@ -1,0 +1,16 @@
+I fixed all three items. The four requested test runs pass, and I did not commit.
+
+1. **Unsaved reply after a send-back.**
+   - **Fix a:** in `require-subagent-status.sh`, the early exit now happens only when the message is empty. A reply that has a status block is saved even when `stop_hook_active=true`. A reply without a status block still passes on the second stop, as before.
+   - **Test:** `report_hook` takes an optional active flag. The new checks are "report: a corrected reply on the second stop passes" and "... is written". With the fix undone, "is written" fails (433 passed, 1 failed).
+   - **Fix b:** `runtime-claude.md` now runs every agent whose reply is a report (implementer and reviewers) in the background. You wait for the implementer's completion notice on `Run: WAITING implementer`. A foreground reply that was not saved is asked for again by resuming the agent ("reply again with the `Report:` line"), never retyped. Step 6 of `SKILL.md` says the same in neutral wording.
+2. **Codex hand-off.** Under the context-budget paragraph in `SKILL.md`, I added a fallback for when `at run-guard arm` exits 3: finish the phase, write `Note: handoff:`, commit, and end on `Run: BLOCKED context budget: start a fresh session and run agents-core:execute-plan <ids>`. `runtime-codex.md` now has a matching line in its Hooks section. These are docs only, so there is no test.
+3. **Brief label.** In `task_brief.py`, the header now reads `Report file:` and the rule reads "first in your reply's report, before code". `task_run.py` is unchanged. I updated the label assertion in `test_task_brief.py`; with the fix undone, it fails.
+
+Checks: `test-hooks.sh` 434 passed, 0 failed. `test-at.sh` 420 passed, 0 failed. `test_task_brief.py` OK. `test_codex_compat.py` OK.
+
+## Status: DONE
+## Summary: Fixed items 1-3: the hook saves a corrected reply on the second stop, report-type agents run in the background with a resume path for foreground replies, there is a Codex budget fallback, and the brief label is now `Report file:`.
+## Concerns: The implementer now runs in the background instead of the foreground, as fix b requires. The orchestrator ends its turn on `Run: WAITING implementer` and continues when the agent finishes. The `state.md` diff was already there before I started; it is not mine.
+## Files changed: /home/vi/work/repos/project_template/plugins/agents-core/hooks/require-subagent-status.sh, /home/vi/work/repos/project_template/plugins/agents-core/hooks/tests/test-hooks.sh, /home/vi/work/repos/project_template/plugins/agents-core/skills/execute-plan/SKILL.md, /home/vi/work/repos/project_template/plugins/agents-core/skills/execute-plan/references/runtime-claude.md, /home/vi/work/repos/project_template/plugins/agents-core/skills/execute-plan/references/runtime-codex.md, /home/vi/work/repos/project_template/plugins/agents-tasks/skills/task-ledger/scripts/task_brief.py, /home/vi/work/repos/project_template/scripts/tests/test_task_brief.py
+## Not checked: I did not run the full `run-all.sh` suite, as instructed. The doc wording has no automated check.

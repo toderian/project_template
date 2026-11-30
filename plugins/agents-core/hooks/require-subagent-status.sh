@@ -6,6 +6,7 @@
 #
 # Never loops: when the harness reports the subagent was already continued by a stop hook
 # (`stop_hook_active`), or when it cannot show the final message at all, the stop is allowed.
+# A corrected reply on that second stop still gets its report saved.
 
 command -v jq >/dev/null || { echo "hook requires jq; install jq" >&2; exit 2; }
 
@@ -14,7 +15,7 @@ INPUT=$(cat)
 ACTIVE=$(printf '%s' "${INPUT}" | jq -r '.stop_hook_active // false')
 MESSAGE=$(printf '%s' "${INPUT}" | jq -r '.last_assistant_message // ""')
 
-if [ "${ACTIVE}" = "true" ] || [ -z "${MESSAGE}" ]; then
+if [ -z "${MESSAGE}" ]; then
   echo '{}'
   exit 0
 fi
@@ -38,6 +39,11 @@ if printf '%s\n' "${MESSAGE}" | grep -qE "${STATUS_RE}"; then
         ( set -C; printf '%s' "${INPUT}" | jq -j '.last_assistant_message' > "${DIR}/${REPORT##*/}" ) 2>/dev/null
       fi ;;
   esac
+  echo '{}'
+  exit 0
+fi
+
+if [ "${ACTIVE}" = "true" ]; then
   echo '{}'
   exit 0
 fi

@@ -20,7 +20,7 @@ class Brief(unittest.TestCase):
         for h in ("## Acceptance criteria", "## Related tests", "## Specification", "## Design", "## Spec refs",
                   "## Orchestrator notes", "## Report contract", "`## Test plan` first", "| Repos | demo-service |", "| Spec refs |"):
             self.assertIn(h, b)
-        self.assertIn("Report path: `docs/tasks_manager/_runs/TST-003/phase-2/report.md`", b)
+        self.assertIn("Report file: `docs/tasks_manager/_runs/TST-003/phase-2/report.md`", b)
         self.assertIn("its status block ends with\n  that `Report:` line, and the stop hook saves it", b)
         self.assertNotIn("Write the full report to the report path above", b)
         self.assertIn("- `docs/resources/demo/contracts/widget.md`", b)

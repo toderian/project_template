@@ -223,6 +223,9 @@ enforces this: after a commit past the budget it says so, and from then on it re
 and a hand-written `brief.md` until a re-arm (`at run-guard arm`) clears it.
 Without a supervisor the owner is notified to clear the session and start
 `agents-core:execute-plan <TASK-ID>` again; under a supervisor (`AGENTS_SUPERVISOR` set) the supervisor starts the fresh session.
+Where the guard is not armed (`at run-guard arm` exited 3), keep the budget by hand: finish the
+phase, write the `Note: handoff:` line, commit, and end the turn on
+`Run: BLOCKED context budget: start a fresh session and run agents-core:execute-plan <ids>` so the owner sees it.
 
 1. **Gate.** `git status --short`; run the phase's baseline checks. If a required check already
    fails, stop unless the failure is clearly unrelated and recorded as an accepted baseline. Under a
@@ -246,8 +249,11 @@ Without a supervisor the owner is notified to clear the session and start
    reviewed against the run's diff since `base_rev`.
 6. **Review**, read-only; each reply *is* the report, and the stop hook saves it to the prompt's
    `Report:` path. Check the file exists and keep only the verdict block in mind; open the file only to
-   adjudicate a finding or write `findings-R.md`. A missing file: save a background agent's reply from
-   its output file with the `jq` line in runtime-claude.md §"Failure handling", never by retyping. A peer
+   adjudicate a finding or write `findings-R.md`. Dispatch every agent whose reply is a report
+   (implementer, reviewers) in the background where the harness allows it. A missing file: save a
+   background agent's reply from its output file with the `jq` line in runtime-claude.md §"Failure
+   handling", never by retyping; a foreground reply is re-requested from the agent by message (resume
+   it: "reply again with the `Report:` line"). A peer
    run's report is its `--out` file; point at it, never copy it. The hook never overwrites a file, so
    delete a stale report before re-dispatching the same prompt. The spec judgement is the **phase checklist**; task-wide acceptance
    criteria are verified once in steps 6–7, so a reviewer that fails a phase for a later phase's

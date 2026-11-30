@@ -53,4 +53,6 @@ Phase 5: fix round 1/3 (3 open: I2 M1, phase-5/findings-1.md); orchestrator fixe
 Ruling: Phase 5 re-review-1 PASS (sonnet); its M1 (report line count unchecked) was already fixed; orchestrator stub-tested the loop: exits 3,3,1 give 3 runs and rc=1
 Phase 6: BASE 718652a (docs only, orchestrator implements)
 Ruling: Phase 6 review PASS (sonnet); M1 fixed by orchestrator: the two "Any other phase" bullets now say "that is not docs-only"
+Final review: Claude PASS (2 I, 2 M), Codex peer FAIL (1 C, 1 I); fix wave 1: final-findings-1.md (3 items); Ruling: P2 (echo git commit false positive, only past budget) and R4 (POSIX at on statusline PATH fails safe) accepted
+Ruling: final fix wave 1 converged: items 1-3 fixed (final-fix-1-report.md), orchestrator read the hook and brief diffs; full suite ok; no second wave
 Ruling: Phase 3 Q3 (case filter on whole payload, one jq fork) and X1 (session can write its own .ctx, no privilege beyond disarm) accepted

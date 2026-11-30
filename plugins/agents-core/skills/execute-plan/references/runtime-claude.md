@@ -7,7 +7,9 @@ Use this reference when you can dispatch the plugin's named subagents (`implemen
 
 - Start a subagent with the named card as its type and the prompt from `references/briefs.md`. The
   card's `tools` list already fences it: implementers cannot spawn subagents, reviewers cannot edit.
-- Run the implementer in the **foreground** — you need its status before packaging the diff.
+- Run every agent whose reply is a report (implementer, reviewers) in the **background**, so its
+  output file can always be saved with the `jq` line in §"Failure handling". Wait for the
+  implementer's completion notice (`Run: WAITING implementer`) — you need its status before packaging the diff.
 - Run the phase reviewers **in parallel in one turn** (sized to the phase per SKILL.md step 5.6:
   one `Stage: both` reviewer for a small phase; otherwise two, plus security when applicable),
   each read-only; each reply is the report, which the stop hook saves to its `Report:` path. Do the same
@@ -53,7 +55,7 @@ and a worktree keeps that blast radius away from your main tree until you have s
 
 ## Failure handling
 
-- A foreground subagent cut off mid-run returns partial output flagged as such: treat it as `BLOCKED`,
+- A subagent cut off mid-run returns partial output flagged as such: treat it as `BLOCKED`,
   keep its `report.md` if written, and re-dispatch fresh with a note about what was already done.
 - A reply without a `## Status:` block is not a report. The plugin's `SubagentStop` hook
   (`require-subagent-status.sh`) already sends a role subagent back once for it; if the reply still
@@ -62,6 +64,8 @@ and a worktree keeps that blast radius away from your main tree until you have s
   background agent's reply from its output file after the completion notice (a running agent's file holds
   an interim text): the last assistant text, byte for byte, never retyped:
   `jq -js '[.[] | select(.type=="assistant") | .message.content[]? | select(.type=="text") | .text] | last // empty' <output_file> > <path>`
+  A foreground reply that was not saved has no output file: resume the agent by its id with "reply
+  again with the `Report:` line", never retype it.
 - Hooks shipped with the plugin block dangerous git and secret-path writes inside subagents too; a
   blocked subagent reports `BLOCKED` and you decide, you do not route around the hook.
 
