@@ -21,7 +21,7 @@ updated: 2026-11-30T15:12:15
 | 4 | committed | 1 | PASS | PASS | PASS | 0 | ef784c9 | a16de39 |
 | 5 | committed | 1 | PASS | PASS | n/a | 0 | f157a9c | — |
 | 6 | committed | 1 | PASS | PASS | n/a | 0 | f6baa44 | — |
-| 7 | blocked | 1 | | | | | 87e71ea | — |
+| 7 | committed | 1 | n/a | n/a | n/a | 0 | 87e71ea | — |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
 Note: row order is the plan's §Order (1-7, serial); phase 7 (release) pushes only on the owner's yes
@@ -56,4 +56,5 @@ Ruling: Phase 6 review PASS (sonnet); M1 fixed by orchestrator: the two "Any oth
 Final review: Claude PASS (2 I, 2 M), Codex peer FAIL (1 C, 1 I); fix wave 1: final-findings-1.md (3 items); Ruling: P2 (echo git commit false positive, only past budget) and R4 (POSIX at on statusline PATH fails safe) accepted
 Ruling: final fix wave 1 converged: items 1-3 fixed (final-fix-1-report.md), orchestrator read the hook and brief diffs; full suite ok; no second wave
 Phase 7: release 1.19.5 committed and tagged locally (87e71ea, v1.19.5); push waits for the owner's yes, then at update + downstream at init
+Phase 7: owner said push; master 8bf3078 and v1.19.5 pushed; at update run; downstream at init committed locally (66940a75, not pushed); downstream doctor warns notifications are off
 Ruling: Phase 3 Q3 (case filter on whole payload, one jq fork) and X1 (session can write its own .ctx, no privilege beyond disarm) accepted
