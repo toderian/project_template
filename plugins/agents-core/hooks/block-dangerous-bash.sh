@@ -58,6 +58,33 @@ for pattern in "${DANGEROUS_PATTERNS[@]}"; do
   fi
 done
 
+# A detached peer check: `at peer run` behind a lone `&`, or started by nohup or setsid. The
+# harness does not track a detached job, so no completion notice reaches the session; it sits idle
+# until something else wakes it, or polls in a sleep loop. Not dangerous, but a plain mistake that
+# cost real runs minutes per review. The command is read the way the shell splits it, roughly:
+# heredoc bodies dropped (a brief written in the same command is not read), continuation lines
+# joined, quoted text blanked (a commit message or file name naming `at peer run` or `&` is not a
+# run), redirects (`2>&1`, `<&-`, `&>`) removed, `|&` read as `|`. Then only the command that runs
+# `at peer run`, with any `&&`/`||` list it heads, counts: a `&` right after it (after a closing
+# `)`, `}` or `;`) detaches it.
+# Known gaps, rare forms: a peer run inside `bash -c '…'`, piped into another command before the
+# `&`, or inside a `( … )` group split over lines.
+PEER_SCAN=$(printf '%s\n' "$COMMAND" | tr -d '\r' | awk '
+    d != "" { t = $0; if (strip) sub(/^\t+/, "", t); if (t == d) d = ""; next }
+    { print; x = $0; gsub(/<<</, "   ", x)
+      if (match(x, /<<-?[[:blank:]]*["\047]?[A-Za-z_][A-Za-z0-9_]*/)) {
+        d = substr(x, RSTART, RLENGTH); strip = (d ~ /^<<-/)
+        sub(/^<<-?[[:blank:]]*["\047]?/, "", d) } }' \
+  | sed -e ':a' -e '/\\$/{N;s/\\\n/ /;ba' -e '}' \
+  | sed -E "s/'[^']*'|\"([^\"\\\\]|\\\\.)*\"/Q/g" \
+  | sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&>>?//g; s/&&/ AND /g; s/\|\|/ OR /g; s/\|&/|/g')
+PEER_RUN='(^|[^[:alnum:]_-])at[[:blank:]]+peer[[:blank:]]+run([[:blank:]]|$)'
+if grep -qE "${PEER_RUN}[^;&|()]*[;)}[:blank:]]*&|(^|[^[:alnum:]_-])(nohup|setsid)([[:blank:]][^;&|()]*)?${PEER_RUN}" \
+    <<<"$PEER_SCAN"; then
+  echo "BLOCKED: 'at peer run' is detached (&, nohup or setsid), so no completion notice reaches you and the session idles until something else wakes it. In Claude Code run the command with the Bash tool's run_in_background and wait for its notice; in Codex run it in the foreground. Do not poll the reply file in a sleep loop. See agents-core:subagent-protocol references/peer-check.md." >&2
+  exit 2
+fi
+
 # Writes into .creds/ or a .env file. block-write-sensitive.sh guards the file
 # tools; this is the same guardrail for the common shell forms: an output
 # redirect (`>`, `>>`, `>|`, `>&`, `&>`, `<>`), tee, the destination of

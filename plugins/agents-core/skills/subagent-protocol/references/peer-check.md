@@ -21,12 +21,18 @@ needs a stamp before it can be pushed (§"Push stamp in a required checkout").
 
 1. Write the brief the native role gets to a file, unchanged. It must be self-contained: the peer
    sees no chat history. Name the diff range or the plan path in it, never paste a diff.
-2. Start the peer in the background, then go on with the native dispatch:
+2. Start the peer as a job the harness tracks, then go on with the native dispatch:
 
    ```bash
    at peer run --from <claude|codex> --role <reviewer|plan-critic|security-auditor> \
-     --brief <brief file> --out <reply file> [--model <model>] [--effort <level>]
+     --brief <brief file> --out <reply file> [--model <model>] [--effort <level>] [--rerun]
    ```
+
+   Claude Code: run it with the Bash tool's `run_in_background`; its exit arrives as a notice. Codex:
+   run it in the foreground. Never detach it with `&`, `( … &)`, `nohup`, `setsid` or `disown`: no
+   notice comes back, and the session idles until something else wakes it (the dangerous-bash hook
+   blocks these forms). Never poll the reply file in a sleep loop. With nothing else to do, end the
+   turn; the notice wakes you.
 
    `--from` is the CLI you run in. Claude Code is detected without it; Codex is not.
    `--model` and `--effort` are yours to choose per call, by the same rule as any dispatch
@@ -50,6 +56,7 @@ Codex runs with `--yolo` (no sandbox, no approvals), so only its brief keeps it 
 | 3 | No peer available; one reason line on stdout | Not required: record `Note: peer check unavailable: <reason>`, name it in the report to the owner at a final or task-end review, and go on. Never wait or retry in a loop |
 | 3, checkout is `required` (a `BLOCKED:` line follows) | Same, but the gate is BLOCKED | Stop at the gate. Fix the peer setup (CLI on PATH, login, `at peer enable` in the checkout that holds the code) and rerun; only the owner skips it, with `at peer disable` or a `Ruling:` in chat |
 | 4 | A reply was saved, but its `## Findings: N` header and the parsed finding lines disagree (`, count mismatch`) | Read the saved reply yourself; no review stamp is written, so a required checkout cannot push until a clean run |
+| 5 | Required checkout: a `--rerun` after the push gate's first review and two re-runs; no peer was started | Stop and report to the owner (§"Push stamp in a required checkout") |
 | 2 | Usage error | Fix the command |
 
 A `reviewer` run writes the push stamp only when it exits 0, the reply has a status line and a verdict, and
@@ -66,12 +73,14 @@ single final-review fix wave, decide what gets fixed. When the two disagree, the
 - **No commits while a peer run is in progress** in a required checkout: a moved `HEAD` gets no stamp.
 - **Re-run brief:** the fix diff only (`<sha the last reply reviewed>..HEAD`), the numbered findings
   it fixes, and every `Ruling:` so far under "Settled, do not re-raise". New work, not a fix, gets a
-  full-range brief and opens a new push gate.
+  full-range brief, runs without `--rerun`, and opens a new push gate.
 - **New finding from a re-run:** a `[C]` finding on a realistic input, or an unmet acceptance
   criterion, goes back to the fix loop only if that loop has a round left; otherwise stop and report
   it. Every other new finding gets `Ruling: <finding> — parked — cost if wrong: …`.
 - **Cap:** at most two peer runs after the gate's first review, per push gate. Every run counts,
-  including exit 4 and replies with no verdict.
+  including exit 4 and replies with no verdict. Pass `--rerun` on every stamp re-run: `at peer run`
+  counts per branch and refuses a third `--rerun` with exit 5. A run without it is a first review and
+  starts the count, and so does a push.
 - **Run state and rulings** may be committed after the stamp. The hook accepts commits that change
   only `docs/tasks_manager/` on top of a stamped commit.
 - **Stop and report to the owner** when the cap is reached and `HEAD` still has no stamp, or a

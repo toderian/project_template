@@ -347,6 +347,48 @@ run_case "bash: rm -rf ./build stays allowed" "${BASH_HOOK}" \
 run_case "bash: rm -rf /tmp/scratch-dir stays allowed" "${BASH_HOOK}" \
   "$(git_payload 'rm -rf /tmp/scratch-dir')" 0
 
+# A detached `at peer run` blocks: no completion notice would reach the session.
+PR='at peer run --role reviewer --brief b.md --out r.md'
+run_case "bash: peer run in a detached subshell blocks" "${BASH_HOOK}" \
+  "$(git_payload "(cd /x && timeout 2400 ${PR} < /dev/null > peer.log 2>&1 &); sleep 2")" 2
+run_case "bash: nohup peer run blocks" "${BASH_HOOK}" \
+  "$(git_payload "nohup ${PR} > peer.log 2>&1")" 2
+run_case "bash: setsid peer run blocks" "${BASH_HOOK}" \
+  "$(git_payload "setsid -f ${PR}")" 2
+run_case "bash: path-qualified peer run with a trailing & blocks" "${BASH_HOOK}" \
+  "$(git_payload "/opt/plugin/bin/${PR} > l 2>&1 &")" 2
+run_case "bash: peer run with & on a continuation line blocks" "${BASH_HOOK}" \
+  "$(git_payload "at peer run --role reviewer \\
+  --brief b.md --out r.md > l 2>&1 &")" 2
+run_case "bash: foreground peer run with redirects stays allowed" "${BASH_HOOK}" \
+  "$(git_payload "cd /x && ${PR} &> peer.log && head -3 peer.log")" 0
+run_case "bash: peer run piped with 2>&1 and |& stays allowed" "${BASH_HOOK}" \
+  "$(git_payload "${PR} 2>&1 | tail -3; ${PR} |& tail -1")" 0
+run_case "bash: & in a heredoc brief before a foreground peer run stays allowed" "${BASH_HOOK}" \
+  "$(git_payload "cat > b.md <<EOF
+R&D: start ${PR} & check
+EOF
+${PR}")" 0
+run_case "bash: a & job that does not run the peer stays allowed" "${BASH_HOOK}" \
+  "$(git_payload "echo 'what peer run means' &")" 0
+run_case "bash: a & job after a foreground peer run on the same line stays allowed" "${BASH_HOOK}" \
+  "$(git_payload "${PR}; sleep 1 &")" 0
+run_case "bash: & in a quoted brief name stays allowed" "${BASH_HOOK}" \
+  "$(git_payload 'at peer run --role reviewer --brief "R&D.md" --out r.md 0<&-')" 0
+run_case "bash: a commit message naming a detached peer run stays allowed" "${BASH_HOOK}" \
+  "$(git_payload 'git commit -m "fix: block a detached at peer run (& nohup)"')" 0
+run_case "bash: a peer run in a { } group sent to the background blocks" "${BASH_HOOK}" \
+  "$(git_payload "{ ${PR}; } &")" 2
+run_case "bash: a peer run heading an && list sent to the background blocks" "${BASH_HOOK}" \
+  "$(git_payload "${PR} > l 2>&1 && echo ok &")" 2
+run_case "bash: a peer run heading an || list sent to the background blocks" "${BASH_HOOK}" \
+  "$(git_payload "${PR} || true &")" 2
+run_case "bash: an apostrophe inside double quotes does not hide a detached peer run" "${BASH_HOOK}" \
+  "$(git_payload "echo \"don't\"; ${PR} & echo 'x'")" 2
+run_case "bash: a here-string does not hide the next line's detached peer run" "${BASH_HOOK}" \
+  "$(git_payload "cat <<<done
+${PR} > l 2>&1 &")" 2
+
 # Shell writes into .creds/ or a .env file block; reads and scaffolds do not.
 run_case "bash: redirect into .env blocks" "${BASH_HOOK}" \
   "$(git_payload 'printf x > .env')" 2

@@ -64,7 +64,8 @@ and a worktree keeps that blast radius away from your main tree until you have s
 ## Peer check
 
 `at peer run` needs no `--from` here: Claude Code marks its shell commands and is detected. Start it
-as a background command next to the native reviewers, with cwd = the checkout that holds the code diff.
+with the Bash tool's `run_in_background`, next to the native reviewers, with cwd = the checkout that
+holds the code diff, and wait for its notice. A shell `&` or `nohup` sends no notice (the hook blocks it).
 
 ## Scripted alternative
 

@@ -973,6 +973,25 @@ assert_stdout_contains "$(peer 1 ok status)" ", required" "status prints require
 PEER_OUT="$(peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/e.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "3" "required mode keeps exit 3"
 assert_stdout_contains "$PEER_OUT" "BLOCKED: peer review is required" "required mode prints BLOCKED on unavailability"
+# Push gate cap: the first review and two --rerun runs; a third --rerun exits 5 without starting the peer.
+peer_rev() { peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/g.md" "$@"; }
+assert_stdout_contains "$(peer_rev)" "peer: run 1 of 3 in this push gate" "a run without --rerun is the gate's first review"
+PEER_OUT="$(peer 1 mismatch run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/g.md" --rerun)"; PEER_RC=$?
+assert_eq "$PEER_RC" "4" "a re-run with a count mismatch still exits 4"
+assert_stdout_contains "$PEER_OUT" "peer: run 2 of 3 in this push gate" "a reply that exits 4 counts toward the gate"
+assert_stdout_contains "$(peer_rev --rerun)" "peer: run 3 of 3 in this push gate" "re-run 3 is counted"
+CALLS_BEFORE="$(wc -l < "$PEER_CALLS")"
+PEER_OUT="$(peer_rev --rerun)"; PEER_RC=$?
+assert_eq "$PEER_RC" "5" "a third --rerun in one push gate exits 5"
+assert_stdout_contains "$PEER_OUT" "Stop and report to the owner" "the cap names the next step"
+assert_eq "$(wc -l < "$PEER_CALLS")" "$CALLS_BEFORE" "the capped run starts no peer CLI"
+assert_stdout_contains "$(peer_rev)" "peer: run 1 of 3 in this push gate" "a first review of new work starts a new count"
+peer_rev --rerun >/dev/null; peer_rev --rerun >/dev/null
+git -C "$PEER_REPO" update-ref "refs/remotes/origin/$(git -C "$PEER_REPO" symbolic-ref --short HEAD)" HEAD
+assert_stdout_contains "$(peer_rev --rerun)" "peer: run 1 of 3 in this push gate" "a push (new remote sha) starts a new count"
+peer 1 ok disable >/dev/null
+peer 1 ok enable codex:gpt-test claude >/dev/null
+assert_stdout_lacks "$(peer_rev --rerun)" "push gate" "a checkout that does not require the peer counts nothing"
 peer 1 ok disable >/dev/null
 assert_eq "$(git -C "$PEER_REPO" config --get agents.peerRequired || echo unset)" "unset" "disable clears agents.peerRequired"
 peer 1 ok enable codex:gpt-test claude >/dev/null
