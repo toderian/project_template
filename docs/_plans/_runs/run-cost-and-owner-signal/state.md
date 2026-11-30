@@ -8,14 +8,14 @@ base_rev: 8c6b2a0
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 1
+current_phase: 2
 updated: 2026-11-30T15:12:15
 ---
 # Run ledger — run-cost-and-owner-signal
 
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
-| 1 | reviewing | 1 | | | | | | |
+| 1 | committed | 1 | PASS | PASS | n/a | 0 | ce4d403 | — |
 | 2 | pending | 0 | | | | | | |
 | 3 | pending | 0 | | | | | | |
 | 4 | pending | 0 | | | | | | |
