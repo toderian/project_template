@@ -1181,6 +1181,62 @@ check "sup-note: the note is shown once as additionalContext" "PostToolUse|Note 
 check "sup-note: then it is marked delivered and the next call is silent" "yes rc=0" \
   "$([ -f "${NOTES}/GRD-001.delivered" ] && [ ! -f "${NOTES}/GRD-001" ] && echo yes) $(note_run)"
 
+# context-guard.sh (PreToolUse + PostToolUse, Bash): the context budget of an unsupervised run, from the transcript tail
+CTX_HOOK="${HOOKS_DIR}/context-guard.sh"; CS=sess-ctx
+usage_line() { jq -cn --argjson r "$1" '{type: "assistant", message: {id: "m1", model: "opus-x", usage: {input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: $r, output_tokens: 5}}}'; }
+usage_line 1000 > "${WORKDIR}/ctx-small.jsonl"; usage_line 200000 > "${WORKDIR}/ctx-big.jsonl"
+CODEX_ROLLOUT="${HOOKS_DIR}/../../../scripts/tests/fixtures/transcripts/codex-rollout.jsonl"
+# ctx_hook <pre|post> <transcript> <command>: stdout and stderr of the hook, then rc=<exit>
+ctx_hook() {
+  jq -n --arg s "${CS}" --arg t "$2" --arg c "$3" --arg d "${WORKDIR}" '{session_id: $s, transcript_path: $t, cwd: $d, tool_input: {command: $c}}' \
+    | GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "${BASH_BIN}" "${CTX_HOOK}" "$1" 2>&1; echo "rc=$?"
+}
+ctx_note() { ctx_hook post "$@" | head -1 | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null; }
+printf 'task\t%s\tGRD-001\nmeta\tcwd\t%s\n' "${GUARD_REPO}" "${WORKDIR}" > "${AGENTS_RUN_GUARD_DIR}/${CS}"
+rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}".*
+unset AGENTS_SUPERVISOR
+check "context: under the budget a commit gets no note" "rc=0" "$(ctx_hook post "${WORKDIR}/ctx-small.jsonl" 'git commit -m x')"
+check "context: an unknown transcript (Codex rollout) fails open" "rc=0 no" \
+  "$(ctx_hook post "${CODEX_ROLLOUT}" 'git commit -m x') $([ -e "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" ] && echo yes || echo no)"
+check "context: a missing transcript fails open" "rc=0" "$(ctx_hook post "${WORKDIR}/nope.jsonl" 'git commit -m x')"
+check "context: over the budget a command that is not a commit gets no note" "rc=0" "$(ctx_hook post "${WORKDIR}/ctx-big.jsonl" 'git status')"
+check "context: under AGENTS_SUPERVISOR there is no note" "rc=0" "$(AGENTS_SUPERVISOR=p1 ctx_hook post "${WORKDIR}/ctx-big.jsonl" 'git commit -m x')"
+CTX_TEXT='context 200010 past the budget: start no new phase; finish this one, write `Note: handoff:` in state.md, commit, end the turn on `Run: HANDOFF`.'
+check "context: over the budget a commit gets the note" "${CTX_TEXT}" "$(ctx_note "${WORKDIR}/ctx-big.jsonl" 'git add -A && git -C . commit -q -m "phase 2"')"
+check "context: and .ctx holds the context" "200010" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" 2>/dev/null)"
+check "context: the note repeats after a later commit while .ctx exists" "${CTX_TEXT}" "$(ctx_note "${WORKDIR}/ctx-small.jsonl" 'git commit -m y')"
+check "context: then at task brief is refused with the same text" "${CTX_TEXT} rc=2" \
+  "$(ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'at task brief GRD-001 --phase 3' | tr '\n' ' ' | sed 's/ $//')"
+check "context: a command that is not a brief passes" "rc=0" "$(ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'python3 -m pytest')"
+check "context: under AGENTS_SUPERVISOR a brief is not refused" "rc=0" \
+  "$(AGENTS_SUPERVISOR=p1 ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'at task brief GRD-001 --phase 3')"
+# a hand-written brief (Write, Edit, apply_patch) is refused too while .ctx exists
+ctx_write() { jq -n --arg s "${CS}" --arg f "$1" --arg c "${2-}" '{session_id: $s, tool_input: {file_path: $f, command: $c}}' \
+  | "${BASH_BIN}" "${CTX_HOOK}" pre >/dev/null 2>&1; echo "rc=$?"; }
+BRIEF="${GUARD_REPO}/docs/_plans/_runs/plan-x/phase-3/brief.md"  # a plan run: no "task" in the path
+check "context: a Write of a phase brief is refused while .ctx exists" "rc=2" "$(ctx_write "${BRIEF}")"
+check "context: an apply_patch adding a phase brief is refused while .ctx exists" "rc=2" \
+  "$(ctx_write '' $'*** Begin Patch\n*** Add File: docs/tasks_manager/_runs/GRD-001/phase-3/brief.md\n+x\n*** End Patch')"
+check "context: a Write of another file passes" "rc=0" "$(ctx_write "${GUARD_REPO}/docs/brief.md")"
+mv "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" "${WORKDIR}/ctx.saved"
+check "context: without .ctx a Write of a phase brief passes" "rc=0" "$(ctx_write "${BRIEF}")"
+# the hook found by a relative path still reaches `at` after it moves to the payload's cwd
+check "context: a hook started by a relative path still runs at run-guard context" "${CTX_TEXT}" \
+  "$(cd "${HOOKS_DIR}/.." && CTX_HOOK=hooks/context-guard.sh ctx_note "${WORKDIR}/ctx-big.jsonl" 'git commit -m z')"
+mv "${WORKDIR}/ctx.saved" "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
+# the Stop side: Run: HANDOFF is let through for an unsupervised session only while .ctx exists
+note_setup sess-ctx2; : > "${NOTE_LOG}"
+check "guard: an unsupervised Run: HANDOFF without .ctx is sent back" "exit=2" "$(note_hook sess-ctx2 $'Phase 2 committed.\nRun: HANDOFF' | tail -1)"
+note_setup sess-ctx2; echo 200010 > "${AGENTS_RUN_GUARD_DIR}/sess-ctx2.ctx"
+check "guard: an unsupervised Run: HANDOFF with .ctx is let through as HANDOFF" $'{}\nexit=0 HANDOFF' \
+  "$(note_hook sess-ctx2 $'Phase 2 committed; handoff written.\n**Run: HANDOFF**') $(status_of sess-ctx2 kind)"
+check "guard: and the owner is told to clear and resume" 1 \
+  "$(note_count '^Run HANDOFF: GRD-001 context full at 200010: run `/clear`, then `/agents-core:execute-plan GRD-001`$' 1)"
+sup_fresh; echo 200010 > "${AGENTS_RUN_GUARD_DIR}/${SS}.ctx"
+check "guard: under AGENTS_SUPERVISOR a .ctx does not let a HANDOFF through (the supervisor branch decides)" "2 []" \
+  "$(sup_hook 'Run: HANDOFF') [$(sup_kinds)]"
+rm -f "${AGENTS_RUN_GUARD_DIR}/${SS}.ctx"
+
 # ---------------------------------------------------------------------------
 # run-guard-remind.sh
 # ---------------------------------------------------------------------------

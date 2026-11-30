@@ -11,6 +11,10 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}\"/hooks/block-dangerous-bash.sh"
+          },
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh pre"
           }
         ]
       },
@@ -24,6 +28,10 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}\"/hooks/block-bad-todo-name.sh"
+          },
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh pre"
           }
         ]
       }
@@ -44,6 +52,10 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}\"/hooks/sup-note.sh"
+          },
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh post"
           }
         ]
       }

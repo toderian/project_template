@@ -504,6 +504,26 @@ printf 'task\t%s\tTST-003\nstate\t/p/docs/_plans/_runs/slug-a/state.md\nmeta\tcw
 printf 'kind=WAITING\ntext=%s\n' "$(printf 'w%.0s' $(seq 70))" > "$GUARD_TMP/sess-l.status"
 assert_eq "$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" at run-guard status --line --session sess-l 2>&1)" \
   "run TST-003 slug-a · WAITING $(printf 'w%.0s' $(seq 60))" "run-guard status --line prints the ids and the stop cut to 60"
+# run-guard context: exit 1 with the context only when armed, unsupervised and past agents.contextBudget (in the cwd)
+CTX_REPO="$WORKDIR/ctx-repo"; git init -q "$CTX_REPO"
+printf '{"type":"assistant","message":{"id":"m1","model":"x","usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":%s}}}\n' 1000 > "$GUARD_TMP/small.jsonl"
+printf '{"type":"assistant","message":{"id":"m1","model":"x","usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":%s}}}\n' 200000 > "$GUARD_TMP/big.jsonl"
+ctx() { # ctx <transcript> [budget|-]: "<exit> <stdout>" of `at run-guard context` for session sess-l, run in CTX_REPO
+  if [ "${2:--}" = - ]; then git -C "$CTX_REPO" config --unset agents.contextBudget; else git -C "$CTX_REPO" config agents.contextBudget "$2"; fi
+  local out; out="$(cd "$CTX_REPO" && AGENTS_RUN_GUARD_DIR="$GUARD_TMP" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    "$REPO/plugins/agents-core/bin/at" run-guard context --session sess-l --transcript "$GUARD_TMP/$1" 2>/dev/null)"
+  echo "$? $out"
+}
+printf 'kind=WAITING\n' > "$GUARD_TMP/sess-l.status"
+assert_eq "$(ctx big.jsonl)" "1 200010" "run-guard context: past the default budget exits 1 with the context"
+assert_eq "$(ctx small.jsonl)" "0 " "run-guard context: under the default budget exits 0"
+assert_eq "$(ctx small.jsonl 500)" "1 1010" "run-guard context: a lower agents.contextBudget in the cwd triggers"
+assert_eq "$(ctx big.jsonl 0)" "0 " "run-guard context: agents.contextBudget 0 never triggers"
+assert_eq "$(ctx big.jsonl lots)" "1 200010" "run-guard context: a non-numeric budget falls back to the default"
+assert_eq "$(AGENTS_SUPERVISOR=p1 ctx big.jsonl)" "0 " "run-guard context: a supervised session exits 0"
+assert_eq "$(ctx nope.jsonl)" "0 " "run-guard context: an unreadable transcript exits 0"
+printf 'kind=DONE\n' > "$GUARD_TMP/sess-l.status"
+assert_eq "$(ctx big.jsonl)" "0 " "run-guard context: a DONE marker exits 0"
 rm -rf "$GUARD_TMP"
 # at task status: open runs in both run trees, one line each, fields from state.md and the marker's last stop
 ST_REPO="$WORKDIR/status-repo"; ST_GUARD="$(mktemp -d)"

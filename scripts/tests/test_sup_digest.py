@@ -199,6 +199,26 @@ class Status(Base):
         self.assertLess(len(text.splitlines()), 60)
         self.assertIn("OPEN QUESTIONS (30)", text)
 
+    def test_last_context_reads_the_main_threads_last_usage_from_the_tail(self):
+        t = Path(self.tmp.name)
+        def line(i, cw, cr, side=False, model="opus-x"):
+            return json.dumps({"type": "assistant", "isSidechain": side, "message": {"id": f"m{i}{cw}", "model": model, "usage": {
+                "input_tokens": i, "cache_creation_input_tokens": cw, "cache_read_input_tokens": cr, "output_tokens": 9}}}) + "\n"
+        filler = json.dumps({"type": "user", "message": {"content": "x" * 1000}}) + "\n"
+        big = t / "big.jsonl"  # the main thread's last usage sits before 600 KB of later lines: found past the first block
+        big.write_text(line(1, 2, 3) + line(10, 200, 150000) + filler * 600 + line(5, 5, 5, side=True)
+                       + line(0, 0, 0, model="<synthetic>"))
+        self.assertGreater(big.stat().st_size, 2 * 256 * 1024)
+        self.assertEqual(dg.last_context(big), 150210)
+        edge = t / "edge.jsonl"  # a small block edge falls inside the usage line: the two halves are joined
+        target, after = line(7, 0, 1000), line(1, 1, 1, side=True) * 3
+        edge.write_text(filler + target + after)
+        self.assertEqual(dg.last_context(edge, block=len(after) + len(target) // 2), 1007)
+        (t / "none.jsonl").write_text(filler * 3)
+        self.assertIsNone(dg.last_context(t / "none.jsonl"))
+        self.assertIsNone(dg.last_context(t / "missing.jsonl"))
+        self.assertIsNone(dg.last_context(ROOT / "scripts/tests/fixtures/transcripts/codex-rollout.jsonl"))
+
     def test_no_profile_is_a_usage_error(self):
         code, _, err = self.cli("status", "--hub", str(self.hub))
         self.assertEqual(code, 2); self.assertTrue(err.startswith("at: sup: "))

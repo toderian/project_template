@@ -17,7 +17,7 @@ updated: 2026-11-30T15:12:15
 |---|---|---|---|---|---|---|---|---|
 | 1 | committed | 1 | PASS | PASS | n/a | 0 | ce4d403 | — |
 | 2 | committed | 1 | PASS | PASS | n/a | 0 | 7b40c31 | ae0c05c |
-| 3 | implementing | 1 | | | | | | |
+| 3 | fixing | 1 | PASS | PASS | PASS | 6 | | |
 | 4 | pending | 0 | | | | | | |
 | 5 | pending | 0 | | | | | | |
 | 6 | pending | 0 | | | | | | |
@@ -25,7 +25,7 @@ updated: 2026-11-30T15:12:15
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
 Note: row order is the plan's §Order (1-7, serial); phase 7 (release) pushes only on the owner's yes
-Decision: D1 hand-off with nobody watching — notify the owner (/clear, then /agents-core:execute-plan <TASK>); a --watch run's watcher starts a fresh headless session — why: the plan's recommendation; the owner started the run without answering D1-D4 — cost if wrong: one changed notify path
+Decision: D1 hand-off with nobody watching — notify the owner (/clear, then /agents-core:execute-plan <TASK>); a --watch run's watcher starts a fresh headless session — why: the plan's recommendation; the owner started the run without answering D1-D4 — cost if wrong: one changed notify path — outcome (phase 3): the watcher only notifies on HANDOFF; a fresh headless session would get a new id with no armed guard
 Decision: D2 reviewer write fence — Write tool fenced to _runs/** by a PreToolUse check if hook input carries the agent type, else prompt rule + SubagentStop check — why: plan recommendation — cost if wrong: the fence is swapped for the fallback
 Decision: D3 docs-only phases get one reviewer — yes — why: plan recommendation — cost if wrong: phase 6 reverted
 Decision: D4 context budget default — 150000 — why: the skill's existing number — cost if wrong: one default changed
@@ -41,3 +41,7 @@ Phase 2: fix round 1/3 (4 open: C1 I1 M2, phase-2/findings-1.md)
 Note: Phase 2 fix 1: code net +21 (task_report.py, at.py); new Python 104 lines vs ~90 ceiling
 Ruling: Phase 2 re-review-1 PASS; M1 (table-cell test) and M2 (import style) fixed by orchestrator; M3 (fold roots line, ~2 lines) not required; 104-line overrun accepted, the excess answers C1/I1
 Phase 3: BASE d40b918
+Phase 3: fix round 1/3 (6 open: I2 M4, phase-3/findings-1.md); all reviews PASS, fixed instead of ruled
+Note: Phase 3 fix 1: code net +4 (context-guard.sh, run_watch.py)
+Ruling: Phase 3 re-review-1 PASS; M1 (plan-run brief path untested) fixed by orchestrator, mutation-checked; M2 (Codex apply_patch payload field not checked live) accepted: a wrong field fails open
+Ruling: Phase 3 Q3 (case filter on whole payload, one jq fork) and X1 (session can write its own .ctx, no privilege beyond disarm) accepted

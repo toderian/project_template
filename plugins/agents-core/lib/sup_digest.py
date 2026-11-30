@@ -5,6 +5,7 @@ digest(profile) -> str        one screen, under 60 lines: owner questions (block
                               (with model, current context and spend so far from worker_usage), leases, events (one
                               marked MISFILED when its session is another task's worker), and in the chat the chat
                               token's expiry
+last_context(transcript)      the main thread's current context from a transcript's tail (None when unknown)
 worker_usage(row, base?)      {model, context, ieq} from the worker's claude transcripts (its subagents' included); ieq =
                               input + 1.25 cache write + 0.1 cache read + 5 output tokens
 done_check(profile, pack, hub) -> list[str]   one line per failed item; empty means done
@@ -294,31 +295,74 @@ def _ahead_lines(profile: str, hub: Path, T, W) -> list[str]:
 IEQ_WEIGHTS = {"input_tokens": 1.0, "cache_creation_input_tokens": 1.25, "cache_read_input_tokens": 0.1, "output_tokens": 5.0}
 
 
+def _usage_of(line: str) -> tuple[str, dict, bool, object] | None:
+    """(model, usage, sidechain, message id) of one claude transcript line holding an assistant API message's usage;
+    None for any other line, a synthetic entry (model `<synthetic>`) included."""
+    if '"usage"' not in line:
+        return None
+    try:
+        rec = json.loads(line)
+        msg = rec["message"]
+        usage = msg["usage"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    model = str(msg.get("model") or "?")
+    if not isinstance(usage, dict) or model.startswith("<"):
+        return None
+    return model, usage, bool(rec.get("isSidechain")), msg.get("id")
+
+
+def _n(u: dict, k: str):
+    v = u.get(k)
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+
+def _context_of(usage: dict) -> int:
+    return int(sum(_n(usage, k) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")))
+
+
 def _transcript_usage(path: Path, seen: dict) -> list[tuple[str, dict, bool]]:
     """(model, usage, sidechain) of each assistant API message in one transcript, in order; one entry per message id
     (claude writes a line per content block, each with the same usage). `seen` holds the ids of every transcript read
-    so far, so a message in two files counts once. A synthetic entry (model `<synthetic>`) is skipped."""
+    so far, so a message in two files counts once."""
     out: dict = {}
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             for line in fh:
-                if '"usage"' not in line:
+                got = _usage_of(line)
+                if got is None:
                     continue
-                try:
-                    rec = json.loads(line)
-                    msg = rec["message"]
-                    usage = msg["usage"]
-                except (ValueError, KeyError, TypeError):
-                    continue
-                model, mid = str(msg.get("model") or "?"), msg.get("id")
-                if not isinstance(usage, dict) or model.startswith("<") or (mid and mid in seen and mid not in out):
+                model, usage, side, mid = got
+                if mid and mid in seen and mid not in out:
                     continue
                 if mid:
                     seen[mid] = True
-                out[mid or len(out)] = (model, usage, bool(rec.get("isSidechain")))
+                out[mid or len(out)] = (model, usage, side)
     except OSError:
         return []
     return list(out.values())
+
+
+def last_context(transcript, block: int = 256 * 1024) -> int | None:
+    """The current context (input + cache write + cache read) of the main thread's last usage entry in a claude
+    transcript, read backwards in `block`-sized pieces (a long log is tens of MB); None when the file cannot be read,
+    is in another format (a Codex rollout) or holds no usage entry. Used by `at run-guard context`."""
+    try:
+        with open(transcript, "rb") as fh:
+            end, tail = fh.seek(0, os.SEEK_END), b""
+            while end > 0:
+                start = max(0, end - block)
+                fh.seek(start)
+                lines = (fh.read(end - start) + tail).split(b"\n")
+                tail = lines.pop(0) if start else b""  # maybe cut at the block edge: joined to the next block
+                for raw in reversed(lines):
+                    got = _usage_of(raw.decode("utf-8", "replace"))
+                    if got and not got[2]:
+                        return _context_of(got[1])
+                end = start
+    except (OSError, TypeError, ValueError):
+        return None
+    return None
 
 
 def worker_usage(row: dict, base: Path | None = None) -> dict | None:
@@ -343,13 +387,9 @@ def worker_usage(row: dict, base: Path | None = None) -> dict | None:
     own = [e for e in entries if not e[2]]
     for sub in sorted((main.parent / session / "subagents").glob("*.jsonl")):
         entries += _transcript_usage(sub, seen)
-    def _n(u, k):
-        v = u.get(k)
-        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
     ieq = sum(_n(u, k) * w for _, u, _ in entries for k, w in IEQ_WEIGHTS.items())
     model, last = (own[-1][0], own[-1][1]) if own else ("?", {})
-    ctx = sum(_n(last, k) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-    return {"model": model, "context": int(ctx), "ieq": int(ieq)}
+    return {"model": model, "context": _context_of(last), "ieq": int(ieq)}
 
 
 def short_tokens(n) -> str:

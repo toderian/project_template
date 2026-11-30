@@ -6,6 +6,7 @@ Started detached by `at run-guard arm --watch` (or in the foreground by `at run-
   marker gone, `.watch` no longer holds this pid, `--until` passed   exit
   every target read, and DONE or nothing open   notify "finished" (the hook's key), `at task report`,
                                                 drop the record, exit
+  HANDOFF (context full)                        never restarted; notify (the hook's key) unless supervised; dead: exit
   BLOCKED, no target changed since the stop     notify (the hook's key); session dead: exit, else watch on
                                                 (a changed target: the BLOCKED is stale, as if absent)
   session or a restart alive, pid unknown, or   never restart; notify "idle" once on GAVE_UP / EMPTY or
@@ -474,6 +475,11 @@ class Watcher:
                 self.log("parked session is dead")
                 self.sup_event("dead", list(found["tasks"])[:1])
             return None
+        if kind == "HANDOFF":  # context full: `--resume` would bring it all back, so never restarted
+            text = _ascii(status.get("text", ""), 300)  # supervised: the supervisor starts the fresh session
+            if not self.supervised:
+                self.send(hook_key("HANDOFF", text), f"Run HANDOFF: {ids} {text}", text, ids, True)
+            return None if alive else 0
         if kind == "BLOCKED" and not stale:
             text = _ascii(status.get("text", ""), 300)
             self.send(hook_key("BLOCKED", text), f"Run BLOCKED: {ids} {text}", text, ids, True)

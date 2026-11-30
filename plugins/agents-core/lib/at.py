@@ -11,7 +11,8 @@ Subcommands:
   explore      wrapper: exploratory-test ledger (`build` | `next` | `record`) and findings (`fingerprint` | `known`)
   task         `brief <TASK_ID> --phase N` | `run-state init|check <TASK_ID>` | `run <TASK_ID>` (scripted execute-plan) | `size <TASK_ID> --phase N|--final` | `report <TASK_ID>... [--since REV]` | `status [<ID>...]` (open runs, one line each)
   run-guard    `arm [--watch ...] <TASK_ID|state.md>...` | `status` | `disarm` | `watch`: keep this session from ending a
-               turn mid-run; `--watch` adds a detached watchdog that restarts the session if its process dies
+               turn mid-run; `--watch` adds a detached watchdog that restarts the session if its process dies;
+               `context --transcript F`: exit 1 (context on stdout) when an armed, unsupervised run is past its budget
   notify       `<title> [--event KEY --session ID]`: send title + stdin body through the owner's notify command
   lease        `take <res> --ttl MIN [--for ID] [--restore]` | `release` | `list [--json]` | `clear <res> --restored` | `run <res> -- CMD`: host-wide single-holder leases
   sup          `worktree|land|ready <TASK_ID>` and the supervisor commands (`at sup --help`): one worktree per task, a squash
@@ -1430,9 +1431,9 @@ def run_guard_dir() -> Path:
 
 
 def _run_guard_clear(marker: Path, everything: bool = False, keep_watch: bool = False) -> None:
-    """Remove a marker's side files (.status, .count, .watch, .sent/), and the marker, the watch record and the
+    """Remove a marker's side files (.status, .count, .ctx, .watch, .sent/), and the marker, the watch record and the
     watcher's log when `everything`. `keep_watch` leaves the `.watch` of a live watcher in place."""
-    suffixes = (".status", ".count", ".sent") + (() if keep_watch else (".watch",)) + \
+    suffixes = (".status", ".count", ".sent", ".ctx") + (() if keep_watch else (".watch",)) + \
         ((".watch.log", ".watch.state") if everything else ())
     sides = [marker.with_name(marker.name + s) for s in suffixes]
     temps = (".status.",) + ((".watch.state.", ".arm.") if everything else ())
@@ -1444,10 +1445,35 @@ def _run_guard_clear(marker: Path, everything: bool = False, keep_watch: bool = 
         marker.unlink(missing_ok=True)
 
 
+CONTEXT_BUDGET = 150000  # tokens; the supervisor's own default is sup_watch.CONTEXT_BUDGET
+
+
+def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
+    """`at run-guard context --transcript F` (hooks/context-guard.sh): exit 1 with the context on stdout only when the
+    session is armed (a marker that is not DONE), not supervised (the supervisor has its own budget) and its context
+    is past `git config agents.contextBudget` (default CONTEXT_BUDGET, 0 = off); 0 otherwise, an unknown context too."""
+    if len(rest) != 2 or rest[0] != "--transcript":
+        die(usage, code=2)
+    import task_report  # lib/task_report.py, next to this file
+    stop = task_report.marker_stop(marker)
+    if os.environ.get("AGENTS_SUPERVISOR") or not marker.is_file() or (stop and stop[1] == "DONE"):
+        return 0
+    done = _run_capture(["git", "config", "agents.contextBudget"])
+    value = done.stdout.strip() if done and done.returncode == 0 else ""
+    budget = int(value) if re.fullmatch(r"-?[0-9]+", value) else CONTEXT_BUDGET
+    import sup_digest  # lib/sup_digest.py, next to this file: the transcript tail reader
+    ctx = sup_digest.last_context(rest[1]) if budget > 0 else None
+    if ctx is None or ctx <= budget:
+        return 0
+    print(ctx)
+    return 1
+
+
 def cmd_run_guard(args: argparse.Namespace) -> int:
     """Arm, show or drop the Stop-hook marker of this session (hooks/run-guard.sh reads it)."""
     usage = ("usage: at run-guard arm [--watch [--allow-bypass] [--budget-usd N] [--max-resumes N] [--interval S] "
-             "[--until HH:MM] [--idle MIN] [--pause S]] <TASK_ID|path/to/state.md>... | status [--line] | disarm | watch [caps]"
+             "[--until HH:MM] [--idle MIN] [--pause S]] <TASK_ID|path/to/state.md>... | status [--line] | disarm | watch [caps] "
+             "| context --transcript F"
              "  [--session ID]")
     rest = list(args.rest)
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
@@ -1457,7 +1483,7 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
             die(usage, code=2)
         session = rest[i + 1]
         del rest[i:i + 2]
-    if not rest or rest[0] not in ("arm", "status", "disarm", "watch"):
+    if not rest or rest[0] not in ("arm", "status", "disarm", "watch", "context"):
         die(usage, code=2)
     import run_watch  # lib/run_watch.py, next to this file: the watchdog
     if not run_watch.ID_RE.fullmatch(session or ""):
@@ -1467,6 +1493,8 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
               "can hold the turn open. Follow the `Run:` declaration rule by hand.", file=sys.stderr)
         return 3
     marker = run_guard_dir() / session
+    if rest[0] == "context":
+        return _run_guard_context(marker, rest[1:], usage)
     if rest[0] == "watch":  # the watchdog itself, in the foreground; `arm --watch` starts it detached
         return run_watch.main(marker, rest[1:], core_root() / "bin" / "at")
     if rest[0] == "disarm":
@@ -1780,7 +1808,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_task.add_argument("rest", nargs=argparse.REMAINDER)
     p_task.set_defaults(func=cmd_task)
 
-    p_guard = sub.add_parser("run-guard", help="arm [--watch ...] <TASK_ID|state.md>... | status | disarm | watch: the Stop "
+    p_guard = sub.add_parser("run-guard", help="arm [--watch ...] <TASK_ID|state.md>... | status | disarm | watch | context: the Stop "
                              "hook keeps this session from ending a turn while the armed run is open")
     p_guard.add_argument("rest", nargs=argparse.REMAINDER)
     p_guard.set_defaults(func=cmd_run_guard)

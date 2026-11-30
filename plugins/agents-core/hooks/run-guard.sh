@@ -11,6 +11,8 @@
 #
 # A supervised worker (AGENTS_SUPERVISOR set) may also end on `Run: HANDOFF` as its last line: it passed its
 # context budget and handed off in state.md; the supervisor's watcher starts a fresh session for the task.
+# An unsupervised session may end on it too once hooks/context-guard.sh wrote <session_id>.ctx (its context past the
+# budget): the stop is HANDOFF and the owner is told to `/clear`, then `/agents-core:execute-plan <ids>`.
 #
 # Anything else is sent back to the next open row (exit 2 + reason on stderr). The guard is keyed
 # by session id, so other sessions in the same checkout are never touched. When every guarded task
@@ -24,6 +26,7 @@
 # <session_id>.status: key=value lines written at every stop this hook lets through: last_stop,
 #   kind (WAITING | BLOCKED | GAVE_UP | EMPTY | DONE | HANDOFF), text (one line, capped), transcript, mode.
 #   kind=DONE makes the marker inactive until a new `at run-guard arm`.
+# <session_id>.ctx: the context past the budget, written by context-guard.sh (unsupervised runs only).
 # <session_id>.sent/<key>: one empty file per owner notification already sent (write_status also
 #   notifies, through `at notify`; see notify_owner).
 #
@@ -154,11 +157,14 @@ supervisor_park_id() {
 # * _ `), with no `Run: BLOCKED|GAVE_UP` declared; the stop is a `stopped status=HANDOFF` event, and only when that
 # event was written does it end the turn (the watcher then starts a fresh session). sup_event.py writes it only for a
 # registered worker that was sent a context budget note. Anything else falls through.
-supervisor_handoff() {
-  [ -n "${AGENTS_SUPERVISOR:-}" ] || return 1
+ends_on_handoff() {
   printf '%s\n' "${MESSAGE}" | grep -qE '^[[:space:]>*_`-]*Run:[*_`]*[[:space:]]*(BLOCKED|GAVE_UP)' && return 1
   printf '%s\n' "${MESSAGE}" | grep -v '^[[:space:]]*$' | tail -1 \
-    | grep -qE '^[[:space:]*`_]*Run:[*`_[:space:]]*HANDOFF[*`_[:space:]]*$' || return 1
+    | grep -qE '^[[:space:]*`_]*Run:[*`_[:space:]]*HANDOFF[*`_[:space:]]*$'
+}
+supervisor_handoff() {
+  [ -n "${AGENTS_SUPERVISOR:-}" ] || return 1
+  ends_on_handoff || return 1
   local out
   out=$(sup_event stopped "status=HANDOFF") || return 1
   [ "${out}" = watcher ] && SUP_HANDLED=1  # no live watcher: notify_owner tells the owner, nobody else would start it
@@ -172,6 +178,15 @@ if [ -z "${MESSAGE}" ]; then
 elif supervisor_handoff; then
   rm -f "${COUNT_FILE}"
   write_status HANDOFF "context budget passed; the supervisor starts a fresh session"
+  echo '{}'
+  exit 0
+elif [ -z "${AGENTS_SUPERVISOR:-}" ] && [ -f "${MARKER}.ctx" ] && ends_on_handoff; then
+  # context-guard.sh found the context past the budget: the session handed off in state.md; a fresh one resumes
+  rm -f "${COUNT_FILE}"
+  CTX=$(tr -cd '0-9' < "${MARKER}.ctx" 2>/dev/null | cut -c1-9)
+  IDS=$(awk -F'\t' '$1 == "task" { sub(/\r$/, "", $3); print $3 } $1 == "state" { n = split($2, p, "/"); print p[n - 1] }' \
+    "${MARKER}" 2>/dev/null | tr '\n' ' ' | ascii | sed 's/ *$//' | cut -c1-100)
+  write_status HANDOFF "context full at ${CTX:-?}: run \`/clear\`, then \`/agents-core:execute-plan ${IDS}\`"
   echo '{}'
   exit 0
 elif supervisor_park_id; then

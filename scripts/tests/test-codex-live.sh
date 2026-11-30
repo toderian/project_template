@@ -99,7 +99,7 @@ jq -e '
   (.hooks.SubagentStop | length) == 1 and
   (.hooks.Stop | length) == 1 and
   (.hooks.SessionStart | length) == 2 and
-  ([.hooks[][]?.hooks[]?.command] | length) == 10
+  ([.hooks[][]?.hooks[]?.command] | length) == 13
 ' "$CORE_CACHE/hooks/hooks.codex.json" >/dev/null || fail "installed Codex hook manifest is malformed"
 
 SAFE_PAYLOAD="$(jq -nc --arg command 'git status --short' '{tool_input: {command: $command}}')"

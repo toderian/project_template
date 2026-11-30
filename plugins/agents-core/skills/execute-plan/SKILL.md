@@ -214,14 +214,15 @@ verdict blocks and the state file; open a report, diff or test log only to adjud
 large mode you hold paths, status blocks and `state.md` only: never read source files, diffs or full
 reports yourself, and pass paths to the subagents instead.
 
-**Context budget.** Past ~150k tokens of context, do not start another phase. Finish the current one
-(commit, close the row), add `Note: handoff: <next row; open findings files; anything a fresh session
-needs that is not in the file yet>` to `state.md`, commit it, and continue in a fresh session that
-resumes from the file ([references/run-state.md](references/run-state.md) §"Resume"): the harness's
-own clear or new-session command where it has one, else the remaining rows through `at task run
-<TASK-ID>` in the background with the turn ending on `Run: WAITING at task run <TASK-ID>`. Under a
-supervisor (`AGENTS_SUPERVISOR` set), end the turn on the line `Run: HANDOFF` instead: the supervisor
-starts the fresh session.
+**Context budget.** Past ~150k tokens of context (`git config agents.contextBudget`), do not start
+another phase. Finish the current one (commit, close the row), add `Note: handoff: <next row; open
+findings files; anything a fresh session needs that is not in the file yet>` to `state.md`, commit it,
+and end the turn on the line `Run: HANDOFF`. A fresh session resumes from the file
+([references/run-state.md](references/run-state.md) §"Resume"). In an armed run the context guard
+enforces this: after a commit past the budget it says so, and from then on it refuses `at task brief`
+and a hand-written `brief.md` until a re-arm (`at run-guard arm`) clears it.
+Without a supervisor the owner is notified to clear the session and start
+`agents-core:execute-plan <TASK-ID>` again; under a supervisor (`AGENTS_SUPERVISOR` set) the supervisor starts the fresh session.
 
 1. **Gate.** `git status --short`; run the phase's baseline checks. If a required check already
    fails, stop unless the failure is clearly unrelated and recorded as an accepted baseline. Under a

@@ -174,6 +174,19 @@ class Watch(unittest.TestCase):
         self.assertTrue((self.guard / f"s1.sent/blocked-{key}").exists(), list((self.guard / "s1.sent").iterdir()))
         self.assertEqual(self.lines(self.notes), ["Run BLOCKED: TST-001 pick a name"])
 
+    def test_handoff_of_a_dead_session_is_notified_once_and_never_restarted(self):
+        text = "context full at 200000: run `/clear`, then `/agents-core:execute-plan TST-001`"
+        self.marker(self.dead_pid(), f"kind=HANDOFF\ntext={text}\nmode=acceptEdits\n")
+        self.assertEqual(self.watch().returncode, 0); self.assertEqual(self.argv(), [])
+        key = subprocess.run(["cksum"], input=f"HANDOFF {text}".encode(), capture_output=True).stdout.split()[0].decode()
+        self.assertTrue((self.guard / f"s1.sent/handoff-{key}").exists())  # the hook's key: one message whoever sends
+        self.assertEqual(self.lines(self.notes), [f"Run HANDOFF: TST-001 {text}"])
+
+    def test_supervised_handoff_is_neither_restarted_nor_notified(self):
+        self.marker(self.dead_pid(), "kind=HANDOFF\ntext=context budget passed; the supervisor starts a fresh session\n")
+        self.assertEqual(self.watch(**self.sup_env()).returncode, 0); self.assertEqual(self.argv(), [])
+        self.assertEqual(self.lines(self.notes), [])
+
     def test_finished_is_not_sent_twice_when_the_hook_sent_it(self):
         self.marker(self.dead_pid(), "kind=DONE\n")
         key = subprocess.run(["cksum"], input=b"DONE nothing is open", capture_output=True).stdout.split()[0].decode()

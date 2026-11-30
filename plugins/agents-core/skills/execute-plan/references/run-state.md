@@ -104,7 +104,13 @@ not `committed`, the plugin's Stop hook (`run-guard.sh`) ends a turn only on a `
 `Run: BLOCKED …` line; a supervised session (`AGENTS_SUPERVISOR` set) past its context budget may also
 end on `Run: HANDOFF` as its last line, which records `kind=HANDOFF` and has the supervisor start a fresh
 session that resumes from `state.md`; only after the supervisor sent it a context budget note (which the
-`sup-note.sh` PostToolUse hook shows after its next Bash call), else the stop is sent back. It never touches another session and lets the stop through after five
+`sup-note.sh` PostToolUse hook shows after its next Bash call), else the stop is sent back. An
+unsupervised session past `git config agents.contextBudget` (default 150000 tokens, 0 = off) is held by
+the `context-guard.sh` Bash hook: after a `git commit` it writes `<session id>.ctx` and tells the session
+to finish the phase and hand off; while `.ctx` exists (until a re-arm) it refuses `at task brief` and a
+Write or Edit of a `phase-*/brief.md`, and `Run: HANDOFF` as
+the last line is let through as `kind=HANDOFF`, with the owner notified to clear the session and start
+`agents-core:execute-plan <ids>` again. The `--watch` watchdog never restarts a `HANDOFF` stop. It never touches another session and lets the stop through after five
 sent-backs in a row, or when all that is left open is a state file that no longer exists
 (`kind=GAVE_UP`). At every stop it lets through it writes `<session id>.status` (`last_stop`,
 `kind` = WAITING, BLOCKED, GAVE_UP, EMPTY, DONE or HANDOFF, `text`, `transcript`, `mode`); when nothing is open

@@ -1,0 +1,65 @@
+#!/bin/bash
+# PreToolUse (Bash, Write|Edit) + PostToolUse (Bash) hook, argument `pre` or `post`: the context budget of a run nobody supervises.
+# The supervisor enforces a budget on its workers (lib/sup_watch.py); a run guarded only by `at run-guard arm` gets it
+# here, keyed by session id like hooks/run-guard.sh:
+#
+#   post  after a command that ran `git commit`, an armed, unsupervised session past `git config agents.contextBudget`
+#         (`at run-guard context` decides; default 150000, 0 = off) gets <guard dir>/<session>.ctx (the context) and the
+#         note below as additionalContext. The note comes again after every later commit while .ctx exists.
+#   pre   while .ctx exists, opening a phase is refused: a command running `at task brief`, or a Write, Edit or
+#         apply_patch of a `_runs/*/phase-*/brief.md` (a hand-written brief). Exit 2, the same note on stderr.
+#
+# The session then ends on `Run: HANDOFF`, which hooks/run-guard.sh lets through only when .ctx exists.
+# Fails open: a supervised session, a command that matches neither, no marker, no jq, no transcript, a transcript in
+# an unknown format (a Codex rollout) or any `at` failure is exit 0 with no output. The first test is a string match
+# on the payload, so an ordinary Bash call costs no jq and no python.
+
+IFS= read -r -d '' INPUT || true  # read first, with a builtin: an unread payload breaks the writer's pipe
+MODE="${1:-}"
+[ -z "${AGENTS_SUPERVISOR:-}" ] || exit 0
+case "${MODE}:${INPUT}" in
+  post:*git*commit*|pre:*task*brief*|pre:*brief.md*) ;;
+  *) exit 0 ;;
+esac
+GUARD_DIR="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/run-guard}"
+[ -d "${GUARD_DIR}" ] || exit 0
+command -v jq >/dev/null 2>&1 || exit 0
+SESSION=$(printf '%s' "${INPUT}" | jq -r '.session_id // ""' 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+MARKER="${GUARD_DIR}/${SESSION}"
+[ -n "${SESSION}" ] && [ -f "${MARKER}" ] || exit 0
+grep -qx 'kind=DONE' "${MARKER}.status" 2>/dev/null && exit 0  # a finished run: the marker is inactive
+CMD=$(printf '%s' "${INPUT}" | jq -r '.tool_input.command // ""' 2>/dev/null)
+WORD='(^|[^[:alnum:]_.-])'  # the command word starts here: `git`, `/path/to/at`, after `;`, `&&` or `(`
+
+note() {
+  echo "context $1 past the budget: start no new phase; finish this one, write \`Note: handoff:\` in state.md," \
+    "commit, end the turn on \`Run: HANDOFF\`."
+}
+
+if [ "${MODE}" = pre ]; then
+  [ -f "${MARKER}.ctx" ] || exit 0
+  FILE=$(printf '%s' "${INPUT}" | jq -r '.tool_input.file_path // ""' 2>/dev/null)
+  case "${FILE}" in */_runs/*/phase-*/brief.md) ;; *)
+    printf '%s\n' "${CMD}" | grep -qE "${WORD}at[[:space:]]+task[[:space:]]+brief([[:space:]]|\$)|^\*\*\* (Add|Update) File: .*_runs/[^/]+/phase-[^/]+/brief\.md\$" || exit 0 ;;
+  esac
+  note "$(tr -cd '0-9' < "${MARKER}.ctx" 2>/dev/null | cut -c1-9)" >&2
+  exit 2
+fi
+
+printf '%s\n' "${CMD}" | grep -qE "${WORD}git[[:space:]]([^;&|]*[[:space:]])?commit([[:space:]]|\$)" || exit 0
+AT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../bin" 2>/dev/null && pwd)/at"  # absolute: used after the cd below
+TRANSCRIPT=$(printf '%s' "${INPUT}" | jq -r '.transcript_path // ""' 2>/dev/null)
+CWD=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""' 2>/dev/null)
+[ -x "${AT}" ] && [ -f "${TRANSCRIPT}" ] || exit 0
+T=(); command -v timeout >/dev/null && T=(timeout 10)
+# in the session's cwd, where `git config agents.contextBudget` is read
+N=$(cd "${CWD:-.}" 2>/dev/null && "${T[@]}" "${AT}" run-guard context --session "${SESSION}" --transcript "${TRANSCRIPT}" 2>/dev/null)
+if [ $? -eq 1 ] && printf '%s' "${N}" | grep -qxE '[0-9]{1,9}'; then
+  printf '%s\n' "${N}" > "${MARKER}.ctx" 2>/dev/null || exit 0  # no .ctx, no refusal and no HANDOFF: say nothing
+elif [ -f "${MARKER}.ctx" ]; then
+  N=$(tr -cd '0-9' < "${MARKER}.ctx" 2>/dev/null | cut -c1-9)
+else
+  exit 0
+fi
+jq -cn --arg t "$(note "${N}")" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $t}}'
+exit 0
