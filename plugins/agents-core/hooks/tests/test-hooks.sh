@@ -1328,9 +1328,9 @@ drift_case() {
   local payload output rc lines
   payload=$(jq -n --arg cwd "${cwd}" '{hook_event_name: "SessionStart", source: "startup", cwd: $cwd}')
   if [ -n "${path_override}" ]; then
-    output=$(printf '%s' "${payload}" | PATH="${path_override}" "${BASH_BIN}" "${DRIFT_HOOK}")
+    output=$(printf '%s' "${payload}" | HOME="${WORKDIR}/drift-home" PATH="${path_override}" "${BASH_BIN}" "${DRIFT_HOOK}")
   else
-    output=$(printf '%s' "${payload}" | "${BASH_BIN}" "${DRIFT_HOOK}")
+    output=$(printf '%s' "${payload}" | HOME="${WORKDIR}/drift-home" "${BASH_BIN}" "${DRIFT_HOOK}")
   fi
   rc=$?
   lines=$(printf '%s' "${output}" | grep -c .)

@@ -8,7 +8,7 @@ base_rev: 629226f
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 2
+current_phase: 3
 updated: 2026-11-30T20:00:00
 ---
 # Run ledger — peer-implementer-and-code-repo
@@ -16,8 +16,8 @@ updated: 2026-11-30T20:00:00
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
 | 1 | committed | 1 | PASS | PASS | PASS | 0 | 4520105 | aaa14c7 |
-| 2 | committing | 1 | PASS | PASS | n/a | 0 | PENDING | a5883885 |
-| 3 | pending | 0 | | | | | | |
+| 2 | committed | 1 | PASS | PASS | n/a | 0 | 5b27fa1 | a5883885 |
+| 3 | committing | 1 | PASS | PASS | n/a | 0 | PENDING | aacd763a |
 | 4 | pending | 0 | | | | | | |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
@@ -37,3 +37,7 @@ Note: handoff: next row is phase 2 (pending); its brief is already written at ph
 Phase 2: BASE da2c032
 Phase 2: implementer DONE (a5883885); single reviewer Stage: both PASS (1 M); reports saved (jq fallback where missing)
 Ruling: Phase 2 M1 (second state_front parser beside peer.py's) accepted: peer.py must work when agents-tasks is absent (tasks_scripts may be None), so it keeps its own text parser; the code_checkout path already shares task_brief
+Phase 3: BASE 5b27fa1
+Decision: phase 3 fence widened to test-hooks.sh: drift_case runs the hook under a fake HOME (the real HOME's stale cache added a line to 5 cases) — cost if wrong: 2 lines reverted
+Phase 3: implementer DONE_WITH_CONCERNS (aacd763a; test-hooks.sh concern fixed by the orchestrator); single reviewer Stage: both PASS (2 M)
+Ruling: Phase 3 M1 (session-drift.sh header comment stale) fixed by orchestrator; M2 (a 1.14.0 cache runs its own old at.py, so the line appears only after one manual `at update`) accepted as inherent: goes into the phase 4 CHANGELOG entry

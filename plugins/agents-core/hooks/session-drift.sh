@@ -2,10 +2,11 @@
 # SessionStart hook: say once, in one line, when this repo has fallen behind the plugin seed
 # (routing rows, removed skill ids, seed plugins, permission rules, legacy tree). Both Claude Code
 # and Codex add a SessionStart hook's stdout to the model's context, so the agent can offer
-# agents-core:setup-project instead of the drift waiting for someone to run `at doctor`.
+# agents-core:setup-project instead of the drift waiting for someone to run `at doctor`. It also
+# says when the installed plugin cache is older than the marketplace (`at update`), in any cwd.
 #
-# Never blocks and never fails a session: prints nothing for a repo that is current or was never
-# seeded, and exits 0 whatever happens (missing jq or python3, not a git repo, unreadable files).
+# Never blocks and never fails a session: prints nothing for a current or never-seeded repo on a
+# current cache, and exits 0 whatever happens (missing jq or python3, not a git repo, unreadable files).
 
 # A peer check (`at peer run`) starts a nested session; the notice is noise there.
 [ -n "${AT_PEER_DEPTH:-}" ] && exit 0

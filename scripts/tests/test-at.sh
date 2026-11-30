@@ -945,6 +945,22 @@ assert_stdout_contains "$DOCTOR_DRIFT" "Pausing or handing off" \
 assert_stdout_contains "$DOCTOR_DRIFT" "setup-project" "the drift warning points at setup-project"
 cp "$WORKDIR/AGENTS.md.pre-drift" AGENTS.md
 
+# --- at doctor: a plugin cache behind the marketplace -----------------------
+STALE_HOME="$WORKDIR/stale-home"; STALE_MKT="$WORKDIR/stale-mkt"
+mkdir -p "$STALE_HOME/.claude/plugins/cache/agents-template/agents-core/"{1.9.0,1.14.0} \
+  "$STALE_MKT/plugins/agents-core/.claude-plugin"
+STALE_OUT="$(HOME="$STALE_HOME" at doctor --drift 2>&1)"; STALE_RC=$?
+assert_eq "$STALE_OUT$STALE_RC" "0" "no known_marketplaces.json: --drift is silent and exits 0"
+printf '{"agents-template":{"installLocation":"%s"}}\n' "$STALE_MKT" > "$STALE_HOME/.claude/plugins/known_marketplaces.json"
+printf '{"version":"1.14.0"}\n' > "$STALE_MKT/plugins/agents-core/.claude-plugin/plugin.json"
+assert_stdout_lacks "$(HOME="$STALE_HOME" at doctor --drift 2>&1)" "behind the marketplace" \
+  "equal versions print nothing (1.14.0 is newer than 1.9.0, compared numerically)"
+printf '{"version":"1.19.5"}\n' > "$STALE_MKT/plugins/agents-core/.claude-plugin/plugin.json"
+STALE_OUT="$(HOME="$STALE_HOME" at doctor --drift 2>&1)"
+assert_stdout_contains "$STALE_OUT" "claude cache 1.14.0 < 1.19.5); run \`at update\`" "--drift names both versions and at update"
+assert_stdout_contains "$(HOME="$STALE_HOME" at doctor 2>&1)" "WARN  agents-template: installed plugins are behind" \
+  "at doctor reports a stale cache as WARN"
+
 # --- at doctor: removed skill ids -------------------------------------------
 printf '| Stress-test with the user | `agents-core:grill-me` |\n' >> AGENTS.md
 DOCTOR_REMOVED="$(at doctor 2>&1)"; DOCTOR_REMOVED_RC=$?

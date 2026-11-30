@@ -954,8 +954,35 @@ def drift_items(repo: Path) -> list[str]:
     return items
 
 
+def installed_behind(home: Path) -> str | None:
+    """One line when a harness cache of agents-core is older than the agents-template marketplace.
+
+    File reads only, so the session-start hook can afford it. None when current, when the
+    marketplace or a cache is absent, and on any read or parse error.
+    """
+    try:
+        known = json.loads((home / ".claude" / "plugins" / "known_marketplaces.json").read_text())
+        location = Path(known[MARKETPLACE]["installLocation"])
+        manifest = location / "plugins" / "agents-core" / ".claude-plugin" / "plugin.json"
+        latest = str(json.loads(manifest.read_text())["version"])
+        behind = []
+        for harness in ("claude", "codex"):
+            versions = cached_plugins_for_harness(harness, home).get("agents-core", [])
+            if versions and _version_key(versions[-1]) < _version_key(latest):
+                behind.append(f"{harness} cache {versions[-1]} < {latest}")
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not behind:
+        return None
+    return (f"agents-template: installed plugins are behind the marketplace ({'; '.join(behind)}); "
+            "run `at update`.")
+
+
 def cmd_doctor_drift() -> int:
-    """`at doctor --drift`: one line when the repo is behind the seed, nothing otherwise. Always 0."""
+    """`at doctor --drift`: one line per drift (stale plugin cache, repo behind the seed). Always 0."""
+    stale = installed_behind(Path.home())
+    if stale:
+        print(stale)
     try:
         out = subprocess.run(["git", "rev-parse", "--show-toplevel"],
                              capture_output=True, text=True, check=False)
@@ -975,6 +1002,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         return cmd_doctor_drift()
     repo = repo_root()
     findings = _repo_doctor_findings(repo)
+    stale = installed_behind(Path.home())
+    if stale:
+        findings.append(("WARN", stale))
     strict_harnesses = []
     if getattr(args, "all_harnesses", False):
         strict_harnesses = ["claude", "codex"]
