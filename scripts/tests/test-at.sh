@@ -636,6 +636,9 @@ rm -rf "$NT"
 TASK_RUN_DRY="$(at task run TST-003 --harness claude --dry-run 2>&1)"
 assert_eq "$?" "0" "at task run --dry-run exits 0: $TASK_RUN_DRY"
 if grep -q '\[dry-run\] phase 3' <<<"$TASK_RUN_DRY"; then pass; else fail "at task run --dry-run lists every phase: $TASK_RUN_DRY"; fi
+IMPL_CARD="$(PYTHONPATH="$REPO/plugins/agents-core/lib" python3 -c 'import sys, task_run; from pathlib import Path; print(task_run.card_body(Path(sys.argv[1]), "implementer"))' "$REPO/plugins/agents-core")"
+assert_stdout_contains "$IMPL_CARD" 'names a `Report path:` instead, write that same report to the file and keep your chat reply to at most 15 lines' \
+  "at task run's implementer card still has a Report path: prompt write the report file"
 rm -rf docs/tasks_manager/_runs/TST-003 docs/tasks_manager/_todos/TST-003-F_brief-source.md
 at ledger sync >/dev/null 2>&1
 

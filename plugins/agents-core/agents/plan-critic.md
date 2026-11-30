@@ -59,6 +59,7 @@ Read-only. You do not edit files, write code, or modify the plan directly. You r
 
 ## Report format
 
+When your brief names `Report: <path>`, put that `Report: <path>` line right after the status line; the stop hook saves your whole reply there.
 Start with a shared subagent status line, then follow the output template in
 ${CLAUDE_PLUGIN_ROOT}/skills/planning-workflow/references/plan-critique.md exactly. Map plan verdicts to status as:
 

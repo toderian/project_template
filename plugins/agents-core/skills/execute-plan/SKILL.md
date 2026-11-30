@@ -244,8 +244,12 @@ Without a supervisor the owner is notified to clear the session and start
    file before and after, code/test/fixture split, a `Flagged:` line for growth that needs a reason (hand-write
    the same table without `agents-tasks`). Row → `reviewing`. An implementer that changed nothing is
    reviewed against the run's diff since `base_rev`.
-6. **Review**, read-only; each reply *is* the report — save it verbatim to its file and keep only
-   the verdict block in mind. The spec judgement is the **phase checklist**; task-wide acceptance
+6. **Review**, read-only; each reply *is* the report, and the stop hook saves it to the prompt's
+   `Report:` path. Check the file exists and keep only the verdict block in mind; open the file only to
+   adjudicate a finding or write `findings-R.md`. A missing file: save a background agent's reply from
+   its output file with the `jq` line in runtime-claude.md §"Failure handling", never by retyping. A peer
+   run's report is its `--out` file; point at it, never copy it. The hook never overwrites a file, so
+   delete a stale report before re-dispatching the same prompt. The spec judgement is the **phase checklist**; task-wide acceptance
    criteria are verified once in steps 6–7, so a reviewer that fails a phase for a later phase's
    criterion is answered with that, not with a fix round.
    - **Size the review to the phase** (`agents-core:subagent-protocol` §"Review round"). A **small

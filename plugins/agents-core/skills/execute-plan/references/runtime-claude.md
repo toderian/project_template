@@ -10,7 +10,7 @@ Use this reference when you can dispatch the plugin's named subagents (`implemen
 - Run the implementer in the **foreground** — you need its status before packaging the diff.
 - Run the phase reviewers **in parallel in one turn** (sized to the phase per SKILL.md step 5.6:
   one `Stage: both` reviewer for a small phase; otherwise two, plus security when applicable),
-  each read-only; their replies are the reports and you save each to its review file. Do the same
+  each read-only; each reply is the report, which the stop hook saves to its `Report:` path. Do the same
   for the final review (the unanchored reviewer and the peer). They must not see each other's
   replies; you merge the verdicts. In small mode you are the implementer.
 - Pass paths, not contents. The subagent reads `brief.md` and `diff.patch` itself.
@@ -58,6 +58,10 @@ and a worktree keeps that blast radius away from your main tree until you have s
 - A reply without a `## Status:` block is not a report. The plugin's `SubagentStop` hook
   (`require-subagent-status.sh`) already sends a role subagent back once for it; if the reply still
   lacks the block, re-dispatch fresh rather than nudging by id again.
+- The same hook saves the reply to the prompt's `Report:` path. When that file is missing, save a
+  background agent's reply from its output file after the completion notice (a running agent's file holds
+  an interim text): the last assistant text, byte for byte, never retyped:
+  `jq -js '[.[] | select(.type=="assistant") | .message.content[]? | select(.type=="text") | .text] | last // empty' <output_file> > <path>`
 - Hooks shipped with the plugin block dangerous git and secret-path writes inside subagents too; a
   blocked subagent reports `BLOCKED` and you decide, you do not route around the hook.
 

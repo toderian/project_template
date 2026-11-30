@@ -19,7 +19,25 @@ if [ "${ACTIVE}" = "true" ] || [ -z "${MESSAGE}" ]; then
   exit 0
 fi
 
-if printf '%s\n' "${MESSAGE}" | grep -qE '^[[:space:]]*(#+[[:space:]]*)?Status:[[:space:]]*(DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED)\b'; then
+STATUS_RE='^[[:space:]]*(#+[[:space:]]*)?Status:[[:space:]]*(DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED)([^[:alnum:]_]|$)'
+if printf '%s\n' "${MESSAGE}" | grep -qE "${STATUS_RE}"; then
+  # Report save: the first `Report: <path>` line after the status line names where the whole reply
+  # goes, byte for byte: a new .md (never an existing file, never state.md) that resolves inside the
+  # cwd's docs/. Anything else, or a failed write, is skipped silently and the orchestrator saves it.
+  CWD=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""')
+  REPORT=$(printf '%s\n' "${MESSAGE}" | awk -v re="${STATUS_RE}" '
+    $0 ~ re { s = 1; next }
+    s && match($0, /^[[:space:]]*(#+[[:space:]]*)?Report:[[:space:]]*/) {
+      p = substr($0, RLENGTH + 1); sub(/[[:space:]]+$/, "", p); gsub(/^`|`$/, "", p); print p; exit }')
+  case "/${REPORT}/" in
+    */../*|*/state.md/) ;;
+    /docs/tasks_manager/_runs/*.md/|/docs/_plans/_runs/*.md/)
+      # portable (no GNU realpath -m): resolve the existing directory with cd -P, write into the resolved one
+      DIR=$(cd -P "${CWD}/${REPORT%/*}" 2>/dev/null && pwd) ROOT=$(cd -P "${CWD}" 2>/dev/null && pwd)
+      if [ -n "${CWD}" ] && [ -n "${DIR}" ] && [ -n "${ROOT}" ] && [[ "${DIR}/" == "${ROOT}/docs/"* ]]; then
+        ( set -C; printf '%s' "${INPUT}" | jq -j '.last_assistant_message' > "${DIR}/${REPORT##*/}" ) 2>/dev/null
+      fi ;;
+  esac
   echo '{}'
   exit 0
 fi
@@ -29,5 +47,5 @@ echo "Your reply is missing the report block your brief requires (${AGENT})." >&
 echo "Finish with the structured block, last, exactly in this shape:" >&2
 echo '  ## Status: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED' >&2
 echo '  ## Summary: <one line>' >&2
-echo "plus the role-specific lines from your brief (Verdict, Findings, Report path). Keep the reply short; the full report goes to the report path." >&2
+echo 'plus the role-specific lines from your brief (Verdict, Findings). When the brief names `Report: <path>`, end the block with that line.' >&2
 exit 2

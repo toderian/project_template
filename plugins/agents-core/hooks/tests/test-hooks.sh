@@ -843,6 +843,53 @@ run_case "status: empty final message is allowed (cannot judge)" "${STATUS_HOOK}
 run_case "status: jq missing fails closed" "${STATUS_HOOK}" \
   "$(stop_payload implementer '## Status: DONE')" 2 "${NONEXISTENT_PATH}"
 
+# check <label> <expected> <actual>
+check() {
+  if [ "$2" = "$3" ]; then echo "PASS: $1"; PASS_COUNT=$((PASS_COUNT + 1))
+  else echo "FAIL: $1 (expected '$2', got '$3')"; FAIL_COUNT=$((FAIL_COUNT + 1)); fi
+}
+
+# Report save: a valid `Report: <path>` after the status line gets the whole reply, byte for byte.
+RPT_REPO="${WORKDIR}/rpt repo"
+mkdir -p "${RPT_REPO}/docs/_plans/_runs/x/phase-1" "${RPT_REPO}/docs/notes"
+RPT_OK=$'## Status: DONE\n## Verdict: PASS\nReport: docs/_plans/_runs/x/phase-1/review.md\n\n## Evidence\n- a line; $(touch pwn)\n'
+# report_hook <message>: runs the hook from cwd RPT_REPO, prints "exit=<code>"
+report_hook() {
+  jq -n --arg m "$1" --arg c "${RPT_REPO}" '{agent_type: "reviewer", last_assistant_message: $m, cwd: $c, stop_hook_active: false}' \
+    | "${BASH_BIN}" "${STATUS_HOOK}" >/dev/null 2>&1
+  echo "exit=$?"
+}
+check "report: a valid Report: path passes the stop" "exit=0" "$(report_hook "${RPT_OK}")"
+check "report: the reply is written byte for byte" "same" \
+  "$(cmp -s <(printf '%s' "${RPT_OK}") "${RPT_REPO}/docs/_plans/_runs/x/phase-1/review.md" && echo same || echo differs)"
+rm -f "${RPT_REPO}/docs/_plans/_runs/x/phase-1/review.md"
+for bad in "${RPT_REPO}/docs/_plans/_runs/x/phase-1/abs.md" docs/_plans/_runs/x/../x/phase-1/up.md \
+  docs/_plans/_runs/x/phase-1/review.txt docs/notes/out.md docs/_plans/_runs/missing/review.md; do
+  check "report: ${bad##*/} is skipped and the stop passes" "exit=0" "$(report_hook $'## Status: DONE\nReport: '"${bad}")"
+done
+check "report: no skipped path was written" "" "$(find "${RPT_REPO}" -type f)"
+check "report: a reply without a status block is sent back" "exit=2" \
+  "$(report_hook $'All done.\nReport: docs/_plans/_runs/x/phase-1/review.md')"
+check "report: a reply without a status block writes nothing" "" "$(find "${RPT_REPO}" -type f)"
+check "report: a reply without Report: passes" "exit=0" "$(report_hook $'## Status: DONE\n## Summary: ok')"
+check "report: a reply without Report: writes nothing" "" "$(find "${RPT_REPO}" -type f)"
+RPT_ERR=$(jq -n '{last_assistant_message: "no block"}' | "${BASH_BIN}" "${STATUS_HOOK}" 2>&1 >/dev/null)
+check "report: the send-back names the Report: line verbatim, no shell error" "1:0" \
+  "$(grep -c 'names `Report: <path>`, end the block' <<<"${RPT_ERR}"):$(grep -ci 'error\|not found' <<<"${RPT_ERR}")"
+RPT_DIR="${RPT_REPO}/docs/_plans/_runs/x/phase-1"
+printf 'keep' > "${RPT_DIR}/review.md"
+report_hook $'## Status: DONE\nReport: docs/_plans/_runs/x/phase-1/review.md' >/dev/null
+check "report: an existing file is never overwritten" "keep" "$(cat "${RPT_DIR}/review.md")"
+rm -f "${RPT_DIR}/review.md"
+report_hook $'## Status: DONE\nReport: docs/_plans/_runs/x/state.md' >/dev/null
+check "report: state.md is refused" "no" "$([ -e "${RPT_REPO}/docs/_plans/_runs/x/state.md" ] && echo yes || echo no)"
+report_hook $'Status: draft\nReport: docs/_plans/_runs/x/phase-1/wrong.md\n## Status: DONE\nReport: docs/_plans/_runs/x/phase-1/right.md' >/dev/null
+check "report: the Report: line after the real status line wins" "right.md" "$(ls "${RPT_DIR}")"
+rm -f "${RPT_DIR}/right.md"
+mkdir -p "${WORKDIR}/outside/phase-1"; ln -s "${WORKDIR}/outside" "${RPT_REPO}/docs/_plans/_runs/y"
+report_hook $'## Status: DONE\nReport: docs/_plans/_runs/y/phase-1/r.md' >/dev/null
+check "report: a symlinked directory leaving docs/ is refused" "" "$(ls "${WORKDIR}/outside/phase-1")"
+
 # ---------------------------------------------------------------------------
 # run-guard.sh
 # ---------------------------------------------------------------------------
@@ -886,11 +933,6 @@ run_case "guard: the sixth sent-back in a row is let through" "${GUARD_HOOK}" \
 rm -f "${GUARD_REPO}/docs/tasks_manager/_todos/GRD-001-F_guarded.md"
 run_case "guard: an archived task ends the guard" "${GUARD_HOOK}" \
   "$(guard_payload sess-armed 'All archived.')" 0
-# check <label> <expected> <actual>
-check() {
-  if [ "$2" = "$3" ]; then echo "PASS: $1"; PASS_COUNT=$((PASS_COUNT + 1))
-  else echo "FAIL: $1 (expected '$2', got '$3')"; FAIL_COUNT=$((FAIL_COUNT + 1)); fi
-}
 # status_of <session> <key>: a value from the session's .status file
 status_of() { sed -n "s/^$2=//p" "${AGENTS_RUN_GUARD_DIR}/$1.status" 2>/dev/null; }
 

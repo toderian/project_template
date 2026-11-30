@@ -2,8 +2,8 @@
 
 Every prompt below is self-contained: the subagent inherits nothing from your session. Paths are
 repo-relative. Replace `<…>`; delete lines that do not apply. Keep the prompt short — the brief file
-carries the requirements, the prompt carries the contract. Implementers write their own report file;
-reviewers are read-only, so their reply is the report and **you** save it to the path the prompt names.
+carries the requirements, the prompt carries the contract. Every prompt names `Report: <path>`: the
+reply is the full report, its status block ends with that line, and the stop hook saves it there.
 Model hints follow [runtime-claude.md](runtime-claude.md) §"Model hints": Opus by default, never `inherit` or
 "the strongest available"; Fable only on a dispatch for a hard planning decision.
 
@@ -19,12 +19,12 @@ Acceptance criteria:
 - Risks, migrations, rollout concerns, and compatibility constraints are identified.
 Scope fence: read-only; do not edit files.
 Context files: <plan/task file>, affected source files, relevant tests, component docs if present.
-Model hint: Opus, highest effort.
-Your reply is the review (I save it to docs/tasks_manager/_runs/<TASK-ID>/architecture-review.md); at most 40 lines ending in:
+Model hint: Opus, highest effort. Reply in at most 40 lines ending in this block:
 ## Status: DONE | DONE_WITH_CONCERNS | BLOCKED
 ## Architecture verdict: PROCEED | REVISE | BLOCKED
 ## Blocking findings: <count>, one line each
 ## Required plan changes: <one line each>
+Report: docs/tasks_manager/_runs/<TASK-ID>/architecture-review.md
 ```
 
 ## Implementer (step 5.4, fresh `implementer`)
@@ -32,14 +32,14 @@ Your reply is the review (I save it to docs/tasks_manager/_runs/<TASK-ID>/archit
 ```text
 Project: <one line: what this repo is and the command that runs its tests>.
 Brief: docs/tasks_manager/_runs/<TASK-ID>/phase-N/brief.md — read this first; it is your full context.
-Report path: docs/tasks_manager/_runs/<TASK-ID>/phase-N/report.md
+Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/report.md
 Scope fence: <files/dirs you may touch>. Nothing else. Do not commit or stage. Do not spawn subagents.
 Do not read AGENTS.md, CLAUDE.md, or other skills.
 Interfaces and rulings from earlier phases are in the brief's orchestrator notes; honour them.
 Start the report with a ## Test plan before writing code: one row per behaviour in the phase checklist -> the single lowest layer that proves it -> test name(s); a test outside the plan needs a one-line reason; fixtures listed with expected size, one of 500 lines or more needs a reason.
 Run the checks named in the brief and the tests of the files you touched, and record real output in the report. Do not run the whole test suite: the orchestrator runs it once, before the commit. Do not start a command you expect to run longer than two minutes: name it in your reply and the orchestrator runs it.
 Model hint: <Opus (the card default; Sonnet for a mechanical phase), medium effort | Opus, high effort for round 3>.
-Reply with at most 15 lines ending in the ## Status: block (DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED).
+End with the ## Status: block (DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED) and the Report: line.
 ```
 
 Never paste the task file, prior reports, or the conversation into this prompt.
@@ -57,7 +57,7 @@ Implementer report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/report.md — tre
 Scope fence: read-only; do not edit files. Run tests only to check a specific doubt.
 Global constraints: <work mode, autonomy, anything the phase must not break>
 Model hint: Opus, high effort.
-Your reply is the report (I save it to docs/tasks_manager/_runs/<TASK-ID>/phase-N/review-<spec|quality>.md):
+Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/review-<spec|quality>.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
 
@@ -75,7 +75,7 @@ Diff: docs/tasks_manager/_runs/<TASK-ID>/phase-N/diff.patch (BASE <rev> → work
 Size: docs/tasks_manager/_runs/<TASK-ID>/phase-N/size.md — each flagged file, fixture or test-ratio flag needs a reason in the checklist, a finding or the report; unexplained growth is a finding, and a file that grew in a phase meant to shrink it is critical. An unjustified fixture or test-ratio flag is critical (FAIL), stricter than a code flag: bulk data growth has no logic to review. Also flag tests asserting one behaviour at several layers, and fixtures holding derived or copied data; every new or changed test must map to a Test plan row.
 Scope fence: read-only; do not edit files. Run tests only to check a specific doubt.
 Model hint: Opus, high effort.
-Your reply is the report (I save it to docs/tasks_manager/_runs/<TASK-ID>/phase-N/review.md):
+Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/review.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
 
@@ -94,7 +94,7 @@ Focus:
 - every caller of a changed function and every path the change makes newly reachable.
 Scope fence: read-only; do not edit files. Run tests only to check a specific doubt.
 Model hint: Opus, high effort.
-Your reply is the report (I save it to docs/tasks_manager/_runs/<TASK-ID>/phase-N/review-2.md):
+Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/review-2.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
 
@@ -105,7 +105,7 @@ Surface: <why this phase needs the audit: auth or sessions | input parsing | sec
 Brief: docs/tasks_manager/_runs/<TASK-ID>/phase-N/brief.md
 Diff: docs/tasks_manager/_runs/<TASK-ID>/phase-N/diff.patch
 Scope fence: read-only; do not edit files.
-Your reply is the audit (I save it to docs/tasks_manager/_runs/<TASK-ID>/phase-N/review-security.md):
+Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/review-security.md
 the ## Status / ## Verdict / ## Findings block first, each finding as a numbered [C|I|M] path:line — one line, then the detail; at most 40 lines.
 ```
 
@@ -117,12 +117,12 @@ with the same prompt); round 3 is a fresh implementer on Opus at high effort.
 ```text
 Fix round <R> of 3 for phase N.
 Open findings: docs/tasks_manager/_runs/<TASK-ID>/phase-N/findings-<R>.md — address every numbered item, nothing else.
-Brief and scope fence are unchanged: docs/tasks_manager/_runs/<TASK-ID>/phase-N/brief.md.
-Report path: docs/tasks_manager/_runs/<TASK-ID>/phase-N/report.md (append a "## Fix round <R>" section).
+Brief and scope fence are unchanged: docs/tasks_manager/_runs/<TASK-ID>/phase-N/brief.md; earlier work: report.md, report-fix-*.md.
+Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/report-fix-<R>.md
 Prefer a fix that restructures or deletes over one that adds a flag, ref, effect, lock or retry; if you add one anyway, say in the report why the structure cannot absorb it.
 Do not commit. Do not widen the scope; report NEEDS_CONTEXT if a finding cannot be fixed inside it.
 Run the checks named in the brief and the tests of the files you touched, and record real output in the report. Do not run the whole test suite: the orchestrator runs it once, before the commit. Do not start a command you expect to run longer than two minutes: name it in your reply and the orchestrator runs it.
-Reply with at most 15 lines ending in the ## Status: block.
+End with the ## Status: block and the Report: line.
 ```
 
 Round-3 prefix: `A prior implementer attempted this phase twice; you own it now. Read the brief and
@@ -149,7 +149,7 @@ Findings under review: docs/tasks_manager/_runs/<TASK-ID>/phase-N/findings-<R>.m
 Fix diff: <git diff <sha or BASE> -- <scope fence>, written to phase-N/fix-<R>.patch>
 Fix size: docs/tasks_manager/_runs/<TASK-ID>/phase-N/size-fix-<R>.md — say whether the fix removed or added code, and flag a guard added where a structural change was available.
 Judge only whether each numbered finding is resolved without a new defect; do not reopen the whole diff.
-Your reply is the re-review (I save it to docs/tasks_manager/_runs/<TASK-ID>/phase-N/re-review-<R>[-security].md):
+Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/re-review-<R>[-security].md
 per finding "<n>: resolved | open — one line", then the ## Status / ## Verdict / ## Findings block; at most 40 lines.
 ```
 
@@ -183,7 +183,7 @@ Consequence checklist: each item is answered in `## Evidence` as one line, or `n
 A consequence that breaks an invariant or loses data or evidence is critical.
 Scope fence: read-only; do not edit files.
 Model hint: Opus, highest effort.
-Your reply is the review (I save it to docs/tasks_manager/_runs/<TASK-ID>/final-review-1.md, or final-review-peer.md):
+Report: docs/tasks_manager/_runs/<TASK-ID>/final-review-1.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
 
@@ -207,7 +207,7 @@ Consequence checklist: each item is answered in `## Evidence` as one line, or `n
 A consequence that breaks an invariant or loses data or evidence is critical.
 Scope fence: read-only; do not edit files.
 Model hint: Opus, highest effort.
-Your reply is the review (I save it to docs/tasks_manager/_runs/<TASK-ID>/final-review-2.md):
+Report: docs/tasks_manager/_runs/<TASK-ID>/final-review-2.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
 
@@ -221,7 +221,7 @@ Context: <plan/task file>, docs/tasks_manager/_runs/<TASK-ID>/state.md, git diff
 Size: docs/tasks_manager/_runs/<TASK-ID>/size.md
 Scope fence: read-only; do not edit files.
 Model hint: Opus, highest effort.
-Your reply is the review (I save it to docs/tasks_manager/_runs/<TASK-ID>/final-review-simplicity.md):
+Report: docs/tasks_manager/_runs/<TASK-ID>/final-review-simplicity.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
 

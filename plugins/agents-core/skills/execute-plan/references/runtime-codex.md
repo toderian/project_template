@@ -22,8 +22,8 @@ plugin's agent cards, so the contracts match Claude Code's) but cannot resume a 
 
 There is no resume-by-id. Every fix round is a fresh dispatch of the same role with the round prompt
 and the `findings-R.md` path; the `Agent` column stays `—`. Because the new agent has no memory of
-the phase, the round prompt must also name the implementer's `report.md` so it can read what was
-already done. Round 3 still switches to the strongest model.
+the phase, the round prompt must also name the implementer's `report.md` and earlier `report-fix-R.md`
+files so it can read what was already done. Round 3 still switches to the strongest model.
 
 ## Model hints
 

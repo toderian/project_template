@@ -18,7 +18,7 @@ updated: 2026-11-30T15:12:15
 | 1 | committed | 1 | PASS | PASS | n/a | 0 | ce4d403 | — |
 | 2 | committed | 1 | PASS | PASS | n/a | 0 | 7b40c31 | ae0c05c |
 | 3 | committed | 1 | PASS | PASS | PASS | 0 | a400f16 | aa8b311 |
-| 4 | pending | 0 | | | | | | |
+| 4 | fixing | 1 | FAIL | FAIL | PASS | 8 | | |
 | 5 | pending | 0 | | | | | | |
 | 6 | pending | 0 | | | | | | |
 | 7 | pending | 0 | | | | | | |
@@ -44,4 +44,8 @@ Phase 3: BASE d40b918
 Phase 3: fix round 1/3 (6 open: I2 M4, phase-3/findings-1.md); all reviews PASS, fixed instead of ruled
 Note: Phase 3 fix 1: code net +4 (context-guard.sh, run_watch.py)
 Ruling: Phase 3 re-review-1 PASS; M1 (plan-run brief path untested) fixed by orchestrator, mutation-checked; M2 (Codex apply_patch payload field not checked live) accepted: a wrong field fails open
+Phase 4: BASE a41e985
+Phase 4: fix round 1/3 (8 open: C1 I2 M5, phase-4/findings-1.md)
+Note: Phase 4 fix 1: code net +3 (require-subagent-status.sh, task_brief.py)
+Ruling: Phase 4 re-review-1 PASS, security re-review PASS. I1/X2 (GNU-only realpath -m: no save on macOS) fixed by orchestrator: cd -P resolves the existing dir, write goes into the resolved dir (also narrows X1 race); mutation-checked. M2 (silent refusal over a stale report on re-dispatch) accepted: SKILL step 6 says delete a stale report first. M3 (brief header still says Report path:) accepted: implementer.md keys on the dispatch prompt; X1 race accepted: needs concurrent Bash, local trust
 Ruling: Phase 3 Q3 (case filter on whole payload, one jq fork) and X1 (session can write its own .ctx, no privilege beyond disarm) accepted

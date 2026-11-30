@@ -13,12 +13,13 @@ docs/tasks_manager/_runs/<TASK-ID>/
   lock                     `<pid> <host> <started>` while `at task run` (or an orchestrator that
                            chooses to) holds the run; git-ignored
   phase-N/brief.md         at task brief <TASK-ID> --phase N, plus the orchestrator notes you append
-  phase-N/report.md        implementer's full report (its chat reply is ≤ 15 lines)
+  phase-N/report.md        implementer's full report: its reply, saved by the stop hook (`at task run`: the
+                           implementer writes it and replies in ≤ 15 lines); report-fix-R.md per fix round R
   phase-N/diff.patch       git diff <BASE> -- <scope fence>; the reviewers' input (git-ignored)
   phase-N/size.md          at task size <TASK-ID> --phase N: lines per file before/after, code/test/docs split,
                            Flagged:. Size files are committed with the run directory (evidence; diff.patch is not)
   phase-N/size-fix-R.md    at task size <TASK-ID> --phase N --fix R: what fix round R alone changed
-  phase-N/review.md        a small phase (either mode) or small mode: the Stage: both reviewer's reply (you save it)
+  phase-N/review.md        a small phase (either mode) or small mode: the Stage: both reviewer's reply (the stop hook saves it)
   phase-N/review-2.md      small mode, a phase that is not small: the second reviewer's reply
   phase-N/review-spec.md   large mode, a phase that is not small: reviewer reply, Stage: spec (reviewers are read-only)
   phase-N/review-quality.md large mode, a phase that is not small: reviewer reply, Stage: quality

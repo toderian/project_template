@@ -1,0 +1,12 @@
+# Phase 4 findings, round 1
+
+Sources: review-spec.md (S), review-quality.md (Q), review-security.md (X). Quality and spec FAIL.
+
+1. [C] (Q1 S1 X3) require-subagent-status.sh:47: backticks inside a double-quoted `echo` run as command substitution; every send-back prints a bash syntax error and loses the `Report:` text. Fix the quoting; add a test that checks the send-back stderr text (current test discards stderr).
+2. [I] (Q2 X1) The hook overwrites any existing `.md` under `_runs/` (state.md, another phase's review). Fix: never overwrite an existing file (`[ -e ]` refusal or `set -C`), and refuse a basename `state.md`. Optional per X1: require a `/phase-N/` or `final-` segment. Test: an existing file is left untouched; state.md refused.
+3. [I] (S2) agents-tasks task_brief.py (lines ~128, ~173) still tells the implementer "Write the full report to the report path above"; an implementer that does so and then replies briefly would lose the report (item 2 now protects the file, but the contract is still contradictory). Change the generated brief text to: the reply is the report; end the status block with `Report: <path>`; the stop hook saves it. Keep its tests green (scripts/tests/test_task_brief.py).
+4. [M] (Q3) The awk `Status:` match (line ~28) is looser than the gate on line ~22; use the same regex so a quoted `Status:` earlier in the reply cannot pick a different `Report:` line.
+5. [M] (Q4) Untested guards: drop the dead `//*` branch (any absolute path already fails the docs/ prefix); the missing-dir case must fail without `-d` (make the test prove it, or drop the guard if the redirect failing is the real protection — then say so); symlink: refuse when the resolved target (`realpath -m`) is not under `$(realpath "$CWD")/docs/` (covers X2, a symlinked directory), with a test.
+6. [M] (S3) task_run.py card_body: implementer.md:51's change altered the card `at task run` sends for prompts without `Report:`. The plan says card_body behaves as before: make the agent text conditional so a brief without `Report:` reads as before (or show the card text is unchanged in meaning), and keep test-at.sh green.
+7. [M] (Q5) runtime-claude.md jq line: add "after the completion notice" (a running agent's file gives an interim text).
+8. [M] (Q6 S4) Docs consistency: subagent-protocol/SKILL.md "never a report body" vs implementer reply being the full report — reword; references/run-state.md layout (≤ 15 lines / "you save it", add `report-fix-R.md`); references/runtime-codex.md:25 still names `report.md` for a fresh round.
