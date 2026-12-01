@@ -29,6 +29,12 @@ consequence-heavy reviews. Record requested and effective role, model, effort an
 status when exposed. Leave unavailable fields unknown. A named role and a different model have
 distinct purposes. Independence requires a separate worker with the required inputs.
 
+For an independent diff review, select the loaded role with `agent_type="reviewer"` and
+`fork_turns="none"` when the launcher offers those arguments. Supply the criteria, checkout,
+base and reviewed snapshot, evidence paths and report destination. For an unanchored review,
+omit prior verdicts and the author's reasoning. If independent context cannot be established,
+use the compatible adapter or checkpoint the pending review.
+
 Dispatch a fresh Codex implementer for repairs. Pass open findings, actual fix delta and previous
 implementation report paths. For a blind validator pass only criteria and the public interface,
 without inherited conversation or access to the code checkout. A writable worktree alone still

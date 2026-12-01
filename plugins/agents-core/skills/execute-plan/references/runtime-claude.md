@@ -5,7 +5,7 @@ Use this reference when you can dispatch the plugin's named subagents (`executio
 
 ## Dispatch
 
-- Start a subagent with the named card as its type and the prompt from `references/briefs.md`. Check the actual loaded card. Readers have no shell or file edit tools. The execution worker packages the diff, reports and any requested check output. A reviewer returns its report.
+- Start a subagent with the named card as its type and the prompt from `references/briefs.md`. Select the identifier exposed by the launcher (for example, `subagent_type: agents-core:reviewer`). Start an independent reviewer with the criteria, snapshot and evidence paths. Check the actual loaded card. Readers have no shell or file edit tools. The execution worker packages the diff, reports and any requested check output. A reviewer returns its report.
 - Run every agent whose reply is a report (implementer, reviewers) in the **background**, so its
   output file can always be saved with the `jq` line in §"Failure handling". Wait for the
   implementer's completion notice (`Run: WAITING implementer`) — you need its status before packaging the diff.

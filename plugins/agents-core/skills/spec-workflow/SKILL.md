@@ -27,7 +27,7 @@ This is the heavyweight form of `agents-core:planning-workflow`. Choose it when 
 - Exploratory spikes where you don't yet know what "done" looks like.
 - Anything one builder pass + one critic pass can cover.
 
-Forward those to the default operating loop in `AGENTS.md` § "Standard operating loop". From the `agents-core:subagent-protocol` skill § "When to dispatch subagents": *if work is tightly coupled, stay single-agent*. The same logic gates this skill.
+Use the standard operating loop in the repo’s routing table for those cases.
 
 ## Composition with the PRD chain
 
@@ -210,28 +210,21 @@ Group tasks into parallel-safe sets (no shared files, no ordering dependency). F
    - Personality: the `builder` personality (subagent-protocol skill, references/personalities/builder.md).
    - Context files: `specs/<slug>/spec.md`, `specs/<slug>/design.md`, plus task-relevant existing source files.
    - Model hint per the `agents-core:subagent-protocol` skill § "Model selection".
-2. Dispatch the group. **Runtime parity, not runtime identity:**
-   - **Claude Code:** use the `Task` tool with `subagent_type: implementer` to dispatch all tasks in the group in parallel.
-   - **Codex:** use Codex multi-agent tools with the `implementer` role. If unavailable, execute the
-     tasks sequentially under the orchestrator using the same brief and builder personality; the
-     grouping still encodes "safe to interleave" intent.
-   - Both runtimes use the same brief shape and the same status vocabulary.
-3. Collect each subagent's structured report. Annotate the corresponding `tasks.md` line with its returned status (glyph + status text per § "File schemas").
+2. Dispatch each approved task to the loaded implementer. Select `agents-core:implementer` in Claude Code or `implementer` in Codex. Give each concurrent writer its own checkout. An authorized execution worker may run a compatible adapter when the native launcher lacks the role. If neither route can fulfill the assignment, return the capability blocker and checkpoint.
+3. Have the execution worker record each result on its `tasks.md` line (glyph and status from the file schema), including the checkout and reviewed revision or pending diff. It owns checks, recording and authorized integration. Resume from these records and dispatch only unfinished work.
 4. If any task returns `BLOCKED` or `NEEDS_CONTEXT`, follow the `agents-core:subagent-protocol` skill § "Escalation rules". Never re-dispatch with an identical prompt.
 5. Repeat for the next group until every task in every group is `DONE` or `DONE_WITH_CONCERNS`.
 
 ## Phase 3 — Review
 
-1. Determine the diff range: last passing baseline → HEAD.
+1. Have the execution worker package the change against the last passing baseline, including pending worktree edits, and identify that snapshot in the brief.
 2. Build a reviewer brief:
    - Context files: `specs/<slug>/spec.md`, `specs/<slug>/tasks.md`, plus the diff range.
    - Personalities: the `reviewer` personality (subagent-protocol skill, references/personalities/reviewer.md) + the `critic` personality (subagent-protocol skill, references/personalities/critic.md).
    - Acceptance: two-stage review per the `agents-core:subagent-protocol` skill § "Two-stage review" — Stage 1 spec compliance (PASS/FAIL), Stage 2 code quality.
-3. Dispatch one reviewer:
-   - **Claude Code:** `Task` tool with `subagent_type: reviewer`.
-   - **Codex:** dispatch the `reviewer` role with Codex multi-agent tools. If unavailable, the
-     orchestrator performs both review stages from the same brief.
-4. Append the reviewer's report as a new `## Iteration N — <date>` section to `review.md`. Do not overwrite earlier iterations.
+3. Dispatch one independent read-only reviewer on the recorded range. Select the loaded `agents-core:reviewer` in Claude Code or `reviewer` with fresh context in Codex. Supply the reviewer brief and evidence paths. When native dispatch cannot provide this role, use the authorized compatible adapter.
+4. If both routes are unavailable, have the execution worker checkpoint the pending review with its criteria, revision and blocker in `tasks.md`. Leave completed implementation rows intact. When capability returns, resume at Phase 3 and recheck the revision. Only a returned review counts toward the three-cycle limit.
+5. The execution worker appends the reviewer's report as a new iteration in `review.md`. Advance to Phase 4 with that verdict.
 
 ## Phase 4 — Terminate or loop
 
