@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import stat
 import subprocess
@@ -84,15 +85,25 @@ def _tests(workspace):
     return files
 
 
+def _export_cli(original, workspace):
+    """Keep the original argv[0] basename for binaries that dispatch on it."""
+    bundle = workspace / "public-bin"
+    bundle.mkdir()
+    program = bundle / original.name
+    shutil.copyfile(original, program)
+    program.chmod(0o500)
+    entry = workspace / "public-cli"
+    entry.write_text('#!/bin/sh\nexec ' + shlex.quote(str(program)) + ' "$@"\n', encoding="utf-8")
+    entry.chmod(0o500)
+
+
 def _replay(harness, directory, executable, artifact, tests):
     """Run the retained entry point with the original public binary in a clean sandbox."""
     if not tests.get("test_acceptance.py", "").strip():
         return {"exit_code": None, "reason": "missing tests/test_acceptance.py"}
     root = directory / "replay"
     root.mkdir()
-    target = root / "public-cli"
-    shutil.copyfile(artifact, target)
-    target.chmod(0o500)
+    _export_cli(artifact, root)
     folder = root / "tests"
     folder.mkdir()
     for name, source in tests.items():
@@ -146,11 +157,11 @@ def validate(harness, criteria, public_interface):
         if blocker:
             raise DispatchError(blocker)
         workspace = directory / "public"
-        artifact = workspace / "public-cli"
-        original = directory / "original-public-cli"
+        original_dir = directory / "original"
+        original_dir.mkdir()
+        original = original_dir / Path(public_interface).name
         shutil.copyfile(public_interface, original)
-        shutil.copyfile(original, artifact)
-        artifact.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        _export_cli(original, workspace)
         executable = shutil.which(harness.driver_cmd or "codex")
         codex_home = directory / "provider"
         codex_home.mkdir(mode=0o700)

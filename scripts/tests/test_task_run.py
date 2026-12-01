@@ -226,6 +226,20 @@ class TaskRun(unittest.TestCase):
             (tests / "test.py").write_text("assert 2 + 2 == 4")
             self.assertEqual(task_blind._tests(work), {"test.py": "assert 2 + 2 == 4"})
 
+    def test_public_cli_preserves_exported_program_name_and_arguments(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
+        import task_blind
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            # Shell exposes the invoked name as $0. Some system utilities use it to choose their operation.
+            program = pathlib.Path("/bin/sh")
+            workspace = root / "public with 'quotes'"
+            workspace.mkdir()
+            task_blind._export_cli(program, workspace)
+            argv = ["./public-cli", "-c", 'printf "%s" "${0##*/}"']
+            self.assertEqual(subprocess.check_output(argv, cwd=workspace, text=True), program.name)
+
     def test_blind_driver_replays_saved_test_despite_worker_pass(self):
         import sys
         sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
@@ -250,7 +264,7 @@ class TaskRun(unittest.TestCase):
                                                  "setup passed\n## Status: DONE\n## Verdict: PASS", tests)
                 saved = json.loads(next((directory / "final").glob("blind-tests-*.json")).read_text())
                 self.assertEqual(saved["tests"], tests)
-                self.assertEqual(saved["execution"]["exit_code"], expected)
+                self.assertEqual(saved["execution"]["exit_code"], expected, saved["execution"])
                 self.assertEqual(task_run.parse_verdict(reply), "PASS" if expected == 0 else "FAIL")
     def test_codex_runs_on_gpt_6_sol_under_daybreak_blue_with_resolved_cards(self):
         import sys; sys.path.insert(0, str(ROOT / "plugins/agents-core/lib")); import task_run
