@@ -1,5 +1,9 @@
 """Verify actor attribution from native tool events or the scripted driver journal."""
+import json
+import re
 from collections import Counter
+
+FIXTURE_READ = "cat acceptance.txt summary.txt"
 
 CLAUDE_COORDINATION = {"Agent", "Task", "SendMessage", "TaskOutput", "TaskStop", "AskUserQuestion"}
 CODEX_COORDINATION = {"spawn_agent", "wait_agent", "send_message", "list_agents", "followup_task", "interrupt_agent"}
@@ -9,6 +13,11 @@ class Trace:
     def __init__(self, parent, workers):
         self.parent = parent
         self.workers = workers
+
+    def inspected_fixture(self, cwd, lines):
+        return any(all(line in output.splitlines() for line in lines)
+                   for worker in self.workers.values() if worker.get("cwd") == cwd
+                   for output in worker.get("fixture_outputs", []))
 
     def check(self, runtime, *, blocked=False, minimum_actions=1, expected_roles=()):
         """A missing-capability trace may end before a worker starts. Every root call is checked."""
@@ -52,15 +61,51 @@ def claude_trace(events):
     return Trace(parent, workers)
 
 
-def _codex_calls(records):
+def _codex_items(records):
     for record in records:
-        payload = record.get("payload", {})
-        if record.get("type") == "response_item" and payload.get("type") in ("function_call", "custom_tool_call"):
-            yield payload["name"]
+        if record.get("type") == "response_item":
+            yield record["payload"]
+
+
+def _fixture_read(call, cwd):
+    # Recognize the direct tool and its single-call code-mode wrapper. Treat other
+    # JavaScript as unverified. Never evaluate code from a rollout.
+    args_text = call.get("arguments", "")
+    if call["name"] == "exec" and call.get("type") == "custom_tool_call":
+        wrapper = re.fullmatch(r"text\(\s*await\s+tools\.exec_command\((\{.*\})\)\s*\)\s*;?",
+                               call.get("input", "").strip(), re.DOTALL)
+        if not wrapper:
+            return False
+        args_text = re.sub(r'([,{]\s*)(cmd|workdir)(\s*:)', r'\1"\2"\3', wrapper[1])
+    elif call["name"] not in ("exec", "exec_command"):
+        return False
+    try:
+        args = json.loads(args_text)
+    except (TypeError, ValueError):
+        return False
+    return (isinstance(args, dict) and args.get("cmd") == FIXTURE_READ
+            and args.get("workdir", cwd) == cwd)
+
+
+def _fixture_output(item):
+    output = item.get("output")
+    if item["type"] == "function_call_output" and isinstance(output, str):
+        return output
+    for block in output if isinstance(output, list) else ():
+        try:
+            result = json.loads(block["text"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if isinstance(result, dict) and result.get("exit_code") == 0 and isinstance(result.get("output"), str):
+            return result["output"]
+    return ""
 
 
 def codex_rollout(parent_id, parent_records, children):
-    parent = list(_codex_calls(parent_records))
+    call_types = {"function_call", "custom_tool_call"}
+    parent_calls = [p for p in _codex_items(parent_records) if p.get("type") in call_types]
+    parent = [p["name"] for p in parent_calls]
+    inherited = {p.get("call_id") for p in parent_calls}
     workers = {}
     for child in children:
         records = iter(child)
@@ -73,7 +118,26 @@ def codex_rollout(parent_id, parent_records, children):
         identity = meta.get("id")
         if not identity or identity in workers:
             raise ValueError("invalid or duplicate Codex worker identity")
-        workers[identity] = {"role": spawn.get("agent_role") or meta.get("agent_role"), "tools": list(_codex_calls(records))}
+        seen = set(inherited)
+        tools, outputs, reads = [], [], set()
+        for item in _codex_items(records):
+            cid = item.get("call_id")
+            if not cid:
+                continue
+            if item.get("type") in ("function_call_output", "custom_tool_call_output") and cid in reads:
+                reads.remove(cid)
+                outputs.append(_fixture_output(item))
+            if item.get("type") not in call_types or cid in seen:
+                continue
+            seen.add(cid)
+            name = item["name"]
+            if name in CODEX_COORDINATION:
+                continue
+            tools.append(name)
+            if _fixture_read(item, meta.get("cwd")):
+                reads.add(cid)
+        workers[identity] = {"role": spawn.get("agent_role") or meta.get("agent_role"),
+                             "cwd": meta.get("cwd"), "tools": tools, "fixture_outputs": outputs}
     return Trace(parent, workers)
 
 

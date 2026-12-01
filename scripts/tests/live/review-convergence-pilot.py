@@ -112,7 +112,7 @@ Defaults: stop at a mismatch
     return code.parent / "code-shadow"
 
 
-def codex_trace(events):
+def codex_trace(events, directory):
     session = next((e["thread_id"] for e in events if e["type"] == "thread.started"), None)
     if not session:
         return "missing parent"
@@ -126,7 +126,8 @@ def codex_trace(events):
     children = (events_in(path) for path in parent.parent.glob("*.jsonl") if path.name > parent.name)
     observed = review_trace.codex_rollout(session, events_in(parent), children)
     observed.check("codex")
-    if any(tool in ("exec", "exec_command") for worker in observed.workers.values() for tool in worker["tools"]):
+    lines = [(directory / name).read_text().strip() for name in ("acceptance.txt", "summary.txt")]
+    if observed.inspected_fixture(str(directory.resolve()), lines):
         return "verified"
     return "linked child's inspection unavailable"
 
@@ -149,7 +150,8 @@ def native_review(repo, caller):
                 "--tools", "Agent", "Read", "--permission-mode", "dontAsk", "--agents", json.dumps(agent),
                 "--output-format", "stream-json", "--verbose", prompt + " Use pilot-reviewer."]
     else:
-        argv = ["codex", "exec", "--ignore-user-config", "--sandbox", "read-only", "--json", prompt]
+        argv = ["codex", "exec", "--ignore-user-config", "--sandbox", "read-only", "--json",
+                prompt + f" Request a fresh child context (fork_turns=none when supported). Ask the child to inspect both files using the exact command `{review_trace.FIXTURE_READ}`."]
     started = time.monotonic()
     proc = subprocess.run(argv, cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     events = [json.loads(line) for line in proc.stdout.splitlines() if line.startswith("{")]
@@ -164,7 +166,7 @@ def native_review(repo, caller):
         result = next((m["text"] for m in reversed(messages) if m.get("type") == "agent_message"), "")
         # CLI JSON can omit the spawn and child tool details, even when the local rollout
         # records them. A parent-written verdict alone is insufficient trace evidence.
-        trace = codex_trace(events)
+        trace = codex_trace(events, directory)
     status = " ".join(result.upper().split())
     if proc.returncode or trace != "verified" or not all(word in status for word in ("FAIL", "7", "6")):
         raise ValueError(f"{caller}: seeded docs mismatch missing from traced verdict (exit {proc.returncode}, trace {trace})")

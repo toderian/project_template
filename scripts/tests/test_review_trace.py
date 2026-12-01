@@ -1,5 +1,7 @@
 """Replay native actor attribution at every execute-task boundary without spending model tokens."""
 from pathlib import Path
+import json
+import itertools
 import sys
 import unittest
 
@@ -38,8 +40,9 @@ def claude(stages, parent_io=False):
 
 def codex(stages, parent_io=False):
     parent, children = [], []
+    ids = itertools.count()
     def action(name, kind="function_call"):
-        return {"type": "response_item", "payload": {"type": kind, "name": name}}
+        return {"type": "response_item", "payload": {"type": kind, "name": name, "call_id": str(next(ids))}}
     for n, (role, operation) in enumerate(stages):
         parent.append(action("spawn_agent"))
         meta = {"id": f"child-{n}", "source": {"subagent": {"thread_spawn":
@@ -62,6 +65,45 @@ class ActorTrace(unittest.TestCase):
                     read_trace(stages).check(runtime, blocked=not stages, expected_roles=expected)
                     with self.assertRaisesRegex(ValueError, "requesting thread used"):
                         read_trace(stages, parent_io=True).check(runtime, blocked=not stages, expected_roles=expected)
+
+    def test_codex_fixture_read_requires_a_unique_child_call_and_its_output(self):
+        def event(kind, **fields):
+            return {"type": "response_item", "payload": {"type": kind, **fields}}
+
+        def call(name, identity, command=""):
+            return event("function_call", name=name, call_id=identity, arguments=json.dumps({"cmd": command}))
+
+        spawn = call("spawn_agent", "p")
+        meta = {"type": "session_meta", "payload": {"id": "c", "cwd": "/tmp/pilot", "source": {"subagent":
+                {"thread_spawn": {"parent_thread_id": "p", "agent_role": "reviewer"}}}}}
+        def replay(*events):
+            return review_trace.codex_rollout("p", [spawn], [[meta, *events]])
+
+        for calls in ([spawn], [call("wait_agent", "w")], [call("exec_command", "")]):
+            with self.assertRaises(ValueError):
+                replay(*calls).check("codex", expected_roles=["reviewer"])
+        read = call("exec_command", "c1", "cat acceptance.txt summary.txt")
+        output = event("function_call_output", call_id="c1", output="criterion text\nsample text")
+        for _ in range(2):
+            trace = replay(spawn, read, output, read, output)
+            trace.check("codex", expected_roles=["reviewer"])
+            self.assertEqual(trace.workers["c"]["tools"], ["exec_command"])
+            self.assertTrue(trace.inspected_fixture("/tmp/pilot", ["criterion text", "sample text"]))
+        self.assertFalse(trace.inspected_fixture("/unrelated", ["criterion text", "sample text"]))
+        self.assertFalse(replay(call("exec_command", "c1", "pwd"), output).inspected_fixture(
+            "/tmp/pilot", ["criterion text", "sample text"]))
+        self.assertFalse(replay(read).inspected_fixture("/tmp/pilot", ["criterion text", "sample text"]))
+
+        wrapped = event("custom_tool_call", name="exec", call_id="js",
+                        input='text(await tools.exec_command({cmd:"cat acceptance.txt summary.txt"}));')
+        result = event("custom_tool_call_output", call_id="js", output=[{"type": "input_text",
+                       "text": json.dumps({"exit_code": 0, "output": "criterion text\nsample text\n"})}])
+        self.assertTrue(replay(wrapped, result).inspected_fixture("/tmp/pilot", ["criterion text", "sample text"]))
+        for cwd, accepted in (("/tmp/pilot", True), ("/tmp/elsewhere", False)):
+            wrapped["payload"]["input"] = (
+                'text(await tools.exec_command({cmd:"cat acceptance.txt summary.txt",workdir:'
+                + json.dumps(cwd) + '}))')
+            self.assertEqual(replay(wrapped, result).inspected_fixture("/tmp/pilot", ["criterion text", "sample text"]), accepted)
 
     def test_unrelated_child_cannot_account_for_missing_worker(self):
         parent = [{"type": "response_item", "payload": {"type": "function_call", "name": "spawn_agent"}}]
