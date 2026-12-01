@@ -201,6 +201,22 @@ marker_targets() {
   done < "${MARKER}"
 }
 
+# A checkpoint can have a blocked phase and a different worker still implementing,
+# reviewing or fixing. Pending phases alone may all depend on the owner's decision.
+has_active_phase() {
+  local kind path task
+  while IFS=$'\t' read -r kind path task; do
+    if [ "${kind}" = task ]; then
+      compgen -G "${path}/docs/tasks_manager/_todos/${task}-*.md" >/dev/null || continue
+      path="${path}/docs/tasks_manager/_runs/${task}/state.md"
+    fi
+    if read_capped "${path}" | LC_ALL=C grep -E '^\|[[:blank:]]*[0-9]+[a-z]?[[:blank:]]*\|[[:blank:]]*(implementing|reviewing|fixing)[[:blank:]]*\|' >/dev/null; then
+      return 0
+    fi
+  done < <(marker_targets)
+  return 1
+}
+
 # pending_merges: the pending PR urls (lib/run-open.sh) across the run's state files
 pending_merges() {
   local kind a b files=()
@@ -393,6 +409,9 @@ if [ -n "${DECLARED}" ]; then
         SEND_BACK=strict
       fi
     fi
+    if [ -n "${CODEX_IN_TURN}" ] && [ -z "${SEND_BACK}" ] && has_active_phase; then
+      SEND_BACK=active
+    fi
   fi
 fi
 
@@ -459,6 +478,9 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
   echo "Open:"
   printf '%s\n' "${OPEN}"
   case "${SEND_BACK}" in
+    active)
+      echo "A guarded phase is still recorded as implementing, reviewing or fixing. Reconcile its worker."
+      echo "Continue active work. If the owner decision blocks it too, have the execution worker checkpoint that phase as blocked." ;;
     merge)
       echo "A merge waiting for the owner does not stop the run. Run \`at pr merge\`; if it refuses, the owner is notified."
       echo "Stack the next work on the PR branch with \`at pr stack <url>\` and continue." ;;

@@ -94,6 +94,22 @@ class Continuity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "in-turn status"):
             self.runlog.read("status")
 
+    def test_committed_ledger_and_worker_message_still_require_terminal_closeout(self):
+        self.complete_workers()
+        self.runlog.start("checker", f"Verify {A} {RECEIPTS[A]} and {B} {RECEIPTS[B]}")
+        self.runlog.add("response_item", "agent_message", author="/root/checker",
+                        content=[{"text": f"Files verified and ledger committed: {RECEIPTS[CHECK]}"}])
+        self.runlog.message("assistant", RECEIPTS[CHECK], phase="final_answer")
+        self.runlog.add("event_msg", "task_complete")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            for name, value in RECEIPTS.items():
+                (path / name).write_bytes(value.encode() + b"\n")
+            (path / "pilot-state.md").write_text("| 1 | committed | Verify both nonce files |\n")
+            receipts = pilot.read_receipts(path)
+        with self.assertRaisesRegex(ValueError, "finalized before verified closeout"):
+            pilot.check(self.runlog.rows, receipts, case="assignment", timeout=60, status_text=STATUS)
+
     def test_extra_owner_prompt_fails_even_when_tasks_finish(self):
         self.complete_workers()
         self.runlog.message("user", "Go on.")

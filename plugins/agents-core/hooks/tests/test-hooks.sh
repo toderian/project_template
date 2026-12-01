@@ -967,6 +967,8 @@ codex_guard_cli() {
 codex_guard_cli arm "${CODEX_A}" "${CODEX_B}"
 check "guard: one blocked task leaves its sibling in-turn" 2 \
   "$(codex_stop coordinator 'Run: WAITING for the second task')"
+check "guard: declaring the first task blocked cannot abandon the implementing sibling" 2 \
+  "$(codex_stop coordinator 'Run: BLOCKED owner decision for the first task')"
 codex_guard_cli disarm
 check "guard: an explicit owner pause allows an open turn to end" 0 "$(codex_stop coordinator 'Paused.')"
 codex_guard_cli arm "${CODEX_A}" "${CODEX_B}"
@@ -977,6 +979,29 @@ check "guard: after the independent task finishes the owner decision can end the
   "$(codex_stop coordinator 'Run: BLOCKED owner decision for the first task')"
 check "guard: completing an independent task never marks the blocked task done" 0 \
   "$(grep -qx 'kind=BLOCKED' "${AGENTS_RUN_GUARD_DIR}/coordinator.status"; echo $?)"
+# The open task's state file has a blocked first row. Later active phases count too,
+# including under a valid strict owner-only declaration. Archived tasks are inactive.
+SIBLING_ROOT="${WORKDIR}/codex-sibling-task"
+SIBLING_TODO="${SIBLING_ROOT}/docs/tasks_manager/_todos/SIB-001-F_sibling.md"
+SIBLING_STATE="${SIBLING_ROOT}/docs/tasks_manager/_runs/SIB-001/state.md"
+mkdir -p "$(dirname "${SIBLING_TODO}")" "$(dirname "${SIBLING_STATE}")"
+printf '### Unattended run\nOwner only: release\n' > "${SIBLING_TODO}"
+printf 'task\t%s\tSIB-001\n' "${SIBLING_ROOT}" > "${AGENTS_RUN_GUARD_DIR}/sibling"
+for active in fixing reviewing; do
+  printf '| 1 | blocked |\n| 2a | %s |\n' "${active}" > "${SIBLING_STATE}"
+  check "guard: strict owner-only stop reconciles later ${active} phase in same ledger" 2 \
+    "$(codex_stop sibling 'Run: BLOCKED owner-only: release')"
+done
+run_case "guard: Claude keeps its existing strict stop for the same ledger" "${GUARD_HOOK}" \
+  "$(guard_payload sibling 'Run: BLOCKED owner-only: release')" 0
+printf '| 1 | blocked |\n| 2a | pending |\n| 3 | parked |\n' > "${SIBLING_STATE}"
+check "guard: dependent future phases can share a genuine owner-only blocker" 0 \
+  "$(codex_stop sibling 'Run: BLOCKED owner-only: release')"
+rm "${SIBLING_TODO}"
+printf '| 1 | implementing |\n' > "${SIBLING_STATE}"
+printf 'state\t%s\n' "${CODEX_A}" >> "${AGENTS_RUN_GUARD_DIR}/sibling"
+check "guard: archived task's stale phase does not hold current blocked work" 0 \
+  "$(codex_stop sibling 'Run: BLOCKED owner decision')"
 run_case "guard: Run: WAITING with a named job is allowed" "${GUARD_HOOK}" \
   "$(guard_payload sess-armed $'Dispatched.\n\nRun: WAITING implementer a12f for phase 2')" 0
 run_case "guard: Run: BLOCKED with a decision is allowed" "${GUARD_HOOK}" \

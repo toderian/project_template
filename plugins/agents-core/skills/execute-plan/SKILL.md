@@ -447,6 +447,12 @@ authorized work, without waiting for a separate closure request. Only close when
 scope is complete, including other repositories when applicable. Continue an already-authorized
 task chain after closeout succeeds; otherwise report its blocker and keep dependent tasks waiting.
 
+Collect the verification and review workers' successful terminal results before authorizing final
+closeout. The closeout worker performs the remaining ledger or archive writes and returns their
+evidence. Even after its last write, wait in-turn for that worker's terminal result. A committed
+row can make the Stop hook report `DONE` while the worker is still running. Use the successful
+terminal result to answer the owner directly. On failure, reconcile the writes before retrying.
+
 Merges at closeout: open the hub PR when the hub branch is not the default one, record it as `PR: <url>`
 and run `at pr merge` on it in the same step (it waits up to 10 min for pending checks); on a refusal fix
 it and retry once, then park it with a `Note:`. Never ask about
