@@ -1,5 +1,6 @@
 """`at run-guard watch` (plugins/agents-core/lib/run_watch.py) against a fake `claude` on PATH."""
 import json, os, pathlib, shutil, signal, subprocess, sys, tempfile, time, unittest
+from unittest.mock import patch
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 AT = ROOT / "plugins/agents-core/bin/at"
 sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
@@ -172,8 +173,16 @@ class Watch(unittest.TestCase):
     def test_a_notify_command_that_delivers_then_fails_is_tried_at_most_3_times(self):
         (self.tmp / "notify.sh").write_text('#!/bin/sh\necho "$1" >> "%s"\nexit 1\n' % self.notes)
         self.marker(self.live().pid)
-        p = self.watch("--idle", "0", "--until", "+2")  # about 20 ticks, each one idle
-        self.assertEqual(p.returncode, 0, p.stderr)
+        marker = self.guard / "s1"
+        with patch.dict(os.environ, self.env, clear=True):
+            watcher = run_watch.Watcher(marker, {"idle": 0}, AT)
+            self.assertTrue(watcher.claim())
+            try:
+                watcher.rec = run_watch.open_record(marker, {})
+                for _ in range(5):  # exercise two further idle ticks after the third failed delivery
+                    self.assertIsNone(watcher.tick())
+            finally:
+                watcher.release()
         self.assertEqual(self.lines(self.notes), ["Run idle: TST-001"] * 3)
         self.assertIn("notify idle: failed 3 times; marked sent, not tried again", self.log())
 

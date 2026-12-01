@@ -357,7 +357,10 @@ class Workers(unittest.TestCase):
         self.assertEqual(self.log()[0]["argv"], ["-p", "--resume", SID % 1, "--permission-mode", "auto", "--model", "opus", "--output-format", "json", "go"])
         st.set_config("p", worker_model="claude-opus-4-1")  # a headless wake keeps the configured model
         self.assertEqual(sw.wake("p", SID % 1, "go2") > 1, True)
-        time.sleep(0.3)  # each wake has its own log file, so each stays JSON
+        deadline = time.monotonic() + 5
+        while len(self.log()) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(len(self.log()), 2, "second headless wake did not record its invocation")
         logs = sorted(p.name for p in (st.profile_dir("p") / "logs").iterdir())
         self.assertEqual(logs, ["TASK-1.wake-1.json", "TASK-1.wake-2.json"])
         self.assertEqual(self.log()[-1]["argv"][3:7], ["--permission-mode", "auto", "--model", "claude-opus-4-1"])
