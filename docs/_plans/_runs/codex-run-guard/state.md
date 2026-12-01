@@ -19,7 +19,7 @@ updated: 2026-12-01T11:30:00
 | 1 | committed | 1 | PASS | PASS | PASS | 0 | 15dc278 | codex peer |
 | 2 | committed | 1 | PASS | PASS | - | 0 | d35ed09 | codex peer |
 | 3 | committed | 1 | PASS | PASS | - | 0 | 1e31879 | codex peer |
-| 4 | implementing | 1 | - | - | - | - | - | - |
+| 4 | committed | 1 | - | - | - | 0 | d7239ae | orchestrator |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
 Decision: owner asked for a codex implementer: "could you update the plan to use codex implmeenters, so we economize claude usage"
@@ -53,3 +53,6 @@ Ruling: final M4 (linked worktree does not see the main checkout's untracked set
 Ruling: final note (no test-codex-live.sh line for CODEX_SESSION_ID in exec env) — accepted — the plan made it optional; phase 1 live check covered arm in a real Codex session — cost if wrong: none for this release
 Final fix wave 1: codex DONE (final-report-fix-1.md); orchestrator checked the diff against final-findings-1.md: I1, I2, M3 addressed; run-all runs in the commit gate
 Phase 4: BASE c716d82; CHANGELOG dated 1.21.0 — 2026-12-01 (date checked); codex-cli 0.172.0 = EXPECT_CODEX_VERSION
+Decision: owner said "once done, release the new version of project template" — taken as the explicit yes to push master and v1.21.0
+Phase 4: release.sh 1.21.0 ok (d7239ae, tag v1.21.0); pushed master e623d9c..d7239ae and v1.21.0; at update done; at version 1.21.0; at doctor --drift silent
+Note: run complete

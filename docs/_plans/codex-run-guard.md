@@ -176,18 +176,18 @@ Acceptance:
 
 ### Phase 4: release
 
-- [ ] Run `date`. Change CHANGELOG "Unreleased" to `## 1.21.0 — <date>`. It holds the hook-trust fix
+- [x] Run `date`. Change CHANGELOG "Unreleased" to `## 1.21.0 — <date>`. It holds the hook-trust fix
       (dd97fbd) and phases 1–3.
-- [ ] Before `release.sh`, check that `EXPECT_CODEX_VERSION` equals the installed `codex --version`.
-- [ ] `scripts/release.sh 1.21.0`, in the background. It refuses an unclean tree: exclude the owner's
+- [x] Before `release.sh`, check that `EXPECT_CODEX_VERSION` equals the installed `codex --version`.
+- [x] `scripts/release.sh 1.21.0`, in the background. It refuses an unclean tree: exclude the owner's
       untracked `reports/` and `research_notes/` through `.git/info/exclude` for that run only, then restore
       the file.
-- [ ] Push `master` and tag `v1.21.0` only after the owner's explicit yes, using
+- [x] Push `master` and tag `v1.21.0` only after the owner's explicit yes, using
       `git -c agents.allowProtectedPush=master push origin master` and `git push origin v1.21.0`.
-- [ ] `at update`, then `at doctor --drift` must be silent.
-- [ ] Tell the owner:
-  - [ ] Restart the CLI.
-  - [ ] In Codex, open `/hooks` and trust the updated agents-core hooks. Interactive sessions need this
+- [x] `at update`, then `at doctor --drift` must be silent.
+- [x] Tell the owner:
+  - [x] Restart the CLI.
+  - [x] In Codex, open `/hooks` and trust the updated agents-core hooks. Interactive sessions need this
         once per update.
 
 Acceptance: tag `v1.21.0` exists, `at version` reports 1.21.0, and both caches are at 1.21.0.
@@ -244,3 +244,5 @@ Acceptance: tag `v1.21.0` exists, `at version` reports 1.21.0, and both caches a
 - 2026-12-01, phase 3 (base d35ed09, codex peer run 1 of 4): budget off when the repo sets `autoCompactWindow`
   and no `agents.contextBudget`; `pre` re-checks and clears `.ctx`; note offers `/compact`; docs. Review PASS
   (2 M ruled); run-all ok.
+- 2026-12-01, final review (unanchored, sonnet): PASS, 2 I + 1 M fixed by the codex peer (c716d82), 1 M ruled.
+- 2026-12-01, phase 4: released 1.21.0 (d7239ae, v1.21.0), pushed on the owner's word, `at update` done, drift silent. Run complete.
