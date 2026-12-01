@@ -84,12 +84,13 @@ The owner's rules:
   event allowlist: Codex keeps `UserPromptSubmit` (the same filters apply) and drops `Notification`.
   A `build --check` test pins the generated file.
 - **What counts as the hub (fail closed).** A PR's repo is the hub only when one of these holds:
-  - it carries an explicit owner marker: `! at grant hub <path>` (a `hub.json` in the grant store
-    under that repo's key, fenced like every grant), or it is the active supervisor profile's `hub`.
-    A git config marker is not used: agents can write `.git/config`;
+  - it carries an explicit owner marker: `! at grant hub <path>` writes a `hub.json` in the grant
+    store under that repo's key, fenced like every grant, and records the hub's `host/owner/name`.
+    A PR counts only when its URL names that recorded repo. Neither a git config marker nor local
+    remotes are trusted, because agents can write `.git/config`;
   - it holds the task ledger (`docs/tasks_manager/`), the run's code lives elsewhere (`code_repo:` in
     `state.md`, or other repos in the `Repos` row), and every file the PR changes sits under `docs/`
-    or `.config/`.
+    or `.config/`, with at least one under `docs/tasks_manager/`.
 
   Anything else is a code-repo PR. A repo that holds both code and the ledger is a code repo unless a
   marker says otherwise. A single-repo project has no hub.
@@ -222,7 +223,7 @@ Steps:
    never a question or a stop. On refusal (a conflict or a failed check), they fix it and retry once,
    then park with a note. Code PRs still pending at closeout are listed in the closeout report and
    the final notification (`notify_owner DONE` with "N merges wait for you: <urls>"). The task stays
-   in `_todos/` with `Status: awaiting merge` until they merge; it is archived by
+   in `_todos/` with `Status: in_progress` and an `Awaiting merge: <urls>` log line until they merge; it is archived by
    `agents-tasks:complete-task` once `at pr status` sees every `Merge pending:` PR merged.
 4. **Fence.** `run_guard_armed` finds the marker by `session_id`. In an armed run, or with
    `AGENTS_SUPERVISOR` set, `block-dangerous-git.sh` denies `gh pr merge` and `gh api` calls on
@@ -450,6 +451,18 @@ one after another, in one session, in the order 1 to 7, each committed before th
 - **An agent can still write the store with a shell trick.** The fences catch the plain cases. The
   standing rule against routing around hooks covers the rest. Each record carries the owner's line,
   and `at run-guard status` and `at sup status` show it.
+- **A merge grant names a task, not a repo or a PR.** The `code_repo:`, `PR:` and `Verified:` lines
+  and the peer stamps are written by the agent, so a grant for a task can merge any PR the agent ties
+  to that task. The owner's controls are the grant itself, CI, and the notice sent for every granted
+  merge.
+- **The stacked-branch force push trusts local git state.** The push gate's exception reads the
+  default branch from `origin/HEAD` and the protected list from git config. An armed run may not run
+  `git remote set-head` or write `agents.protectedBranches`, but `git update-ref`, `include.path` or a
+  direct `.git/config` edit can still change them, and on a case-insensitive remote `Main` can alias
+  `main`. These are the same-uid limit; the push is pinned to `refs/heads/<branch>` and needs a
+  `Stack:` line.
+- **The no-marker hub rule trusts local repo identity.** It applies only to docs-only PRs that touch
+  the ledger; a marker (`! at grant hub`) removes the guess.
 - **The `Owner only:` line is written by the agent.** The owner confirms it when the section is
   written. `owner_only_match` takes whole items only, so a reason cannot quote the generic item to
   get through.

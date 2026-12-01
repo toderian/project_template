@@ -154,8 +154,11 @@ a registry, stay on the current branch if it is the default one and ask otherwis
 branch merely because this skill will commit.
 
 Autonomy: `L0` is read-only (stop before edits); `L1` allows local edits, checks and commits; `L2`
-adds push and CI repair on the allowed branch; `L3` adds draft PRs. No level authorizes merge,
-deploy, release, mark-ready-for-review, history rewrite, broad connector writes, or secret exposure.
+adds push and CI repair on the allowed branch; `L3` adds draft PRs. No level authorizes deploy,
+release, mark-ready-for-review, history rewrite, broad connector writes, or secret exposure. Merges
+go only through `at pr merge <PR-URL> --task <ID>`: hub PRs merge with no grant; a code PR needs the
+owner's merge grant, else it stays `Merge pending:` and work that needs it stacks on its branch
+(`at pr stack`), never a stop. Record each PR you open as `PR: <url>` in `state.md`.
 Before any later push, CI repair, PR or connector write, re-check and log that the effective level
 permits it.
 
@@ -396,8 +399,14 @@ authorized work, without waiting for a separate closure request. Only close when
 scope is complete, including other repositories when applicable. Continue an already-authorized
 task chain after closeout succeeds; otherwise report its blocker and keep dependent tasks waiting.
 
-For a standalone plan without a task ledger, record its completed acceptance evidence and commit
-the final plan update. Downstream repos may then use `agents-core:squash-workspace-commits` for
+Merges at closeout: open the hub PR when the hub branch is not the default one, record it as `PR: <url>`
+and run `at pr merge` on it in the same step (it waits up to 10 min for pending checks); on a refusal fix
+it and retry once, then park it with a `Note:`. Never ask about
+a hub PR. List the code PRs still `Merge pending:` (`at pr status`) in the closeout report and the final
+notification ("N merges wait for you: <urls>").
+
+For a standalone plan without a task ledger, record its completed acceptance evidence (with a
+`Verified: PASS <ISO time>` line in `state.md` once verify passes) and commit the final plan update. Downstream repos may then use `agents-core:squash-workspace-commits` for
 optional history cleanup. Phase commits remain the review and recovery boundary during execution;
 never squash early or remove run evidence before closeout consumes it.
 

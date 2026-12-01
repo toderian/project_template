@@ -105,12 +105,46 @@ def patch_id(repo: Path) -> str | None:
         for ref in (f"refs/heads/{name}", f"refs/remotes/origin/{name}"):  # local only, no network
             base = _git_out(repo, "merge-base", ref, "HEAD")
             if base:
-                diff = subprocess.run(["git", "-C", str(repo), "diff", base, "HEAD", "--", ":/",
-                                       ":(top,exclude)docs/tasks_manager/"], capture_output=True, check=False)
-                pid = subprocess.run(["git", "-C", str(repo), "patch-id", "--verbatim"], input=diff.stdout,
-                                     capture_output=True, check=False).stdout.decode().split()
-                return pid[0] if diff.returncode == 0 and pid else None  # empty diff: no patch stamp
+                return _diff_patch_id(repo, base, "HEAD")
     return None
+
+
+def _diff_patch_id(repo: Path, base: str, tip: str) -> str | None:
+    diff = subprocess.run(["git", "-C", str(repo), "diff", base, tip, "--", ":/",
+                           ":(top,exclude)docs/tasks_manager/"], capture_output=True, check=False)
+    pid = subprocess.run(["git", "-C", str(repo), "patch-id", "--verbatim"], input=diff.stdout,
+                         capture_output=True, check=False).stdout.decode().split()
+    return pid[0] if diff.returncode == 0 and pid else None  # empty diff: no patch stamp
+
+
+def stamp_ok(repo: Path, sha: str, base: str) -> bool:
+    """The push gate's review stamp, read the way block-dangerous-git.sh `require_review` reads it, for commit `sha`
+    of a PR whose base branch is `base`: a stamp named <sha>; or patch-<id> of the diff from the merge-base with
+    origin/<base> (else the local <base>); or a stamped first-parent ancestor (10 back at most) after which only
+    docs/tasks_manager/ changed. `sha` must already be in this checkout (the caller fetches it). Never writes."""
+    common = _git_out(repo, "rev-parse", "--git-common-dir")
+    if not common or not re.fullmatch(r"[0-9a-f]{40}", sha or "") or not _git_out(repo, "rev-parse", "-q", "--verify",
+                                                                                  f"{sha}^{{commit}}"):
+        return False
+    stamps = (repo / common) / "agents" / "peer-reviewed"
+    if (stamps / sha).exists():
+        return True
+    for ref in (f"refs/remotes/origin/{base}", f"refs/heads/{base}"):
+        mb = _git_out(repo, "merge-base", ref, sha)
+        if mb:
+            pid = _diff_patch_id(repo, mb, sha)
+            if pid and (stamps / f"patch-{pid}").exists():
+                return True
+            break
+    cur = sha
+    for _ in range(10):
+        cur = _git_out(repo, "rev-parse", "--verify", "-q", f"{cur}^1")
+        if not cur:
+            return False
+        if (stamps / cur).exists():
+            files = _git_out(repo, "diff", "--no-renames", "--no-relative", "--name-only", cur, sha)
+            return bool(files) and all(f.startswith("docs/tasks_manager/") for f in files.splitlines())
+    return False
 
 
 def stamp_reviewed(repo: Path, sha: str | None) -> str | None:

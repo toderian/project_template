@@ -88,8 +88,13 @@ A push to a protected branch needs two confirmations from the user:
    marker only for that branch, and the seed `settings.json` `ask` rule on the marker makes the harness
    prompt the user again, even in auto mode.
 
-Never add the marker without step 1. `gh pr merge` also lands on a protected branch: ask in chat
-first; the seed `ask` rule prompts again. A refusal is a guardrail: ask, do not route around it.
+Never add the marker without step 1. A refusal is a guardrail: ask, do not route around it.
+
+Merges: a run merges only through `at pr merge <PR-URL> --task <ID>` (hub PRs merge with no grant; a
+code PR needs the owner's merge grant and its gates, else it waits as `Merge pending:` and the work
+stacks on its branch; see `references/autonomy-levels.md`, Merges). In an armed run or a supervised
+session the hook denies a raw `gh pr merge` or `gh api` merge call. Outside a run, `gh pr merge` lands
+on a protected branch: ask in chat first; the seed `ask` rule prompts again.
 
 If asked to prepare a push-ready commit, make sure the local commit message already follows the format
 above.
@@ -105,7 +110,7 @@ never rewrite pushed/shared history without explicit user approval.
 
 Autonomy levels cap how far an agent loop may proceed without asking again, layered on top of the
 branch/work-mode rules above. Default is **L1**. See `references/autonomy-levels.md` for the full
-ladder (L0 read-only inspection through L3 draft-PR validation), the explicit exclusions (merge, deploy,
+ladder (L0 read-only inspection through L3 draft-PR validation), the merge rules, the explicit exclusions (deploy,
 release, force-push, history rewrite, mark-ready-for-review), and the resolution precedence when repo,
 task, and user autonomy signals conflict.
 

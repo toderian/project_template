@@ -13,6 +13,8 @@ Subcommands:
   run-guard    `arm [--watch ...] <TASK_ID|state.md>...` | `status` | `disarm` | `watch`: keep this session from ending a
                turn mid-run; `--watch` adds a detached watchdog that restarts the session if its process dies;
                `context --transcript F`: exit 1 (context on stdout) when an armed, unsupervised run is past its budget
+  pr           `merge <PR-URL> --task ID` | `stack <PR-URL> --branch NAME --task ID` | `stack --rebase|--push NAME --task ID` |
+               `status --task ID`: the run's merge gate (hub PRs merge, code PRs need an owner merge grant), stacking
   notify       `<title> [--event KEY --session ID]`: send title + stdin body through the owner's notify command
   lease        `take <res> --ttl MIN [--for ID] [--restore]` | `release` | `list [--json]` | `clear <res> --restored` | `run <res> -- CMD`: host-wide single-holder leases
   sup          `worktree|land|ready <TASK_ID>` and the supervisor commands (`at sup --help`): one worktree per task, a squash
@@ -356,11 +358,11 @@ RETIRED_DENY_RULES = frozenset({
 
 
 # `permissions` lists `at init` unions the seed's rules into, and `at doctor` checks.
-MANAGED_PERMISSION_LISTS = ("deny", "ask")
+MANAGED_PERMISSION_LISTS = ("allow", "deny", "ask")
 
 
 def missing_permission_rules(settings: dict, seed_json: dict) -> list[str]:
-    """Seed `permissions.deny` / `.ask` rules the repo's settings do not carry, as `kind: rule`."""
+    """Seed `permissions.allow` / `.deny` / `.ask` rules the repo's settings do not carry, as `kind: rule`."""
     have = settings.get("permissions")
     have = have if isinstance(have, dict) else {}
     missing = []
@@ -387,7 +389,7 @@ def merge_settings_json(dst_path: Path, seed_json: dict) -> str:
     """Deep-merge only the keys this template manages; never drop user keys.
 
     Managed: `extraKnownMarketplaces` and `enabledPlugins` (missing keys added),
-    `permissions.deny` and `permissions.ask` (union, existing order kept; retired
+    `permissions.allow`, `.deny` and `.ask` (union, existing order kept; retired
     deny rules dropped),
     `statusLine` and `autoCompactWindow` (each set only if the repo has none — never replaces
     the repo's own value), and each `env` name the same way.
@@ -1663,7 +1665,10 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
 
 
 def cmd_notify(args: argparse.Namespace) -> int:
-    """Send <title> (argv) and stdin (body) to the owner's notify command; never fails the caller.
+    """Send <title> (argv) and stdin (body) to the owner's notify command. Exits 1 only when a configured send fails
+    (it ran and failed, timed out or could not start); 0 when it sent, the event was sent before, or no command is
+    configured (nothing to send is not a failure). The hooks ignore the code; the run watcher (run_watch.py) records a
+    once-only event as sent only on 0, so a failed send is tried again on its next tick.
 
     The command is AGENTS_NOTIFY_CMD or `git config agents.notifyCommand` read in THIS working directory
     (the hook starts us in the Stop payload's cwd), split like a shell command line and run WITHOUT a shell, with <title> appended as its last argument.
@@ -1721,7 +1726,7 @@ def cmd_notify(args: argparse.Namespace) -> int:
     if fd is not None and not sent_ok:  # it never left: the same event may be sent later
         with contextlib.suppress(OSError):
             os.unlink(event, dir_fd=fd)
-    return 0
+    return 0 if sent_ok else 1
 
 
 def _opts(rest: list[str], names: tuple[str, ...], usage: str) -> dict[str, list[str]]:
@@ -1739,7 +1744,7 @@ def cmd_grant(args: argparse.Namespace) -> int:
     Every refusal exits non-zero and says what is missing (fail closed)."""
     import grants  # lib/grants.py, next to this file
     usage = ("usage: at grant merge|revoke <scope> | level <strict|decide|full> <scope> | hub|unhub <path> | show [<TASK-ID>] "
-             "| check hub --repo DIR [--state FILE]... (changed files on stdin) | check owner-only --reason R --line L\n"
+             "| check hub --repo DIR [--pr URL] [--state FILE]... (changed files on stdin) | check owner-only --reason R --line L\n"
              "  <scope>: <TASK-ID> | pack <name> | profile <name>")
     rest = list(args.rest)
     try:
@@ -1761,16 +1766,18 @@ def cmd_grant(args: argparse.Namespace) -> int:
                 print(line)
             return 0
         elif rest[:2] == ["check", "hub"]:
-            opts = _opts(rest[2:], ("--repo", "--state"), usage)
-            if len(opts["--repo"]) != 1:
+            opts = _opts(rest[2:], ("--repo", "--state", "--pr"), usage)
+            if len(opts["--repo"]) != 1 or len(opts["--pr"]) > 1:
                 die(usage, code=2)
             state = "\n".join(Path(f).read_text(errors="replace") for f in opts["--state"])
             files = sys.stdin.read().splitlines() if not sys.stdin.isatty() else []
-            if grants.is_hub(opts["--repo"][0], files, state):
+            pr_repo = grants.repo_identity(opts["--pr"][0]) or "" if opts["--pr"] else ""
+            if grants.is_hub(opts["--repo"][0], files, state, pr_repo):
                 print("hub")
                 return 0
-            print("not hub: no `at grant hub` marker or supervisor hub, and not a docs-only PR in a ledger repo whose "
-                  "code lives elsewhere (code_repo: or a Repos slug in .local/repos.map)")
+            print("not hub: the PR's repo has no `at grant hub` record, and the PR is not a docs-only change touching "
+                  "docs/tasks_manager/ in a ledger repo whose code lives elsewhere (code_repo: or a Repos slug in "
+                  ".local/repos.map)")
             return 1
         elif rest[:2] == ["check", "owner-only"]:
             opts = _opts(rest[2:], ("--reason", "--line"), usage)
@@ -1789,6 +1796,11 @@ def cmd_grant(args: argparse.Namespace) -> int:
     except (grants.GrantError, OSError) as e:
         die(f"grant: {e}", code=1)
     return 1
+
+
+def cmd_pr(args: argparse.Namespace) -> int:
+    import pr_merge  # lib/pr_merge.py, next to this file
+    return pr_merge.main(list(args.rest))
 
 
 def cmd_migrate(args: argparse.Namespace) -> int:
@@ -1946,6 +1958,11 @@ def build_parser() -> argparse.ArgumentParser:
                                            "hub|owner-only: owner grants (run by the owner as `! at grant …`)")
     p_grant.add_argument("rest", nargs=argparse.REMAINDER)
     p_grant.set_defaults(func=cmd_grant)
+
+    p_pr = sub.add_parser("pr", help="merge <PR-URL> --task ID | stack <PR-URL> --branch NAME --task ID | stack --rebase|--push "
+                                     "NAME --task ID | status --task ID: the merge gate of a run")
+    p_pr.add_argument("rest", nargs=argparse.REMAINDER)
+    p_pr.set_defaults(func=cmd_pr)
 
     p_peer = sub.add_parser("peer", help="enable <cli>[:<model>]... [--required] | disable | status | run --role R --brief F --out F [--state S --phase N]: "
                                          "read-only second opinion from the other agent CLI, or its "

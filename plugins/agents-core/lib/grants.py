@@ -5,7 +5,8 @@ supervisor share (is_hub, owner_only_match). The only reader and writer of the s
 Store: ${XDG_STATE_HOME:-~/.local/state}/agents-template/grants/<repo-key>/<kind>-<name>.json, kind task|pack|profile:
   {"merge": true|false|null, "level": "strict|decide|full"|null, "by": "owner", "how": "chat|command",
    "line": "<owner text>", "ts"}       null = not set by this scope
-  hub.json: {"hub": true, "by", "how", "line", "ts"}: the owner marked this repo the hub (`at grant hub <path>`)
+  hub.json: {"hub": true, "repo": "host/owner/name", "by", "how", "line", "ts"}: the owner marked this repo the hub
+  (`at grant hub <path>`); a PR is a marker-hub PR only when its url names that repo
 <repo-key>: <name>-<sha1 of the git common dir, 12 hex>, so every worktree of a checkout shares its grants.
 Writers: `at grant` (run by the owner as `! at grant …`; the Bash hook denies it to an agent) and
 hooks/owner-grant.sh (`python3 grants.py prompt <cwd>`, the prompt on stdin, filtered as below).
@@ -170,14 +171,31 @@ def _write_all(key: str, recs: dict, how: str, line: str) -> None:
         os.replace(tmp, path)
 
 
+def repo_identity(url: str) -> str | None:
+    """`host/owner/name`, lowercased, of a remote or PR url (https, ssh://, scp-style git@host:o/n); None otherwise."""
+    m = re.match(r"(?:https?://|ssh://)?(?:[^@/\s]+@)?([A-Za-z0-9.-]+)(?::[0-9]+)?[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)"
+                 r"(?:\.git)?(?:/pull/[0-9]+)?/?\Z", url.strip())
+    return "/".join(m.groups()).lower() if m else None
+
+
 def set_hub(path, on: bool, line: str) -> str:
-    """`at grant hub|unhub <path>`: the owner's explicit hub marker for the checkout at `path`."""
+    """`at grant hub|unhub <path>`: the owner's explicit hub marker for the checkout at `path`. It records the repo's
+    `host/owner/name`, read from its origin remote now and shown to the owner; only a PR of that repo is a hub PR."""
     key, root = _where(path)
     if on:
-        _write_all(key, {store_root() / key / "hub.json": {"hub": True}}, "command", line)
-        return f"Recorded for {root}: this repo is the hub"
+        ident = repo_identity(_git(root, "remote", "get-url", "origin") or "")
+        if not ident:
+            raise GrantError(f"{root} has no origin remote to read the hub's host/owner/name from")
+        _write_all(key, {store_root() / key / "hub.json": {"hub": True, "repo": ident}}, "command", line)
+        return f"Recorded for {root}: this repo ({ident}) is the hub"
     (store_root() / key / "hub.json").unlink(missing_ok=True)
     return f"Recorded for {root}: not marked as the hub"
+
+
+def hub_marked(pr_repo: str) -> bool:
+    """True when an owner `at grant hub` record names `pr_repo` (`host/owner/name`)."""
+    return bool(pr_repo) and any(rec.get("hub") is True and rec.get("repo") == pr_repo.lower()
+                                 for rec in (sup_state.read_json(f, {}) for f in store_root().glob("*/hub.json")))
 
 
 def from_prompt(prompt: str, cwd, env=os.environ) -> list[str]:
@@ -290,14 +308,16 @@ def owner_only_match(reason: str, owner_only_line: str) -> bool:
     return False
 
 
-def _code_elsewhere(repo: Path, state: str) -> bool:
+def run_repos(repo, state: str) -> list[Path]:
+    """The checkouts a run's code lives in: `code_repo:` in state.md (relative to `repo`), then each `Repos` slug that
+    `repo`/.local/repos.map resolves; an unknown slug resolves to nothing."""
+    repo, out = Path(repo), []
     m = re.search(r"^code_repo:[ \t]*([^\s#]+)", state, re.M)
     if m:
         p = Path(m.group(1)).expanduser()
-        if _other_repo(repo, p if p.is_absolute() else repo / p):
-            return True
+        out.append(p if p.is_absolute() else repo / p)
     m = re.search(r"^[|\s*]*Repos[*\s]*[|:](.*)$", state, re.M)
-    if m:  # a slug counts only when .local/repos.map resolves it to another repo; an unknown slug is not elsewhere
+    if m:
         slugs = [s for s in re.split(r"[\s,|]+", m.group(1)) if re.fullmatch(r"[a-z][a-z0-9-]*", s)]
         try:
             rows = (repo / ".local" / "repos.map").read_text(errors="replace").splitlines()
@@ -305,8 +325,12 @@ def _code_elsewhere(repo: Path, state: str) -> bool:
             rows = []
         paths = dict(x.split(":", 1) for x in rows if ":" in x and not x.lstrip().startswith("#"))
         paths = {k.strip(): v.strip() for k, v in paths.items()}
-        return any(paths.get(s) and _other_repo(repo, Path(paths[s]).expanduser()) for s in slugs)
-    return False
+        out += [Path(paths[s]).expanduser() for s in slugs if paths.get(s)]
+    return out
+
+
+def _code_elsewhere(repo: Path, state: str) -> bool:
+    return any(_other_repo(repo, p) for p in run_repos(repo, state))
 
 
 def _other_repo(repo: Path, target: Path) -> bool:
@@ -316,21 +340,20 @@ def _other_repo(repo: Path, target: Path) -> bool:
     return key is not None and key != repo_key(repo)
 
 
-def is_hub(repo, pr_files, state: str = "") -> bool:
-    """Fail closed: the repo is the hub only with an explicit marker (the owner's `at grant hub <path>`, or it is the
-    hub of the active supervisor profile), or when it holds the task ledger, the run's code lives elsewhere (`code_repo:`
-    in state.md, or a `Repos` slug that .local/repos.map resolves to another repo) and every file the PR changes
-    sits under docs/ or .config/."""
-    repo = Path(repo)
-    prof, key = os.environ.get("AGENTS_SUPERVISOR", ""), repo_key(repo)
-    if key and sup_state.read_json(store_root() / key / "hub.json", {}).get("hub") is True:
-        return True
-    if NAME.match(prof) and key and prof in _profiles_for(key):
+def is_hub(repo, pr_files, state: str = "", pr_repo: str = "") -> bool:
+    """Fail closed: a PR is a hub PR only when its repo `pr_repo` (`host/owner/name` of the PR url) is one the owner
+    marked (`at grant hub <path>` recorded it), or when the local checkout `repo` holds the task ledger, the run's code
+    lives elsewhere (`code_repo:` in state.md, or a `Repos` slug .local/repos.map resolves to another repo), every file
+    the PR changes sits under docs/ or .config/ and at least one under docs/tasks_manager/. The second rule trusts the
+    local checkout's identity (accepted residual). `repo` may be None (no local checkout)."""
+    if hub_marked(pr_repo):
         return True
     files = [f.strip() for f in pr_files if f.strip()]
-    if not files or not (repo / "docs" / "tasks_manager").is_dir() or not _code_elsewhere(repo, state):
+    if repo is None or not files or not (Path(repo) / "docs" / "tasks_manager").is_dir() \
+            or not _code_elsewhere(Path(repo), state):
         return False
-    return all(f.startswith(("docs/", ".config/")) and ".." not in f.split("/") for f in files)
+    return all(f.startswith(("docs/", ".config/")) and ".." not in f.split("/") for f in files) \
+        and any(f.startswith("docs/tasks_manager/") for f in files)
 
 
 def main(argv: list[str]) -> int:

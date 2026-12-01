@@ -6,6 +6,18 @@ INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command')
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
 CWD=${CWD:-$PWD}
+SID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+GUARD_DIR="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/run-guard}"
+
+# run_armed: this session armed the run guard and its run is not DONE (lib/run-open.sh); without the lib, a marker file
+# alone counts (fail closed for the fences that use it).
+run_armed() {
+  if . "$(dirname "${BASH_SOURCE[0]}")/lib/run-open.sh" 2>/dev/null; then
+    run_guard_armed "$SID"
+  else
+    [ -n "$SID" ] && [ -f "$GUARD_DIR/$SID" ]
+  fi
+}
 
 GIT_COMMAND_PREFIX='(^|[;&|[:space:]])["'"'"']?([^[:space:]"'"'"']*/)?git["'"'"']?([[:space:]]+(-C[[:space:]]+[^[:space:]]+|-c[[:space:]]+[^[:space:]]+|--git-dir(=|[[:space:]])[^[:space:]]+|--work-tree(=|[[:space:]])[^[:space:]]+|--[[:alnum:]-]+(=[^[:space:]]+)?))*[[:space:]]+'
 CREDS_PATH_PATTERN='(^|[[:space:]"'"'"'])([^[:space:]"'"'"']*/)?\.creds([/\\]|[[:space:]"'"'"']|$)'
@@ -151,6 +163,43 @@ require_review() {
   deny_push "peer review is required in this checkout (agents.peerRequired) and ${sha:0:9} has none. Run from this checkout: at peer run --role reviewer --brief <file> --out <file> (brief names the diff range). After a fix commit the re-run (--rerun) reviews the fix diff only and adds no fix rounds; every run counts, at most 2 after the first per push. At the cap with no stamp on HEAD, or with an open [C] finding, stop and report to the owner (peer-check.md, Push stamp in a required checkout)."
 }
 
+# plain_branch <b>: a short branch name git reads as refs/heads/<b> and nothing else. A ref path (`refs/heads/main`,
+# `heads/main`, `tags/v1`, `origin/main`, any `<remote>/…` of the checkout `dir`) or `HEAD`/`@` would reach another ref
+# than the name the checks below compare. The push itself pins the destination to refs/heads/<b> too.
+plain_branch() {
+  case "$1" in refs/*|heads/*|tags/*|notes/*|remotes/*|origin/*|HEAD|@|-*) return 1 ;; esac
+  case "$1" in */*) git -C "$dir" remote 2>/dev/null | grep -qxF "${1%%/*}" && return 1 ;; esac
+  [ "$(git check-ref-format --branch "$1" 2>/dev/null)" = "$1" ]
+}
+
+# stack_lease_ok <branch>: the one force push allowed, `at pr stack --push` of a run's own stacked branch (plan
+# owner-grants-and-merge, D7). True only when <branch> is a plain branch name, the push directory is known and its
+# origin/HEAD resolves, this session's run is armed, <branch> is named in a `Stack:` line of one of its state files,
+# and it is not the default (origin/HEAD), an integration (.config/repos.project.md of the state file's checkout) or
+# a protected branch. `dir` is the caller's checkout directory.
+stack_lease_ok() {
+  local b="$1" kind a c st root head
+  plain_branch "$b" && [ -n "$PUSH_DIR_KNOWN" ] || return 1
+  is_protected "$b" && return 1
+  head=$(git -C "$dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null) || return 1
+  [ "$head" = "origin/$b" ] && return 1
+  run_armed || return 1
+  while IFS=$'\t' read -r kind a c || [ -n "$kind" ]; do
+    case "$kind" in
+      task) st="$a/docs/tasks_manager/_runs/${c%$'\r'}/state.md" ;;
+      state) st="${a%$'\r'}" ;;
+      *) continue ;;
+    esac
+    awk -v b="$b" '$1 == "Stack:" && $2 == b { f = 1 } END { exit !f }' "$st" 2>/dev/null || continue
+    root=$(git -C "$(dirname "$st")" rev-parse --show-toplevel 2>/dev/null) || return 1
+    awk -F'|' -v b="$b" '{ for (i = 2; i < NF; i++) { v = $i; gsub(/^[ \t`]+|[ \t`]+$/, "", v)
+        if (v == "Integration branch") col = i; else if (col && i == col && v == b) f = 1 } } END { exit !f }' \
+      "$root/.config/repos.project.md" 2>/dev/null && return 1
+    return 0
+  done < "$GUARD_DIR/$SID"
+  return 1
+}
+
 require_confirmed() {
   local target="$1" confirmed="$2"
   is_protected "$target" || { require_review "$PUSH_SRC"; return 0; }
@@ -164,6 +213,20 @@ check_push_segment() {
   local n=${#tok[@]} i=0 dir="$PUSH_DIR" confirmed="" tags_only="" arg dst
   PUSH_SRC=HEAD; PUSH_DELETE=""
   local -a positional=()
+  local lease_branch=""
+
+  # The one force push allowed, its destination pinned to a branch (stack_lease_ok): exactly
+  # `git push --force-with-lease=refs/heads/<b>:<sha> origin <b>:refs/heads/<b>`, the same <b> three times.
+  if [[ "$1" =~ ^[[:space:]]*git[[:space:]]+push[[:space:]]+--force-with-lease=refs/heads/([A-Za-z0-9._/-]+):([0-9a-f]{40})[[:space:]]+origin[[:space:]]+([A-Za-z0-9._/-]+):refs/heads/([A-Za-z0-9._/-]+)[[:space:]]*$ ]] \
+    && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[3]}" ] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[4]}" ]; then
+    lease_branch="${BASH_REMATCH[1]}"
+  fi
+  if [ -n "$lease_branch" ]; then
+    PROTECTED_BRANCHES=$(git -C "$dir" config --get agents.protectedBranches 2>/dev/null || echo "main master develop")
+    stack_lease_ok "$lease_branch" || deny_push "force push is never allowed; the one exception is 'at pr stack --push' of a plain branch name in a Stack: line of this session's armed run (not the default, an integration or a protected branch), from a checkout whose origin/HEAD resolves (git remote set-head origin --auto)."
+    require_review "$lease_branch"
+    return 0
+  fi
 
   while [ "$i" -lt "$n" ]; do
     case "${tok[i]}" in git|*/git) break ;; esac
@@ -284,11 +347,12 @@ fi
 # keep their full text. A message holding a separator or a newline is split too, and its tail is then checked like
 # a command: a false denial, never a pass.
 GRANT_REFUSED="Only the owner grants a merge, a level or the hub: '! at grant ...' or a typed grant phrase. Ask the owner."
-GRANT_TEXT=$(printf '%s\n' "$NO_HEREDOC" | tr ';&|' '\n' \
+GRANT_TEXT_BT=$(printf '%s\n' "$NO_HEREDOC" | tr ';&|' '\n' \
   | sed -E -e "\\%^[[:space:]]*${GIT_COMMAND_PREFIX}commit([[:space:]]|\$)%{" \
     -e 's/(-m|--message)(=|[[:space:]]+)"([^"`$]|\$[^("])*"//g' \
     -e "s/(-m|--message)(=|[[:space:]]+)'[^'\`\$]*'//g" -e '}' \
-  | tr -d "\"'\\\\" | tr '`' ' ')  # a backtick starts a command, like a space
+  | tr -d "\"'\\\\")
+GRANT_TEXT=$(printf '%s\n' "$GRANT_TEXT_BT" | tr '`' ' ')  # a backtick starts a command, like a space
 deny_grant() { echo "BLOCKED: '$COMMAND' $1. $GRANT_REFUSED" >&2; exit 2; }
 if echo "$GRANT_TEXT" | grep -qE 'agents-template/grants([/[:space:]]|$)'; then
   deny_grant "names the owner-grant store"
@@ -315,6 +379,87 @@ while IFS= read -r segment; do
     deny_grant "runs at grant through xargs"
   fi
 done < <(printf '%s\n' "$GRANT_TEXT" | tr ';&|' '\n')
+
+# Raw merges: in an armed run or a supervised session (AGENTS_SUPERVISOR), a run merges through `at pr merge`, which
+# holds the gates, so these are refused: `gh pr merge`; `gh api` with a merge path (`…/pulls/N/merge`, `…/merges`), a
+# merge mutation, or a `$(`/backtick that could build one; a `${`/`$name` next to `gh`, `pr merge` or `/merg`; `gh alias set` and `gh auth token` (a renamed merge, or a
+# token for curl); and inline python/node/perl code naming `gh … pr … merge` or `/merge`. Built words are refused by
+# shape, not by spelling: a `gh pr` whose subcommand word holds a `$` or a backtick, and any `gh api` call with
+# method PUT (the REST merge) or a `$`/backtick in its path argument. An unarmed session is
+# untouched (the seed `ask` rule on `gh pr merge` still prompts there). Matched on the grant fence's text (quote
+# characters dropped, commit message cut). A segment whose first word is a text tool (`grep 'gh pr merge' f`,
+# `echo … > notes.md`) only reads the words, unless the command also runs a shell or an interpreter (`echo … | bash`)
+# or the segment holds a command substitution (`echo $(gh pr merge 1)`).
+# Script files are the accepted same-uid residual.
+GH='(^|[^A-Za-z0-9_.-])gh([[:space:]]+(-R|--repo)([[:space:]]+|=)[^[:space:]]+)*[[:space:]]+'
+GHPR="${GH}pr([[:space:]]+(-R|--repo)([[:space:]]+|=)[^[:space:]]+)*[[:space:]]+"
+TEXT_TOOL='^[[:space:]]*([^[:space:]]*/)?(grep|egrep|rg|ag|echo|printf|cat|head|tail|less|wc)([[:space:]]|$)'
+RUNS_CODE='(^|[^A-Za-z0-9_.-])(sh|bash|zsh|dash|ksh|python[0-9.]*|node|perl)([[:space:]]|$)'
+INLINE_CODE='(^|[^A-Za-z0-9_.-])(python[0-9.]*|node|perl)([[:space:]]+-[^[:space:]]+)*[[:space:]]+-[A-Za-z]*[ce]'
+API_PUT='(^|[[:space:]])(-[A-Za-z]*X[[:space:]=]*|--method([[:space:]]+|=))PUT([^A-Za-z]|$)'
+has() { printf '%s\n' "$1" | grep -qE "$2"; }
+# api_path_built <segment>: a word after `api` that is neither a flag nor a flag's value holds a `$` or a backtick. The
+# path argument is one of those words; with quote characters gone a quoted header can split into more, so every such
+# word counts (a false denial, never a pass).
+api_path_built() {
+  local -a w; local i=0 n
+  read -ra w <<< "$1"; n=${#w[@]}
+  while [ "$i" -lt "$n" ] && [ "${w[i]}" != api ]; do i=$((i + 1)); done
+  for ((i = i + 1; i < n; i++)); do
+    case "${w[i]}" in
+      -X|-H|-f|-F|-q|-t|-p|--method|--header|--field|--raw-field|--jq|--template|--input|--hostname|--preview|--cache) i=$((i + 1)) ;;
+      -*) ;;
+      *) [[ "${w[i]}" == *[\$\`]* ]] && return 0 ;;
+    esac
+  done
+  return 1
+}
+MERGE_HIT=""
+has "$GRANT_TEXT" "$RUNS_CODE" && TEXT_SKIP="" || TEXT_SKIP=1
+while IFS= read -r segment; do
+  [ -n "$TEXT_SKIP" ] && [[ "$segment" != *'$('* && "$segment" != *'`'* ]] && has "$segment" "$TEXT_TOOL" && continue
+  has "$segment" "${GH}(alias[[:space:]]+set|auth[[:space:]]+token)([^A-Za-z0-9_-]|\$)" && MERGE_HIT=1
+  has "$segment" "${GHPR}(merge([^A-Za-z0-9_-]|\$)|[^[:space:]]*[\$\`])" && MERGE_HIT=1
+  if has "$segment" "${GH}api([[:space:]]|\$)"; then
+    { has "$GRANT_TEXT" '/merges?([^A-Za-z0-9_-]|$)|mergePullRequest|enablePullRequestAutoMerge' \
+      || [[ "$COMMAND" == *'$('* || "$COMMAND" == *'`'* ]] \
+      || printf '%s\n' "$segment" | grep -qiE "$API_PUT" || api_path_built "$segment"; } && MERGE_HIT=1
+  fi
+done < <(printf '%s\n' "$GRANT_TEXT_BT" | tr ';&|' '\n')
+# A command built from a shell variable (`g=gh; $g pr merge 1`, `…/merg${x}e`): a `${` or `$name` in a command that
+# also holds `pr merge`, `/merg`, `merge` in a `gh api` segment, or a variable as the first word of a segment. A bare
+# `gh` with a variable argument (`gh pr view "$url"`) is not a hit. The gated `at pr merge <url>` is left out first.
+VAR_TEXT=$(printf '%s\n' "$GRANT_TEXT" | sed -E 's#(^|[[:space:](/])at(\.py)?[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)#\1at-pr-merge #g')  # its <url> stays an argument
+has "$VAR_TEXT" '\$(\{|[A-Za-z0-9_])' \
+  && has "$VAR_TEXT" "pr[[:space:]]+merge|/merg|${GH}api.*merg|^[[:space:](]*\\\$(\\{|[A-Za-z0-9_])" && MERGE_HIT=1
+has "$GRANT_TEXT" "$INLINE_CODE" && has "$GRANT_TEXT" 'gh[^A-Za-z0-9]+pr[^A-Za-z0-9]+merge|/merge' && MERGE_HIT=1
+if [ -n "$MERGE_HIT" ] && { [ -n "${AGENTS_SUPERVISOR:-}" ] || run_armed; }; then
+  echo "BLOCKED: '$COMMAND': a run merges a PR only through 'at pr merge <PR-URL> --task <ID>' (hub PRs merge; a code PR needs the owner's merge grant, green CI, a review stamp and a passed verify, else it waits as 'Merge pending:' and the work stacks on it)." >&2
+  exit 2
+fi
+
+# The stack lease trusts origin/HEAD (the default branch) and agents.protectedBranches, so an armed run may not change
+# them: `git remote set-head` other than `--auto`/`-a` (which asks the remote), and any `git config` write to the key
+# (any scope; git keys are case-insensitive), a remove/rename of the `agents` section, or `--edit`. A read
+# (`git config [--scope] [--get|get] agents.protectedBranches`) stays allowed. Direct edits of .git files are the
+# accepted same-uid residual.
+TRUST_HIT=""
+while IFS= read -r segment; do
+  if has "$segment" "${GIT_COMMAND_PREFIX}remote[[:space:]]+set-head([[:space:]]|\$)" \
+    && ! has "$segment" 'set-head([[:space:]]+[^[:space:]]+)*[[:space:]]+(--auto|-a)([[:space:]]|$)'; then
+    TRUST_HIT="git remote set-head (only --auto)"
+  fi
+  has "$segment" "${GIT_COMMAND_PREFIX}config([[:space:]]|\$)" || continue
+  if printf '%s\n' "$segment" | grep -qiE '(^|[[:space:]])(--)?(remove|rename)-section([[:space:]]+|=)agents([[:space:]]|$)|(^|[[:space:]])(--edit|-e|edit)([[:space:]]|$)' \
+    || { printf '%s\n' "$segment" | grep -qiE 'agents\.protectedbranches' && ! printf '%s\n' "$segment" | grep -qiE \
+      "${GIT_COMMAND_PREFIX}config([[:space:]]+(--local|--global|--system|--worktree|--show-origin|--show-scope|--type=[a-z-]+|--bool))*[[:space:]]+((--get|--get-all|get)[[:space:]]+)?agents\\.protectedbranches[[:space:]]*\$"; }; then
+    TRUST_HIT="a git config write to agents.protectedBranches"
+  fi
+done < <(printf '%s\n' "$GRANT_TEXT" | tr ';&|' '\n')
+if [ -n "$TRUST_HIT" ] && run_armed; then
+  echo "BLOCKED: '$COMMAND': $TRUST_HIT in an armed run; the force-push lease trusts the default branch and the protected list. Ask the owner." >&2
+  exit 2
+fi
 
 for pattern in "${DANGEROUS_PATTERNS[@]}"; do
   if echo "$STRIPPED_COMMAND" | grep -qE "$pattern"; then

@@ -8,15 +8,15 @@ base_rev: 629226f
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 2
+current_phase: 3
 updated: 2026-12-01T06:58:09
 ---
 # Run ledger — owner-grants-and-merge
 
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
-| 1 | committed | 1 | PASS | PASS | PASS | 0 | - | - |
-| 2 | pending | 0 | - | - | - | - | - | - |
+| 1 | committed | 1 | PASS | PASS | PASS | 0 | 4388457 | - |
+| 2 | committed | 1 | PASS | PASS | PASS* | 2 | - | - |
 | 3 | pending | 0 | - | - | - | - | - | - |
 | 4 | pending | 0 | - | - | - | - | - | - |
 | 5 | pending | 0 | - | - | - | - | - | - |
@@ -31,3 +31,13 @@ Phase 1: BASE 301a78e
 Decision: owner change D7 (2026-12-01, chat): a pending merge never stops the run; dependent work stacks on the PR branch. Plan phases 2-5 updated; committed with phase 1 (pre-commit tests the working tree, which holds phase 1 work in progress).
 Ruling: phase 1 re-review-2 #2 (false denial of a commit message holding an escaped quote and grant text) accepted: rare, workaround -F/heredoc, fails closed.
 Ruling: phase 1 re-review-3 remaining risks (a heredoc body fed to bash; git -c core.editor=sh running the message file) are the script-file class the plan's Risks accept under the same-uid limit: no change. Visibility (systemMessage + notify) is the backstop.
+Phase 2: BASE 4388457
+Ruling: phase 2 concern 1 (run-state validator rejects PR:/Merge pending:/Merged:/Stack:/Verified: lines): fix in the fix round; task_brief.py LEDGER_PREFIXES and execute-plan/references/run-state.md join the scope fence.
+Ruling: phase 2 concern 2 (`Status: awaiting merge` invalid in the ledger): accept the deviation, keep `Status: in_progress` plus an `Awaiting merge: <urls>` log line; plan text updated to match.
+Ruling: phase 2 concern 3 (force-with-lease refused by the push gate): fix in the fix round with a narrow gate exception: `--force-with-lease=<branch>:<sha>` only, branch named in a `Stack:` line of this session's armed run, never the default, integration or a protected branch; security re-review required.
+Ruling: phase 2 concern 4 (`at` does not run checks): accepted; the agent runs the checks between `--rebase` and `--push`, as the output says.
+Ruling: phase 2 concern 5 (single-repo project: the ledger checkout counts as the code repo): accepted; it is what makes merge grants usable there.
+Ruling: phase 2 at notify now exits 1 on a failed configured send; run_watch then retries a failed once-only notice on its next tick instead of marking it sent: accepted as an improvement.
+Ruling: phase 2 fix-3 extra (text-tool skip off when the segment holds `$(` or a backtick) kept: it closes `echo $(gh pr merge 1)`.
+Ruling: phase 2 residuals accepted as same-uid limits, recorded in the plan's Risks: `Main` aliasing `main` on a case-insensitive remote; trust inputs changed by `git symbolic-ref`/`update-ref refs/remotes/origin/HEAD`, `include.path`, or editing `.git/config`.
+Ruling: phase 2 re-review-3 #1 [M] (a GraphQL merge mutation whose name is built from a variable passes the raw-merge fence) and #2 [M] (`git remote set-head origin --auto --no-auto <b>` passes) are not fixed within the 3-round cap; carried to the final review fix wave (step 7) with the auditor's fixes: deny `$` in a graphql `query=` value; allow only the exact `git remote set-head <name> (-a|--auto)` shape.

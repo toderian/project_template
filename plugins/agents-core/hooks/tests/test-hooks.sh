@@ -1499,6 +1499,105 @@ run_case "fence: running grants.py directly is denied" "${GIT_HOOK}" "$(git_payl
 run_case "fence: Write to the grant store is denied" "${WRITE_HOOK}" \
   "$(file_payload "${HOME}/.local/state/agents-template/grants/k/task-A-1.json")" 2
 
+# Raw merges: denied in an armed run or a supervised session, untouched otherwise
+MG_GUARD="${WORKDIR}/merge-guard"; mkdir -p "${MG_GUARD}"; printf 'state\t/x/state.md\n' > "${MG_GUARD}/sess-armed"
+printf 'state\t/x/state.md\n' > "${MG_GUARD}/sess-done"; printf 'kind=DONE\n' > "${MG_GUARD}/sess-done.status"
+# merge_case <label> <session> <command> <expected exit> [env assignments...]
+merge_case() {
+  local label="$1" sid="$2" cmd="$3" want="$4" out rc; shift 4
+  out=$(jq -n --arg s "${sid}" --arg c "${cmd}" '{session_id: $s, tool_input: {command: $c}}' \
+    | env -u AGENTS_SUPERVISOR AGENTS_RUN_GUARD_DIR="${MG_GUARD}" "$@" "${BASH_BIN}" "${GIT_HOOK}" 2>&1); rc=$?
+  check "${label}" "${want}" "${rc}"
+  [ "${rc}" = 2 ] && [ "${want}" = 2 ] && { grep -q 'at pr merge' <<< "${out}" || check "${label}: names at pr merge" yes no; }
+}
+for cmd in 'gh pr merge 7 --squash' 'gh -R acme/code pr merge 7' 'bash -c "gh pr merge 7"' \
+  'gh api -X PUT repos/acme/code/pulls/7/merge' 'gh api repos/acme/code/merges -f base=main -f head=x' \
+  'gh api graphql -f query="mutation { mergePullRequest(input: {}) { clientMutationId } }"'; do
+  merge_case "merge fence: armed run denies: ${cmd}" sess-armed "${cmd}" 2
+done
+merge_case "merge fence: unarmed session is untouched" sess-none 'gh pr merge 7 --squash' 0
+merge_case "merge fence: a run marked DONE is untouched" sess-done 'gh pr merge 7 --squash' 0
+merge_case "merge fence: a supervised session is denied without a marker" sess-none 'gh pr merge 7' 2 AGENTS_SUPERVISOR=p1
+merge_case "merge fence: at pr merge stays allowed in an armed run" sess-armed 'at pr merge https://github.com/a/b/pull/7 --task T-1' 0
+merge_case "merge fence: gh pr view stays allowed in an armed run" sess-armed 'gh pr view 7 --json mergeable' 0
+merge_case "merge fence: a grep for the words stays allowed in an armed run" sess-armed "grep -rn 'gh pr merge' plugins/" 0
+merge_case "merge fence: a pipe into bash -c with the words is denied" sess-armed 'echo y | bash -c "gh pr merge 7"' 2
+merge_case "merge fence: a commit message naming gh pr merge stays allowed" sess-armed 'git commit -m "doc: gh pr merge is fenced"' 0
+for cmd in "awk 'BEGIN{system(\"gh pr merge 1\")}'" 'sed -n "1e gh pr merge 1" notes.md' 'echo gh pr merge 1 | bash' "printf 'gh pr merge 1' | sh" \
+  'gh api -X PUT repos/o/r/pulls/1/$(echo merge)' 'gh api -X PUT repos/o/r/pulls/1/`echo merge`' \
+  "python3 -c \"import subprocess; subprocess.run(['gh','pr','merge','1'])\"" 'node -e "require(1)" /merge' \
+  'gh alias set m "pr merge"' 'curl -H "Authorization: token $(gh auth token)" -X PUT https://api.github.com/x' \
+  'g=gh; $g pr merge 1' 'gh api -X PUT repos/o/r/pulls/1/merg${x}e'; do
+  merge_case "merge fence: armed run denies: ${cmd}" sess-armed "${cmd}" 2
+done
+merge_case "merge fence: echo of the words into a notes file stays allowed" sess-armed 'echo "gh pr merge" > notes.md' 0
+merge_case "merge fence: at pr merge with a variable url stays allowed" sess-armed 'at pr merge "$URL" --task T-1' 0
+for cmd in 'gh pr view "$url"' 'gh pr create --base "$b"' 'gh run view $id'; do
+  merge_case "merge fence: a gh command with a variable argument stays allowed: ${cmd}" sess-armed "${cmd}" 0
+done
+merge_case "merge fence: armed run denies: a variable in command position" sess-armed 'g=gh; ${g} api -X PUT "$p"' 2
+
+# Built words refused by shape: a variable or backtick in the gh pr subcommand slot, gh api with PUT or a built path
+for cmd in 'x=merge; gh pr $x 1' 'x=merge; gh pr "$x" 1' 'gh pr m${x}erge 1' 'gh pr `echo merge` 1' 'gh pr -R o/r merge 1' \
+  'gh pr "mer"ge 1' 'gh pr m\erge 1' 'echo $(gh pr merge 1)' 'm=merge; gh api -X PUT repos/o/r/pulls/1/$m' \
+  'gh api --method PUT repos/o/r/pulls/1/x' 'gh api -XPUT repos/o/r/pulls/1/x' 'gh api --method=put repos/o/r/x' \
+  'gh api repos/o/r/pulls/1/$m' 'gh api -H "Accept: x" "repos/o/r/pulls/$n/x"'; do
+  merge_case "merge fence: armed run denies a built word: ${cmd}" sess-armed "${cmd}" 2
+done
+for cmd in 'gh api repos/o/r/pulls/1' 'gh api -X GET repos/o/r/pulls/1 --jq .state' 'gh api graphql -f query="{ viewer { login } }" -f id=$ID' \
+  'gh pr create --base "$b" --body "use `at pr merge`"'; do
+  merge_case "merge fence: stays allowed in an armed run: ${cmd}" sess-armed "${cmd}" 0
+done
+
+# The one force push allowed, destination pinned: `git push --force-with-lease=refs/heads/<b>:<sha> origin
+# <b>:refs/heads/<b>` of a Stack: branch of an armed run
+LS_LEDGER="${WORKDIR}/lease-ledger"; LS_REPO="${WORKDIR}/lease-code"; LS_SHA=$(printf '%040d' 7)
+mkdir -p "${LS_LEDGER}/.config"; git -C "${LS_LEDGER}" init -q
+for b in next main integ refs/heads/main heads/main tags/v1 upstream/x; do printf 'Stack: %s u feat %s\n' "${b}" "${LS_SHA}"; done > "${LS_LEDGER}/state.md"
+printf '| Repo | Default branch | Integration branch |\n|---|---|---|\n| code | main | integ |\n' > "${LS_LEDGER}/.config/repos.project.md"
+git init -q -b main "${LS_REPO}"; git -C "${LS_REPO}" -c user.email=t@example.com -c user.name=t commit -q --allow-empty -m base
+git init -q -b main "${LS_REPO}-nohead"  # a clone with no origin/HEAD
+git -C "${LS_REPO}" update-ref refs/remotes/origin/main HEAD
+git -C "${LS_REPO}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git -C "${LS_REPO}" remote add upstream /nowhere
+printf 'state\t%s\n' "${LS_LEDGER}/state.md" > "${MG_GUARD}/sess-stack"
+lease_case() { # lease_case <label> <session> <command> <expected exit> [cwd]
+  local rc; jq -n --arg s "$2" --arg c "$3" --arg d "${5:-${LS_REPO}}" '{session_id: $s, cwd: $d, tool_input: {command: $c}}' \
+    | env -u AGENTS_SUPERVISOR AGENTS_RUN_GUARD_DIR="${MG_GUARD}" "${BASH_BIN}" "${GIT_HOOK}" >/dev/null 2>&1; rc=$?
+  check "$1" "$4" "${rc}"
+}
+pinned() { printf 'git push --force-with-lease=refs/heads/%s:%s origin %s:refs/heads/%s' "$1" "${LS_SHA}" "$1" "$1"; }
+lease_case "stack lease: the pinned form passes for a Stack: branch of the armed run" sess-stack "$(pinned next)" 0
+lease_case "stack lease: the unpinned form is denied" sess-stack "git push --force-with-lease=next:${LS_SHA} origin next" 2
+lease_case "stack lease: a pinned form with a mismatched destination is denied" sess-stack \
+  "git push --force-with-lease=refs/heads/next:${LS_SHA} origin next:refs/heads/main" 2
+lease_case "stack lease: --force is denied" sess-stack "git push --force origin next" 2
+lease_case "stack lease: a +refspec is denied" sess-stack "git push origin +next" 2
+lease_case "stack lease: a lease with another refspec is denied" sess-stack "git push --force-with-lease=next:${LS_SHA} origin next:main" 2
+lease_case "stack lease: a branch with no Stack: line is denied" sess-stack "$(pinned other)" 2
+lease_case "stack lease: the default branch is denied" sess-stack "$(pinned main)" 2
+lease_case "stack lease: an integration branch is denied" sess-stack "$(pinned integ)" 2
+lease_case "stack lease: an unarmed session is denied" sess-none "$(pinned next)" 2
+lease_case "stack lease: a full ref name of the default branch is denied" sess-stack "$(pinned refs/heads/main)" 2
+lease_case "stack lease: heads/<default> is denied" sess-stack "$(pinned heads/main)" 2
+lease_case "stack lease: tags/<tag> is denied" sess-stack "$(pinned tags/v1)" 2
+lease_case "stack lease: a branch named after a remote (upstream/x) is denied" sess-stack "$(pinned upstream/x)" 2
+lease_case "stack lease: an unknown push directory (cd /tmp) is denied" sess-stack "cd /tmp && $(pinned next)" 2
+lease_case "stack lease: a checkout with no origin/HEAD is denied" sess-stack "$(pinned next)" 2 "${LS_REPO}-nohead"
+
+# The lease trusts origin/HEAD and agents.protectedBranches: an armed run may not change them
+for cmd in 'git remote set-head origin work' 'git remote set-head origin -d' 'git config agents.protectedBranches none' \
+  'git config --global Agents.ProtectedBranches x' 'git config --unset agents.protectedBranches' \
+  'git config set agents.protectedBranches get' 'git -C /x config --local --add agents.protectedBranches y' \
+  'git config --remove-section agents' 'git config --edit'; do
+  lease_case "trust inputs: armed run denies: ${cmd}" sess-armed "${cmd}" 2
+done
+for cmd in 'git remote set-head origin --auto' 'git remote set-head origin -a' 'git config --get agents.protectedBranches' \
+  'git config agents.protectedBranches' 'git config --local --get agents.protectedBranches' 'git config user.name x'; do
+  lease_case "trust inputs: stays allowed in an armed run: ${cmd}" sess-armed "${cmd}" 0
+done
+lease_case "trust inputs: an unarmed session may set them" sess-none 'git config agents.protectedBranches none' 0
+
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------

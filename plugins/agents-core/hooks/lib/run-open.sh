@@ -44,3 +44,11 @@ run_guard_open() {
     esac
   done < "$1"
 }
+
+# run_guard_armed <session>: true when <session> armed the run guard (a marker in the guard dir) and the run is not
+# marked DONE. Used by block-dangerous-git.sh to fence the raw merge commands in an armed run.
+run_guard_armed() {
+  local dir="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/run-guard}" s
+  s=$(printf '%s' "$1" | tr -cd 'A-Za-z0-9._-')
+  [ -n "${s}" ] && [ -f "${dir}/${s}" ] && ! run_guard_done "${dir}/${s}"
+}

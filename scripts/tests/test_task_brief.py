@@ -59,7 +59,10 @@ class RunState(unittest.TestCase):
         tmp = fresh(git=True); run(tmp, "run-state", "init", "TST-003")
         sha = subprocess.run(["git", "-C", str(tmp), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
         s = (tmp / STATE).read_text().replace("| 1 | pending | 0 | — | — | — | 0 | — | — |", f"| 1 | committed | 1 | PASS | PASS | n/a | 0 | {sha} | — |")
-        (tmp / STATE).write_text(s + "Phase 1: complete (review clean)\nRuling: keep helper — smaller diff — cost if wrong: duplicate parsing\nDecision: restart the lab stack — chose restart over reseed — why: 4 min vs 20 — cost if wrong: one rerun\nInterface: Validator.validate(w) -> Result\n")
+        (tmp / STATE).write_text(s + "Phase 1: complete (review clean)\nRuling: keep helper — smaller diff — cost if wrong: duplicate parsing\nDecision: restart the lab stack — chose restart over reseed — why: 4 min vs 20 — cost if wrong: one rerun\nInterface: Validator.validate(w) -> Result\n"
+            "PR: https://github.com/a/b/pull/1\nMerge pending: https://github.com/a/b/pull/1 feat no merge grant\n"
+            "Merged: https://github.com/a/b/pull/1 abc 2026-12-01T10:00:00+0000 grant=TST-003\n"
+            "Stack: next https://github.com/a/b/pull/1 feat " + "0" * 40 + "\nVerified: PASS 2026-12-01T10:00:00+00:00\n")
         c = run(tmp, "run-state", "check", "TST-003"); self.assertEqual(c.returncode, 0, c.stderr)
     def test_check_without_git_only_warns_on_commit(self):
         tmp = fresh(); run(tmp, "run-state", "init", "TST-003")

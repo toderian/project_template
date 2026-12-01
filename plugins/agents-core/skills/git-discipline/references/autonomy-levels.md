@@ -22,7 +22,7 @@ Default: **L1 local dev**.
 
 No autonomy level in this convention authorizes:
 
-- merge
+- merge, except the two rules in [Merges](#merges)
 - deploy
 - release or publish packages
 - mark a PR ready for review
@@ -33,6 +33,25 @@ No autonomy level in this convention authorizes:
 
 These actions require explicit user instruction at the time of action, and some may still be blocked by
 runtime policy or project rules.
+
+## Merges
+
+Merges sit outside the ladder. A run merges only through `at pr merge <PR-URL> --task <ID>`, which holds
+the gates; in an armed run or a supervised session the Bash hook denies a raw `gh pr merge` or a `gh api`
+merge call.
+
+- **Hub PRs:** the run opens the hub PR, merges it on the remote and deletes the remote branch, at
+  every level and with no grant. Never ask about one. A hub PR is a PR of the repo the owner marked
+  (`! at grant hub <path>` records its host/owner/name), or a PR of a ledger repo whose code lives
+  elsewhere that touches only `docs/` or `.config/` and at least one file under `docs/tasks_manager/`;
+  anything else is a code PR. A fork PR never merges. A refused hub PR is fixed and retried, never
+  handed to the owner.
+- **Code-repo PRs:** a merge needs the owner's merge grant for the task or its pack (`allow merge
+  <ID>` typed alone, or `! at grant merge <ID>`), and `at pr merge` then checks the repo, the `PR:`
+  line, green CI, the review stamp and a passed verify.
+- **Without the grant, or with a failed gate,** the PR waits for the owner as a `Merge pending:` line
+  and the owner is notified once. That never stops the run: work that needs the PR continues on its
+  branch (`at pr stack <PR-URL> --branch <next> --task <ID>`), and its own PR uses that branch as base.
 
 ## Level Details
 
@@ -78,7 +97,7 @@ to repair there.
 L3 includes L2 and may open or update draft PRs for the approved branch. It may update a draft PR body,
 link relevant task/docs context, inspect PR checks, and report PR validation status.
 
-L3 must stop before ready-for-review, merge, deploy, release, broad reviewer assignment, or branch
+L3 must stop before ready-for-review, a merge outside [Merges](#merges), deploy, release, broad reviewer assignment, or branch
 protection changes. Draft PR creation is an allowed stop point, not permission to complete delivery.
 
 ## Resolution Precedence

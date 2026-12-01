@@ -631,7 +631,7 @@ assert_eq "$(tr '\n' '|' < "$NLOG")" "arg=--to|arg=the owner|arg=last title|" "a
 assert_missing "$NT/pwned" "at notify: the command is not read by a shell"
 assert_missing "$NT/out" "at notify: no redirect is applied"
 printf 'x' | AGENTS_NOTIFY_CMD="exit 9" at notify t >/dev/null 2>&1
-assert_eq "$?" "0" "at notify exits 0 when the command fails"
+assert_eq "$?" "1" "at notify exits 1 when the configured command fails"
 mkdir "$NT/repo" "$NT/other" && git -C "$NT/repo" init -q && git -C "$NT/repo" config agents.notifyCommand "$NT/send.sh"
 : > "$NLOG"; (cd "$NT/repo" && printf 'b' | env -u AGENTS_NOTIFY_CMD "$NAT" notify "from git config" >/dev/null 2>&1)
 assert_contains "$NLOG" "from git config" "at notify reads git config agents.notifyCommand in its own cwd"
@@ -639,6 +639,7 @@ assert_contains "$NLOG" "from git config" "at notify reads git config agents.not
 GD="$NT/g"; mkdir "$GD"; gnotify() { printf 'b\n' | AGENTS_RUN_GUARD_DIR="$GD" "$NAT" notify "$@" >/dev/null 2>&1; }
 : > "$NLOG"; export AGENTS_NOTIFY_CMD="$NT/send.sh"
 gnotify ev --event k1 --session s1; gnotify ev --event k1 --session s1
+assert_eq "$?" "0" "at notify --event exits 0 for an event sent earlier"
 assert_eq "$(grep -c '^ev$' "$NLOG")" "1" "at notify --event sends once"
 gnotify ev2 --event '../x' --session s1; gnotify ev2 --event k --session '../s'
 assert_eq "$(grep -c '^ev2$' "$NLOG")" "0" "at notify refuses an event key or session that is not a plain name: nothing sent"
@@ -661,10 +662,10 @@ chmod 700 "$NT/g2/s5.sent"
 mkdir "$NT/elsewhere" "$NT/g3"; ln -s "$NT/elsewhere" "$NT/g3/s6.sent"; GD="$NT/g3"; : > "$NLOG"; gnotify ev8 --event k8 --session s6
 assert_eq "$(grep -c '^ev8$' "$NLOG")" "1" "at notify: a symlinked .sent still sends"
 assert_eq "$(ls "$NT/elsewhere" | wc -l | tr -d ' ')" "0" "at notify does not create a key through a symlinked .sent"
-# a hanging command and its child are gone after the timeout, and the caller exits 0
+# a hanging command and its child are gone after the timeout, and the send counts as failed (exit 1)
 printf '#!/bin/sh\nsleep 30 &\necho $! > "%s/childpid"\nsleep 30\n' "$NT" > "$NT/hang.sh"; chmod +x "$NT/hang.sh"
 SECONDS=0; printf 'b' | AGENTS_NOTIFY_CMD="$NT/hang.sh" AGENTS_NOTIFY_TIMEOUT=0.5 "$NAT" notify t >/dev/null 2>&1
-assert_eq "$?" "0" "at notify exits 0 after a timeout"
+assert_eq "$?" "1" "at notify exits 1 after a timeout"
 assert_eq "$([ "$SECONDS" -lt 5 ] && echo fast)" "fast" "at notify returns shortly after AGENTS_NOTIFY_TIMEOUT"
 for _ in $(seq 20); do kill -0 "$(cat "$NT/childpid")" 2>/dev/null || break; sleep 0.1; done
 assert_eq "$(kill -0 "$(cat "$NT/childpid")" 2>/dev/null && echo alive || echo gone)" "gone" "at notify kills the child of a timed-out command"
@@ -2289,11 +2290,12 @@ assert_eq "$(ga check owner-only --reason 'push' --line '**Owner only:** merge, 
 # is_hub: fail closed
 hub() { (cd "$GA" && printf '%s\n' "${@:3}" | env -u AGENTS_SUPERVISOR $1 XDG_STATE_HOME="$GA_STATE" AGENTS_SUP_DIR="$GA_STATE/sup" \
   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$REPO/plugins/agents-core/bin/at" grant check hub --repo "$2" \
-  --state "$WORKDIR/ga-state.md" >/dev/null 2>&1; echo $?); }
+  --pr "${HUB_PR:-https://github.com/acme/none/pull/1}" --state "$WORKDIR/ga-state.md" >/dev/null 2>&1; echo $?); }
 printf -- '---\ncode_repo: %s\n---\n' "$GA_CODE" > "$WORKDIR/ga-state.md"
-assert_eq "$(hub X=1 "$GA" docs/a.md .config/b.md)" "0" "is_hub: ledger repo, code elsewhere, docs-only PR -> hub"
+assert_eq "$(hub X=1 "$GA" docs/tasks_manager/a.md .config/b.md)" "0" "is_hub: ledger repo, code elsewhere, docs-only PR touching the ledger -> hub"
+assert_eq "$(hub X=1 "$GA" docs/a.md .config/b.md)" "1" "is_hub: a docs-only PR that does not touch docs/tasks_manager/ -> not hub"
 assert_eq "$(hub X=1 "$GA" docs/a.md src/main.py)" "1" "is_hub: the same repo with a PR that touches code -> not hub"
-assert_eq "$(hub AGENTS_SUPERVISOR=p1 "$GA" src/main.py)" "0" "is_hub: the active supervisor profile's hub -> hub"
+assert_eq "$(hub AGENTS_SUPERVISOR=p1 "$GA" src/main.py)" "1" "is_hub: the supervisor profile's hub alone no longer makes a hub PR"
 # the slug differs from the checkout's directory name (dash vs underscore): only .local/repos.map decides
 GA_MIX="$WORKDIR/grant_mixed"; mkdir -p "$GA_MIX/docs/tasks_manager"; git -C "$GA_MIX" init -q
 printf -- '---\ntask: GAT-002\n---\n| Repos | grant-mixed |\n' > "$WORKDIR/ga-state.md"
@@ -2310,19 +2312,252 @@ printf -- '---\ncode_repo: %s\n---\n' "$WORKDIR/grant-mixed-wt" > "$WORKDIR/ga-s
 assert_eq "$(hub X=1 "$GA_MIX" docs/a.md)" "1" "is_hub: code_repo naming a worktree of the same repo -> not hub"
 printf '| Repos | grant-mixed, grant-code |\n' > "$WORKDIR/ga-state.md"
 printf 'grant-mixed: %s\ngrant-code: %s\n' "$GA_MIX" "$GA_CODE" > "$GA_MIX/.local/repos.map"
-assert_eq "$(hub X=1 "$GA_MIX" docs/a.md)" "0" "is_hub: a Repos slug mapped to another checkout counts as code elsewhere"
+assert_eq "$(hub X=1 "$GA_MIX" docs/tasks_manager/a.md)" "0" "is_hub: a Repos slug mapped to another checkout counts as code elsewhere"
 assert_eq "$(hub X=1 "$GA_CODE" docs/a.md)" "1" "is_hub: a single repo without the ledger -> not hub"
 git -C "$GA_CODE" config agents.hubRepo true
 assert_eq "$(hub X=1 "$GA_CODE" src/main.py)" "1" "is_hub: a git config marker no longer counts"
-assert_eq "$(ga hub "$GA_CODE" | tail -1)" "rc=0" "at grant hub marks a checkout"
-assert_eq "$(hub X=1 "$GA_CODE" src/main.py)" "0" "is_hub: the owner's at grant hub marker -> hub"
+assert_eq "$(ga hub "$GA_CODE" | tail -1)" "rc=1" "at grant hub refuses a checkout with no origin to read the identity from"
+git -C "$GA_CODE" remote add origin git@github.com:Acme/grant-code.git
+assert_eq "$(ga hub "$GA_CODE")" $'Recorded for '"$GA_CODE"$': this repo (github.com/acme/grant-code) is the hub\nrc=0' \
+  "at grant hub records the origin's host/owner/name"
+assert_eq "$(HUB_PR=https://github.com/acme/grant-code/pull/3 hub X=1 "$GA_CODE" src/main.py)" "0" "is_hub: a PR of the recorded repo -> hub"
+assert_eq "$(HUB_PR=https://ghe.example.com/acme/grant-code/pull/3 hub X=1 "$GA_CODE" src/main.py)" "1" \
+  "is_hub: the same owner/name on another host -> not hub"
+assert_eq "$(hub X=1 "$GA_CODE" src/main.py)" "1" "is_hub: a PR of another repo, whatever checkout it is checked in -> not hub"
 ga unhub "$GA_CODE" >/dev/null
-assert_eq "$(hub X=1 "$GA_CODE" src/main.py)" "1" "is_hub: at grant unhub removes the marker"
+assert_eq "$(HUB_PR=https://github.com/acme/grant-code/pull/3 hub X=1 "$GA_CODE" src/main.py)" "1" "is_hub: at grant unhub removes the marker"
 assert_eq "$(ga check hub --repo "$GA" --state "$WORKDIR/missing.md" | tail -1)" "rc=1" "check hub: an unreadable state file fails closed"
 # sessions the supervisor starts carry AGENTS_NO_OWNER_INPUT=1
 assert_eq "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import sup_workers as w, sup_guard as g
 print(w.clean_env()["AGENTS_NO_OWNER_INPUT"], g.launcher_env({"PATH": "/usr/bin"})["AGENTS_NO_OWNER_INPUT"])' "$REPO/plugins/agents-core/lib")" \
   "1 1" "supervisor workers and supervisor sessions get AGENTS_NO_OWNER_INPUT=1"
+
+# --- at pr merge | stack | status: the merge gate, with gh stubbed ------------
+# Ledger checkout .../hub (gh names it acme/hub, origin github.com/acme/hub), code checkout .../code (acme/code) with a
+# local bare origin. The stub logs `GH_HOST=<host> <args>` per call.
+PRD="$WORKDIR/pr"; PRH="$PRD/hub"; PRC="$PRD/code"; PR_GH="$PRD/gh"; PR_XDG="$PRD/xdg"; PR_LOG="$PRD/notes.log"
+mkdir -p "$PRH/docs/tasks_manager/_todos" "$PRH/docs/tasks_manager/_runs/PRT-001" "$PRH/docs/tasks_manager/_runs/PRT-002" \
+  "$PR_GH" "$PRD/bin" "$PRD/guard" "$PR_XDG"
+git -C "$PRH" init -q; git -C "$PRH" remote add origin https://github.com/acme/hub.git
+git init -q --bare -b main "$PRD/origin.git"; git clone -q "$PRD/origin.git" "$PRC" 2>/dev/null
+prg() { git -C "$PRC" -c user.email=t@example.com -c user.name=t "$@"; }
+prg switch -q -c main; echo a > "$PRC/a.txt"; prg add a.txt; prg commit -qm base; prg push -q origin main
+git -C "$PRC" remote set-head origin main  # a clone of an empty bare repo has no origin/HEAD; the lease push needs it
+prg switch -q -c feat; echo b > "$PRC/b.txt"; prg add b.txt; prg commit -qm feat; prg push -q origin feat
+FEAT_SHA="$(git -C "$PRC" rev-parse feat)"; prg switch -q main
+printf '# PRT-001\n\n## Execution log\n\n### 2026-12-01 - Verification\n\nVerdict: PASS\n' > "$PRH/docs/tasks_manager/_todos/PRT-001-F_x.md"
+touch "$PRH/docs/tasks_manager/_todos/PRT-002-F_y.md"
+PR_STATE="$PRH/docs/tasks_manager/_runs/PRT-001/state.md"; PR_STATE2="$PRH/docs/tasks_manager/_runs/PRT-002/state.md"
+CODE=https://github.com/acme/code/pull; HUB=https://github.com/acme/hub/pull
+{ printf -- '---\ntask: PRT-001\ncode_repo: %s\n---\n| 1 | committed |\n' "$PRC"
+  for n in 1 2 3 5 6 23; do echo "PR: $HUB/$n"; done
+  for n in 6 7 8 9 10 11 12 13 14 16 17 18 19 20 21 27 30; do echo "PR: $CODE/$n"; done; } > "$PR_STATE"
+printf -- '---\ntask: PRT-002\n---\n| 1 | committed |\nPR: %s/4\nPR: %s/24\n' "$HUB" "$CODE" > "$PR_STATE2"
+cat > "$PRD/bin/gh" <<'SH'
+#!/bin/bash
+echo "GH_HOST=$GH_HOST $*" >> "$GH_DIR/calls.log"
+[ -f "$GH_DIR/broken" ] && { echo 'not json'; exit 0; }
+case "$1 $2" in
+  "repo view") if [ "${3#-}" != "$3" ]; then printf '{"nameWithOwner":"%s"}\n' "$(cat .gh-repo 2>/dev/null || echo "acme/$(basename "$PWD")")"
+    else printf '{"nameWithOwner":"%s","defaultBranchRef":{"name":"main"},"viewerDefaultMergeMethod":"SQUASH","mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false}\n' "$3"; fi ;;
+  "pr view") n=${3##*/}; [ -f "$GH_DIR/pr-$n.json" ] || { echo "no PR $n" >&2; exit 1; }
+    if [ -f "$GH_DIR/pr-$n.next" ]; then c=$(( $(cat "$GH_DIR/count-$n" 2>/dev/null || echo 0) + 1 )); echo "$c" > "$GH_DIR/count-$n"
+      [ "$c" -ge 2 ] && mv "$GH_DIR/pr-$n.next" "$GH_DIR/pr-$n.json"; fi
+    if [ -f "$GH_DIR/merged-$n" ]; then [ -f "$GH_DIR/fail-after" ] && { echo "HTTP 502" >&2; exit 1; }
+      echo '{"state":"MERGED","mergeCommit":{"oid":"m3rg3d"}}'; else cat "$GH_DIR/pr-$n.json"; fi ;;
+  "pr merge") touch "$GH_DIR/merged-${3##*/}" ;;
+  "api -X") ;;
+  *) exit 1 ;;
+esac
+SH
+printf '#!/bin/sh\n{ echo "$1"; cat; } >> "%s"\n' "$PR_LOG" > "$PRD/bin/note"; chmod +x "$PRD/bin/gh" "$PRD/bin/note"
+prj() { # prj <n|n.next> [key=<json>]...: an open, mergeable, green PR of acme/code from feat, then the overrides
+  python3 - "$PR_GH/pr-$1" "${1%.*}" "$FEAT_SHA" "${@:2}" <<'PY'
+import json, sys
+path = sys.argv[1] if sys.argv[1].endswith(".next") else sys.argv[1] + ".json"
+d = {"url": f"https://github.com/acme/code/pull/{sys.argv[2]}", "number": int(sys.argv[2]), "state": "OPEN",
+     "mergeable": "MERGEABLE", "isCrossRepository": False, "headRefName": "feat", "headRefOid": sys.argv[3],
+     "baseRefName": "main", "files": [{"path": "src/a.py"}], "changedFiles": 1, "commits": [{"committedDate": "2026-12-01T10:00:00Z"}],
+     "statusCheckRollup": [{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}], "mergeCommit": None}
+for kv in sys.argv[4:]:
+    k, v = kv.split("=", 1)
+    d[k] = json.loads(v)
+json.dump(d, open(path, "w"))
+PY
+}
+pr_at() { # pr_at <args...>: `at pr` in the ledger checkout; stdout+stderr, then "rc=<code>". PR_SID, PR_NOTE override.
+  (cd "$PRH" && env -u AGENTS_SUPERVISOR PATH="$PRD/bin:$PATH" GH_DIR="$PR_GH" XDG_STATE_HOME="$PR_XDG" AT_PR_POLL_SECONDS=0.1 \
+    AGENTS_SUP_DIR="$PR_XDG/sup" AGENTS_RUN_GUARD_DIR="$PRD/guard" AGENTS_NOTIFY_CMD="${PR_NOTE-$PRD/bin/note}" \
+    CLAUDE_CODE_SESSION_ID="${PR_SID:-}" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_COMMITTER_NAME=t \
+    GIT_COMMITTER_EMAIL=t@example.com "$REPO/plugins/agents-core/bin/at" pr "$@" 2>&1
+    echo "rc=$?")
+}
+pr_owner() { (cd "$PRH" && XDG_STATE_HOME="$PR_XDG" AGENTS_SUP_DIR="$PR_XDG/sup" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+  "$REPO/plugins/agents-core/bin/at" grant "$@" 2>&1); }
+# hub PRs: the owner's marker records the repo identity; no grant needed
+assert_stdout_contains "$(pr_owner hub "$PRH")" "this repo (github.com/acme/hub) is the hub" "at grant hub records and shows the hub's host/owner/name"
+prj 1 url="\"$HUB/1\"" headRefName='"docs-x"' statusCheckRollup='[]'
+PR_OUT="$(pr_at merge "$HUB/1" --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "merged $HUB/1 (hub)" "pr merge: a clean hub PR (recorded identity) with no checks merges without a grant"
+assert_stdout_contains "$PR_OUT" "rc=0" "pr merge: a hub merge exits 0"
+assert_contains "$PR_GH/calls.log" "GH_HOST=github.com pr merge $HUB/1 --squash --match-head-commit $FEAT_SHA" \
+  "pr merge: the repo's default method (squash, with merge commits also allowed), on the url's host, pinned to the head"
+assert_contains "$PR_GH/calls.log" "api -X DELETE repos/acme/hub/git/refs/heads/docs-x" "pr merge: the remote branch is deleted"
+assert_contains "$PR_STATE" "Merged: $HUB/1 m3rg3d " "pr merge: Merged: is written to state.md"
+: > "$PR_LOG"
+prj 2 url="\"$HUB/2\"" mergeable='"CONFLICTING"'
+PR_OUT="$(pr_at merge "$HUB/2" --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "refused $HUB/2 (hub): conflicts" "pr merge: a hub PR with a conflict is refused"
+assert_stdout_contains "$PR_OUT" "rc=3" "pr merge: a hub refusal exits 3"
+prj 3 url="\"$HUB/3\"" statusCheckRollup='[{"name":"lint","status":"COMPLETED","conclusion":"FAILURE"}]'
+assert_stdout_contains "$(pr_at merge "$HUB/3" --task PRT-001)" "(hub): checks failed: lint" "pr merge: a hub PR with a failed check is refused"
+assert_eq "$(grep -c "^Merge pending: $HUB/" "$PR_STATE")" "0" "pr merge: a hub refusal writes no Merge pending: (D6)"
+assert_eq "$(grep -c . "$PR_LOG")" "0" "pr merge: a hub refusal never notifies the owner (D6)"
+# a hub PR right after its push: pending checks and an unknown mergeable state are waited for, then decided
+prj 5 url="\"$HUB/5\"" mergeable='"UNKNOWN"' statusCheckRollup='[{"name":"ci","status":"IN_PROGRESS","conclusion":""}]'
+prj 5.next url="\"$HUB/5\""
+assert_stdout_contains "$(pr_at merge "$HUB/5" --task PRT-001)" "merged $HUB/5 (hub)" "pr merge: a hub PR that turns green while polled merges"
+prj 6 url="\"$HUB/6\"" statusCheckRollup='[{"name":"ci","status":"QUEUED","conclusion":""}]'
+assert_stdout_contains "$(pr_at merge "$HUB/6" --task PRT-001 --wait-max 0)" "(hub): checks pending: ci" "pr merge: a hub PR still pending after the wait is refused"
+prj 22 url="\"$HUB/22\""
+assert_stdout_contains "$(pr_at merge "$HUB/22" --task PRT-001)" "(hub): no \`PR: <url>\` line in state.md" "pr merge: a hub PR with no PR: line is refused"
+prj 23 url="\"$HUB/23\"" isCrossRepository=true
+assert_stdout_contains "$(pr_at merge "$HUB/23" --task PRT-001)" "fork PR (head in another repo)" "pr merge: a fork PR is refused"
+# the hub checkout repointed at the code repo (gh repo set-default): its checkout matches, but the identity does not
+echo acme/code > "$PRH/.gh-repo"; prj 24
+assert_stdout_contains "$(pr_at merge "$CODE/24" --task PRT-002)" "(code): " "pr merge: a code PR whose checkout's remote was repointed is not hub"
+rm "$PRH/.gh-repo"
+pr_owner unhub "$PRH" >/dev/null
+# the mixed ledger and code repo (no marker, no code elsewhere) is a code repo: no grant, refused
+prj 4 url="\"$HUB/4\""
+assert_stdout_contains "$(pr_at merge "$HUB/4" --task PRT-002)" "(code): " "pr merge: a mixed ledger and code repo with no marker is a code PR"
+assert_stdout_contains "$(pr_at merge "$HUB/4" --task PRT-002)" "no merge grant for PRT-002" "pr merge: ... refused without a grant"
+# a code PR without a grant: refused, Merge pending:, one notification for any number of refusals
+: > "$PR_LOG"
+prj 7; PR_OUT="$(pr_at merge "$CODE/7" --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "rc=3" "pr merge: a refused code PR exits 3"
+assert_stdout_contains "$PR_OUT" "at pr stack $CODE/7 --branch <next> --task PRT-001" "pr merge: the refusal carries the stacking hint"
+assert_contains "$PR_STATE" "Merge pending: $CODE/7 feat no merge grant for PRT-001" "pr merge: the code refusal writes Merge pending:"
+pr_at merge "$CODE/7" --task PRT-001 >/dev/null
+assert_eq "$(grep -c "^Merge waits for you: $CODE/7" "$PR_LOG")" "1" "pr merge: one notification per PR, however often it is refused"
+assert_eq "$(grep -c "^Merge pending: $CODE/7 " "$PR_STATE")" "1" "pr merge: the same refusal is written once"
+prj 6; pr_at merge "$CODE/6" --task PRT-001 >/dev/null  # stays pending for the status check below
+# stacking: the next branch starts at the PR head; its PR is opened on the PR's branch
+PR_OUT="$(pr_at stack "$CODE/7" --branch next --task PRT-001)"
+assert_eq "$(git -C "$PRC" rev-parse next 2>/dev/null)" "$FEAT_SHA" "pr stack: the new branch starts at the pending PR's head"
+assert_stdout_contains "$PR_OUT" "gh pr create --base feat --head next" "pr stack: its PR uses the pending PR's branch as base"
+assert_contains "$PR_STATE" "Stack: next $CODE/7 feat $FEAT_SHA" "pr stack: the Stack: line is written"
+assert_stdout_contains "$(pr_at stack "$CODE/7" --branch main --task PRT-001)" "rc=1" "pr stack: never names the default branch"
+for b in refs/heads/main heads/main tags/v1 notes/x origin/main HEAD @; do
+  assert_stdout_contains "$(pr_at stack "$CODE/7" --branch "$b" --task PRT-001)" "is not a plain branch name" \
+    "pr stack: refuses the ref path or symbolic name $b"
+done
+git -C "$PRC" remote add upstream "$PRD/origin.git"
+assert_stdout_contains "$(pr_at stack "$CODE/7" --branch upstream/x --task PRT-001)" "starts with a remote name" \
+  "pr stack: refuses a branch whose first part is a remote name"
+git -C "$PRC" remote remove upstream
+# the owner squash-merges the base: --rebase moves next onto the default branch in a temporary worktree
+prg switch -q next; echo c > "$PRC/c.txt"; prg add c.txt; prg commit -qm next; prg push -q origin next; prg switch -q main
+prg merge -q --squash feat >/dev/null; prg commit -qm "feat (squash)"; prg push -q origin main
+prj 7 state='"MERGED"' mergeCommit='{"oid":"5qu45h"}' mergedAt='"2026-12-01T12:00:00Z"'
+PR_HEAD_BEFORE="$(git -C "$PRC" rev-parse HEAD) $(git -C "$PRC" symbolic-ref HEAD)"
+PR_OUT="$(pr_at stack --rebase next --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "rebased next onto origin/main" "pr stack --rebase: rebases after a squash merge of the base"
+assert_eq "$(git -C "$PRC" rev-parse next~1)" "$(git -C "$PRC" rev-parse origin/main)" "pr stack --rebase: next sits on the new default branch"
+assert_eq "$(git -C "$PRC" log --format=%s origin/main..next | tr '\n' ' ')" "next " "pr stack --rebase: only next's own commit is left"
+assert_eq "$(git -C "$PRC" rev-parse HEAD) $(git -C "$PRC" symbolic-ref HEAD)" "$PR_HEAD_BEFORE" "pr stack --rebase: the main checkout's HEAD is unchanged"
+assert_eq "$(git -C "$PRC" worktree list | wc -l | tr -d ' ')" "1" "pr stack --rebase: the temporary worktree is gone"
+# --push: the lease push goes through the push hook; it passes only for this session's armed run
+PR_OUT="$(pr_at stack --push next --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "the push gate refused" "pr stack --push: refused by the push hook without an armed run"
+printf 'state\t%s\n' "$PR_STATE" > "$PRD/guard/sess-pr"
+PR_OUT="$(PR_SID=sess-pr pr_at stack --push next --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "pushed next with lease" "pr stack --push: the armed run's stacked branch is pushed with lease"
+assert_eq "$(git -C "$PRD/origin.git" rev-parse next)" "$(git -C "$PRC" rev-parse next)" "pr stack --push: origin has the rebased branch"
+assert_stdout_contains "$(pr_at stack --rebase main --task PRT-001)" "main is not a stacked branch of this run" \
+  "pr stack --rebase: a branch with no Stack: line is refused"
+# the owner merged the pending PR: at pr status writes Merged:
+PR_OUT="$(pr_at status --task PRT-001)"
+assert_contains "$PR_STATE" "Merged: $CODE/7 5qu45h 2026-12-01T12:00:00Z" "pr status: an owner merge writes Merged:"
+assert_stdout_lacks "$PR_OUT" "pending $CODE/7" "pr status: the merged PR no longer counts as pending"
+assert_stdout_contains "$PR_OUT" "pending $CODE/6" "pr status: a PR still open is listed"
+assert_stdout_contains "$PR_OUT" "rc=3" "pr status: exit 3 while a merge waits"
+# a code PR with every gate: grant, its PR: line, a successful check, the review stamp, verify PASS
+pr_owner merge PRT-001 >/dev/null
+git -C "$PRC" config agents.peerRequired true
+mkdir -p "$PRC/.git/agents/peer-reviewed"; touch "$PRC/.git/agents/peer-reviewed/$FEAT_SHA"
+: > "$PR_LOG"; prj 8
+PR_OUT="$(pr_at merge "$CODE/8" --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "merged $CODE/8 (code, under grant PRT-001)" "pr merge: a code PR with every gate merges under the grant"
+assert_contains "$PR_STATE" "Merged: $CODE/8 m3rg3d " "pr merge: the code merge writes Merged:"
+assert_contains "$PR_STATE" " grant=PRT-001" "pr merge: Merged: names the grant"
+assert_contains "$PR_LOG" "merged $CODE/8 under grant PRT-001" "pr merge: a granted code merge notifies the owner"
+# after the merge call returned 0, a failing follow-up still records the merge and notifies
+touch "$PR_GH/fail-after"; prj 20
+PR_OUT="$(pr_at merge "$CODE/20" --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "merged $CODE/20 (code" "pr merge: gh pr view failing after the merge is no refusal"
+assert_contains "$PR_STATE" "Merged: $CODE/20 - " "pr merge: ... Merged: is still written"
+assert_contains "$PR_LOG" "merged $CODE/20 under grant PRT-001" "pr merge: ... and the owner still notified"
+rm "$PR_GH/fail-after"
+prj 21; PR_NOTE=false pr_at merge "$CODE/21" --task PRT-001 >/dev/null
+assert_contains "$PR_STATE" "Note: merge notice failed for $CODE/21" "pr merge: a failed merge notice is noted in state.md"
+prj 27; PR_NOTE= pr_at merge "$CODE/27" --task PRT-001 >/dev/null
+assert_contains "$PR_STATE" "Merged: $CODE/27 " "pr merge: merges with no notify command configured"
+assert_stdout_lacks "$(cat "$PR_STATE")" "Note: merge notice failed for $CODE/27" "pr merge: no notify command configured is no failed notice"
+# gh pr view failing before the PR's kind is known: refused, but nothing for the owner (no line, no notice)
+: > "$PR_LOG"; PR_OUT="$(pr_at merge "$CODE/30" --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "refused $CODE/30 (kind unknown)" "pr merge: a gh failure before the kind is known is refused"
+assert_stdout_contains "$PR_OUT" "rc=3" "pr merge: ... exits 3"
+assert_stdout_lacks "$(cat "$PR_STATE")" "Merge pending: $CODE/30" "pr merge: ... writes no Merge pending:"
+assert_eq "$(grep -c . "$PR_LOG")" "0" "pr merge: ... sends no notice"
+gate() { # gate <n> <expected gate text> <desc> [key=<json>]...
+  prj "$1" "${@:4}"; local out; out="$(pr_at merge "$CODE/$1" --task PRT-001)"
+  assert_stdout_contains "$out" "$2" "$3"; assert_stdout_contains "$out" "rc=3" "$3 (exit 3)"
+}
+gate 9 "checks failed: ci" "pr merge: red CI is refused" statusCheckRollup='[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]'
+gate 10 "checks pending: ci" "pr merge: pending CI is refused" statusCheckRollup='[{"name":"ci","status":"IN_PROGRESS","conclusion":""}]'
+gate 11 "no successful CI check" "pr merge: a code PR with no checks is refused" statusCheckRollup='[]'
+gate 18 "no successful CI check" "pr merge: all-skipped checks are refused" \
+  statusCheckRollup='[{"name":"ci","status":"COMPLETED","conclusion":"SKIPPED"},{"name":"e2e","status":"COMPLETED","conclusion":"NEUTRAL"}]'
+gate 12 "mergeable state unknown" "pr merge: an unknown mergeable state is refused" mergeable='"UNKNOWN"'
+gate 15 "no \`PR: <url>\` line in state.md" "pr merge: a PR not in state.md is refused"
+gate 19 "fork PR (head in another repo)" "pr merge: a fork code PR is refused" isCrossRepository=true
+prj 16 url='"https://github.com/acme/other/pull/16"'
+assert_stdout_contains "$(pr_at merge https://github.com/acme/other/pull/16 --task PRT-001)" "repo is not the run's code_repo: or in its Repos row" \
+  "pr merge: a repo outside the run's repos is refused"
+rm "$PRC/.git/agents/peer-reviewed/$FEAT_SHA"
+gate 13 "no peer review stamp for ${FEAT_SHA:0:9}" "pr merge: a missing stamp under agents.peerRequired is refused"
+PID="$(git -C "$PRC" diff "$(git -C "$PRC" merge-base origin/main "$FEAT_SHA")" "$FEAT_SHA" -- :/ ':(top,exclude)docs/tasks_manager/' \
+  | git -C "$PRC" patch-id --verbatim | cut -d' ' -f1)"
+touch "$PRC/.git/agents/peer-reviewed/patch-$PID"; echo "PR: $CODE/25" >> "$PR_STATE"; prj 25
+assert_stdout_contains "$(pr_at merge "$CODE/25" --task PRT-001)" "merged $CODE/25 (code" "pr merge: a patch-id stamp of the diff against the PR base counts"
+git -C "$PRC" config agents.peerRequired false
+sed -i 's/^Verdict: PASS/Verdict: GAPS/' "$PRH/docs/tasks_manager/_todos/PRT-001-F_x.md"
+gate 14 "verify: latest Verification verdict is GAPS" "pr merge: verify GAPS is refused"
+printf '# PRT-001\n' > "$PRH/docs/tasks_manager/_todos/PRT-001-F_x.md"
+gate 14 "verify: no \`### … - Verification\` entry" "pr merge: a missing verify is refused"
+# a plan without the ledger: Verified: PASS must be readable and newer than the head commit
+mkdir -p "$PRH/docs/_plans/_runs/plan-x"; PLAN_STATE="$PRH/docs/_plans/_runs/plan-x/state.md"
+printf -- '---\ncode_repo: %s\n---\nPR: %s/17\nVerified: PASS yesterday\n' "$PRC" "$CODE" > "$PLAN_STATE"
+prj 17
+assert_stdout_contains "$(pr_at merge "$CODE/17" --task plan-x)" "verify: no readable \`Verified: PASS <ISO time>\` line" \
+  "pr merge: an unreadable Verified: line is refused"
+echo "Verified: PASS 2026-12-01T09:00:00+00:00" >> "$PLAN_STATE"
+assert_stdout_contains "$(pr_at merge "$CODE/17" --task plan-x)" "older than the PR head commit" "pr merge: a Verified: line older than the head is refused"
+# fail closed: gh missing or returning unparseable JSON is a refusal, never a merge
+mkdir -p "$PRD/nogh"; for t in git python3 bash dirname readlink; do ln -sf "$(command -v "$t")" "$PRD/nogh/$t"; done
+PR_OUT="$(cd "$PRH" && PATH="$PRD/nogh" XDG_STATE_HOME="$PR_XDG" "$PRD/nogh/bash" "$REPO/plugins/agents-core/bin/at" pr merge "$CODE/8" --task PRT-001 2>&1; echo "rc=$?")"
+assert_stdout_contains "$PR_OUT" "gh is not on PATH" "pr merge: no gh is refused"
+assert_stdout_contains "$PR_OUT" "rc=3" "pr merge: no gh exits 3"
+touch "$PR_GH/broken"
+assert_stdout_contains "$(pr_at merge "$CODE/26" --task PRT-001)" "returned unparseable JSON" "pr merge: unparseable gh JSON is refused"
+rm "$PR_GH/broken"
+assert_stdout_contains "$(pr_at merge not-a-url --task PRT-001)" "rc=2" "pr merge: a PR that is not a url is a usage error"
+assert_stdout_contains "$(pr_at merge "$CODE/8" --task NOPE-9)" "rc=1" "pr merge: no state.md for the task exits 1"
+# the seed allows the gated commands and keeps asking for a raw gh pr merge
+assert_eq "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["permissions"]; print(d["allow"], "Bash(gh pr merge*)" in d["ask"])' \
+  "$REPO/plugins/agents-core/seed/settings.json")" "['Bash(at pr merge:*)', 'Bash(at pr stack:*)', 'Bash(at pr status:*)'] True" \
+  "seed settings allow at pr merge|stack|status and keep the gh pr merge ask rule"
 
 # --- summary ----------------------------------------------------------------
 cd "$REPO" || exit 1

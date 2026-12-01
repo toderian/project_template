@@ -107,6 +107,16 @@ exists (the task ran through `agents-core:execute-plan`), copy its `Ruling:`, `D
 line, and add a `Base: <base_rev>` line (the `base_rev` of its front matter), so none of them is lost with the run directory
 (`at task report` reads them back from there and dates the report by `Base:`).
 
+### 6a. Merges
+
+When `docs/tasks_manager/_runs/<TASK-ID>/state.md` exists: open the hub PR if the hub branch is not the
+default one, record it in `state.md` as `PR: <url>`, and run `at pr merge <PR-URL> --task <TASK-ID>` on it
+in the same step (it waits up to 10 min for pending checks). A hub PR is never a
+question: on a refusal (a conflict, a failed check) fix it and retry once, then park it with a `Note:`.
+Then run `at pr status --task <TASK-ID>`. While it exits 3 (a code PR still `Merge pending:`), do not
+archive: keep the task in `_todos/` with `Status: in_progress`, add an execution-log line `Awaiting
+merge: <urls>`, list the URLs in the report, and come back here once `at pr status` exits 0.
+
 ### 7. Archive
 
 Update metadata:

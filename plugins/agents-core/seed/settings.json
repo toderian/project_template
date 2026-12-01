@@ -22,6 +22,11 @@
     "GIT_EDITOR": "true"
   },
   "permissions": {
+    "allow": [
+      "Bash(at pr merge:*)",
+      "Bash(at pr stack:*)",
+      "Bash(at pr status:*)"
+    ],
     "deny": [
       "Edit(./.creds/**)",
       "Bash(git push --force*)",

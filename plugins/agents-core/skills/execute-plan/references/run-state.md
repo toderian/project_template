@@ -87,9 +87,13 @@ Rules the validator enforces:
 - `Spec`, `Quality`, `Security` cells are `—` (not run yet), `n/a`, `PASS` or `FAIL`. A `Stage: both`
   reviewer's verdict fills both `Spec` and `Quality`.
 - A `committed` row has a SHA in `Commit`, and every SHA must exist in the repository.
-- Free lines after the table start with `Phase N:`, `Ruling:`, `Decision:`, `Interface:` or `Note:`.
-  Nothing else. `Ruling:` closes a review finding; `Decision:` records a choice you made where you
+- Free lines after the table start with `Phase N:`, `Ruling:`, `Decision:`, `Interface:`, `Note:`, or
+  one of the merge lines below. Nothing else. `Ruling:` closes a review finding; `Decision:` records a choice you made where you
   would otherwise have asked the owner (`<question> — <chosen> — why: … — cost if wrong: …`).
+- Merge lines: `PR: <url>` (written when you open a PR, hub PRs included; `at pr merge` merges only a
+  listed PR), `Verified: PASS <ISO time>` (a plan without the ledger, once verify passes), and the
+  lines `at pr` writes itself: `Merge pending: <url> <branch> <gate>` (a code PR that waits for the
+  owner), `Merged: <url> <sha> <time> [grant=<scope>]` and `Stack: <branch> <url> <base branch> <base sha>`.
 - `Agent` holds a subagent id when the runtime can resume by id (Claude Code); otherwise `—`.
   The scripted driver writes `waits` there for a row it parked only because a dependency is not
   committed: such a row reruns by itself once the dependency commits; clear the cell and it needs
