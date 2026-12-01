@@ -25,6 +25,7 @@ if [[ "$RUN_CLASSES" != "FixWave Lanes Marks ReviewConvergence TaskRun " ]]; the
 fi
 STEPS=(
   "python3 scripts/tests/test_codex_compat.py"
+  "python3 scripts/tests/test_codex_continuity.py"
   "for p in plugins/*/; do claude plugin validate \"\$p\" >/dev/null || exit 1; done; claude plugin validate . >/dev/null"
   "bash plugins/agents-core/hooks/tests/test-hooks.sh"
   "python3 scripts/tests/test_sync_todo_ledgers.py"

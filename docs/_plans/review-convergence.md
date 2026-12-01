@@ -170,7 +170,7 @@ An independent review of the expanded roadmap identified two sequencing issues i
 
 ## Proposed follow-up — Codex integration and task continuity
 
-Status: planned after the eight completed phases. Open a separate run ledger when implementation starts. Use template 1.23.1 as the comparison point. In the RedMesh Hub `graybox-fixes` VS Code thread, which loaded 1.19.5, two workers had finished by 15:44 UTC. Their results waited until the owner asked for status at 18:59. An earlier interruption followed an explicit credit limit. Measure these events separately.
+The [local continuity run](_runs/codex-task-continuity/state.md) tracks the work introduced in `73a9769`. The downstream dispatch additions in `46d0158` have a separate execution scope. Use template 1.23.1 as the comparison point. In the RedMesh Hub `graybox-fixes` VS Code thread, which loaded 1.19.5, two workers had finished by 15:44 UTC. Their results waited until the owner asked for status at 18:59. An earlier interruption followed an explicit credit limit. Measure these events separately.
 
 **Acceptance for an active session.** Give the coordinator two independent, harmless tasks. Ask for status between dispatch and worker completion, then send no more messages. Both results must be consumed, checked against their respective acceptance criteria, and closed out within the pilot time limit. A second owner prompt to advance either task fails the run. Repeat with the guard unavailable. If one task genuinely needs the owner, the other must still finish.
 

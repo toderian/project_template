@@ -73,6 +73,10 @@ def render_codex_hooks(claude_hooks: dict) -> dict:
     text = text.replace("${CLAUDE_PLUGIN_ROOT}", "${PLUGIN_ROOT}").replace("MultiEdit|", "")
     hooks = json.loads(text)
     hooks["hooks"] = {k: v for k, v in hooks.get("hooks", {}).items() if k in CODEX_HOOK_EVENTS}
+    for group in hooks["hooks"].get("Stop", []):
+        for hook in group.get("hooks", []):
+            if hook.get("command") == '"${PLUGIN_ROOT}"/hooks/run-guard.sh':
+                hook["command"] += " codex"
     return hooks
 
 def render_codex_agent(md_path: Path) -> str:

@@ -5,6 +5,8 @@
 #
 #   Run: WAITING <the background job or subagent that will report back>
 #   Run: BLOCKED <what only the owner can decide>
+# An unsupervised Codex coordinator waits for workers inside its current turn. A completion
+# notification alone does not establish that the client will start another parent turn.
 #
 # A merge is never a stop (D7): `Run: BLOCKED merge: …`, or a BLOCKED naming a PR url, is sent back with the
 # `at pr stack` hint. A strict run (an armed task has an `### Unattended run` section, or `at grant show <TASK>` reports
@@ -17,7 +19,7 @@
 # The DONE notice lists every `Merge pending:` PR of the run's state files with no `Merged:` line.
 #
 # A WAITING stop may carry `Needs you: <question>` just above its Run: line: the owner is notified (kind ASK)
-# once per distinct question, and the stop stays WAITING.
+# once per distinct question, including when Codex must continue waiting inside its turn.
 #
 # A supervised worker (AGENTS_SUPERVISOR set) may also end on `Run: HANDOFF` as its last line: it passed its
 # context budget and handed off in state.md; the supervisor's watcher starts a fresh session for the task.
@@ -49,6 +51,8 @@
 umask 077  # the guard dir and its files hold message text: private
 GUARD_DIR="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/run-guard}"
 MAX_SENT_BACK=5
+CODEX_IN_TURN=""
+[ "${1:-}" = codex ] && [ -z "${AGENTS_SUPERVISOR:-}" ] && CODEX_IN_TURN=1
 
 IFS= read -r -d '' INPUT || true  # read first, with a builtin: an unread payload breaks the writer's pipe
 [ -d "${GUARD_DIR}" ] || { echo '{}'; exit 0; }
@@ -369,7 +373,9 @@ if [ -n "${DECLARED}" ]; then
   # the kind is the keyword right after `Run:`, not any word of the line
   DECL_TEXT=$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED)[*_`]*[[:space:]:-]+//')
   DECL_KIND=$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED).*/\1/')
-  if [ "${DECL_KIND}" = BLOCKED ]; then
+  if [ "${DECL_KIND}" = WAITING ] && [ -n "${CODEX_IN_TURN}" ]; then
+    SEND_BACK=wait
+  elif [ "${DECL_KIND}" = BLOCKED ]; then
     LEAD='^[*_`]*(owner(-only)?[*_`]*:[[:space:]]*)?'
     MERGE_WORD="${LEAD}(code-repo[[:space:]]+)?merge"
     if printf '%s' "${DECL_TEXT}" | grep -qiE "${LEAD}code-repo[[:space:]]+merge([^a-z]|\$)"; then
@@ -414,19 +420,21 @@ elif supervisor_park_id; then
   write_status WAITING "supervisor: ${PARK_ID}"
   echo '{}'
   exit 0
-elif [ -n "${DECLARED}" ] && [ -z "${SEND_BACK}" ]; then
-  rm -f "${COUNT_FILE}"
-  # a park the supervisor refused is an ordinary WAITING: the watchdog must not take it for a parked session
-  [ -n "${AGENTS_SUPERVISOR:-}" ] && case "${DECL_TEXT}" in supervisor:*) DECL_TEXT="not parked: ${DECL_TEXT}" ;; esac
-  write_status "${DECL_KIND}" "${DECL_TEXT}"
+elif [ -n "${DECLARED}" ]; then
   # the question on the last non-empty line above the Run: line; a supervised worker asks through `at sup ask`
   if [ "${DECL_KIND}" = WAITING ] && [ -z "${AGENTS_SUPERVISOR:-}" ]; then
     ASK=$(printf '%s\n' "${MESSAGE}" | D="${DECLARED}" awk '$0 == ENVIRON["D"] { print q; exit } NF { q = $0 }' \
       | sed -nE 's/^[[:space:]>*_`-]*Needs you:[*_`]*[[:space:]]*[*_`]*//p' | ascii | sed -E 's/[*_` ]+$//' | cut -c1-300)
     [ -n "${ASK}" ] && notify_owner ASK "${ASK}"
   fi
-  echo '{}'
-  exit 0
+  if [ -z "${SEND_BACK}" ]; then
+    rm -f "${COUNT_FILE}"
+    # a park the supervisor refused is an ordinary WAITING: the watchdog must not take it for a parked session
+    [ -n "${AGENTS_SUPERVISOR:-}" ] && case "${DECL_TEXT}" in supervisor:*) DECL_TEXT="not parked: ${DECL_TEXT}" ;; esac
+    write_status "${DECL_KIND}" "${DECL_TEXT}"
+    echo '{}'
+    exit 0
+  fi
 fi
 
 COUNT=$(cat "${COUNT_FILE}" 2>/dev/null | tr -cd '0-9' | cut -c1-3)  # digits only: the file is never evaluated
@@ -470,8 +478,13 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
   echo "Continue at the first open row, following agents-core:execute-plan (load the skill again if"
   echo "its text is no longer in your context, and resume from state.md, not from memory)."
   echo "A summary of the phase you just finished is not a reason to stop."
-  echo "End the turn only with one of these as a line of its own in your last message:"
-  echo "  Run: WAITING <the background job or subagent that will report back>   (it must be running now)"
+  if [ -n "${CODEX_IN_TURN}" ]; then
+    echo "Give status updates while the turn stays open. Collect finished workers and advance all runnable tasks."
+    echo "If only workers are outstanding, wait for their results in this turn."
+  else
+    echo "End the turn only with one of these as a line of its own in your last message:"
+    echo "  Run: WAITING <the background job or subagent that will report back>   (it must be running now)"
+  fi
   if [ "${SUP_LEVEL}" = full ]; then
     echo "  Run: BLOCKED owner-only: data-loss: <path or command>   (only when no open row can proceed without it)"
   elif [ -n "${STRICT}" ]; then

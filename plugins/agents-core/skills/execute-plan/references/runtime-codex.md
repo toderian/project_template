@@ -9,6 +9,15 @@ A prompt cannot remove a writable shell or establish blind isolation. If the lau
 required capability, an authorized execution worker can use a compatible scripted adapter. If
 that worker is unavailable, return the affected gate and checkpoint.
 
+Record which client is executing the run (interactive CLI, headless CLI or VS Code) and its
+version. Have the execution worker check installed plugins and roles with `at doctor --codex`.
+Compare that inventory with the running client's dispatch schema, selectable roles and hook
+status. Record the loaded plugin version and effective permissions only when observable.
+If arming fails and the worker's shell resolves a different version (`command -v at`, `at version`),
+retry with the confirmed active plugin's `bin/at` and verify the coordinator's marker.
+After a plugin update, start a fresh session and repeat the check. A missing or untrusted
+hook leaves the coordinator responsible for waiting in-turn.
+
 Keep the parent session persisted when it must launch children. In the 0.172.0 pilot, an ephemeral
 parent failed to create a child. A persisted parent dispatched a child that found the seeded
 regression. Ephemeral leaf processes are suitable when they need no children.
@@ -28,6 +37,12 @@ option for mechanical tasks. Keep the stronger selected model for ambiguous desi
 consequence-heavy reviews. Record requested and effective role, model, effort and fresh/resumed
 status when exposed. Leave unavailable fields unknown. A named role and a different model have
 distinct purposes. Independence requires a separate worker with the required inputs.
+
+On a rejected model, retry with a supported alternative within the owner's grant. On a full
+worker pool, collect finished workers and release their slots where supported; wait for an
+active worker before retrying. Keep the same gate and reservation. A missing required role,
+sandbox or peer blocks that gate while independent tasks continue. Give scratch validation
+programs to a worker under the same permissions as other executable changes.
 
 Dispatch a fresh Codex implementer for repairs. Pass open findings, actual fix delta and previous
 implementation report paths. For a blind validator pass only criteria and the public interface,
@@ -52,6 +67,15 @@ the selected surface cannot supply that capability.
 
 Use the code checkout and `--from codex` to resolve the peer. Required-provider preflight runs
 before model dispatch. If the only locally enabled peer is Codex, a Codex parent cannot supply
-the opposite provider. Preserve that blocker and the checkpoint. Resume with the authorized
-worker and the same effective policy. The existing Codex run guard supports arming without
-`--watch`.
+the opposite provider. Preserve that blocker and the checkpoint. After compaction or a hard
+interruption such as a credit limit, have an execution worker reconcile every accepted task
+against its existing rows, dispatch identities, returned reports and consumed reservations.
+Collect any finished result once and continue from the first outstanding action. Resume with
+the same effective policy. Record whether the client resumed automatically or a new session
+was needed. Codex lacks the `arm --watch` watchdog.
+
+On clients where the execution worker inherits the coordinator's `CODEX_SESSION_ID`, use
+`at run-guard arm` with that inherited identity. Confirm the marker identifies the coordinator
+before relying on its Stop hook. If the identity is missing or ambiguous, report the limitation
+and keep waiting in the open turn. On explicit owner pause or stop, checkpoint outstanding
+workers and have the authorized execution worker disarm the guard. Re-arm on owner resume.
