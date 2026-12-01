@@ -436,10 +436,18 @@ has "$VAR_TEXT" '\$(\{|[A-Za-z0-9_])' && has "$VAR_TEXT" "pr[[:space:]]+merge|/m
 # A segment whose command word is a variable (`$g pr merge 1`, `"$GH" api …/merge`) runs a program the text cannot
 # name: a hit only when that segment also holds a merge word as a whole word (merge, pr, api, graphql, gh), so
 # `"$VIRTUAL_ENV/bin/python" -m pytest` or a path holding `owner-grants-and-merge` passes.
+# The merge word may sit in another segment of the same command (`G=gh; A=pr; B=merge; $G $A $B 1`), so the word
+# is looked for in the whole command; a command word whose variable a segment of the command assigns at its start
+# (`a=g; b=h; $a$b …`) is a hit whatever the words.
 VAR_CMD_HIT=""
+MERGE_WORD_ANY=""
+has "$VAR_TEXT" '(^|[^A-Za-z0-9_.-])(merge|pr|api|graphql|gh)([^A-Za-z0-9_.-]|$)' && MERGE_WORD_ANY=1
 while IFS= read -r segment; do
-  has "$segment" '^[[:space:]({]*\$(\{|[A-Za-z0-9_])' \
-    && has "$segment" '(^|[^A-Za-z0-9_.-])(merge|pr|api|graphql|gh)([^A-Za-z0-9_.-]|$)' && VAR_CMD_HIT=1
+  has "$segment" '^[[:space:]({]*\$(\{|[A-Za-z0-9_])' || continue
+  [ -n "$MERGE_WORD_ANY" ] && VAR_CMD_HIT=1
+  cmd_var=$(printf '%s\n' "$segment" | sed -nE 's/^[[:space:]({]*\$\{?([A-Za-z_][A-Za-z0-9_]*).*/\1/p')
+  [ -n "$cmd_var" ] && has "$VAR_TEXT" "^[[:space:]({]*(export[[:space:]]+|local[[:space:]]+|readonly[[:space:]]+|declare[[:space:]]+[^[:space:]]*[[:space:]]*)?([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*${cmd_var}=" \
+    && VAR_CMD_HIT=1
 done <<< "$VAR_TEXT"
 # `gh api graphql` with a `query=` field built by the shell (a `$` or backtick in its value, or in the field's key):
 # the mutation's name could come from a variable. Fields are read from the command with its quoting (python3 shlex);

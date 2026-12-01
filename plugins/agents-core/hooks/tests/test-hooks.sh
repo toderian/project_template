@@ -1695,7 +1695,8 @@ for cmd in 'gh pr view "$url"' 'gh pr create --base "$b"' 'gh run view $id'; do
 done
 merge_case "merge fence: armed run denies: a variable in command position" sess-armed 'g=gh; ${g} api -X PUT "$p"' 2
 # a variable as the command word is a hit only next to a merge word (merge, pr, api, graphql, gh), with its own message
-for cmd in '$X pr merge 7' '"$GH" api repos/o/r/pulls/1/merge' '{ $G graphql -f x=1; }' 'cd x && ${G} api repos/o/r/pulls'; do
+for cmd in '$X pr merge 7' '"$GH" api repos/o/r/pulls/1/merge' '{ $G graphql -f x=1; }' 'cd x && ${G} api repos/o/r/pulls' \
+  'G=gh; A=pr; B=merge; $G $A $B 1' 'c="gh pr mer"; $c"ge" 1' 'c="gh pr mer"; "$c"ge 1' 'a=g; b=h; $a$b $c $d 1'; do
   merge_case "merge fence: armed run denies a variable command next to a merge word: ${cmd}" sess-armed "${cmd}" 2
 done
 check "merge fence: the variable-command denial names its rule" 1 \
