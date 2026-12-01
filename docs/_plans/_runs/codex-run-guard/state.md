@@ -19,7 +19,7 @@ updated: 2026-12-01T11:30:00
 | 1 | committed | 1 | PASS | PASS | PASS | 0 | 15dc278 | codex peer |
 | 2 | committed | 1 | PASS | PASS | - | 0 | d35ed09 | codex peer |
 | 3 | committed | 1 | PASS | PASS | - | 0 | 1e31879 | codex peer |
-| 4 | pending | 0 | - | - | - | - | - | - |
+| 4 | implementing | 1 | - | - | - | - | - | - |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
 Decision: owner asked for a codex implementer: "could you update the plan to use codex implmeenters, so we economize claude usage"
@@ -52,3 +52,4 @@ Final review: PASS with concerns (0 C, 2 I, 2 M), final-review.md; fix wave 1 �
 Ruling: final M4 (linked worktree does not see the main checkout's untracked settings.local.json) — accepted — rare; the committed settings.json is seen — cost if wrong: a 150k handoff stop in that worktree
 Ruling: final note (no test-codex-live.sh line for CODEX_SESSION_ID in exec env) — accepted — the plan made it optional; phase 1 live check covered arm in a real Codex session — cost if wrong: none for this release
 Final fix wave 1: codex DONE (final-report-fix-1.md); orchestrator checked the diff against final-findings-1.md: I1, I2, M3 addressed; run-all runs in the commit gate
+Phase 4: BASE c716d82; CHANGELOG dated 1.21.0 — 2026-12-01 (date checked); codex-cli 0.172.0 = EXPECT_CODEX_VERSION

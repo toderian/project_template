@@ -2,12 +2,24 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
-## Unreleased
+## 1.21.0 — 2026-12-01
+
+### Changed
+
+- **Autocompaction replaces the context hand-off.** Where the repo's `.claude/settings.json` (or
+  `settings.local.json`) sets a positive `autoCompactWindow` (the seed sets 300000) and
+  `git config agents.contextBudget` is unset, the run guard has no context budget: the harness compacts and
+  the run continues from `state.md`. An explicit `agents.contextBudget` brings back the `Run: HANDOFF` stop.
+  Once a compaction brings the context back under the budget, the next brief or commit clears the stop,
+  with no re-arm. The budget note offers `/compact`.
 
 ### Fixed
 
-- The run guard defers to a positive `autoCompactWindow` unless a context budget is explicit, and clears a stale context stop after compaction.
-- The context budget now reads Codex rollout token counts; the run guard docs no longer say it exits 3 in Codex.
+- **The run guard works in Codex.** `at run-guard arm` reads `CODEX_SESSION_ID` when `CLAUDE_CODE_SESSION_ID` is
+  unset, and a Codex Stop hook holds the turn like Claude's. `arm --watch` is refused in Codex (exit 2): the
+  watchdog restarts only Claude sessions. `at peer run` and `at task run` strip the other harness's session
+  variables from the child, so a peer never arms or leases under its parent's id.
+- **The context budget reads a Codex rollout** (`last_token_usage.input_tokens` of the last `token_count`).
 - **Headless Codex runs its hooks after an update.** Codex trusts each hook against a hash of the plugin's
   contents, so every `at update` left the agents-core hooks untrusted; a headless `codex exec` cannot show the
   trust prompt and skipped every untrusted hook silently, the git and bash guards included.
