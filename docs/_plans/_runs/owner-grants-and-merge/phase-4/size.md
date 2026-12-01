@@ -1,0 +1,11 @@
+10	0	plugins/agents-core/lib/grants.py
+24	3	plugins/agents-core/lib/pr_merge.py
+29	2	plugins/agents-core/lib/sup.py
+56	1	plugins/agents-core/lib/sup_ask.py
+11	3	plugins/agents-core/lib/sup_guard.py
+2	0	plugins/agents-core/lib/sup_state.py
+45	8	plugins/agents-core/lib/sup_tick.py
+47	4	plugins/agents-core/lib/sup_workers.py
+6	2	plugins/agents-tasks/skills/prepare-pack/SKILL.md
+105	0	scripts/tests/test-at.sh
+40	0	scripts/tests/test_sup_workers.py

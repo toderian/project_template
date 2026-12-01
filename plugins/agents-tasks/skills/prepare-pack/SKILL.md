@@ -69,7 +69,9 @@ Both need a profile: `--profile <name>` or `AGENTS_SUPERVISOR`.
 
 `at sup ready --pack` prints `ready`, or one line per problem (`<ID>: <problem>` or `pack <name>: <problem>`) and
 exits 3; a `warning:` line on stderr names a standing question the `Defaults:` does not answer (it does not
-refuse: ask it in step 4). `at sup pack` runs in any session but a worker or a supervisor tick. Fix the task file the line names and
+refuse: ask it in step 4). It also prints on stderr a `grants:` line with the autonomy level (`strict`, `decide`
+or `full`) and the merge grant the pack will run with, and one line per task whose own grant differs; no
+`grants:` line means `strict` and no merge grant. `at sup pack` runs in any session but a worker or a supervisor tick. Fix the task file the line names and
 run it again. It checks every task's readiness, the order against the pack, that no blocker names a phase, that
 every resource exists in the profile, that every slug is a pack repo, and that no two tasks that can run together
 share a `Files:` entry. `at sup start-pack` runs the same check.
@@ -77,7 +79,9 @@ share a `Files:` entry. `at sup start-pack` runs the same check.
 ### 7. Play it back
 
 Tell the owner, in one short list: the tasks in start order with what blocks each, the branch per sibling repo,
-the lab resources and durations, what `Owner only` keeps for them, the rule for each standing question (fence
+the lab resources and durations, what `Owner only` keeps for them, the autonomy level and merge grant from the
+`grants:` lines (`strict` escalates outside `Defaults`; `decide` answers everything but `Owner only:` items and data
+or evidence loss; `full` decides `Owner only:` items too; only the owner changes them, with `! at grant`), the rule for each standing question (fence
 overrun, a review that rejects a default, a found defect or unrelated red check, a lab-resource conflict), and what
 was split or changed. Ask for a yes.
 Change what the owner corrects, check again, play back again.

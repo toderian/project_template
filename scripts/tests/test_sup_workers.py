@@ -623,6 +623,46 @@ class Workers(unittest.TestCase):
         st.emit("p", "landed", task="TASK-1")
         self.assertEqual(sw.next_tasks("p"), ["TASK-2"])
 
+    def test_a_done_blocker_whose_code_pr_waits_for_the_owner_frees_its_child_which_starts_stacked_on_the_pr(self):
+        self.running_pack(("TASK-1", "TASK-2"), parallel=True)
+        self.blocked("TASK-2", "TASK-1")
+        run = self.t / "wt1/docs/tasks_manager/_runs/TASK-1"; run.mkdir(parents=True)
+        url = "https://github.com/acme/code/pull/7"
+        (run / "state.md").write_text(f"PR: {url}\nMerge pending: {url} feat/x no merge grant for TASK-1\n")
+        st.set_worker("p", SID % 1, task="TASK-1", state="running", cwd=str(self.t / "wt1"))
+        self.assertEqual(sw._blockers("p", self.hub, "TASK-2"), ["TASK-1"])  # still working: it blocks
+        st.set_worker("p", SID % 1, state="done")
+        self.assertEqual((sw._blockers("p", self.hub, "TASK-2"), sw.next_tasks("p")), ([], ["TASK-2"]))
+        self.assertIn(f"run `at pr stack {url} --branch <next> --task TASK-2` and open your PR with feat/x as its base",
+                      sw.worker_prompt("p", "TASK-2"))
+        self.assertNotIn("at pr stack", sw.worker_prompt("p", "TASK-1"))
+        (run / "state.md").write_text(f"Merge pending: {url} feat/x no merge grant\nMerged: {url} abc 2026-12-01T00:00:00Z\n")
+        self.assertEqual(sw._blockers("p", self.hub, "TASK-2"), ["TASK-1"])  # merged, not landed: blocks as before
+        (run / "state.md").unlink()
+        self.assertEqual(sw._blockers("p", self.hub, "TASK-2"), ["TASK-1"])  # unreadable: blocks as before
+
+    def test_an_injected_url_or_branch_never_reaches_the_prompt_nor_frees_the_child(self):
+        self.running_pack(("TASK-1", "TASK-2"), parallel=True)
+        self.blocked("TASK-2", "TASK-1")
+        run = self.t / "wt1/docs/tasks_manager/_runs/TASK-1"; run.mkdir(parents=True)
+        (run / "state.md").write_text("Merge pending: https://github.com/a/$(touch x)/pull/7 feat g\n"
+                                      "Merge pending: https://github.com/a/b/pull/8 f;rm g\n"
+                                      "Merge pending: https://github.com/a/b/pull/9\n")
+        st.set_worker("p", SID % 1, task="TASK-1", state="done", cwd=str(self.t / "wt1"))
+        self.assertEqual(sw._blockers("p", self.hub, "TASK-2"), ["TASK-1"])
+        prompt = sw.worker_prompt("p", "TASK-2")
+        self.assertNotIn("at pr stack", prompt); self.assertNotIn("$(", prompt); self.assertNotIn(";rm", prompt)
+
+    def test_once_the_worktree_is_gone_the_hint_reads_the_hubs_run_state(self):
+        self.running_pack(("TASK-1", "TASK-2"), parallel=True)
+        self.blocked("TASK-2", "TASK-1")
+        run = self.hub / "docs/tasks_manager/_runs/TASK-1"; run.mkdir(parents=True)
+        url = "https://github.com/acme/code/pull/7"
+        (run / "state.md").write_text(f"Merge pending: {url} feat/x no merge grant\n")
+        st.set_worker("p", SID % 1, task="TASK-1", state="done", cwd=str(self.t / "gone"))  # removed by `at sup land`
+        self.assertEqual(sw.pending_merges("p", "TASK-1"), [(url, "feat/x")])
+        self.assertIn(f"at pr stack {url} --branch <next> --task TASK-2", sw.worker_prompt("p", "TASK-2"))
+
     def test_an_archived_blocker_outside_the_pack_does_not_block_and_dash_or_none_names_no_blocker(self):
         arch = self.hub / "docs/tasks_manager/_todos_archived"; arch.mkdir(parents=True); (arch / "TASK-9-x.md").write_text("# x\n")
         self.running_pack(parallel=True)

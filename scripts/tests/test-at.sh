@@ -2554,10 +2554,115 @@ assert_stdout_contains "$(pr_at merge "$CODE/26" --task PRT-001)" "returned unpa
 rm "$PR_GH/broken"
 assert_stdout_contains "$(pr_at merge not-a-url --task PRT-001)" "rc=2" "pr merge: a PR that is not a url is a usage error"
 assert_stdout_contains "$(pr_at merge "$CODE/8" --task NOPE-9)" "rc=1" "pr merge: no state.md for the task exits 1"
+PR_OUT="$(pr_at merge "$CODE/8" --task PRT-001 --state "$PRH/docs/tasks_manager/_runs/PRT-002/state.md")"
+assert_stdout_contains "$PR_OUT" "is the run of PRT-002, not of --task PRT-001" "pr merge: a --state of another task's run is refused"
+assert_stdout_contains "$PR_OUT" "rc=1" "pr merge: ... with exit 1"
+assert_stdout_contains "$(pr_at merge "$CODE/8" --task PRT-001 --wait-max 3601)" "rc=2" "pr merge: --wait-max above 3600 is a usage error"
+assert_stdout_contains "$(pr_at merge https://github.com/../code/pull/8 --task PRT-001)" "rc=2" "pr merge: a .. owner is not a PR url"
+# parse_pending: the one reader of Merge pending: lines keeps only a PR url and a plain branch, unmerged
+assert_eq "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import pr_merge
+print(pr_merge.parse_pending("""Merge pending: https://github.com/a/b/pull/1 feat no grant
+Merge pending: https://github.com/a/b/pull/2
+Merge pending: https://github.com/a/$(id)/pull/3 feat g
+Merge pending: https://github.com/a/b/pull/4 f;x g
+Merge pending: https://github.com/a/b/pull/5 f g
+Merged: https://github.com/a/b/pull/5 abc"""))' "$REPO/plugins/agents-core/lib")" "{'https://github.com/a/b/pull/1': 'feat'}" \
+  "parse_pending: a line with no branch, an injected url or branch, and a merged PR are ignored"
 # the seed allows the gated commands and keeps asking for a raw gh pr merge
 assert_eq "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["permissions"]; print(d["allow"], "Bash(gh pr merge*)" in d["ask"])' \
   "$REPO/plugins/agents-core/seed/settings.json")" "['Bash(at pr merge:*)', 'Bash(at pr stack:*)', 'Bash(at pr status:*)'] True" \
   "seed settings allow at pr merge|stack|status and keep the gh pr merge ask rule"
+
+# --- supervisor autonomy levels: the tick prompt, the escalation filter, the tick table, ready --pack ------
+# Hub .../lv-hub, profile lp, pack lpk (LVT-001 with its own `Owner only:` line, LVT-002 without). Levels are written
+# through grants.record, as `at grant level` does.
+LV="$WORKDIR/lv-hub"; LV_STATE="$WORKDIR/lv-state"
+mkdir -p "$LV/docs/tasks_manager/_todos" "$LV_STATE/sup/lp/packs"; git -C "$LV" init -q
+printf '# LVT-001\n\n### Unattended run\n\n- **Owner only:** release, rotate the API keys, merge conflicts in the schema\n- Defaults: none\n' \
+  > "$LV/docs/tasks_manager/_todos/LVT-001-F_x.md"
+printf '# LVT-002\n' > "$LV/docs/tasks_manager/_todos/LVT-002-F_y.md"
+printf '# LVT-003\n\n| Parent | LVT-001 |\n' > "$LV/docs/tasks_manager/_todos/LVT-003-F_z.md"  # a child: inherits the section
+printf '{"hub": "%s"}\n' "$LV" > "$LV_STATE/sup/lp/config.json"
+printf '{"name": "lpk", "tasks": ["LVT-001", "LVT-002"], "state": "running"}\n' > "$LV_STATE/sup/lp/packs/lpk.json"
+lv_py() { # lv_py <python code>: run against the lib with the test stores; prints what the code prints
+  env -u AGENTS_SUPERVISOR -u AGENTS_SUP_TASK -u AGENTS_SUP_TOPIC XDG_STATE_HOME="$LV_STATE" AGENTS_SUP_DIR="$LV_STATE/sup" \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 python3 -c "import sys; sys.path.insert(0, sys.argv[1]); import grants, sup_ask, sup_tick
+$1" "$REPO/plugins/agents-core/lib" "$LV" 2>&1
+}
+lv_set() { lv_py "grants.record(sys.argv[2], [('$1', '$2', None, '$3')], 'command', 'test')" >/dev/null; }
+lv_esc() { # lv_esc <task> <text>: `at sup escalate` as the tick runs it; stdout+stderr, then "rc=<code>"
+  (cd "$LV" && env -u AGENTS_SUPERVISOR -u AGENTS_SUP_TASK -u AGENTS_SUP_TOPIC XDG_STATE_HOME="$LV_STATE" \
+    AGENTS_SUP_DIR="$LV_STATE/sup" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    "$REPO/plugins/agents-core/bin/at" sup escalate "$2" --task "$1" --profile lp 2>&1; echo "rc=$?")
+}
+LV_PROMPT='e = [{"id": 1, "kind": "ask", "task": "LVT-001", "q": "Q1"}, {"id": 2, "kind": "ask", "task": "LVT-002", "q": "Q2"}]
+sup_tick._digest = lambda *a, **k: "(digest)"
+print(sup_tick._prompt("lp", sys.argv[2], e))'
+# strict (nothing set): today's prompt and today's escalations
+LV_OUT="$(lv_py "$LV_PROMPT")"
+assert_stdout_lacks "$LV_OUT" '"level"' "levels: at strict no event line carries a level"
+assert_stdout_lacks "$LV_OUT" "Autonomy levels" "levels: at strict the tick prompt has no level rules (today's prompt)"
+assert_stdout_contains "$(lv_esc LVT-002 'which threshold applies here')" "rc=0" "levels: at strict a question outside Defaults is escalated"
+assert_eq "$(lv_py "$LV_PROMPT
+import sup_state as st
+print(sup_tick._prompt('lp', sys.argv[2], e) == (chr(10) * 2).join(['Standing instructions:' + chr(10) + (st.instructions('lp').strip() or '(none)'),
+      'Digest:' + chr(10) + '(digest)', 'Unhandled events (ids only, one JSON line each):' + chr(10) + chr(10).join(map(sup_tick._line, e)),
+      sup_tick.TICK_RULES]))" | tail -1)" "True" "levels: the strict tick prompt equals today's join (TICK_RULES, events with no level keys)"
+# decide on the pack: the tick is told to answer with a Decision:, and the escalation filter applies
+lv_set pack lpk decide
+LV_OUT="$(lv_py "$LV_PROMPT")"
+assert_stdout_contains "$LV_OUT" '{"id": 1, "kind": "ask", "task": "LVT-001", "q": "Q1", "level": "decide"}' \
+  "levels: at decide the event line carries the level"
+assert_stdout_contains "$LV_OUT" "'Decision: <choice>, because <reason> (level decide)'" \
+  "levels: at decide the tick answers a worker question with the Decision: text"
+LV_OUT="$(lv_esc LVT-001 'which threshold applies here')"
+assert_stdout_contains "$LV_OUT" "refused: at level decide the owner keeps only" "levels: at decide a plain escalation is refused"
+assert_stdout_contains "$LV_OUT" "rc=3" "levels: ... with exit 3"
+assert_stdout_contains "$LV_OUT" "or set \`autonomy strict\` for the task" "levels: ... and the refusal names the owner's way back"
+assert_stdout_contains "$(lv_py "$LV_PROMPT")" "--state $LV/docs/tasks_manager/_runs/<TASK>/state.md" \
+  "levels: the tick's hub merge names the run's state.md, so it works from the conf dir"
+assert_stdout_contains "$(lv_esc LVT-001 'merge conflicts in the schema: which side wins')" "rc=0" \
+  "levels: at decide an Owner only: item that starts with merge still escalates"
+assert_stdout_contains "$(lv_esc LVT-002 'data-loss: rm -rf data/: drop the old runs')" "rc=0" "levels: at decide a data-loss item is escalated"
+lv_set task LVT-003 decide
+assert_stdout_contains "$(lv_esc LVT-003 'rotate the API keys: now')" "rc=0" "levels: a child escalates an item of its parent's Owner only: line"
+assert_stdout_contains "$(lv_esc LVT-003 'deploy: to production')" "refused: at level decide" \
+  "levels: ... and the default line does not apply when the parent has one"
+assert_stdout_contains "$(lv_esc LVT-001 'release: tag v2 now')" "rc=0" "levels: at decide an Owner only: item is escalated"
+assert_stdout_contains "$(lv_esc LVT-002 'deploy: to production')" "rc=0" \
+  "levels: at decide a task without an Owner only: line uses the default line"
+assert_stdout_contains "$(lv_esc LVT-001 'code-repo merge (unless granted): PR 7')" "a merge is never escalated" \
+  "levels: at decide a merge is never escalated"
+# a level on the task overrides the pack's
+lv_set task LVT-001 full
+assert_eq "$(lv_py 'print(grants.level(sys.argv[2], "LVT-001", profile="lp"), grants.level(sys.argv[2], "LVT-002", profile="lp"))')" \
+  "full decide" "levels: a level set on a task overrides the pack's"
+assert_stdout_contains "$(lv_py "$LV_PROMPT")" '"task": "LVT-001", "q": "Q1", "level": "full"}' "levels: the tick prompt shows the task's own level"
+assert_stdout_contains "$(lv_esc LVT-001 'release: tag v3 now')" "refused: at level full the owner keeps only" \
+  "levels: at full an Owner only: item is decided, not escalated"
+assert_stdout_contains "$(lv_esc LVT-001 'data-loss: rm -rf data/: drop the old runs')" "rc=0" "levels: at full a data-loss item is escalated"
+assert_stdout_contains "$(lv_esc LVT-001 'code-repo merge (unless granted): PR 7')" "a merge is never escalated" \
+  "levels: at full a merge is refused"
+# the default Owner only: line is copied in run-guard.sh and sup_ask.py: both copies stay equal
+assert_eq "$(sed -nE 's/^DEFAULT_OWNER_ONLY="(.*)"$/\1/p' "$REPO/plugins/agents-core/hooks/run-guard.sh")" \
+  "$(sed -nE 's/^DEFAULT_OWNER_ONLY = "(.*)"$/\1/p' "$REPO/plugins/agents-core/lib/sup_ask.py")" \
+  "DEFAULT_OWNER_ONLY is the same in run-guard.sh and sup_ask.py"
+# the lookup fails to strict
+assert_eq "$(lv_py 'grants.effective = lambda *a, **k: 1 / 0
+print(grants.level(sys.argv[2], "LVT-001", profile="lp"))')" "strict" "levels: a failing grant lookup reads strict"
+# the tick table holds the merge gate at every level
+assert_eq "$(lv_py 'import sup_guard as g
+t = {"main": g.DEFAULT_MAIN}
+for c in ("at pr merge https://github.com/acme/code/pull/7 --task LVT-001", "at pr merge https://github.com/acme/code/pull/7 --task LVT-001 --state /h/docs/tasks_manager/_runs/LVT-001/state.md",
+          "at pr merge https://github.com/acme/code/pull/7", "at pr merge https://github.com/acme/code/pull/7 --task LVT-001 --state /h/../docs/tasks_manager/_runs/LVT-001/state.md",
+          "at pr merge not-a-url --task LVT-001", "at pr merge https://github.com/../code/pull/7 --task LVT-001",
+          "at pr merge https://github.com/acme/./pull/7 --task LVT-001"):
+    print(g.decide(c, None, t)[0])')" $'True\nTrue\nFalse\nFalse\nFalse\nFalse\nFalse' "levels: at pr merge (url, --task) is in the tick table; nothing looser"
+# ready --pack plays back the level and the merge grant
+LV_OUT="$(cd "$LV" && env -u AGENTS_SUPERVISOR XDG_STATE_HOME="$LV_STATE" AGENTS_SUP_DIR="$LV_STATE/sup" GIT_CONFIG_GLOBAL=/dev/null \
+  "$REPO/plugins/agents-core/bin/at" sup ready --pack lpk --profile lp 2>&1 >/dev/null)"
+assert_stdout_contains "$LV_OUT" "grants: pack lpk: level decide, merge not granted (level: pack lpk)" "ready --pack: prints the pack's level and merge grant"
+assert_stdout_contains "$LV_OUT" "grants: LVT-001: level full, merge not granted (level: LVT-001)" "ready --pack: ... and a task whose own grant differs"
 
 # --- summary ----------------------------------------------------------------
 cd "$REPO" || exit 1

@@ -16,6 +16,8 @@ them, and the result goes into the landing commit. Only a conflict in hand-writt
 in the Unattended run section of the task, or of its parent, allows it.
 `ready --pack` also prints a `warning:` line on stderr per standing-question class (fence overrun, a review against a
 default, a found defect or unrelated red check, a lab conflict) that a task's `Defaults:` does not answer; it never refuses.
+It also prints, on stderr, a `grants:` line with the autonomy level and the merge grant the pack will run with, and one
+per task whose own grant differs (pack_grants), so the owner sees them at playback; with none set it prints none.
 Not built here: the permission preflight of `ready` (plan D9).
 
 `land` refuses in a worker or topic session (AGENTS_SUP_TASK or AGENTS_SUP_TOPIC), emits `landed` when a profile is known (--profile or
@@ -663,6 +665,31 @@ def pack_warnings(profile: str, pack: dict, hub: Path | None) -> list[str]:
             for label, ids in missing.items()]
 
 
+def pack_grants(profile: str, pack: dict, hub: Path | None) -> list[str]:
+    """`grants:` lines for playback: the autonomy level and the merge grant the pack runs with (grants.effective, task
+    over pack over profile), then one line per task whose own grant differs. Nothing set prints nothing (strict, no
+    merge); unreadable reads strict, no merge."""
+    import grants
+
+    def shown(eff: dict) -> tuple[str, str]:
+        lvl = eff["level"] if eff.get("level") in grants.LEVELS else "strict"
+        return lvl, "allowed" if eff.get("merge") is True else "not granted"
+
+    def line(who: str, eff: dict) -> str:
+        lvl, merge = shown(eff)
+        return f"grants: {who}: level {lvl}, merge {merge}" + (f" ({', '.join(eff['from'])})" if eff.get("from") else "")
+    try:
+        base = grants.effective(hub, pack=pack["name"], profile=profile)
+        out = [line(f"pack {pack['name']}", base)] if base.get("from") else []  # nothing set: today's output
+        for t in pack["tasks"]:
+            eff = grants.effective(hub, t, pack=pack["name"], profile=profile)
+            if shown(eff) != shown(base):
+                out.append(line(t, eff))
+        return out
+    except Exception as e:  # noqa: BLE001 - playback only; the tick reads strict on the same error
+        return [f"grants: pack {pack.get('name')}: unreadable ({type(e).__name__}): level strict, merge not granted"]
+
+
 def cmd_ready(args) -> int:
     if args.pack:
         import sup_state as st
@@ -674,8 +701,8 @@ def cmd_ready(args) -> int:
         if pack is None:
             raise Refuse(f"no pack {args.pack!r}" + ("" if profile else " (a profile is needed: --profile or AGENTS_SUPERVISOR)"))
         problems = pack_problems(profile, pack, args.repo)
-        for w in pack_warnings(profile, pack, args.repo):  # stderr: stdout stays `ready` or the problems
-            print(w, file=sys.stderr)
+        for w in pack_warnings(profile, pack, args.repo) + pack_grants(profile, pack, args.repo):
+            print(w, file=sys.stderr)  # stderr: stdout stays `ready` or the problems
         print("\n".join(problems or ["ready"]))
         return 3 if problems else 0
     top = Path(git_out(args.repo, "rev-parse", "--show-toplevel"))

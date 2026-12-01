@@ -283,6 +283,16 @@ def effective(cwd, task: str | None = None, pack: str | None = None, profile: st
     return out
 
 
+def level(cwd, task: str | None = None, pack: str | None = None, profile: str | None = None) -> str:
+    """The supervisor's autonomy level for a task (effective(): task over pack over profile); `strict` when none is set
+    and on any error, so a broken store never widens what the tick may decide. Bounded by the git timeouts of _git."""
+    try:
+        found = effective(cwd, task, pack, profile)["level"]
+    except Exception:  # noqa: BLE001 - fail to strict, whatever went wrong
+        return "strict"
+    return found if found in LEVELS else "strict"
+
+
 # ---- shared matchers -----------------------------------------------------------------
 
 def _norm(text: str) -> str:

@@ -22,7 +22,9 @@ from pathlib import Path
 import grants  # lib/grants.py, next to this file
 import peer  # lib/peer.py: stamp_ok, required, _git_out (reads)
 
-URL = re.compile(r"https://([^/\s]+)/([^/\s]+/[^/\s]+)/pull/([0-9]+)\Z")
+# owner and repo: GitHub's name characters, never `.` or `..` (sup_guard's `pr-url` class is a copy)
+URL = re.compile(r"https://([A-Za-z0-9.-]+)/((?!\.\.?/)[A-Za-z0-9_.-]+/(?!\.\.?/pull/)[A-Za-z0-9_.-]+)/pull/([0-9]+)\Z")
+WAIT_MAX = 3600  # the longest --wait-max, in seconds
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 PR_FIELDS = ("url,number,state,mergeable,isCrossRepository,headRefName,headRefOid,baseRefName,files,changedFiles,"
              "statusCheckRollup,commits,mergeCommit,mergedAt")
@@ -88,6 +90,8 @@ class Run:
             top = peer._git_out(Path.cwd(), "rev-parse", "--show-toplevel")
             self.state = next((Path(top) / d / task / "state.md" for d in ("docs/tasks_manager/_runs", "docs/_plans/_runs")
                                if top and (Path(top) / d / task / "state.md").is_file()), Path("/nonexistent"))
+        if self.state.parent.parent.name == "_runs" and self.state.parent.name != task:
+            raise Fail(f"--state {self.state} is the run of {self.state.parent.name}, not of --task {task}")
         if not top or not self.state.is_file():
             raise Fail(f"no state.md for {task} (looked in docs/tasks_manager/_runs/ and docs/_plans/_runs/; or pass --state)")
         self.task, self.ledger = task, Path(top)
@@ -107,8 +111,9 @@ class Run:
         return any(x.split()[:1] == [url] for x in self.lines("Merged:"))
 
     def pending(self) -> dict[str, str]:
-        """url -> last pending line, for every `Merge pending:` PR with no `Merged:` line."""
-        return {x.split()[0]: x for x in self.lines("Merge pending:") if x.split() and not self.merged(x.split()[0])}
+        """url -> last pending line, for every `Merge pending:` PR parse_pending keeps."""
+        ok = parse_pending(self.state.read_text(errors="replace"))
+        return {x.split()[0]: x for x in self.lines("Merge pending:") if x.split() and x.split()[0] in ok}
 
     def listed(self, url: str) -> bool:
         return url in [x.split()[0] for x in self.lines("PR:") if x.split()]
@@ -127,6 +132,20 @@ class Run:
                                   text=True, cwd=self.ledger, timeout=20, capture_output=True).returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False
+
+
+def parse_pending(text: str) -> dict[str, str]:
+    """{url: branch} of the `Merge pending: <url> <branch> <gate>` lines of a state.md text whose url fullmatches URL,
+    whose branch is a plain_branch and whose url has no `Merged: <url>` line; any other line is ignored. The one reader
+    of these lines (Run.pending, sup_workers.pending_merges), so only validated tokens reach a prompt."""
+    lines = text.splitlines()
+    merged = {w[0] for x in lines if x.startswith("Merged:") and (w := x[len("Merged:"):].split())}
+    out = {}
+    for x in lines:
+        w = x[len("Merge pending:"):].split() if x.startswith("Merge pending: ") else []
+        if len(w) >= 2 and URL.match(w[0]) and w[0] not in merged and plain_branch(w[1]):
+            out[w[0]] = w[1]
+    return out
 
 
 def view(url: str) -> dict:
@@ -435,6 +454,8 @@ def main(argv: list[str]) -> int:
     try:
         if not pos or "--task" not in opts or not re.fullmatch(r"[0-9]+", opts.get("--wait-max", "600")):
             raise SystemExit(USAGE)
+        if int(opts.get("--wait-max", "600")) > WAIT_MAX:
+            raise SystemExit(f"--wait-max is at most {WAIT_MAX} seconds\n{USAGE}")
         if len(pos) == 2 and not URL.match(pos[1]):
             raise SystemExit(f"{pos[1]!r} is not a PR url (https://<host>/<owner>/<repo>/pull/<n>)\n{USAGE}")
         run = Run(opts["--task"], opts.get("--state"))

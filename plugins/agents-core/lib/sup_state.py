@@ -11,6 +11,8 @@ Directory: ${AGENTS_SUP_DIR:-${XDG_STATE_HOME:-~/.local/state}/agents-template/s
                      the watcher's owner notice for a worker busy past an open non-blocking question)
   packs/<name>.json  {"name", "tasks": [id…], "state": "new|running|paused|closed", "parallel": bool,
                       "branches": {repo: branch}, "tips": {repo: first tip sha}, "prs": {repo: url}}
+                     The owner's autonomy level (strict|decide|full) and merge grant per task, pack or profile are
+                     not kept here: grants.py owns them; the tick, `at sup escalate` and `ready --pack` read them.
   workers.json       [{"session", "task", "pack", "cwd", "mode": "bg|headless", "started",
                        "state": "starting|running|waiting|stopped|done", "waiting_for": resource|null,
                        "stopped_by": null|"owner"}]

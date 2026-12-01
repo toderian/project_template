@@ -14,7 +14,9 @@
          tick's last line; an `ask` is marked for the owner instead (no second entry for one question). An event whose
          session is the worker of another task (sup_state.misfiled) is moot: logged in ticks.jsonl with that reason,
          never shown to the session. Events that need no judgement advance the cursor without a session. The prompt holds no
-         worker text: one JSON line per event with validated ids only (see `_line`).
+         worker text: one JSON line per event with validated ids only (see `_line`). An event whose task runs at
+         autonomy level decide or full (grants.level: task over pack over profile, `strict` by default and on any
+         error) carries `"level"`, and LEVEL_RULES follow TICK_RULES; with every event at strict the prompt is unchanged.
   chat   creates a chat token and execs an interactive supervisor session (the commands only the owner's chat may
          run check that token); its opening digest ends with the token's expiry. `--print-command` prints the argv and
          the environment additions instead. `--renew [--session <prefix>]` (owner's shell) gives the running chat's
@@ -83,6 +85,20 @@ TICK_RULES = f"""Rules for this tick:
   backticks, `|`, `&`, `<`, `>`, braces, a backslash, a newline and a single quote are refused.
 - Never edit files. Never run anything but the allowed commands.
 - End with one line: `{DONE} <n> handled, <m> left for the owner`."""
+# Added after TICK_RULES only when an event carries a level: a tick whose events are all `strict` gets today's prompt.
+LEVEL_RULES = """Autonomy levels (D5): an event line with `"level"` names the level the owner set for its task; it replaces
+the `Authorised`/`Defaults` limit above for that task:
+- `decide`: answer every worker question yourself with the option you would recommend, as
+  `at sup answer <Q-id> 'Decision: <choice>, because <reason> (level decide)'`; the worker copies the `Decision:` line
+  into its state.md. Escalate only a whole item of the task's `Owner only:` line, with the text `<item>: <details>`,
+  and anything that loses data or evidence, with the text `data-loss: <path or command>: <details>`.
+- `full`: as `decide`, and decide the `Owner only:` items too, naming the level in the `Decision:` text
+  (`(level full)`). Escalate only `data-loss: <path or command>: <details>`.
+- At these levels `at sup escalate` refuses anything else: decide it instead.
+- At every level a merge is never a question: a code PR that `at pr merge` refuses waits as `Merge pending:` and the
+  owner is already notified. Never escalate it and never hold a task or its dependent tasks for it: work that needs
+  the PR stacks on its branch (`at pr stack`). Hub PRs merge at every level: you run in no checkout, so name the run's
+  state.md: `at pr merge <PR-URL> --task <TASK> --state <hub>/docs/tasks_manager/_runs/<TASK>/state.md`."""
 EVENT_FIELDS = {"q": lambda v: isinstance(v, str) and st.QID.match(v), "resource": lambda v: isinstance(v, str) and st.RES.match(v),
                 "minutes": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e7,
                 "status": lambda v: isinstance(v, str) and re.fullmatch(r"[A-Z_]{1,20}", v)}
@@ -301,14 +317,39 @@ def cmd_init(args) -> int:
     return 0
 
 
-def _line(e: dict) -> str | None:
-    """One JSON line for the prompt: id, kind, task and the validated id fields only. None drops the event."""
+def _line(e: dict, level: str = "strict") -> str | None:
+    """One JSON line for the prompt: id, kind, task, the validated id fields and a level other than strict (one of
+    grants.LEVELS, from _levels). None drops the event."""
     if e.get("kind") not in st.EVENT_KINDS or not isinstance(e.get("id"), int):
         return None
     task = e.get("task")
     out = {"id": e["id"], "kind": e["kind"], "task": task if isinstance(task, str) and st.TASK.match(task) else None}
     out.update({k: e[k] for k, ok in EVENT_FIELDS.items() if k in e and ok(e[k])})
+    if level in ("decide", "full"):
+        out["level"] = level
     return json.dumps(out)
+
+
+def _levels(profile: str, hub: Path, work: list[dict]) -> dict:
+    """{task or None: level} for the events' tasks, read once per task through grants.level (task over pack over
+    profile); `strict` on any error."""
+    import grants
+    return {t: grants.level(hub, t, profile=profile) for t in {_task_of(e) for e in work}}
+
+
+def _task_of(e: dict) -> str | None:
+    return e["task"] if isinstance(e.get("task"), str) and st.TASK.match(e["task"]) else None
+
+
+def _prompt(profile: str, hub: Path, work: list[dict]) -> str:
+    levels = _levels(profile, hub, work)
+    lines = [_line(e, levels.get(_task_of(e), "strict")) for e in work]
+    # simplicity: a strict tick gets no hub-merge sentence, so its prompt stays today's; revisit when strict ticks merge
+    return "\n\n".join([
+        "Standing instructions:\n" + (st.instructions(profile).strip() or "(none)"),
+        "Digest:\n" + _digest(profile, for_prompt=True),
+        "Unhandled events (ids only, one JSON line each):\n" + "\n".join(filter(None, lines)),
+        TICK_RULES, *([LEVEL_RULES.replace("<hub>", str(hub))] if any(v != "strict" for v in levels.values()) else [])])
 
 
 ACTS = ("answered", "granted", "denied", "started", "landed", "released")
@@ -435,11 +476,7 @@ def cmd_tick(args) -> int:
             st.write_json(st.profile_dir(profile) / HANDLED, [])
         print(f"tick: {len(events)} events needed no judgement; cursor at {last}")
         return 0
-    prompt = "\n\n".join([
-        "Standing instructions:\n" + (st.instructions(profile).strip() or "(none)"),
-        "Digest:\n" + _digest(profile, for_prompt=True),
-        "Unhandled events (ids only, one JSON line each):\n" + "\n".join(filter(None, map(_line, work))),
-        TICK_RULES])
+    prompt = _prompt(profile, hub, work)
     try:
         argv = [_claude(), "-p", *_session_flags(profile), "--output-format", "json", prompt]
     except (OSError, ValueError, KeyError) as e:

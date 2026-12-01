@@ -1,0 +1,20 @@
+## Status: DONE
+## Verdict: PASS
+## Findings: 3 (C:0 I:1 M:2)
+1. [I] plugins/agents-core/lib/sup_tick.py:100 — LEVEL_RULES tells the tick to run `at pr merge <PR-URL> --task <TASK>` with no `--state`. The tick runs with cwd set to the conf dir (sup_tick.py:489), and `pr_merge.Run` needs a git toplevel that holds the run (pr_merge.py:86-92). So that exact command always fails with "no state.md". At `strict` the tick is not told about hub merges at all. The plan says hub PRs merge "by the worker at closeout or by the tick after `at sup land`". The worker path from phase 2 covers it, and check 7 (in the table) is met, so this does not fail the phase. The tick path is not usable as written (report-2 concern 2).
+2. [M] plugins/agents-core/lib/sup.py:681 — step 4 says `ready --pack` "prints the level and the merge grant". With nothing set it prints nothing. prepare-pack/SKILL.md:72-74 documents that no `grants:` line means strict with no merge, and the cause is an existing empty-stderr test. That is a deviation, but it is documented.
+3. [M] plugins/agents-core/lib/sup_ask.py:100 — `MERGE_WORD` refuses any reason that starts with "merge" at decide/full, for example "merge conflict in X: ...". That is harmless: such a question would be refused at decide anyway unless it is an Owner only item, and "data-loss:" is not affected.
+## Evidence
+- Step 1, level lookup: met. grants.py:286-293 `level()` wraps `effective()` (task, then pack via the open pack holding the task at grants.py:267-269, then profile). It returns strict when nothing is set, on an unknown value and on any exception. Test "a failing grant lookup reads strict" covers the error case.
+- Step 2, rules per level: met. At strict the prompt is unchanged, because LEVEL_RULES is added only when some event has a non-strict level (sup_tick.py:301), and only decide/full lines get a `"level"` field (sup_tick.py:278). The decide and full rules and the D7 "merge is never a question / stack" text are at sup_tick.py:88-100. `at pr merge` is in DEFAULT_MAIN at every level (sup_guard.py:212).
+- Step 3, escalation filter: met. sup_ask.py:420-442 reads the level through `grants.level`. Data loss goes through `owner_only_match` with the existing `data-loss:` form, so there is no second vocabulary. The task's `Owner only:` line is read the way run-guard reads it, falling back to DEFAULT_OWNER_ONLY. The refusal names the owner's way back (orchestrator answer). With `--q`, the task comes from the queue link (sup_ask.py:470).
+- Step 4, `ready --pack`: met, except finding 2. sup.py:667-688 and the two test-at.sh asserts.
+- Check strict escalated / decide Decision text: met (test-at.sh "levels: at strict…" and "levels: at decide the tick answers…"). Only the prompt layer can be tested here, because a model writes the answer.
+- Check decide Owner only escalated, full decided, full data-loss escalated, decide plain refused (rc=3): met. Each is an `at sup escalate` CLI assert in the new test-at.sh section.
+- Check child of a pending code PR is started stacked, not parked: met. sup_workers.py:441-487: `_blockers` skips a done blocker that has unmerged `Merge pending:` lines (same format as pr_merge.py:320). `next_tasks` and the digest `_waits` use `_blockers`, and `worker_prompt` gets the `at pr stack` hint. The unit test also covers running, merged and unreadable, which keep blocking. This rule does not depend on the level, as the plan asks.
+- Check `at pr merge` in tick table: met. Five commands: 2 allowed, 3 denied (no --task, `..` path, bad URL). The SAFE_RUN `_` widening is safe because `_` is not a shell metacharacter.
+- Check task level overrides pack: met. `grants.level` gives "full decide", and the prompt shows `"level": "full"`.
+- Scope fence: 10 files, 288+/20-, all inside the brief plus its extension.
+- Runs (mine): test_sup_workers, test_sup_ask, test_sup_guard, test_sup_land OK; test_sup_tick 28 OK; `test-at.sh` 575 passed, 0 failed.
+
+Report: docs/_plans/_runs/owner-grants-and-merge/phase-4/review-spec.md

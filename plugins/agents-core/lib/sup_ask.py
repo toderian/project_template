@@ -30,8 +30,10 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 import time
+from pathlib import Path
 
 import lease
 import sup_state as st
@@ -402,10 +404,59 @@ def _queue(profile: str, _task, a) -> int:
     return 0
 
 
+# run-guard.sh's DEFAULT_OWNER_ONLY, for a task whose `### Unattended run` section names no `Owner only:` line
+DEFAULT_OWNER_ONLY = "Owner only: code-repo merge (unless granted), release, deploy, anything that loses data or evidence"
+DATA_LOSS_ONLY = "Owner only: anything that loses data or evidence"  # grants.owner_only_match: `data-loss: <path or command>`
+MERGE_WORD = re.compile(r"[\W_]*(code-repo )?merge\b", re.I)
+CODE_MERGE = re.compile(r"[\W_]*code-repo merge\b", re.I)
+
+
+def owner_only_line(hub, task: str | None) -> str:
+    """The `Owner only:` line of the task's `### Unattended run` section in the hub, a child inheriting its parent's
+    (sup.unattended, which follows Parent; run-guard.sh's unattended_owner_only reads only the task's own file),
+    else DEFAULT_OWNER_ONLY; also for no task or an unreadable file."""
+    import sup
+    found = sorted((Path(hub) / sup.TODOS).glob(f"{task}-*.md")) if hub and task else []
+    try:
+        sec = sup.unattended(found[0]) if found else []
+    except (OSError, ValueError):
+        sec = []
+    return next((ln for ln in sec if re.match(r"[^a-z0-9]*owner only[^a-z0-9]*:", ln.lower())), DEFAULT_OWNER_ONLY)
+
+
+def escalation_refused(profile: str, task: str | None, text: str) -> str | None:
+    """Why the task's autonomy level keeps this escalation from the owner, or None. `strict` escalates anything;
+    `decide` only a whole `Owner only:` item (grants.owner_only_match) or `data-loss: <path or command>`; `full` only
+    the data-loss one. A merge is never escalated at these levels (D7). Level lookup failing reads as `strict`."""
+    import grants
+    try:
+        hub = st.hub(profile)
+    except ValueError:
+        return None
+    lvl = grants.level(hub, task, profile=profile)
+    if lvl == "strict":
+        return None
+    hint = (f"decide it yourself: at sup answer <Q-id> 'Decision: <choice>, because <reason> (level {lvl})'. The owner "
+            f"can still be asked directly in the chat, or set `autonomy strict` for the task")
+    merge = (f"at level {lvl} a merge is never escalated: `at pr merge` already told the owner of a refused code PR, "
+             f"and the dependent work goes on stacked on its branch; {hint}")
+    if CODE_MERGE.match(text):  # the default line's "code-repo merge (unless granted)": the agent does not merge, no stop
+        return merge
+    if grants.owner_only_match(text, DATA_LOSS_ONLY):
+        return None
+    if lvl == "decide" and grants.owner_only_match(text, owner_only_line(hub, task)):
+        return None  # before the merge word: an item such as "merge conflicts in <path>" still escalates
+    if MERGE_WORD.match(text):
+        return merge
+    keeps = "a whole `Owner only:` item (`<item>: <details>`) or " if lvl == "decide" else ""
+    return f"at level {lvl} the owner keeps only {keeps}`data-loss: <path or command>`; {hint}"
+
+
 def _escalate(profile: str, _task, a) -> int:
     """With `--q`: no new entry; the worker question is marked for the owner (a second call keeps the first note) and
     its id printed. Without it: one open entry per task and identical text; a second call prints the first one's id.
-    A blocking escalation tells the owner once with `at notify`; a failing notify is not an error."""
+    A blocking escalation tells the owner once with `at notify`; a failing notify is not an error. At level decide or
+    full an escalation outside the level's list is refused (escalation_refused)."""
     rows = st.queue(profile, open_only=False)
     task = a.task
     if a.q:
@@ -416,6 +467,10 @@ def _escalate(profile: str, _task, a) -> int:
             return _err(f"{a.q} belongs to {link.get('task')}, not {task}")
         if link.get("answer") is not None:
             return _err(f"{a.q} is already answered")
+        task = link.get("task")
+    if why := escalation_refused(profile, task, a.text):
+        return _err(f"refused: {why}")
+    if a.q:
         print(a.q)
         if link.get("for_owner"):
             return 0

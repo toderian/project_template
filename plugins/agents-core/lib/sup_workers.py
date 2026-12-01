@@ -40,7 +40,10 @@ before every `at` or `claude` subprocess. The helpers below never take it and ne
   model_flags(profile) -> list[str]          `--model <config worker_model>` for the same calls (unset: opus;
                                              `inherit`: none); a bg resume passes none, so the model is fixed at launch
   worker_prompt(profile, task, handoff=False) -> str  the start prompt; config `reviewer_model` adds "dispatch reviewers
-                                             with it"; `handoff` adds HANDOFF_TEXT (a fresh session after a context handoff)
+                                             with it"; `handoff` adds HANDOFF_TEXT (a fresh session after a context handoff);
+                                             a blocker's pending code PR adds its `at pr stack` call (stack_hint)
+  pending_merges(profile, task) -> list      (url, branch) of a done worker's unmerged `Merge pending:` PRs: such a
+                                             blocker no longer blocks its dependants (_blockers, D7)
   slots_used(profile) -> int                 live rows plus stopped rows claimed by a wake (`waking`, fresh); counts against the cap
   age(stamp) -> float                        seconds since a sup_state.now() stamp (0.0 when unreadable)
   next_tasks(profile) -> list[str]           tasks that may start now: pack running, no worker row, not landed, under the
@@ -166,8 +169,8 @@ def model_flags(profile: str) -> list[str]:
 
 def worker_prompt(profile: str, task: str, handoff: bool = False) -> str:
     """WORKER_PROMPT, plus the reviewer model to dispatch subagent reviewers with when config `reviewer_model` is set,
-    plus HANDOFF_TEXT for a fresh session after a context handoff."""
-    text = WORKER_PROMPT.format(task=task, profile=profile)
+    plus HANDOFF_TEXT for a fresh session after a context handoff, plus stack_hint (a blocker's pending code PR)."""
+    text = WORKER_PROMPT.format(task=task, profile=profile) + stack_hint(profile, task)
     m = _model(profile, "reviewer_model")
     return text + (f" Dispatch every reviewer subagent with model {m}." if m else "") + (HANDOFF_TEXT if handoff else "")
 
@@ -442,7 +445,47 @@ def _blockers(profile: str, hub: Path | None, task: str) -> list[str]:
         return []
     import sup, task_run
     return [b for b in task_run.blocker_ids(_task_meta(hub, task).get("Blocked by", ""))
-            if st.TASK.match(b) and not _landed(profile, b, hub) and not any((hub / sup.ARCHIVED).glob(f"{b}-*.md"))]
+            if st.TASK.match(b) and not _landed(profile, b, hub) and not any((hub / sup.ARCHIVED).glob(f"{b}-*.md"))
+            and not pending_merges(profile, b)]
+
+
+def pending_merges(profile: str, task: str) -> list[tuple[str, str]]:
+    """(url, branch) of each code PR waiting for the owner's merge in `task`'s run state.md, when its worker is `done`:
+    such a PR never blocks a dependent task (D7), which starts stacked on the PR branch (stack_hint). The state.md is the
+    one in the worker's worktree, else, once that is gone (after `at sup land`), the hub's. pr_merge.parse_pending reads
+    it, so only a url and a branch it validated come back. An unreadable file or no done row gives [] (the blocker
+    keeps blocking, as before)."""
+    row = st.worker_for(profile, task=task) if st.TASK.match(task) else None
+    if not row or row.get("state") != "done":
+        return []
+    rel = Path("docs/tasks_manager/_runs") / task / "state.md"
+    hub = _hub_or_none(profile)
+    roots = ([row["cwd"]] if isinstance(row.get("cwd"), str) else []) + ([hub] if hub is not None else [])
+    for root in roots:
+        try:
+            text = (Path(root) / rel).read_text(errors="replace")
+        except OSError:
+            continue
+        import pr_merge  # lazily: it imports this module for the repo registry
+        return list(pr_merge.parse_pending(text).items())
+    return []
+
+
+def stack_hint(profile: str, task: str) -> str:
+    """The start-prompt text naming each pending code PR of `task`'s blockers and the `at pr stack` call to start on it;
+    "" when there is none or the task file cannot be read."""
+    hub = _hub_or_none(profile)
+    if hub is None:
+        return ""
+    import task_run
+    try:
+        ids = task_run.blocker_ids(_task_meta(hub, task).get("Blocked by", ""))
+    except Refused:
+        return ""
+    return "".join(f" Your blocker {b} has a code PR waiting for the owner's merge: {url} (branch {branch}). It is not a "
+                   f"stop: before you change code in that repo, run `at pr stack {url} --branch <next> --task {task}` and "
+                   f"open your PR with {branch} as its base."
+                   for b in ids if st.TASK.match(b) for url, branch in pending_merges(profile, b))
 
 
 def _edges(profile: str, pack: dict, hub: Path | None) -> dict[str, list[str]]:

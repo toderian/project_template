@@ -19,7 +19,8 @@ the main table. `<profile>-adviser` and `<profile>-operator` use their own table
 "main" or "tools". An agent type without a table is denied; main, programs and tools are reserved and never
 valid agent types. The file (env AGENTS_SUP_GUARD_TABLES, JSON) must be a regular file owned by the uid and not
 group/world-writable; an unreadable or invalid file denies everything. Any tool outside DEFAULT_TOOLS is denied.
-DEFAULT_MAIN holds only `at sup ...` commands and `at lease list`: no git, gh or claude.
+DEFAULT_MAIN holds only `at sup ...` commands, `at lease list` and `at pr merge` (the merge gate, which enforces the
+owner's grant itself): no git, gh or claude.
 
 Rule: {"argv": [...], "flags": {...}, "args": [...], "required": [...], "chat": bool}
   argv      tokens that must equal the start of the command. argv[0] containing "/" must be
@@ -34,7 +35,8 @@ Rule: {"argv": [...], "flags": {...}, "args": [...], "required": [...], "chat": 
   chat      only with a valid chat token. Every command in CHAT_PREFIXES and any
             "at sup answer ... --owner" need it whatever the table says.
 Classes: any (free text), task-id [A-Z][A-Z0-9]*-[0-9]+, q-id Q[0-9]+, name [a-z0-9][a-z0-9-]*, int [0-9]+,
-profile (only the value of AGENTS_SUPERVISOR).
+profile (only the value of AGENTS_SUPERVISOR), pr-url (https://<host>/<owner>/<repo>/pull/<n>, owner and repo not `.` or `..`), state-path (an absolute
+docs/tasks_manager/_runs/<ID>/state.md or docs/_plans/_runs/<ID>/state.md, with no `.` or `..` segment).
 
 The command must equal shlex.join of its own parse: single quotes only, one space between
 tokens, so bash sees no glob, tilde, history or other parse differential. Max 8 KB.
@@ -70,6 +72,9 @@ CLASSES = {
     # slug pattern: copy of task_lanes.SLUG (this module imports nothing)
     "slug=branch": re.compile(r"[a-z][a-z0-9-]*=[A-Za-z0-9][A-Za-z0-9._/-]*"),
     "profile": re.compile(r".+"),  # checked against AGENTS_SUPERVISOR in _ok
+    # copy of pr_merge.URL: owner and repo never `.` or `..`
+    "pr-url": re.compile(r"https://[A-Za-z0-9.-]+/(?!\.\.?/)[A-Za-z0-9_.-]+/(?!\.\.?/pull/)[A-Za-z0-9_.-]+/pull/[0-9]+"),
+    "state-path": re.compile(r"/(?:(?!\.\.?/)[A-Za-z0-9_.-]+/)*docs/(?:tasks_manager|_plans)/_runs/[A-Za-z0-9][A-Za-z0-9._-]*/state\.md"),
 }
 DEFAULT_TOOLS = ["Bash", "Agent", "AskUserQuestion", "Read", "Glob", "Grep"]
 REPEATABLE = {"--branch"}  # flags that may appear more than once
@@ -90,7 +95,7 @@ QUOTED_DENY = set("&|<>`$\\{}")  # still refused inside one single-quoted word; 
 TOKEN_RE = re.compile(r"[a-f0-9]{16,64}")
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
 MAX_LEN = 8192
-SAFE_RUN = re.compile(r"[A-Za-z0-9@%+=:,./-]+")  # what shlex.quote leaves unquoted
+SAFE_RUN = re.compile(r"[A-Za-z0-9_@%+=:,./-]+")  # what shlex.quote leaves unquoted (its \w is ASCII: letters, digits, _)
 SQUOTE = re.compile(r"'[^']*'")
 
 
@@ -122,6 +127,9 @@ DEFAULT_MAIN = [
     _r("at sup measure", {**PROFILE, "--json": None, "--since": "any"}),
     _r("at sup watch status", PROFILE),
     _r("at lease list", {"--json": None}),
+    # the merge gate, at every autonomy level: `at pr merge` itself enforces the grant and the gates (pr_merge.py)
+    # `at pr merge` refuses a --wait-max above 3600 and a --state that is another task's run
+    _r("at pr merge", {"--task": "task-id", "--wait-max": "int", "--state": "state-path"}, ["pr-url"], required=["--task"]),
     # chat only: a tick has no token. `init`, `tick`, `chat`, `watch start|stop|once` and the worker-side
     # ask|need|release|inbox are in no table: the supervisor never runs them.
     _r("at sup instruct", PROFILE, ["any+"], chat=True),
