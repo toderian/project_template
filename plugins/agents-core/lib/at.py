@@ -887,19 +887,40 @@ def _runtime_findings(repo: Path, harness: str, strict: bool) -> list[tuple[str,
             findings.append(("WARN", f"the {CAVEMAN_SKILL} companion skill is not installed for Codex "
                                      f"({codex_skill}; run `at update --codex`)"))
 
-        expected_agents = sorted(path.name for path in (core_root() / "codex/agents").glob("*.toml"))
-        agent_root = (
-            core_root() / "codex/agents"
-            if repo == core_root().parents[1]
-            else repo / ".codex/agents"
-        )
-        missing_agents = [name for name in expected_agents if not (agent_root / name).is_file()]
-        if not expected_agents:
-            findings.append((issue, "Codex role source list is empty in agents-core"))
-        elif missing_agents:
-            findings.append((issue, f"Codex role files are missing: {', '.join(missing_agents)}"))
-        elif strict:
-            findings.append(("OK", f"all {len(expected_agents)} Codex role files are present"))
+        source = core_root() / "codex/agents"
+        role_dir = source if repo == core_root().parents[1] else repo / ".codex/agents"
+        findings.extend(_codex_role_findings(source, role_dir, issue, strict))
+    return findings
+
+
+def _codex_role_findings(source: Path, role_dir: Path, issue: str, strict: bool) -> list[tuple[str, str]]:
+    """Compare on-disk role permissions while allowing customized prompts and descriptions."""
+    roles = sorted(source.glob("*.toml"))
+    if not roles:
+        return [(issue, "Codex role source list is empty in agents-core")]
+    findings = []
+    try:
+        import tomllib
+    except ImportError:
+        tomllib = None
+        findings.append((issue, "checking Codex role sandbox declarations requires Python 3.11 or later"))
+    for role in roles:
+        path = role_dir / role.name
+        if not path.is_file():
+            findings.append((issue, f"Codex role file is missing: {path}"))
+            continue
+        if tomllib is None:
+            continue
+        try:
+            expected = tomllib.loads(role.read_text())["sandbox_mode"]
+            actual = tomllib.loads(path.read_text()).get("sandbox_mode")
+        except (OSError, ValueError, KeyError) as exc:
+            findings.append((issue, f"cannot check Codex role {path}: {exc}"))
+            continue
+        if actual != expected:
+            findings.append((issue, f"{path}: expected sandbox_mode={expected!r}, found {actual!r}"))
+    if strict and not findings:
+        findings.append(("OK", f"all {len(roles)} Codex role files declare the expected sandbox_mode on disk"))
     return findings
 
 

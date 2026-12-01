@@ -366,6 +366,29 @@ at._run_json = lambda cmd: {"marketplaces": [{"name": "agents-template"}]}
 at._plugin_root_from_record = lambda harness, plugin, record: cache
 strict = at._runtime_findings(repo, "codex", strict=True)
 assert not [item for item in strict if item[0] == "ERROR"], strict
+reviewer = repo / ".codex/agents/reviewer.toml"
+worker = reviewer.with_name("execution-worker.toml")
+original_reviewer, original_worker = reviewer.read_bytes(), worker.read_bytes()
+worker.unlink()
+try:
+    for contents, expected in [
+        ('name = "custom"', "found None"),
+        ('sandbox_mode = "workspace-write"', "found 'workspace-write'"),
+        ('sandbox_mode = [', "cannot check"),
+        ('name = "custom"\nsandbox_mode = "read-only"', None),
+    ]:
+        reviewer.write_text(contents)
+        errors = [msg for level, msg in at._runtime_findings(repo, "codex", strict=True) if level == "ERROR"]
+        assert any(str(worker) in msg for msg in errors), errors
+        role_errors = [msg for msg in errors if str(reviewer) in msg]
+        if expected is None:
+            assert not role_errors, errors
+        else:
+            assert len(role_errors) == 1 and expected in role_errors[0], errors
+        assert reviewer.read_text() == contents
+finally:
+    reviewer.write_bytes(original_reviewer)
+    worker.write_bytes(original_worker)
 (cache / "lib/at.py").unlink()
 broken = at._runtime_findings(repo, "codex", strict=True)
 assert any(level == "ERROR" and "lib/at.py" in message for level, message in broken)
