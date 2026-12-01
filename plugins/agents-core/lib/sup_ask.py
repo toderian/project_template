@@ -1,4 +1,4 @@
-"""`at sup ask|need|release|inbox|answer|grant|deny|queue|instruct|instructions`: questions, leases and answers.
+"""`at sup ask|need|release|inbox|answer|grant|deny|queue|instruct|instructions|level`: questions, leases and answers.
 
 Worker side (task from --task or AGENTS_SUP_TASK, session from CLAUDE_CODE_SESSION_ID): `ask` queues a question
 for the owner and `need` takes a lease or asks for it. Both set the worker row to `waiting` and print the last
@@ -413,8 +413,8 @@ CODE_MERGE = re.compile(r"[\W_]*code-repo merge\b", re.I)
 
 def owner_only_line(hub, task: str | None) -> str:
     """The `Owner only:` line of the task's `### Unattended run` section in the hub, a child inheriting its parent's
-    (sup.unattended, which follows Parent; run-guard.sh's unattended_owner_only reads only the task's own file),
-    else DEFAULT_OWNER_ONLY; also for no task or an unreadable file."""
+    (sup.unattended, which follows Parent, as run-guard.sh's unattended_owner_only does), else DEFAULT_OWNER_ONLY; also
+    for no task or an unreadable file."""
     import sup
     found = sorted((Path(hub) / sup.TODOS).glob(f"{task}-*.md")) if hub and task else []
     try:
@@ -450,6 +450,29 @@ def escalation_refused(profile: str, task: str | None, text: str) -> str | None:
         return merge
     keeps = "a whole `Owner only:` item (`<item>: <details>`) or " if lvl == "decide" else ""
     return f"at level {lvl} the owner keeps only {keeps}`data-loss: <path or command>`; {hint}"
+
+
+def _level(a) -> int:
+    """Print the task's autonomy level (`level <strict|decide|full>`, as escalation_refused reads it) and the `Owner
+    only:` line its stops are held to (owner_only_line). Read-only: no lock and no task state written (st.hub may add
+    the profile's packs/ and inbox/ dirs); a profile with no state here is refused (2). run-guard.sh reads it for a
+    supervised worker's `Run: BLOCKED`."""
+    import grants
+    try:
+        profile = _profile(a)
+        if profile is None or not st.profile_dir(profile, create=False).is_dir():
+            return _err("no profile state: pass --profile or set AGENTS_SUPERVISOR", 2)
+        sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        mine = sid and st.worker_for(profile, session=sid)
+        tid = (mine or {}).get("task") or a.task or os.environ.get("AGENTS_SUP_TASK")
+        if not tid or not st.TASK.match(tid):
+            return _err("no task: pass --task or set AGENTS_SUP_TASK (like TASK-12)", 2)
+        hub = st.hub(profile)
+    except (_Usage, ValueError) as e:
+        return _err(str(e), 2)
+    print(f"level {grants.level(hub, tid, profile=profile)}")
+    print(owner_only_line(hub, tid))
+    return 0
 
 
 def _escalate(profile: str, _task, a) -> int:
@@ -580,6 +603,10 @@ def register(sup_sub) -> None:
     p.add_argument("--q", type=qid, help="the worker question to mark for the owner (no new entry)")
     add("instruct", _instruct, chat=True).add_argument("text", type=_text)
     add("instructions", _instructions)
+    p = sup_sub.add_parser("level", help=_level.__doc__)
+    p.add_argument("--profile")
+    p.add_argument("--task", type=task_id, help="task ID (default: AGENTS_SUP_TASK)")
+    p.set_defaults(func=_level)
 
 
 def main(argv: list[str]) -> int:

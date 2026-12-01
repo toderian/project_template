@@ -1155,8 +1155,39 @@ check "typed: a plan's state.md target reads Owner only: from its task_file" "ex
   "$(typed_hook sess-plan 'Run: BLOCKED owner: x' | tail -1) $(typed_hook sess-plan 'Run: BLOCKED owner-only: release' | tail -1)"
 check "typed: no section and no grant: BLOCKED owner: <text> stops as today" "exit=0" \
   "$(typed_hook sess-k 'Run: BLOCKED owner: give the rulings' | tail -1)"
-check "typed: AGENTS_SUPERVISOR set: no strict check here" "exit=0" \
+check "typed: AGENTS_SUPERVISOR set, no profile state (level unknown): no strict check" "exit=0" \
   "$(typed_hook sess-strict 'Run: BLOCKED owner: give the rulings' "" AGENTS_SUPERVISOR=p1 AGENTS_SUP_DIR="${WORKDIR}/sup-none" | tail -1)"
+# a supervised worker is strict only at level decide or full (sup_ask.py level reads the grant store and the task)
+mkdir -p "${WORKDIR}/sup-lvl/p5"; printf '{"hub": "%s"}\n' "${STR_REPO}" > "${WORKDIR}/sup-lvl/p5/config.json"
+cp "${STR_TODOS}/STR-001-F_strict.md" "${STR_TODOS}/STR-007-F_lvl.md"
+printf 'task\t%s\tSTR-007\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-lvl"
+set_level() { XDG_STATE_HOME="${STR_STATE}" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import grants
+grants.record(sys.argv[2], [("task", "STR-007", None, sys.argv[3])], "command", "test")' "${HOOKS_DIR}/../lib" "${STR_REPO}" "$1" >/dev/null; }
+sup_typed() { typed_hook sess-lvl "$1" "" AGENTS_SUPERVISOR=p5 AGENTS_SUP_DIR="${WORKDIR}/sup-lvl" AGENTS_SUP_TASK=STR-007; }
+set_level decide
+check "typed: supervised at decide, BLOCKED owner: x is sent back with the at sup ask hint" "exit=2 1" \
+  "$(sup_typed 'Run: BLOCKED owner: x' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'ask the supervisor with `at sup ask`, it decides at level decide' <<< "$o")"; })"
+check "typed: supervised at decide, BLOCKED owner-only: release (on the task's line) is let through" "exit=0" \
+  "$(sup_typed 'Run: BLOCKED owner-only: release' | tail -1)"
+check "typed: supervised at decide, a data-loss item is let through" "exit=0" \
+  "$(sup_typed 'Run: BLOCKED owner-only: data-loss: drops the prod volume' | tail -1)"
+check "typed: supervised, a failing level lookup (no profile state) fails open (stops as today)" "exit=0" \
+  "$(typed_hook sess-lvl 'Run: BLOCKED owner: x' "" AGENTS_SUPERVISOR=p5 AGENTS_SUP_DIR="${WORKDIR}/sup-none" AGENTS_SUP_TASK=STR-007 | tail -1)"
+check "typed: supervised at decide, an item not on the line is sent back" "exit=2" "$(sup_typed 'Run: BLOCKED owner-only: deploy' | tail -1)"
+check "typed: supervised at decide, a merge gets the at pr stack and the at sup ask hints" "exit=2 1 1" \
+  "$(sup_typed 'Run: BLOCKED merge: https://github.com/a/code/pull/7' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'at pr stack <url>' <<< "$o") $(grep -c 'at sup ask' <<< "$o")"; })"
+set_level full
+check "typed: supervised at full, an Owner only: item is sent back (the tick decides it)" "exit=2 1" \
+  "$(sup_typed 'Run: BLOCKED owner-only: release' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'only a data-loss item stops the run' <<< "$o")"; })"
+check "typed: supervised at full, a data-loss item is let through" "exit=0" \
+  "$(sup_typed 'Run: BLOCKED owner-only: data-loss: drops the prod volume' | tail -1)"
+set_level strict
+check "typed: supervised at strict, BLOCKED owner: x stops as today" "exit=0" "$(sup_typed 'Run: BLOCKED owner: x' | tail -1)"
+# a child task with no section inherits its Parent's Owner only: line (as sup.unattended does for the tick)
+printf '# STR-008\n\n| Field | Value |\n|---|---|\n| Parent | STR-001 |\n' > "${STR_TODOS}/STR-008-F_child.md"
+printf 'task\t%s\tSTR-008\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-child"
+check "typed: a child of a strict task is strict, held to its parent's line" "exit=2 exit=0" \
+  "$(typed_hook sess-child 'Run: BLOCKED owner: x' | tail -1) $(typed_hook sess-child 'Run: BLOCKED owner-only: release' | tail -1)"
 for msg in 'Run: BLOCKED merge: https://github.com/a/code/pull/7' 'Run: BLOCKED owner needs to look at https://github.com/a/code/pull/7' \
   'Run: BLOCKED owner-only: code-repo merge (unless granted)'; do
   check "typed: any run sends back a merge with the at pr stack hint: ${msg}" "exit=2 1" \

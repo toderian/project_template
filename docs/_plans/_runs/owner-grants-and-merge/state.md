@@ -8,7 +8,7 @@ base_rev: 629226f
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 4
+current_phase: 5
 updated: 2026-12-01T06:58:09
 ---
 # Run ledger — owner-grants-and-merge
@@ -18,8 +18,8 @@ updated: 2026-12-01T06:58:09
 | 1 | committed | 1 | PASS | PASS | PASS | 0 | 4388457 | - |
 | 2 | committed | 1 | PASS | PASS | PASS* | 2 | 0e8d7d8 | - |
 | 3 | committed | 1 | PASS | PASS | PASS* | 15 | d787b56 | - |
-| 4 | committing | 1 | PASS | PASS | PASS | 14 | - | - |
-| 5 | pending | 0 | - | - | - | - | - | - |
+| 4 | committed | 1 | PASS | PASS | PASS | 14 | 1fd8904 | - |
+| 5 | committing | 1 | PASS | PASS | PASS | 3 | - | - |
 | 6 | pending | 0 | - | - | - | - | - | - |
 | 7 | pending | 0 | - | - | - | - | - | - |
 
@@ -51,3 +51,5 @@ Decision: phase 4 fence extended to sup_workers.py + test_sup_workers.py for the
 Ruling: phase 4 security M5: tick level tag is prompt-only (as tick decisions were before); residual.
 Ruling: phase 4 spec M2: ready --pack silent when nothing set; documented, keeps empty-stderr contract.
 Ruling: phase 4 re-review-1 minors fixed by the orchestrator (parse_pending needs the space after the colon like run-open.sh; sup_ask docstring no longer claims run-guard follows Parent). run-open.sh counting more pending forms than parse_pending is the fail-safe direction; kept.
+Phase 5: BASE 1fd8904
+Ruling: phase 5 review minors: docstring fixed and decide data-loss + failing-lookup tests added by the orchestrator (test-hooks 621/0); session-row-over-AGENTS_SUP_TASK untested (copied from _run); the extra <=5 s level lookup per supervised send-back at strict is accepted.

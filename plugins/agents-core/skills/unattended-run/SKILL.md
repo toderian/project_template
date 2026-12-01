@@ -188,6 +188,10 @@ more. An `at sup ask --no-block` never ends the turn: keep working, and when onl
 wait for, end the turn with `WAITING supervisor: <Q-id>`. Never wait in a shell loop that polls the
 inbox: the session then looks busy and nothing wakes it. A required check is never dropped because its
 lease is busy: wait for the grant. Only the owner, or an `Authorised:` line, may waive it.
+When the task's supervisor level is `decide` or `full` (`at sup level` prints it), a `Run: BLOCKED` is
+sent back unless it is `Run: BLOCKED owner-only: <item>`: at `decide` a whole item of the task's
+`Owner only:` line or `data-loss: <path or command>`, at `full` only the `data-loss:` one. Ask
+everything else with `at sup ask`: the supervisor decides it at that level. At `strict` nothing changes.
 Without a supervisor, a shared resource is taken with `at lease run` and a batch of long jobs gets a
 `Schedule:` line (`agents-core:execute-plan` step 5.9).
 

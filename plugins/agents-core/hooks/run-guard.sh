@@ -9,8 +9,11 @@
 # A merge is never a stop (D7): `Run: BLOCKED merge: …`, or a BLOCKED naming a PR url, is sent back with the
 # `at pr stack` hint. A strict run (an armed task has an `### Unattended run` section, or `at grant show <TASK>` reports
 # a grant record) lets BLOCKED through only as `Run: BLOCKED owner-only: <item>` that `at grant check owner-only`
-# matches against a task's `Owner only:` line; anything else is sent back (counted). No strict check for a supervised
-# worker (AGENTS_SUPERVISOR set). A slow or failing `at`, or an unreadable task file, fails open (today's guard).
+# matches against a task's `Owner only:` line (a child task without the section inherits its Parent's, up to 3 levels);
+# anything else is sent back (counted). A supervised worker (AGENTS_SUPERVISOR set) is strict only when `sup_ask.py
+# level` reads its task's autonomy level as decide (its `Owner only:` line, or a `data-loss:` item) or full (a
+# `data-loss:` item only: the tick decides the rest, D5); the send-back says to ask the supervisor with `at sup ask`.
+# A slow or failing `at` or `sup_ask.py`, or an unreadable task file, fails open (today's guard).
 # The DONE notice lists every `Merge pending:` PR of the run's state files with no `Merged:` line.
 #
 # A WAITING stop may carry `Needs you: <question>` just above its Run: line: the owner is notified (kind ASK)
@@ -212,11 +215,24 @@ at_bounded() {
   command -v timeout >/dev/null && t=(timeout 5)
   ( cd "${dir}" 2>/dev/null && "${t[@]}" "${AT_BIN}" "$@" 2>/dev/null )
 }
-# unattended_owner_only <file>: "section" when the file has an `### Unattended run` section, then that section's
-# `Owner only:` line, if any. Nothing for an unreadable file (fails open).
+# unattended_owner_only <file> [depth]: "section" when the file has an `### Unattended run` section, then that
+# section's `Owner only:` line, if any. A file with no section inherits its parent's (its first `| Parent | <ID> |` row,
+# looked up next to it, in _todos/ and in _todos_archived/; up to 3 levels), as sup.unattended does for the tick.
+# Nothing for an unreadable file (fails open).
 unattended_owner_only() {
-  read_capped "$1" | awk '/^#+[[:space:]]/ { ins = ($0 ~ /^###[[:space:]]+Unattended run[[:space:]]*$/); if (ins) print "section"; next }
-       ins && tolower($0) ~ /^[^a-z0-9]*owner only[^a-z0-9]*:/ { print; exit }' | ascii_lines
+  local out parent d f depth="${2:-0}"
+  out=$(read_capped "$1" | awk '/^#+[[:space:]]/ { ins = ($0 ~ /^###[[:space:]]+Unattended run[[:space:]]*$/); if (ins) print "section"; next }
+       ins && tolower($0) ~ /^[^a-z0-9]*owner only[^a-z0-9]*:/ { print; exit }' | ascii_lines)
+  if [ -z "${out}" ] && [ "${depth}" -lt 3 ]; then
+    parent=$(read_capped "$1" | sed -nE 's/^\|[[:space:]]*Parent[[:space:]]*\|[[:space:]]*([^[:space:]|]+)[[:space:]]*\|.*/\1/p' | head -1)
+    if printf '%s' "${parent}" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$'; then  # sup.ID_RE
+      for d in "$(dirname "$1")" "$(dirname "$1")/../_todos" "$(dirname "$1")/../_todos_archived"; do
+        f=$(compgen -G "${d}/${parent}-*.md" | head -1)
+        [ -n "${f}" ] && { unattended_owner_only "${f}" $((depth + 1)); return; }
+      done
+    fi
+  fi
+  [ -z "${out}" ] || printf '%s\n' "${out}"
 }
 # the default line of agents-core:unattended-run, for a strict task whose file names none
 DEFAULT_OWNER_ONLY="Owner only: code-repo merge (unless granted), release, deploy, anything that loses data or evidence"
@@ -248,6 +264,29 @@ strict_scan() {
     OWNER_ONLY+="${out:-${DEFAULT_OWNER_ONLY}}"$'\n'
   done < <(marker_targets)
 }
+# sup_scan: for a supervised worker, `sup_ask.py level` (the tick's own reading: grants.level, and the task's
+# `Owner only:` line following Parent), bounded. At decide or full the stop is strict (STRICT=1, SUP_LEVEL): decide
+# holds it to that line or a `data-loss:` item, full to a `data-loss:` item only (the tick decides the rest, D5).
+# strict, an unknown level, or a slow or failing lookup: nothing, today's behaviour. Once.
+DATA_LOSS_ONLY="Owner only: anything that loses data or evidence"
+SUP_LEVEL=""
+sup_scan() {
+  local t=() out line
+  [ -z "${SCANNED}" ] || return 0
+  SCANNED=1
+  command -v timeout >/dev/null && t=(timeout 5)
+  out=$(CLAUDE_CODE_SESSION_ID="${SESSION}" "${t[@]}" python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/sup_ask.py" level \
+    2>/dev/null | head -c 4096 | ascii_lines)
+  case "$(printf '%s\n' "${out}" | head -1)" in
+    "level decide") line=$(printf '%s\n' "${out}" | sed -n 2p); OWNER_ONLY="${line:-${DEFAULT_OWNER_ONLY}}"$'\n' ;;
+    "level full") OWNER_ONLY="" ;;
+    *) return 0 ;;
+  esac
+  SUP_LEVEL="${out#level }"; SUP_LEVEL="${SUP_LEVEL%%$'\n'*}"
+  STRICT=1 OWNER_ONLY+="${DATA_LOSS_ONLY}"$'\n'
+}
+# scan_run: the strict check that fits the session (sup_scan under AGENTS_SUPERVISOR, else strict_scan)
+scan_run() { if [ -n "${AGENTS_SUPERVISOR:-}" ]; then sup_scan; else strict_scan; fi; }
 # owner_only_stop <reason>: true when the reason is `owner-only: <item>` (at most 300 characters) and a task's
 # `Owner only:` line holds the item, or when `at grant check` timed out or is missing (124, 127: fail open)
 owner_only_stop() {
@@ -275,7 +314,7 @@ if [ -n "${DECLARED}" ]; then
       && ! printf '%s' "${DECL_TEXT}" | grep -qiE "${MERGE_WORD}[[:space:]-]+conflict"; then
       SEND_BACK=merge
     else
-      [ -z "${AGENTS_SUPERVISOR:-}" ] && strict_scan
+      scan_run
       if [ -n "${STRICT}" ] && owner_only_stop "${DECL_TEXT}"; then
         :
       elif printf '%s' "${DECL_TEXT}" | grep -qiE 'https?://[^[:space:]]+/(pull|merge_requests)/[0-9]'; then
@@ -341,7 +380,7 @@ if ! echo "${COUNT}" > "${COUNT_FILE}" 2>/dev/null; then  # no count, no cap: ne
   echo '{}'
   exit 0
 fi
-[ -z "${AGENTS_SUPERVISOR:-}" ] && strict_scan  # a strict run is shown the owner-only form (scanned once)
+scan_run  # a strict run is shown the owner-only form (scanned once)
 
 {
   echo "Run guard: this session is executing a run that is not finished, so the turn cannot end here."
@@ -352,15 +391,26 @@ fi
       echo "A merge waiting for the owner does not stop the run. Run \`at pr merge\`; if it refuses, the owner is notified."
       echo "Stack the next work on the PR branch with \`at pr stack <url>\` and continue." ;;
     strict)
-      echo "This run has an owner grant (an \`### Unattended run\` section or \`at grant\`). Decide this inside"
-      echo "\`Authorised\`/\`Defaults\`, add a \`Decision:\` line, continue. Only an \`Owner only:\` item may stop it." ;;
+      if [ -n "${SUP_LEVEL}" ]; then
+        echo "This worker's task is at supervisor level ${SUP_LEVEL}: the supervisor decides this, not the owner."
+      else
+        echo "This run has an owner grant (an \`### Unattended run\` section or \`at grant\`). Decide this inside"
+        echo "\`Authorised\`/\`Defaults\`, add a \`Decision:\` line, continue. Only an \`Owner only:\` item may stop it."
+      fi ;;
   esac
+  if [ -n "${SUP_LEVEL}" ] && [ -n "${SEND_BACK}" ]; then
+    echo "For what you cannot decide, ask the supervisor with \`at sup ask\`, it decides at level ${SUP_LEVEL};"
+    echo "end the turn on the \`WAITING supervisor:\` line it prints."
+    [ "${SUP_LEVEL}" = full ] && echo "At level full the supervisor decides the \`Owner only:\` items too: only a data-loss item stops the run."
+  fi
   echo "Continue at the first open row, following agents-core:execute-plan (load the skill again if"
   echo "its text is no longer in your context, and resume from state.md, not from memory)."
   echo "A summary of the phase you just finished is not a reason to stop."
   echo "End the turn only with one of these as a line of its own in your last message:"
   echo "  Run: WAITING <the background job or subagent that will report back>   (it must be running now)"
-  if [ -n "${STRICT}" ]; then
+  if [ "${SUP_LEVEL}" = full ]; then
+    echo "  Run: BLOCKED owner-only: data-loss: <path or command>   (only when no open row can proceed without it)"
+  elif [ -n "${STRICT}" ]; then
     echo "  Run: BLOCKED owner-only: <one whole item of the task's Owner only: line>   (only when no open row can proceed without it)"
   else
     echo "  Run: BLOCKED <what only the owner can decide>   (only when no open row can proceed without it)"
