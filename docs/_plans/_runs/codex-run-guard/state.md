@@ -9,14 +9,14 @@ base_rev: fb36fa7
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 1
-updated: 2026-12-01T10:00:00
+current_phase: 2
+updated: 2026-12-01T11:30:00
 ---
 # Run ledger — codex-run-guard
 
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
-| 1 | committing | 1 | PASS | PASS | PASS | 0 | - | - |
+| 1 | committed | 1 | PASS | PASS | PASS | 0 | 15dc278 | codex peer |
 | 2 | pending | 0 | - | - | - | - | - | - |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
@@ -33,3 +33,4 @@ Ruling: sec M4 (a Codex started by hand inside a Claude session runs under the C
 Phase 1: fix round 1 → codex peer (findings-1.md: reviewer 1-3, security M1, M2, M3, M5)
 Note: Phase 1 fix 1: code net about +8 (at.py, lease.py, sup.py, task_run.py)
 Phase 1: re-review 1 PASS (0 findings); run-all ok after fix 1; live check ran before fix 1 (fix 1 changed only --watch with --session, the child env and refusals, all covered by tests)
+Note: handoff: next row phase 2 (status pending). The orchestrator's context passed the budget after phase 1. A fresh session resumes with agents-core:execute-plan docs/_plans/codex-run-guard.md. Phase 2: hand-write phase-2/brief.md from the plan's "### Phase 2" and Critique history fixes 3 and 5 (reuse scripts/tests/fixtures/transcripts/codex-rollout.jsonl; flip test_sup_digest.py:~220 None→240000 and test-hooks.sh:~1237 fail-open→note written; add an "info":null line; fix the last_context docstring, the context-guard.sh header, and runtime-codex.md "exits 3"/"never Run: HANDOFF"; CHANGELOG under Unreleased). Dispatch with plugins/agents-core/bin/at peer run --from claude --role implementer --state <state.md> --phase 2 (implementer: codex, owner's Decision above). Then one reviewer (docs plus small code), run-all, commit, final unanchored review, closeout.
