@@ -111,6 +111,7 @@ class Workers(unittest.TestCase):
         self.hub = t / "hub"; self.hub.mkdir()
         git(self.hub, "init", "-q", "-b", "main"); git(self.hub, "config", "user.name", "T"); git(self.hub, "config", "user.email", "t@x.invalid")
         git(self.hub, "commit", "-q", "--allow-empty", "-m", "base")
+        git(self.hub, "worktree", "add", "-q", "--detach", str(t / "wt"))
         st.set_config("p", hub=str(self.hub))
         sw.POLL_DELAY = 0
         self.addCleanup(lambda: setattr(sw, "POLL_DELAY", 0.5))
@@ -166,6 +167,40 @@ class Workers(unittest.TestCase):
         rc, _, err = self.cli("start-worker", "TASK-1"); self.assertEqual(rc, 3); self.assertIn("live worker", err)
         self.cli("cap", "1")
         rc, _, err = self.cli("start-worker", "TASK-2"); self.assertEqual(rc, 3); self.assertIn("cap 1", err)
+        self.assertEqual(self.log(), [])
+
+    def test_pinned_check_runs_in_sibling_before_dispatch_and_before_lease(self):
+        import checkout_readiness
+        self.repos()
+        self.task_file("TASK-1", "sib")
+        (self.sib / "ready.sh").write_text('test -f dependency || { echo "install dependency" >&2; exit 1; }\n')
+        git(self.sib, "add", "ready.sh"); git(self.sib, "commit", "-qm", "add trusted prerequisite")
+        git(self.sib, "config", "--local", "agents.readinessCheck", "ready.sh")
+        self.cli("pack", "a", "TASK-1", "--branch", "sib=feat/work")
+        self.assertEqual(self.cli("start-pack", "a")[0], 0)
+        pack_wt = self.t / "sib-a"
+        (self.sib / "dependency").touch()
+        (pack_wt / "ready.sh").write_text("exit 0\n")
+        code, _, err = self.cli("start-worker", "TASK-1")
+        self.assertEqual(code, 3); self.assertIn(str(pack_wt), err); self.assertIn("install dependency", err)
+        self.assertEqual(self.log(), [])
+        (pack_wt / "dependency").touch()
+        self.assertEqual(self.cli("start-worker", "TASK-1")[0], 0)
+        row = st.worker_for("p", task="TASK-1")
+        (pack_wt / "dependency").unlink()
+        with self.assertRaisesRegex(checkout_readiness.NotReady, "install dependency"):
+            sw.recheck("p", row, "full-suite")
+
+    def test_required_peer_refuses_before_launch_using_sibling_consent(self):
+        self.repos()
+        self.task_file("TASK-1", "sib")
+        d = self.hub / ".agents"; d.mkdir()
+        (d / "review-policy.json").write_text(json.dumps({"version": 1, "gates": {"final": {"providers": ["codex"]}}}))
+        git(self.hub, "add", ".agents"); git(self.hub, "commit", "-qm", "owner policy")
+        git(self.t / "wt", "checkout", "--detach", "main")
+        self.cli("pack", "a", "TASK-1", "--branch", "sib=feat/work"); self.cli("start-pack", "a")
+        code, _, err = self.cli("start-worker", "TASK-1")
+        self.assertEqual(code, 3); self.assertIn(str(self.t / "sib-a"), err); self.assertIn("requires codex", err)
         self.assertEqual(self.log(), [])
 
     def test_start_worker_registers_the_row_sets_the_environment_and_emits_started(self):

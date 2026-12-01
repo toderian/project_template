@@ -73,13 +73,20 @@ def run(argv: list[str]) -> None:
             raise LookupError(f"{data['resource']} is not an open request of this worker; nothing written")
         if kind == "stopped" and data.get("status") == "HANDOFF" and not row.get("context_note"):
             raise LookupError("no context budget note was sent to this worker: a HANDOFF is not due; nothing written")
-        sup_state.emit(profile, kind, task=task, session=session, **data)
+        repeated_stop = (kind == "stopped" and data.get("status") in ("BLOCKED", "GAVE_UP")
+                         and row.get("state") == "stopped" and row.get("last_stop_status") == data["status"]
+                         and row.get("last_stop_reason") == sup_state._clean(data.get("reason")))
+        if not repeated_stop:
+            sup_state.emit(profile, kind, task=task, session=session, **data)
         if kind == "done" and data.get("close_questions") == "moot":  # a finished worker's own questions need no answer
             for q in sup_state.queue(profile):
                 if q.get("task") == row.get("task") and q.get("source", "worker") == "worker":
                     sup_state.queue_close(profile, q["id"], "moot", "sup")
         if kind in ROW_STATES:
             extra = {"waiting_for": data.get("resource") if kind == "waiting" else None}
+            if kind == "stopped" and data.get("status") in ("BLOCKED", "GAVE_UP"):
+                extra.update(last_stop_status=data["status"], last_stop_reason=sup_state._clean(data.get("reason")),
+                             restart_pending=False)
             sup_state.set_worker(profile, row["session"], state=ROW_STATES[kind], **extra)
     if _watcher_alive(profile):
         print("watcher")

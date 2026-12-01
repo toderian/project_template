@@ -127,9 +127,9 @@ def _lines_now(repo: Path, path: str) -> int:
 
 def measure(repo: Path, base: str, exclude: str = RUNS_DIR) -> Report:
     """Diff `base` → working tree (tracked changes plus untracked files), excluding the run directory."""
-    if _git(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
+    if _git(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{tree}}").returncode != 0:
         raise ValueError(f"base revision not found: {base}")
-    pathspec = [".", f":(exclude){exclude}"]
+    pathspec = [".", f":(exclude){exclude}", ":(exclude)docs/tasks_manager/_objectives"]
     files: list[FileSize] = []
     # --no-renames: a renamed file is a delete plus a new file, so its size is measured on the new path
     numstat = _git(repo, "diff", "--numstat", "--no-renames", base, "--", *pathspec).stdout

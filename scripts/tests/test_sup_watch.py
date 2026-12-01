@@ -53,6 +53,7 @@ class Watch(unittest.TestCase):
         self.hub = t / "hub"; self.hub.mkdir()
         git(self.hub, "init", "-q", "-b", "main"); git(self.hub, "config", "user.name", "T"); git(self.hub, "config", "user.email", "t@x.invalid")
         git(self.hub, "commit", "-q", "--allow-empty", "-m", "base")
+        git(self.hub, "worktree", "add", "-q", "--detach", str(self.fake / "wt"))
         st.set_config(P, hub=str(self.hub))
         import sup_workers
         self.sw = sup_workers

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "gates": {
+    "phase": {"fix_cap": 2},
+    "final": {"perspectives": ["spec", "quality"], "providers": ["codex"], "separate_native": true},
+    "closeout": {"perspectives": ["blind"]}
+  },
+  "sensitive": [
+    {"path": "src/auth/*", "gates": {"phase": {"perspectives": ["security"]}}}
+  ]
+}

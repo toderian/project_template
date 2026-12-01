@@ -221,13 +221,14 @@ def block_merge(main: Path, ours: str, theirs: str, path: str) -> str | None:
     return p.stdout if p.returncode == 0 else None
 
 
-def squash_and_commit(main: Path, tid: str, branch: str, task_file: str, body: str = "") -> None:
+def squash_and_commit(main: Path, tid: str, branch: str, task_file: str, body: str = "",
+                      reviewed_tip: str | None = None) -> None:
     try:
-        p = git(main, "merge", "--squash", f"refs/heads/{branch}")
+        p = git(main, "merge", "--squash", reviewed_tip or f"refs/heads/{branch}")
         if p.returncode:
             conflicted = git_z(main, "diff", "--name-only", "--diff-filter=U")
             synced = (main / ACTIVE).is_file()  # no ledger, no sync to fill an emptied block
-            merged = {f: block_merge(main, "HEAD", f"refs/heads/{branch}", f) for f in conflicted if f not in GENERATED and synced}
+            merged = {f: block_merge(main, "HEAD", reviewed_tip or f"refs/heads/{branch}", f) for f in conflicted if f not in GENERATED and synced}
             hand = [f for f in conflicted if f not in GENERATED and merged.get(f) is None]
             if not conflicted or hand:
                 raise Refuse(f"conflict landing {tid}; resolve in the task worktree: " + (", ".join(hand) or p.stderr.strip()))
@@ -289,6 +290,55 @@ def _emit_landed(tid: str, profile: str | None) -> None:
             sup_state.emit(name, "landed", task=tid)
 
 
+def _landing_evidence(main, wt, tid, branch, default, task_file, pack, ranges, integration_tree):
+    import review_policy
+    import sup_digest
+    import sup_workers
+    text = git_out(main, "show", f"refs/heads/{branch}:{task_file}")
+    runtime = re.search(r"^Review runtime: (claude|codex)$", text, re.M)
+    caller = runtime[1] if runtime else "claude"
+    problems = sup_digest._section_problems(text)
+    if problems:
+        raise Refuse(f"{tid} has open work: {problems[0]}")
+    base = git_out(main, "merge-base", default, f"refs/heads/{branch}")
+    if review_policy.policy_blob(main, base) != review_policy.policy_blob(main, default):
+        raise Refuse(f"{tid}: destination {default} changed review policy; merge the destination, update the review baseline and recheck")
+    hub = wt or main
+    targets = {}
+    if pack and ranges:
+        _, mp = sup_workers._repos(main)
+        for slug, (_, old, new) in ranges.items():
+            checkout = sup_workers._pack_wt(sup_workers._checkout(main, slug, mp), pack)
+            targets[checkout] = (old, new)
+    # A mixed task also reviews the hub's changed product files. The archive and ledger
+    # are supervisor bookkeeping and cannot turn a sibling-only gate into a second peer.
+    hub_paths = git_z(main, "diff", "-z", "--name-only", base, f"refs/heads/{branch}")
+    if not targets or any(not p.startswith(("docs/tasks_manager/", "docs/areas/")) for p in hub_paths):
+        targets[hub] = (base, f"refs/heads/{branch}")
+    try:
+        for checkout, (old, end) in targets.items():
+            paths = git_z(checkout, "diff", "-z", "--name-only", old, end)
+            gates = ["final", "closeout"]
+            if pack and (ranges or pack.get("parallel")):
+                gates.append("integration")
+            for gate in gates:
+                policy = review_policy.resolve(checkout, hub, code_rev=old, hub_rev=base,
+                                               caller=caller, gate=gate, paths=paths)
+                drift = [b for b in policy["blockers"] if "changed after" in b]
+                if drift:
+                    raise Refuse(drift[0])
+                # Historical tasks predate the portable bundle. Opted-in rules require
+                # portable evidence even when a model provider is currently offline.
+                if policy["providers"] or policy["perspectives"]:
+                    heads = {str(checkout.resolve()): end, str(hub.resolve()): integration_tree}
+                    missing = review_policy.archive_missing(hub, text, policy, heads=heads)
+                    if missing:
+                        raise Refuse(f"{tid} {checkout} {gate} lacks archived evidence: {', '.join(missing)}; "
+                                     f"update {branch} with {default}, recheck the integration result and archive current evidence")
+    except (review_policy.PolicyError, OSError, UnicodeError, KeyError) as e:
+        raise Refuse(f"{tid}: cannot verify archived review evidence: {e}") from e
+
+
 def cmd_land(args) -> int:
     import sup_state  # lazily, as _emit_landed does
     who = sup_state.helper_session()
@@ -335,6 +385,7 @@ def cmd_land(args) -> int:
         raise Refuse(f"landing checkout {main} is on a detached HEAD, not {default}")
     if head.stdout.strip() != default:
         raise Refuse(f"landing checkout {main} is on {head.stdout.strip()}, not {default}")
+    destination = git_out(main, "rev-parse", f"refs/heads/{default}")
     # git overwrites what it ignores: a path the merge adds must not land on, or under, something the hub holds untracked
     # (a committed link to a `local` directory would replace that directory with a link to itself). The paths are those of
     # the merge result, not of the branch: default may have renamed a directory. A conflict is refused here, before the
@@ -378,11 +429,34 @@ def cmd_land(args) -> int:
         steps.append(f"move ignored files other than caches to {state_dir() / 'kept' / tid}, then remove worktree {wt}")
     steps += [f"record the pack tips of {', '.join(ranges)}"] if ranges else []
     steps.append(f"delete branch {branch}")
+    def checked_merge():
+        # Bind the proof and squash to the same refs under the host landing lease.
+        if (git_out(main, "rev-parse", f"refs/heads/{branch}") != tip
+                or git_out(main, "rev-parse", f"refs/heads/{default}") != destination
+                or git_out(main, "symbolic-ref", "--short", "HEAD") != default):
+            raise Refuse(f"{tid}: destination or task branch changed during landing; inspect the updated range and retry")
+        if is_dirty(main) or (wt and is_dirty(wt)):
+            raise Refuse(f"{tid}: a checkout changed during landing; preserve those edits and retry")
+        if pack:
+            try:
+                current = sup_workers.land_ranges(main, pack, tid)
+            except sup_workers.Refused as e:
+                raise Refuse(str(e)) from e
+            if current != ranges:
+                raise Refuse(f"{tid}: sibling range changed during landing; recheck current pack branches")
+        _landing_evidence(main, wt, tid, branch, default, task_file, pack, ranges, merged[0])
+        if not args.dry_run:
+            squash_and_commit(main, tid, branch, task_file, body, reviewed_tip=tip)
+
     if args.dry_run:
+        if not done:
+            checked_merge()
         print("\n".join("dry-run: " + s for s in steps))
         return 0
     if not done:
-        _with_lease("hub-ledger", lambda: squash_and_commit(main, tid, branch, task_file, body), tid)
+        _with_lease("hub-ledger", checked_merge, tid)
+    if git_out(main, "rev-parse", f"refs/heads/{branch}") != tip:
+        raise Refuse(f"{branch} moved during landing; keeping the task worktree and branch for reconciliation")
     if old != tip:
         git_out(main, "update-ref", ref, tip)
     if pack:  # after the hub commit, from its body (new or found): a crash here leaves the tips behind, the rerun moves them
@@ -690,6 +764,17 @@ def pack_grants(profile: str, pack: dict, hub: Path | None) -> list[str]:
         return [f"grants: pack {pack.get('name')}: unreadable ({type(e).__name__}): level strict, merge not granted"]
 
 
+def cmd_preflight(args) -> int:
+    import checkout_readiness
+    try:
+        checkout_readiness.check(args.checkout, args.revision, args.resource)
+    except checkout_readiness.NotReady as e:
+        print(f"sup: {e}", file=sys.stderr)
+        return 3
+    print(f"ready: {args.checkout} ({args.resource})")
+    return 0
+
+
 def cmd_ready(args) -> int:
     if args.pack:
         import sup_state as st
@@ -749,7 +834,12 @@ def add_parser(sub) -> argparse.ArgumentParser:
                     help="owner only: land a branch that changes .claude/ or .mcp.json")
     ln.add_argument("--into", help="branch to land on (default: the default branch); the landing checkout must be on it")
     ln.set_defaults(sup_func=cmd_land)
-    r = leaf("ready", help="check a task file is ready to dispatch (the permission preflight is not built)")
+    c = leaf("preflight", help="run the checkout's approved prerequisite at its pinned starting revision")
+    c.add_argument("--checkout", type=Path, default=Path.cwd())
+    c.add_argument("--revision", default="HEAD")
+    c.add_argument("--resource", default="dispatch")
+    c.set_defaults(func=cmd_preflight)
+    r = leaf("ready", help="check a task file is ready to dispatch")
     one = r.add_mutually_exclusive_group(required=True)
     one.add_argument("task_id", nargs="?", type=_task_id)
     one.add_argument("--pack", help="check every task of a pack and the pack itself")

@@ -1387,7 +1387,7 @@ def _run_tasks_script(name: str, extra: list[str]) -> int:
         die(f"{script} is missing from the installed agents-tasks plugin")
     runner = [sys.executable] if name.endswith(".py") else ["bash"]
     cmd = runner + [str(script), "--root", str(repo_root())] + extra
-    return subprocess.run(cmd, check=False).returncode
+    return subprocess.run(cmd, check=False, env={**os.environ, "AT_CORE_LIB": str(core_root() / "lib")}).returncode
 
 
 def cmd_design(args: argparse.Namespace) -> int:
@@ -1438,6 +1438,9 @@ def cmd_lease(args: argparse.Namespace) -> int:
 def cmd_task(args: argparse.Namespace) -> int:
     if not args.rest:
         die("usage: at task brief <TASK_ID> --phase N | at task run-state init|check <TASK_ID> | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final | at task status [<ID>...]", code=2)
+    if args.rest[0] == "objective":
+        import task_objective
+        return task_objective.main(args.rest[1:], repo_root())
     if args.rest[0] == "run":
         import task_run  # lib/task_run.py, next to this file
         scripts = tasks_root() / "skills" / "task-ledger" / "scripts"
@@ -1445,6 +1448,15 @@ def cmd_task(args: argparse.Namespace) -> int:
     if args.rest[0] == "size":
         import task_size  # lib/task_size.py, next to this file
         return task_size.main(list(args.rest[1:]), repo_root())
+    if args.rest[0] == "archive-evidence":
+        import task_report
+        if len(args.rest) != 2 or not task_report.ID_RE.fullmatch(args.rest[1]):
+            die("usage: at task archive-evidence TASK-ID", code=2)
+        try:
+            task_report.archive_evidence(repo_root(), args.rest[1])
+        except (OSError, ValueError, task_report.ReportError) as exc:
+            die(str(exc), code=2)
+        return 0
     if args.rest[0] == "report":
         import task_report  # lib/task_report.py, next to this file
         return task_report.main(list(args.rest[1:]), repo_root())
@@ -1963,6 +1975,11 @@ def build_parser() -> argparse.ArgumentParser:
                                      "NAME --task ID | status --task ID: the merge gate of a run")
     p_pr.add_argument("rest", nargs=argparse.REMAINDER)
     p_pr.set_defaults(func=cmd_pr)
+
+    import review_policy
+    p_review = sub.add_parser("review-policy", help="resolve checkout and hub review requirements at pinned Git revisions")
+    review_policy.configure(p_review)
+    p_review.set_defaults(func=lambda args: review_policy.main(args, repo_root()))
 
     p_peer = sub.add_parser("peer", help="enable <cli>[:<model>]... [--required] | disable | status | run --role R --brief F --out F [--state S --phase N]: "
                                          "read-only second opinion from the other agent CLI, or its "

@@ -22,6 +22,10 @@ before or during the phase) is listed with its status and the last `Note: run ab
 from __future__ import annotations
 
 import os
+import json
+import hashlib
+from collections import Counter
+from datetime import datetime
 import re
 import stat
 import subprocess
@@ -76,6 +80,238 @@ def clean(raw: str) -> str:
 
 def commit_of(row: list[str]) -> str:
     return row[7] if len(row) > 7 else ""
+
+
+def review_targets(repo, taskid, st, records):
+    """Resolve this task's declared checkouts via its worktree map and their pinned start commits."""
+    import review_policy
+    import sup_workers
+    repo = repo.resolve()
+    primary = (repo / st.front.get("code_repo", ".")).resolve()
+    hub_rev = st.front.get("hub_policy_rev") or st.front.get("base_rev")
+    paths = {}
+    try:
+        slugs = sup_workers._task_repos(repo, taskid)
+        _, mapping = sup_workers._repos(repo)
+    except sup_workers.Refused as exc:
+        raise ReportError(str(exc)) from exc
+    for slug in sorted(slugs):
+        if slug not in mapping:
+            if len(slugs) > 1:
+                if slug == review_policy.repo_label(repo):
+                    paths[repo] = slug
+                    continue
+                raise ReportError(f"{taskid}: missing checkout mapping for {slug} in .local/repos.map")
+            continue
+        checkout = Path(mapping[slug]).resolve()
+        # A map can point at the hub's primary checkout. Its evidence belongs to
+        # the task worktree that contains this run.
+        if (checkout / ".git").exists() and review_policy.common_dir(checkout) == review_policy.common_dir(repo):
+            checkout = repo
+        paths[checkout] = slug
+    if primary != repo or not paths:
+        paths.setdefault(primary, primary.name)
+    if repo not in paths and hub_rev and hub_rev != "unknown":
+        if any(not p.startswith(("docs/tasks_manager/", "docs/areas/"))
+               for p in review_policy.changed_paths(repo, hub_rev)):
+            paths[repo] = "."
+    notes = dict(re.findall(r"^Note: Code base (\S+) ([a-f0-9]{7,64})$", "\n".join(st.ledger), re.M))
+    targets = {}
+    for checkout, slug in paths.items():
+        if not (checkout / ".git").exists():
+            raise ReportError(f"{taskid}: missing declared checkout {slug} at {checkout}")
+        label = review_policy.repo_label(checkout, repo)
+        if label in targets:
+            raise ReportError(f"{taskid}: ambiguous repository name {label}; give the code repositories distinct checkout names")
+        base = notes.get(slug) or notes.get(label)
+        if not base and primary == checkout:
+            base = st.front.get("code_policy_rev") or st.front.get("base_rev")
+        if not base and checkout == repo:
+            base = hub_rev
+        if not base:
+            bases = {r["code_base"] for r in records if r.get("repo") == label and r.get("code_base")}
+            if len(bases) != 1:
+                raise ReportError(f"{taskid}: record Note: Code base {slug} <starting-commit> in the run ledger")
+            base = bases.pop()
+        targets[label] = (checkout, base)
+    return targets
+
+
+def live_commits(repo, taskid, st, targets=None):
+    """Attribute phase references to their actual repo and retain intervening task fix commits."""
+    if targets is None:
+        receipts = [json.loads(p.read_text()) for p in (st.path.parent / "review-evidence").glob("*.json")]
+        try:
+            targets = review_targets(repo, taskid, st, receipts)
+        except ReportError:
+            # Historical display can retain a SHA even if the code checkout is no longer present.
+            code = (repo / st.front.get("code_repo", ".")).resolve()
+            targets = {code.name if code != repo.resolve() else ".": (code, st.front.get("base_rev"))}
+    rows = [commit_of(r).strip("`").lower() for r in st.rows]
+    shas = {name: [] for name in targets}
+    ordered = []
+    for sha in dict.fromkeys(sha for sha in rows if HEX_RE.fullmatch(sha)):
+        name = next(iter(targets))
+        if len(targets) > 1:
+            matches = []
+            for label, (checkout, base) in targets.items():
+                try:
+                    rev = resolve(checkout, sha, "phase commit")
+                    if rev in git(checkout, "rev-list", f"{base}..HEAD").splitlines():
+                        matches.append(label)
+                except ReportError:
+                    continue
+            if len(matches) != 1:
+                raise ReportError(f"{taskid}: phase commit {sha} is missing or ambiguous across {', '.join(targets)}")
+            name = matches[0]
+        shas[name].append(sha)
+        ordered.append((name, sha, targets[name][0]))
+    for label, (checkout, base) in targets.items():
+        if not (checkout / ".git").exists():
+            continue
+        try:
+            base = resolve(checkout, base, "code base")
+            log = git(checkout, "log", "--reverse", "--format=%H%x09%s", f"{base}..HEAD")
+        except ReportError:
+            continue
+        for line in log.splitlines():
+            sha, _, subject = line.partition("\t")
+            if not re.search(rf"(?<![A-Z0-9-]){re.escape(taskid)}(?![A-Z0-9-])", subject):
+                continue
+            if any(sha.startswith(old) for old in shas[label]):
+                continue
+            files = git(checkout, "diff-tree", "--root", "-r", "--no-commit-id", "--name-only", sha).splitlines()
+            if any(not f.startswith((TASKS + "/", PLANS_RUNS + "/")) for f in files):
+                ordered.append((label, sha, checkout))
+    return ordered
+
+
+def activity(run):
+    """Portable figures derived from unique reservations; report bodies and provider prompts stay private."""
+    events = {}
+    for entry in sorted(run.glob("*/dispatches/*.json")):
+        data = json.loads(entry.read_text())
+        if data.get("id"):
+            events[data["id"]] = data
+    if not events:
+        return []
+    starts, ends, roles, statuses, dispositions = [], [], Counter(), Counter(), Counter()
+    seconds, timed, costs = Counter(), Counter(), []
+    routing = Counter()
+    for data in events.values():
+        role = data.get("role", "unknown")
+        roles[role] += 1
+        statuses[data.get("status", "unknown")] += 1
+        duration = data.get("elapsed_seconds")
+        if isinstance(duration, (int, float)):
+            seconds[role] += duration
+            timed[role] += 1
+        if data.get("started"):
+            starts.append(datetime.fromisoformat(data["started"]))
+        if data.get("finished"):
+            ends.append(datetime.fromisoformat(data["finished"]))
+        if isinstance(data.get("cost_usd"), (int, float)):
+            costs.append(data["cost_usd"])
+        routing[(role, data.get("provider"), data.get("requested_model"), data.get("requested_effort"),
+                 data.get("effective_model"), data.get("effective_effort"), data.get("context"))] += 1
+    for entry in sorted(run.glob("phase-*/disposition-*.json")):
+        for ruling in json.loads(entry.read_text()):
+            dispositions[ruling["status"]] += 1
+    pairs = lambda counts: ", ".join(f"{key}={value}" for key, value in sorted(counts.items()))
+    elapsed = (f"{(max(ends) - min(starts)).total_seconds():.1f}s"
+               if len(starts) == len(ends) == len(events) else "unknown")
+    lines = [f"Dispatches: {len(events)} ({pairs(statuses)}); elapsed between first start and last finish: {elapsed}."]
+    lines += [f"Agent time: {role}: {seconds[role]:.1f}s over {timed[role]}/{count} measured dispatches."
+              for role, count in sorted(roles.items())]
+    cost = f"${sum(costs):.4f}" if costs else "unknown"
+    lines.append(f"Provider-reported cost: {cost}; coverage {len(costs)}/{len(events)} dispatches.")
+    for route, count in sorted(routing.items(), key=lambda item: str(item[0])):
+        role, provider, req_model, req_effort, model, effort, context = [str(x or "unknown") for x in route]
+        lines.append(f"Routing: {role} on {provider}: {count} {context}, requested {req_model}/{req_effort}, "
+                     f"effective {model}/{effort}.")
+    if dispositions:
+        lines.append(f"Review findings: {pairs(dispositions)} (observations across repair waves).")
+    return lines
+
+
+def budget(repo, taskid):
+    import task_objective
+    if not ID_RE.fullmatch(taskid):
+        return []
+    _, obj = task_objective.locate(repo, taskid)
+    limits = []
+    for key, gate in sorted(obj["gates"].items()):
+        limit = gate["limit"] + sum(e["extra"] for e in gate.get("extensions", []))
+        used = len(gate["waves"])
+        limits.append(f"{key} {max(0, limit-used)}/{limit} remaining")
+    return limits
+
+
+def archive_evidence(repo, taskid):
+    """Save compact attestations and commit references before closeout removes the live run."""
+    import review_policy
+    path, archived, _ = find_task(repo, taskid)
+    run = repo / TASKS / "_runs" / taskid
+    if not path or archived or not (run / "state.md").is_file():
+        raise ReportError(f"{taskid}: archive-evidence needs an active task with a run state")
+    st = State(run / "state.md")
+    text = path.read_text()
+    summary = re.search(r"^## Completion summary[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not summary:
+        raise ReportError("write the task's Completion summary before archiving evidence")
+    entries = [json.loads(entry.read_text()) for entry in sorted((run / "review-evidence").glob("*.json"))]
+    targets = review_targets(repo, taskid, st, entries)
+    hub_rev = st.front.get("hub_policy_rev") or st.front.get("base_rev")
+    hub_rev = resolve(repo, hub_rev if hub_rev not in ("unknown", "", None) else "HEAD", "hub base")
+    refs = [f"Commit: {name} {sha}" for name, sha, _ in live_commits(repo, taskid, st, targets)]
+    if st.front.get("runtime") in ("claude", "codex"):
+        refs.append("Review runtime: " + st.front["runtime"])
+    records = []
+    for label, (code, base) in targets.items():
+        code_rev = resolve(code, base if base not in ("unknown", "", None) else "HEAD", f"{label} base")
+        refs.append(f"Review base: {label} {code_rev}")
+        touched = review_policy.changed_paths(code, code_rev)
+        decisions = [review_policy.resolve(code, repo, gate=gate, paths=touched, code_rev=code_rev,
+                                           hub_rev=hub_rev, caller=st.front.get("runtime"))
+                     for gate in ("final", "closeout", "integration")]
+        for decision in decisions:
+            missing = review_policy.missing(decision, run, path)
+            drift = [b for b in decision["blockers"] if "changed after" in b]
+            if missing or drift:
+                raise ReportError(f"{taskid}: {label} {decision['gate']} lacks reconciled evidence: {missing + drift}")
+        expected = review_policy.coverage(decisions[0], path)
+        for rec in entries:
+            if rec["coverage"] != expected or rec.get("repo", label) != label:
+                continue
+            report = (run / rec["report"]).resolve()
+            if (not report.is_relative_to(run.resolve()) or not report.is_file()
+                    or rec["sha256"] != hashlib.sha256(report.read_bytes()).hexdigest() or not review_policy.passed(report)):
+                continue
+            records.append({**rec, "repo": label, "code_base": code_rev, "hub_base": hub_rev, "verdict": "PASS",
+                            "blob": git(repo, "hash-object", "--no-filters", str(report)).strip()})
+    if records:
+        name = f"{taskid}-review-evidence.json"
+        target = target_dir(repo, name) / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(records, sort_keys=True, indent=2) + "\n"
+        with tempfile.NamedTemporaryFile(mode="w", dir=target.parent, delete=False) as handle:
+            handle.write(payload)
+        Path(handle.name).replace(target)
+        refs.append(f"Archive evidence: {target.relative_to(repo)} {hashlib.sha256(payload.encode()).hexdigest()}")
+        refs.extend(dict.fromkeys(f"Review: {rec['repo']} {rec['blob']} {rec['report']}" for rec in records))
+    refs.extend("Run metric: " + line for line in activity(run))
+    if not any(clean(line).startswith("Base:") for line in summary.group(1).splitlines()):
+        anchor = st.front.get("hub_policy_rev") or st.front.get("base_rev")
+        if anchor and anchor != "unknown":
+            refs.insert(0, f"Base: {anchor}")
+    tail = [line for line in summary.group(1).splitlines()
+            if not clean(line).startswith(("Commit:", "Review:", "Review base:", "Review runtime:", "Archive evidence:", "Run metric:"))]
+    body = "\n".join(tail).rstrip() + "\n" + "\n".join(refs) + "\n\n"
+    content = text[:summary.start(1)] + body + text[summary.end(1):]
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as handle:
+        handle.write(content)
+    Path(handle.name).chmod(path.stat().st_mode)
+    Path(handle.name).replace(path)
 
 
 def build(repo: Path, taskid: str, since_arg: str | None) -> tuple[str, str]:
@@ -142,17 +378,36 @@ def build(repo: Path, taskid: str, since_arg: str | None) -> tuple[str, str]:
     out += ["", "## Parked during the run", ""] + (hist or ["None."])
     out += ["", "## Commits", ""]
     lines, missing = [], False
-    for r in rows:
-        sha = commit_of(r).strip("`").lower()
-        if HEX_RE.fullmatch(sha):
+    if st:
+        commits = live_commits(repo, taskid, st)
+    else:
+        commits = []
+        for line in summary:
+            match = re.fullmatch(r"Commit: (.+) ([0-9a-f]{4,64})", line)
+            if match:
+                label, sha = match.groups()
+                commits.append((label, sha, repo if label == "." else None))
+    for label, sha, checkout in commits:
+        prefix = "" if label == "." else f"{label}@"
+        subject = ""
+        if checkout and checkout.is_dir():
             try:
-                lines.append(f"- {sha} {git(repo, 'show', '-s', '--format=%s', '--end-of-options', sha + '^{commit}').strip()}")
+                subject = " " + git(checkout, "show", "-s", "--format=%s", "--end-of-options", sha + "^{commit}").strip()
             except ReportError:
-                lines.append(f"- {sha}")
                 missing = True
+        lines.append(f"- {prefix}{sha}{subject}")
     out += lines or ["None recorded."]
     if missing:
         out += ["", "Some commits have no subject: they are not in this repository (`code_repo` or rewritten history)."]
+    reviews = [line for line in summary if line.startswith(("Review:", "Archive evidence:"))]
+    if reviews:
+        out += ["", "## Archived review evidence", "", *[f"- {line}" for line in reviews]]
+    metrics = activity(sp.parent) if st else [line.removeprefix("Run metric: ") for line in summary if line.startswith("Run metric: ")]
+    limits = budget(repo, taskid)
+    if metrics or limits:
+        out += ["", "## Run activity", "", *[f"- {line}" for line in metrics]]
+        if limits:
+            out.append("- Fix and critique allowance: " + ", ".join(limits))
     if since:
         log = git(repo, "log", "--first-parent", "--format=%H%x09%s", f"{since}..HEAD", "--", ".", f":(exclude){REPORTS}")
         out += ["", f"## Commits since {since_arg} (depends on HEAD)", ""]
@@ -294,9 +549,12 @@ def status_main(argv: list[str], repo: Path, guard: Path) -> int:
             shown += 1
             continue
         todo = [r for r in st.rows if len(r) > 1 and r[1] != "committed"]
-        if not todo:
+        final = sp.parent / "final-outcome.json"
+        final_state = json.loads(final.read_text()) if final.is_file() else {}
+        if not todo and final_state.get("status") not in ("blocked", "failed", "exhausted"):
             continue
-        parts = [rid, f"{len(st.rows) - len(todo)}/{len(st.rows)} committed", f"phase {todo[0][0]} {todo[0][1]}"]
+        phase = f"phase {todo[0][0]} {todo[0][1]}" if todo else f"final {final_state['status']}"
+        parts = [rid, f"{len(st.rows) - len(todo)}/{len(st.rows)} committed", phase, *budget(repo, rid)]
         parts += [printable(x)[:80] for x in reversed(st.ledger) if x.startswith("Note:")][:1]
         mine = [m for m, rows in markers if any((r[0] == "task" and r[2:3] == [rid])
                                                 or (r[0] == "state" and Path(r[1]).resolve() == sp) for r in rows)]

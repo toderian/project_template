@@ -507,12 +507,12 @@ def inbox(profile: str, task: str, unread_only: bool = False) -> list[dict]:
     return [r for r in rows if not r.get("ack")] if unread_only else rows
 
 
-def inbox_add(profile: str, task: str, text: str, by: str = "sup", q: str | None = None) -> str:
+def inbox_add(profile: str, task: str, text: str, by: str = "sup", q: str | None = None, resource: str | None = None) -> str:
     if by not in ("sup", "owner"):
         raise ValueError("an answer comes from 'sup' or 'owner'")
     rows = inbox(profile, task)
     aid = _next_id(rows, "A")
-    rows.append({"id": aid, "ts": now(), "text": text, "by": by, "q": q, "ack": False})
+    rows.append({"id": aid, "ts": now(), "text": text, "by": by, "q": q, "ack": False, **({"resource": resource} if resource else {})})
     write_json(_inbox_path(profile, task), rows)
     return aid
 

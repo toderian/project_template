@@ -31,13 +31,13 @@ class TaskRun(unittest.TestCase):
         self.assertIn("- Final review (at task run", task)
         calls = (tmp.parent / (tmp.name + ".calls")).read_text()
         self.assertIn("reviewer|spec|1|claude|resume=False|ro=True", calls); self.assertIn("reviewer|final-1|0|claude", calls)
-        self.assertIn("reviewer|final-simplicity|0|claude", calls); self.assertNotIn("reviewer|final-1|0|claude|resume=False|ro=True|mode=dontAsk|allowed=-|budget=5.0|structural", calls)
-        self.assertTrue(all("|size" in c for c in calls.splitlines() if c.startswith(("reviewer|quality", "reviewer|final"))), calls)
+        self.assertNotIn("reviewer|final-simplicity|0|claude", calls); self.assertNotIn("reviewer|final-1|0|claude|resume=False|ro=True|mode=dontAsk|allowed=-|budget=5.0|structural", calls)
+        self.assertTrue(all("|size" in c for c in calls.splitlines() if c.startswith(("reviewer|quality", "reviewer|final-1"))), calls)
         self.assertFalse(any("|size" in c for c in calls.splitlines() if c.startswith("reviewer|spec")), calls)
         size = (tmp / "docs/tasks_manager/_runs/TST-003/phase-1/size.md").read_text(); self.assertIn("| src/phase1.py | 0 | 1 | +1 (new) | code |", size)
         self.assertIn("TST-003 whole run", (tmp / "docs/tasks_manager/_runs/TST-003/size.md").read_text())
         self.assertIn("- size: +1/−0, code net +1, test net +0, fixture net +0; flagged: none", subprocess.run(["git", "-C", str(tmp), "log", "-1", "--format=%B", "HEAD~1"], capture_output=True, text=True).stdout)
-        self.assertIn("**Size:** +1/−0", task); self.assertIn("Note: run size +", s); self.assertIn("Note: final review simplicity: PASS", s)
+        self.assertIn("**Size:** +1/−0", task); self.assertIn("Note: run size +", s); self.assertEqual(json.loads((tmp / STATE).with_name("final-outcome.json").read_text())["status"], "passed")
         self.assertEqual(subprocess.run(["git", "-C", str(tmp), "status", "--porcelain"], capture_output=True, text=True).stdout.strip(), "")
     def test_fix_round_resumes_implementer_then_passes(self):
         tmp = repo(); p = run(tmp, "--phase", "1", scenario="fail-once"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -103,6 +103,20 @@ class TaskRun(unittest.TestCase):
         tmp = repo(); self.assertEqual(run(tmp, "--phase", "1").returncode, 0)
         p = run(tmp); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertNotIn("phase 1: implementer", p.stdout); self.assertEqual(sum("TST-003 phase" in c for c in log(tmp).splitlines()), 3)
+
+    def test_minimal_task_without_execution_log_replays_without_any_dispatch(self):
+        tmp = repo()
+        task = next((tmp / "docs/tasks_manager/_todos").glob("TST-003-*.md"))
+        task.write_text(task.read_text().split("## Execution log")[0].rstrip() + "\n")
+        subprocess.run(["git", "-C", str(tmp), "commit", "-qam", "minimal task"], check=True)
+        first = run(tmp, "--mode", "small")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        calls = tmp.parent / (tmp.name + ".calls")
+        before = calls.read_text()
+        again = run(tmp, "--mode", "small")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(calls.read_text(), before)
+        self.assertEqual(task.read_text().count("## Execution log"), 1)
     def test_a_resumed_run_with_a_foreign_code_repo_exits_2_before_any_dispatch(self):
         tmp = repo(); code = pathlib.Path(tempfile.mkdtemp())
         tb = ROOT / "plugins/agents-tasks/skills/task-ledger/scripts/task_brief.py"
@@ -122,7 +136,7 @@ class TaskRun(unittest.TestCase):
         p2 = run(tmp, "--phase", "2", "--budget-usd", "0", "--check", "true"); self.assertEqual(p2.returncode, 0, p2.stderr)
         tail = (tmp.parent / (tmp.name + ".calls")).read_text().splitlines()[-3:]
         self.assertTrue(all("budget=-" in c for c in tail), tail)
-        self.assertTrue(any("reviewer|" in c and "allowed=Bash(true)" in c for c in tail), tail)
+        self.assertTrue(any("reviewer|" in c and "mode=dontAsk|allowed=-" in c for c in tail), tail)
     def test_timeout_blocks_phase_and_releases_lock(self):
         tmp = repo(); p = run(tmp, "--phase", "1", "--timeout", "1", scenario="hang"); self.assertEqual(p.returncode, 1)
         self.assertIn("no reply within 1s", p.stderr); s = (tmp / STATE).read_text()
@@ -157,17 +171,94 @@ class TaskRun(unittest.TestCase):
         self.assertTrue((tmp / "docs/tasks_manager/_runs/TST-003/phase-2/review.md").exists())
         s = (tmp / STATE).read_text(); self.assertIn("mode: small", s); self.assertEqual(s.count("| committed |"), 3)
         self.assertIn("mode: large", (lambda t: (run(t, "--dry-run"), (t / STATE).read_text())[1])(repo()))  # auto: 3 phases
-    def test_codex_runs_with_yolo_and_fences_reviewers_by_prompt(self):
+    def test_codex_uses_role_specific_filesystem_sandboxes(self):
         tmp = repo(); p = run(tmp, "--phase", "1", harness="codex"); self.assertEqual(p.returncode, 0, p.stderr)
         calls = (tmp.parent / (tmp.name + ".calls")).read_text()
-        self.assertIn("implementer||1|codex|resume=False|ro=False|mode=yolo", calls)
-        self.assertIn("reviewer|spec|1|codex|resume=False|ro=True|mode=yolo", calls)
+        self.assertIn("implementer||1|codex|resume=False|ro=False|mode=workspace-write", calls)
+        self.assertIn("reviewer|spec|1|codex|resume=False|ro=True|mode=read-only", calls)
+    def test_roles_match_writable_tools_and_disallow_unverified_capabilities(self):
+        import sys
+        import tomllib
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
+        import task_run
+        core = ROOT / "plugins/agents-core"
+        writable = {"implementer", "execution-worker", "spec-validator"}
+        cards = {p.stem: tomllib.loads(p.read_text()) for p in (core / "codex/agents").glob("*.toml")}
+        self.assertIn("execution-worker", cards)
+        for name, card in cards.items():
+            self.assertEqual(card["sandbox_mode"], "workspace-write" if name in writable else "read-only")
+        with tempfile.TemporaryDirectory() as scratch:
+            work = pathlib.Path(scratch)
+            h = task_run.Harness("claude", work, core, None, None, None, work / "driver.log", 10, None)
+            for role, write in (("reviewer", True), ("spec-validator", True), ("implementer", False)):
+                with self.assertRaises(task_run.DispatchError):
+                    h.run(role, "wrong permissions", writable=write)
+            self.assertIn("isolated", h.blind_blocker("/bin/echo"))
+            with patch.object(task_run, "sh", return_value=subprocess.CompletedProcess([], 0, '{"enabled":false}', '')):
+                self.assertEqual(h._claude_writer_tools({}), ["--restricted", "--tools", "Read,Glob,Grep,Edit,Write"])
+            h.name = "codex"
+            servers = '[{"name":"external-writer","enabled":true}]'
+            with patch.object(task_run, "sh", return_value=subprocess.CompletedProcess([], 0, servers, '')):
+                self.assertEqual(h._codex_tools({}), ["-c", "mcp_servers.external-writer.enabled=false"])
+            with patch.object(task_run, "sh", return_value=subprocess.CompletedProcess([], 1, "", '')):
+                with self.assertRaises(task_run.DispatchError):
+                    h._codex_tools({})
+            self.assertIn("exported", h.blind_blocker(None))
+            self.assertIn("standalone", h.blind_blocker("relative"))
+            source = work / "source.py"
+            source.write_text("#!/usr/bin/python3\nprint('private internals')")
+            source.chmod(0o700)
+            self.assertIn("source file", h.blind_blocker(str(source)))
+
+    def test_blind_evidence_retains_public_tests_without_following_symlinks(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
+        import task_blind
+        with tempfile.TemporaryDirectory() as scratch:
+            base = pathlib.Path(scratch)
+            work = base / "public"
+            tests = work / "tests"
+            tests.mkdir(parents=True)
+            private = base / "private"
+            private.write_text("private fixture")
+            (tests / "linked").symlink_to(private)
+            (tests / "test.py").write_text("assert 2 + 2 == 4")
+            self.assertEqual(task_blind._tests(work), {"test.py": "assert 2 + 2 == 4"})
+
+    def test_blind_driver_replays_saved_test_despite_worker_pass(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
+        import task_blind, task_run
+        body = ("import unittest, subprocess\n"
+                "class CLI(unittest.TestCase):\n"
+                "    def test_output(self):\n"
+                "        out = subprocess.check_output(['./public-cli', 'red', 'green'])\n"
+                "        self.assertEqual(out, %s)\n")
+        for value, expected in ((None, None), ("", None), ("# no test methods", 1),
+                                (body % "b'wrong'", 1), (body % "b'red green\\n'", 0)):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as temp:
+                directory = pathlib.Path(temp)
+                # Emulate only the outer sandbox command. The real unittest invocation runs.
+                exe = directory / "codex-fixture"
+                exe.write_text('#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n')
+                exe.chmod(0o700)
+                harness = task_run.Harness("codex", directory / "implementation", ROOT / "plugins/agents-core",
+                                           None, None, str(exe), directory / "driver.log", 10, None)
+                tests = {"test_acceptance.py": value} if value is not None else {}
+                reply = task_blind._verify_reply(harness, directory, str(exe), pathlib.Path("/bin/echo"),
+                                                 "setup passed\n## Status: DONE\n## Verdict: PASS", tests)
+                saved = json.loads(next((directory / "final").glob("blind-tests-*.json")).read_text())
+                self.assertEqual(saved["tests"], tests)
+                self.assertEqual(saved["execution"]["exit_code"], expected)
+                self.assertEqual(task_run.parse_verdict(reply), "PASS" if expected == 0 else "FAIL")
     def test_codex_runs_on_gpt_6_sol_under_daybreak_blue_with_resolved_cards(self):
         import sys; sys.path.insert(0, str(ROOT / "plugins/agents-core/lib")); import task_run
         tmp = repo(); p = run(tmp, "--phase", "1", harness="codex"); self.assertEqual(p.returncode, 0, p.stderr)
         log = (tmp / "docs/tasks_manager/_runs/TST-003/driver.log").read_text()
         self.assertIn("-m gpt-6-sol --cyber-access-program daybreak_blue -", log)
-        self.assertIn("--yolo --dangerously-bypass-hook-trust -o", log)
+        self.assertIn("--sandbox read-only", log)
+        self.assertNotIn("--dangerously-bypass-hook-trust", log)
         h = task_run.Harness("codex", tmp, ROOT / "plugins/agents-core", None, None, None, tmp / "x.log", 1, None)
         self.assertEqual(h.label(), "codex, model gpt-6-sol, cyber daybreak_blue")
         card = task_run.card_body(ROOT / "plugins/agents-core", "security-auditor")
@@ -575,4 +666,242 @@ class FixWave(unittest.TestCase):
         tmp = repo(); edit_task(tmp, lane_task()); run_ids(tmp, ["TST-003"], "--phase", "1"); p = lanes(tmp); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         calls = (tmp.parent / (tmp.name + ".calls")).read_text().splitlines()
         self.assertEqual((tmp / "docs/tasks_manager/_runs/TST-003/driver.log").read_text().count(" rc="), len(calls))
+
+class ReviewConvergence(unittest.TestCase):
+    def calls(self, t):
+        p = t.parent / (t.name + ".calls")
+        return p.read_text().splitlines() if p.exists() else []
+
+    def test_completed_run_reuses_covered_contents_and_invalidates_changed_inputs(self):
+        for harness in ("claude", "codex"):
+            with self.subTest(harness=harness):
+                t = repo()
+                self.assertEqual(run(t, harness=harness).returncode, 0)
+                initial = self.calls(t)
+                self.assertEqual(len(initial), 11)
+                run_dir = (t / STATE).parent
+                (run_dir / "handoff.md").write_text("operator bookkeeping\n")
+                self.assertEqual(run(t, harness=harness).returncode, 0)
+                self.assertEqual(self.calls(t), initial)
+                (t / "new-contract.txt").write_text("a real untracked input\n")
+                result = run(t, harness=harness)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(self.calls(t)), len(initial) + 2)
+                self.assertIn("new-contract", (run_dir / "final/diff.patch").read_text())
+                task = next((t / "docs/tasks_manager/_todos").glob("TST-003*"))
+                task.write_text(task.read_text().replace("typed error.", "typed exception."))
+                self.assertEqual(run(t, harness=harness).returncode, 0)
+                self.assertEqual(len(self.calls(t)), len(initial) + 4)
+
+    def test_exhaustion_and_finite_extension_preserve_prior_wave_evidence(self):
+        t = repo()
+        args = ["--phase", "1", "--security", "--max-rounds", "2", "--retry-blocked"]
+        self.assertEqual(run(t, *args, scenario="grow").returncode, 1)
+        initial = self.calls(t)
+        self.assertEqual(len(initial), 8)
+        phase = (t / STATE).parent / "phase-1"
+        evidence = (phase / "fix-2.patch").read_bytes()
+        self.assertEqual(run(t, *args, scenario="grow").returncode, 1)
+        self.assertEqual(self.calls(t), initial)
+        extend = subprocess.run([str(AT), "task", "objective", "extend", "TST-003", "--gate", "phase-1",
+                                 "--extra", "1", "--authorized-by", "owner", "--reason", "changed design approved"],
+                                cwd=t, capture_output=True, text=True)
+        self.assertEqual(extend.returncode, 0, extend.stdout)
+        result = run(t, *args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.calls(t)), len(initial) + 2)
+        self.assertEqual((phase / "fix-2.patch").read_bytes(), evidence)
+        self.assertTrue((phase / "findings-3.md").exists())
+
+    def test_security_sensitive_repair_finds_real_late_regression_in_both_adapters(self):
+        for harness in ("codex", "claude"):
+            t = repo()
+            result = run(t, "--phase", "1", "--security", scenario="late-regression", harness=harness)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            phase = (t / STATE).parent / "phase-1"
+            self.assertIn("real new regression", (phase / "findings-2.md").read_text())
+            self.assertIn("'expected'", (t / "src/result.py").read_text())
+            self.assertEqual(sum(call.startswith("reviewer|spec|") for call in self.calls(t)), 1)
+            self.assertEqual(sum(call.startswith("security-auditor|") for call in self.calls(t)), 3)
+
+    def test_concurrent_fresh_and_completed_runs_only_one_owner_dispatches(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+        t = repo()
+        for expected in (11, 0):
+            before = len(self.calls(t))
+            barrier = threading.Barrier(2)
+            def start(_):
+                barrier.wait(timeout=10)
+                return run(t)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(start, range(2)))
+            self.assertIn(0, [result.returncode for result in results])
+            for result in results:
+                if result.returncode:
+                    self.assertIn("run in progress", result.stderr)
+            self.assertEqual(len(self.calls(t)) - before, expected)
+
+    def test_plan_objective_moves_rulings_and_spent_allowance_to_successor(self):
+        t = repo()
+        plan = t / "plan.md"
+        def obj(*args):
+            return subprocess.run([str(AT), "task", "objective", *args], cwd=t, capture_output=True, text=True)
+        def critique(task):
+            return obj("critique", task, "--scope", "consumer", "--plan", str(plan)).returncode
+        def revise(task):
+            return obj("verdict", task, "--scope", "consumer", "--verdict", "REVISE", "--ruling", "missing consumer").returncode
+        plan.write_text("first design")
+        self.assertEqual(critique("TST-003"), 0)
+        self.assertEqual(revise("TST-003"), 0)
+        self.assertEqual(critique("TST-003"), 1)
+        plan.write_text("second design")
+        self.assertEqual(critique("TST-003"), 0)
+        self.assertEqual(revise("TST-003"), 0)
+        self.assertEqual(obj("link", "TST-004", "TST-003", "--reason", "continue review").returncode, 0)
+        plan.write_text("third design")
+        self.assertEqual(critique("TST-004"), 1)
+        self.assertEqual(critique("TST-003"), 1)
+        self.assertIn("missing consumer", obj("status", "TST-004").stdout)
+
+    def test_scripted_worker_respects_a_native_reservation_for_the_same_task(self):
+        t = repo()
+        def obj(*args):
+            return subprocess.run([str(AT), "task", "objective", *args], cwd=t, capture_output=True, text=True)
+        p = obj("reserve", "TST-003", "--gate", "phase-1", "--key", "fix-1", "--from", "codex",
+                "--code-rev", "HEAD", "--hub-rev", "HEAD")
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        result = run(t, "--phase", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unresolved native repair", result.stderr)
+        self.assertFalse((t.parent / (t.name + ".calls")).exists())
+
+    def test_strict_small_run_dispatches_each_required_native_perspective(self):
+        for harness in ("claude", "codex"):
+            t = repo()
+            policy = t / ".agents/review-policy.json"
+            policy.parent.mkdir(exist_ok=True)
+            required = {"perspectives": ["spec", "quality"], "separate_native": True}
+            policy.write_text(json.dumps({"version": 1, "gates": {"phase": required, "final": required}}))
+            subprocess.run(["git", "add", ".agents"], cwd=t, check=True)
+            subprocess.run(["git", "commit", "-qm", "strict review"], cwd=t, check=True)
+            result = run(t, "--mode", "small", harness=harness)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            calls = self.calls(t)
+            self.assertFalse(any(c.startswith("reviewer|both|") for c in calls))
+            for stage in ("spec", "quality", "final-spec", "final-quality"):
+                self.assertTrue(any(c.startswith(f"reviewer|{stage}|") for c in calls), stage)
+            self.assertEqual(run(t, "--mode", "small", harness=harness).returncode, 0)
+            self.assertEqual(self.calls(t), calls)
+
+    def test_interrupted_receipt_reuses_completed_reply_and_preserves_a_replacement_lock(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
+        import task_run, task_run_evidence
+        t = repo()
+        store = t / "receipts"
+        kwargs = dict(role="reviewer", provider="codex", stage="quality", phase=1)
+        def interrupt():
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            task_run_evidence.dispatch(store, "known", interrupt, **kwargs)
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            task_run_evidence.dispatch(store, "known", self.fail, **kwargs)
+        completed = ("## Status: DONE", None)
+        self.assertEqual(task_run_evidence.dispatch(store, "complete", lambda: completed, **kwargs), completed)
+        self.assertEqual(task_run_evidence.dispatch(store, "complete", self.fail, **kwargs), completed)
+        args = task_run.build_parser().parse_args(["TST-003", "--harness", "claude"])
+        args.task_id = "TST-003"
+        runner = task_run.Runner(args, t, ROOT / "plugins/agents-core", ROOT / "plugins/agents-tasks/skills/task-ledger/scripts")
+        runner.acquire_lock()
+        runner.lock.write_text("replacement owner\n")
+        runner.release_lock()
+        self.assertEqual(runner.lock.read_text(), "replacement owner\n")
+
+    def test_phase_only_pass_cannot_tick_unmet_whole_task_acceptance(self):
+        t = repo()
+        def one_phase(text):
+            return text[:text.index("#### Phase 2")] + text[text.index("### Acceptance criteria"):]
+        edit_task(t, one_phase)
+        result = run(t, "--mode", "small", scenario="unmet-acceptance", harness="codex")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue(any(c.startswith("reviewer|final-1|") for c in self.calls(t)))
+        text = next((t / "docs/tasks_manager/_todos").glob("TST-003*")).read_text()
+        self.assertIn("- [ ] Malformed widgets are rejected with", text)
+        self.assertIn("WidgetError", ((t / STATE).parent / "final-review-1.md").read_text())
+
+    def test_mapped_foreign_checkout_blocks_before_state_or_worker_dispatch(self):
+        t = repo()
+        sibling = repo()
+        (t / ".local").mkdir(exist_ok=True)
+        (t / ".local/repos.map").write_text(f"demo-service: {sibling}\n")
+        before = subprocess.check_output(["git", "status", "--porcelain"], cwd=t)
+        result = run(t)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(str(sibling), result.stderr)
+        self.assertFalse((t / STATE).parent.exists())
+        self.assertEqual(self.calls(t), [])
+        self.assertEqual(subprocess.check_output(["git", "status", "--porcelain"], cwd=t), before)
+
+    def test_final_repair_resumes_from_both_sides_of_dispatch_and_resolves_new_security_policy(self):
+        import sys
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
+        import task_run
+        for after in (False, True):
+            with self.subTest(after=after):
+                t = repo()
+                policy = t / ".agents/review-policy.json"
+                policy.parent.mkdir(exist_ok=True)
+                policy.write_text(json.dumps({"version": 1, "sensitive": [{"path": "sensitive/*",
+                                  "gates": {"final": {"perspectives": ["security"]}}}]}))
+                subprocess.run(["git", "add", ".agents"], cwd=t, check=True)
+                subprocess.run(["git", "commit", "-qm", "policy"], cwd=t, check=True)
+                env = {"AT_TASKS_ROOT": str(ROOT / "plugins/agents-tasks"), "FAKE_SCENARIO": "final-repair",
+                       "FAKE_CALLS": str(t.parent / (t.name + ".calls"))}
+                original = task_run.Runner.dispatch
+                def interrupt(runner, role, prompt, **kw):
+                    if kw.get("stage") == "final-fix":
+                        if after:
+                            original(runner, role, prompt, **kw)
+                        raise KeyboardInterrupt
+                    return original(runner, role, prompt, **kw)
+                args = ["TST-003", "--harness", "codex", "--mode", "small", "--driver-cmd", str(FAKE)]
+                with patch.dict(os.environ, env), patch.object(task_run.Runner, "dispatch", interrupt):
+                    code = task_run.main(args, t, ROOT / "plugins/agents-core", ROOT / "plugins/agents-tasks/skills/task-ledger/scripts")
+                self.assertEqual(code, 130)
+                run_dir = (t / STATE).parent
+                checkpoint = json.loads((run_dir / "final/repair.json").read_text())
+                self.assertEqual((run_dir / "final/dispatches" / checkpoint["receipt"]).exists(), after)
+                result = run(t, "--mode", "small", scenario="final-repair", harness="codex")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                calls = self.calls(t)
+                self.assertEqual(sum(c.startswith("implementer|final-fix|") for c in calls), 1)
+                self.assertEqual(sum(c.startswith("security-auditor|final-security|") for c in calls), 1)
+                self.assertEqual(json.loads((run_dir / "final/repair.json").read_text())["status"], "settled")
+                self.assertEqual(json.loads((run_dir / "final-outcome.json").read_text())["missing"], [])
+                self.assertEqual(run(t, "--mode", "small", scenario="final-repair", harness="codex").returncode, 0)
+                self.assertEqual(self.calls(t), calls)
+
+    def test_new_required_peer_at_final_repair_blocks_before_more_model_calls(self):
+        t = repo()
+        def with_fences(text):
+            return re.sub(r"(#### Phase (\d+):[^\n]*\n)", lambda m: m[1] + f"Files: src/phase{m[2]}.py\n", text)
+        edit_task(t, with_fences)
+        policy = t / ".agents/review-policy.json"
+        policy.parent.mkdir(exist_ok=True)
+        policy.write_text(json.dumps({"version": 1, "sensitive": [{"path": "sensitive/*",
+                           "gates": {"final": {"providers": ["claude"]}}}]}))
+        subprocess.run(["git", "add", ".agents"], cwd=t, check=True)
+        subprocess.run(["git", "commit", "-qm", "policy"], cwd=t, check=True)
+        result = run(t, "--mode", "small", harness="codex", scenario="final-repair")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("requires claude", result.stderr)
+        initial = self.calls(t)
+        self.assertEqual(sum(c.startswith("implementer|final-fix|") for c in initial), 1)
+        self.assertEqual(run(t, "--mode", "small", harness="codex", scenario="final-repair").returncode, 1)
+        self.assertEqual(self.calls(t), initial)
+        text = next((t / "docs/tasks_manager/_todos").glob("TST-003*")).read_text()
+        self.assertIn("- [ ] Malformed widgets are rejected with", text)
+
 if __name__ == "__main__": unittest.main()

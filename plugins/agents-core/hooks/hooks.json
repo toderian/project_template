@@ -36,7 +36,7 @@
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run-guard.sh" } ] }
     ],
     "SubagentStop": [
-      { "matcher": "implementer|reviewer|security-auditor|spec-validator|plan-critic|researcher", "hooks": [
+      { "matcher": "implementer|execution-worker|reviewer|security-auditor|spec-validator|plan-critic|researcher", "hooks": [
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/require-subagent-status.sh" } ] }
     ]
   }

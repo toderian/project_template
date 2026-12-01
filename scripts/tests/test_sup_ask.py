@@ -299,6 +299,21 @@ class Ask(unittest.TestCase):
         self.assertIn("denied: lab: not in the task file", st.inbox(P, "TASK-1")[-1]["text"])
         self.assertFalse(st.need_open(P, "TASK-1", "lab")); self.assertEqual(st.config(P)["grants"], {})
 
+    def test_repeated_wait_and_queued_grant_emit_one_need_and_one_queued_event(self):
+        self.hold("lab")
+        for _ in range(3):
+            self.assertEqual(self.at("need", "lab", "--minutes", "15")[0], 0)
+            self.assertEqual(self.at("grant", "TASK-1", "lab")[0], 0)
+        self.assertEqual([(e["kind"], e.get("queued")) for e in st.events_since(P, 0)],
+                         [("need", None), ("granted", True)])
+        self.assertFalse(st.inbox(P, "TASK-1"))
+
+    def test_lease_fails_before_acquisition_when_worker_checkout_is_missing(self):
+        st.set_worker(P, WS, readiness_bases={"/missing/worktree": "missing"})
+        code, _, err = self.at("need", "full-suite", "--minutes", "2")
+        self.assertEqual(code, 3); self.assertIn("/missing/worktree", err)
+        self.assertIsNone(lease.read(lease.lease_dir(), "full-suite")[0])
+
     def test_need_cancel_withdraws_the_wait_and_an_unused_grant(self):
         self.hold("lab"); self.at("need", "lab", "--minutes", "15"); self.at("grant", "TASK-1", "lab")
         self.assertEqual(self.at("need", "lab", "--cancel", "lab")[0], 2)  # the resource once

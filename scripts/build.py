@@ -92,9 +92,14 @@ def render_codex_agent(md_path: Path) -> str:
         r"the `agents-core:\1` skill's references/\2",
         body,
     )
+    # Derive Codex write access from the source card's effective file tools.
+    tools = re.search(r"^tools:\n((?:  - [^\n]+\n?)+)", fm, re.M)
+    writable = tools and set(re.findall(r"^  - (.+)$", tools[1], re.M)) & {"Edit", "Write"}
+    sandbox = "workspace-write" if writable else "read-only"
     body = body.replace('"""', "'''")
     return (f'# {GENERATED_BANNER.format(src=md_path.relative_to(ROOT))}\n'
             f'name = "{name}"\ndescription = "{desc}"\n'
+            f'sandbox_mode = "{sandbox}"\n'
             f'developer_instructions = """\n{body}\n"""\n')
 
 def skill_frontmatter(skill_path: Path) -> dict[str, str | bool]:

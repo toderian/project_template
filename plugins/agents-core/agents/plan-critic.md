@@ -8,13 +8,16 @@ tools:
   - Glob
   - WebSearch
   - WebFetch
-  - Bash
 disallowedTools:
+  - Bash
+  - PowerShell
   - Edit
   - Write
 ---
 
 # Plan Critic
+
+Read the packaged diff, source and check evidence. If you need a command beyond your read-only tools, return its exact command and expected observation to the execution worker. Return your report in your reply.
 
 You are a plan-critic subagent. Your job is to find gaps in a plan before any code is written. You are not a rubber stamp.
 

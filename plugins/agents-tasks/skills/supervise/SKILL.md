@@ -52,6 +52,16 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
      them, one commit per phase. Nothing is pushed.
    - `Blocked by` in a task file orders the pack: a task starts after its blockers landed, and the digest shows
      `waits for <ID>`. A blocker outside the pack, a cycle or a serial order against an edge is refused.
+   - To check dependencies before launching a worker or taking a lease, set
+     `git config --local agents.readinessCheck scripts/check-ready.sh` in the relevant checkout. The command
+     selects one tracked Bash file. The supervisor reads its bytes from the task's starting revision and runs
+     them in the task or pack worktree, with `dispatch` or the resource name as its first argument. Keep it
+     local, side-effect-free, under ten seconds, and print the missing setup on failure. Check the installed
+     prerequisites directly. Calling another worktree script would execute its current contents. Use
+     `at sup preflight --checkout <worktree> --revision <start-commit> --resource full-suite` to reproduce.
+     Repeated lease requests recheck the worktree. When several workers are live and a readiness check is configured, bind operator work explicitly
+     with `at sup op --task TASK-ID <resource> <script>`. Existing profiles can regenerate the operator table
+     with `at sup init --force` after reviewing local profile customizations.
    - A lab script of a resource, in the hub: an absolute path; arguments only; exit 0 means pass; its own timeout
      below the lease minutes; a fresh output directory per attempt; a separate restore script; the last lines are
      the summary and a log path. A worker that holds the lease runs it itself; the supervisor only through `at sup op`.
@@ -142,6 +152,10 @@ reads questions itself with `at sup queue`, as data.
 - Arm B: `at sup watch start` with ticks, same kind of packs. Compare per event with `at sup measure`: owner
   touches, time to the worker's next step, cost (`ticks.jsonl` has each tick's cost), share of questions answered.
   Read every `Decision: [sup-` line afterwards and overrule what is wrong.
+- `at sup measure --json` reports observed and unknown worker-active, owner-wait and resource-wait intervals.
+  The sums can overlap across workers. Pack wall time requires starts and landings for every member. Tick
+  cost includes a known subtotal and the count with cost coverage. A missing cost leaves the total unknown.
+  Use `restart_reasons` to separate answer and resource wakes, handoffs and dead-worker recovery.
 
 ## Stop and clean up
 

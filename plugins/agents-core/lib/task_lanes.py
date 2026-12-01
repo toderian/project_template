@@ -263,7 +263,7 @@ def run_wave(r, state: State, wave: list[int]) -> bool:
         state.note(f"Note: lane phase {n}: worktree {path}, branch {branch}")
         state.save(current_phase=str(wave[0]))
         lr = type(r)(r.args, path, r.core_root, r.tasks_scripts)
-        lr.lane, lr.mode = branch, r.mode
+        lr.lane, lr.mode, lr.objective_repo = branch, r.mode, r.objective_repo
         shutil.copyfile(state.path, lr.runs / "state.md")
         ls = State(lr.runs / "state.md")
         log_at[n] = (lr.runs / "driver.log").stat().st_size if (lr.runs / "driver.log").exists() else 0

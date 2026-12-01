@@ -107,6 +107,12 @@ exists (the task ran through `agents-core:execute-plan`), copy its `Ruling:`, `D
 line, and add a `Base: <base_rev>` line (the `base_rev` of its front matter), so none of them is lost with the run directory
 (`at task report` reads them back from there and dates the report by `Base:`).
 
+When live run state exists, the delegated execution worker runs `at task run-state check <ID> --final`,
+then `at task archive-evidence <ID>` before removing the run. For multiple code repos, name each slug in the task’s `Repos` row, map it in `.local/repos.map`, and record `Note: Code base <slug> <starting-commit>` in the run ledger before work. Each independent review records its own checkout and pinned revisions. The latter preserves repo-qualified
+phase and task-attributed fix commits, current passing review references and a compact evidence bundle
+under `docs/tasks_manager/_reports/`. Include that bundle in the closeout commit. Keep the live run
+when either check reports a missing requirement.
+
 ### 6a. Merges
 
 When `docs/tasks_manager/_runs/<TASK-ID>/state.md` exists: open the hub PR if the hub branch is not the

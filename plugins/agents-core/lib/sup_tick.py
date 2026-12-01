@@ -288,6 +288,7 @@ def cmd_init(args) -> int:
                                       for r in resources) or "- (none)"}
     tables = {f"{profile}-operator": [_rule("at", "sup", "op", args=["name", "any", "any*"]), _rule("at", "lease", "list")],
               f"{profile}-adviser": []}
+    tables[f"{profile}-operator"][0]["flags"]["--task"] = "task-id"
     import sup_guard
     hook = {"type": "command", "command": "/bin/bash " + shlex.quote(str(sup_guard.hook_path())), "timeout": 10}
     out = {"profile": {"name": profile, "hub": str(hub), "repos": spec.get("repos", []), "resources": resources, "local": local,
@@ -622,6 +623,27 @@ def cmd_op(args) -> int:
         ttl = lease.ttl_arg(str(res.get("minutes") or 30))
     except (OSError, ValueError, KeyError, TypeError, argparse.ArgumentTypeError) as e:
         return _err(f"cannot read the profile of {profile}: run `at sup init`: {e}")
+    import checkout_readiness
+    import sup_workers
+    try:
+        if args.task:
+            row = st.worker_for(profile, task=args.task)
+            if not row or not row.get("cwd"):
+                return _err(f"{args.task} has no worker checkout in {profile}")
+            sup_workers.recheck(profile, row, args.resource)
+        else:
+            workers = [row for row in st.live_workers(profile) if row.get("cwd")]
+            if len(workers) > 1:
+                for row in workers:
+                    paths = row.get("readiness_bases") or {row["cwd"]: None}
+                    if any(checkout_readiness.selected_script(Path(path)) for path in paths):
+                        return _err("multiple live worker checkouts: use at sup op --task TASK before the resource")
+            elif workers:
+                sup_workers.recheck(profile, workers[0], args.resource)
+            else:
+                checkout_readiness.check(st.hub(profile), resource=args.resource)
+    except (ValueError, sup_workers.Refused) as e:
+        return _err(str(e))
     return lease.run(args.resource, ttl, [found[0], *args.rest])
 
 
@@ -660,6 +682,7 @@ def register(sup_sub) -> None:
     p.add_argument("--session", default=None, help="with --renew: the chat's session id prefix, when several tokens match")
     add("board", cmd_board, "write board.md and print its path")
     p = add("op", cmd_op, "run one of a resource's lab scripts under its lease (the operator's command)")
+    p.add_argument("--task", help="worker task whose checkout must be ready before taking this lease")
     p.add_argument("resource")
     p.add_argument("script", help="a script name (or absolute path) from the resource's `scripts` in the profile")
     p.add_argument("rest", nargs=argparse.REMAINDER)

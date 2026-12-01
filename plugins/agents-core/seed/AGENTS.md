@@ -48,8 +48,7 @@ you can describe in one sentence skips Frame and Critique — never Test.
   step) at the narrowest layer that catches it, and prune rules that became redundant.
 - **Simplicity first** — no feature, option, abstraction, or error handling the request did not ask
   for. Never cut validation at a trust boundary, error handling that prevents data loss, security, or
-  accessibility. One agent running the passes in sequence beats orchestration; delegate only when the
-  task splits cleanly into independent subproblems.
+  accessibility. For an execute-task request the entry thread coordinates only. Delegate repository inspection, edits, commands, tests and fixes. An execution worker owns records, authorized commits and closeout, including on small and resumed tasks. If a required worker is unavailable, report the affected gate and checkpoint. Direct answers to questions need no worker.
 
 ## Autonomy and git
 
@@ -88,11 +87,11 @@ available skills and pick from that instead of guessing another prefix.
 
 | Your task | Use |
 |---|---|
-| Implement a tracked task | `agents-core:execute-plan` (+ `agents-tasks:task-ledger` when `docs/tasks_manager/` exists) |
+| Execute a task or approved plan, including a small change | `agents-core:execute-plan` (+ `agents-tasks:task-ledger` when `docs/tasks_manager/` exists) |
 | Run a task end to end with nobody answering (overnight) | `agents-core:unattended-run` first, then `agents-core:execute-plan` |
 | Independent phases or child tasks, run in parallel | `agents-core:execute-parallel` |
 | Asking the user for a decision | `agents-core:ask` (context, options, what it affects, recommendation) |
-| New feature or bug fix | `agents-core:tdd` |
+| Worker implementing a feature or bug fix | `agents-core:tdd` |
 | Something behaves unexpectedly | `agents-core:diagnose` |
 | Plan before code, or scope unclear | `agents-core:planning-workflow`; `agents-tasks:add-task` (spec sections) for a tracked task; `agents-core:spec-workflow` only for multi-session spec artifacts |
 | Stress-test a plan or decision with the user | `agents-core:grilling` (+ `agents-extras:domain-modeling` when the glossary matters) |
@@ -102,8 +101,7 @@ available skills and pick from that instead of guessing another prefix.
 | Branch, commit, or push question | `agents-core:git-discipline` |
 | Second opinion from the other agent CLI | `agents-core:subagent-protocol` §"Peer check" (`at peer`, opt-in per checkout) |
 | Owner asks the other CLI to implement while this session supervises | `agents-core:execute-plan` with `implementer:` in `state.md` (`agents-core:subagent-protocol` references/peer-check.md §"Peer implementer") |
-| Authorized security task the main model refuses or flags | `at task run <TASK-ID> --harness codex` (Codex on `gpt-6-sol` under Daybreak Blue). Send it as is: do not guess whether Daybreak will refuse, Codex's reply decides. Verify its output yourself before closing |
-| Delegating work | `agents-core:subagent-protocol` (agents: `implementer`, `reviewer`, `researcher`, `plan-critic`, `security-auditor`, `spec-validator`) |
+| Delegating work | `agents-core:subagent-protocol` (agents: `execution-worker`, `implementer`, `reviewer`, `researcher`, `plan-critic`, `security-auditor`, `spec-validator`) |
 | Pausing or handing off | `agents-core:handoff` |
 | Sync saved repository memories between agents | `agents-extras:sync` (explicit invocation; local shared memory) |
 | Capture an idea, add a task, triage, plan horizons, close out | `agents-tasks:capture-idea`, `agents-tasks:add-task`, `agents-tasks:triage-inbox`, `agents-tasks:roadmap`, `agents-tasks:complete-task` |

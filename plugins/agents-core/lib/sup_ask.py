@@ -123,6 +123,13 @@ def _run(fn, args, chat: bool = False, task: bool = False, sup: bool = False) ->
             return 3
         if chat and not require_chat():
             return 3
+        if fn is _need and not args.cancel and args.resource and args.minutes is not None:
+            import checkout_readiness
+            import sup_workers
+            try:
+                sup_workers.recheck(profile, _worker_row(profile, tid) or {}, args.resource)
+            except (checkout_readiness.NotReady, sup_workers.Refused) as e:
+                return _err(str(e))
         with st.locked(profile):
             return fn(profile, tid, args)
     except _Usage as e:
@@ -215,11 +222,12 @@ def _need(profile: str, task: str, a) -> int:
                 if not left:
                     del grants[task]
                 st.set_config(profile, grants=grants)
-            st.emit(profile, "granted", task=task, session=row["session"], resource=res, minutes=a.minutes)
+            st.emit(profile, "granted", task=task, session=row["session"], resource=res, minutes=a.minutes, acquired=True)
             print(f"granted: {res} for {a.minutes} minutes")
             print(f"next: when you are done with it, run: at sup release {res}")
             return 0
-    st.emit(profile, "need", task=task, session=row["session"], resource=res, minutes=a.minutes, reason=a.reason)
+    if row.get("waiting_for") != res or row.get("state") != "waiting":
+        st.emit(profile, "need", task=task, session=row["session"], resource=res, minutes=a.minutes, reason=a.reason)
     _set_row(profile, row, state="waiting", waiting_for=res)
     print("next: end your turn with the last line below; when you wake, read the answer with: at sup inbox")
     print(f"WAITING supervisor: {res}")
@@ -348,10 +356,11 @@ def _grant(profile: str, _task, a) -> int:
     mins = a.minutes if a.minutes is not None else _minutes_asked(profile, task, res)
     holder = _holder(res, task)
     if holder:
-        st.emit(profile, "granted", task=task, resource=res, minutes=mins, queued=True)
+        if res not in grants.get(task, []):
+            st.emit(profile, "granted", task=task, resource=res, minutes=mins, queued=True)
         print(f"queued: {res} is held by {holder}; {task} stays waiting and is woken when it is released")
         return 0
-    st.inbox_add(profile, task, f'granted: run "at sup need {res} --minutes {mins}" again now', by="sup")
+    st.inbox_add(profile, task, f'granted: run "at sup need {res} --minutes {mins}" again now', by="sup", resource=res)
     _wake(profile, task, res)
     st.emit(profile, "granted", task=task, resource=res, minutes=mins)
     print(f"granted: {res} to {task}")
@@ -363,7 +372,7 @@ def _deny(profile: str, _task, a) -> int:
     if a.resource in grants.get(a.task_id, []):  # a grant not yet used is withdrawn
         left = {**grants, a.task_id: [r for r in grants[a.task_id] if r != a.resource]}
         st.set_config(profile, grants={k: v for k, v in left.items() if v})
-    st.inbox_add(profile, a.task_id, f"denied: {a.resource}: {a.reason}", by="sup")
+    st.inbox_add(profile, a.task_id, f"denied: {a.resource}: {a.reason}", by="sup", resource=a.resource)
     _wake(profile, a.task_id, a.resource)
     st.emit(profile, "denied", task=a.task_id, resource=a.resource, reason=a.reason)
     print(f"denied: {a.resource} to {a.task_id}")

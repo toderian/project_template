@@ -102,7 +102,7 @@
     ],
     "SubagentStop": [
       {
-        "matcher": "implementer|reviewer|security-auditor|spec-validator|plan-critic|researcher",
+        "matcher": "implementer|execution-worker|reviewer|security-auditor|spec-validator|plan-critic|researcher",
         "hooks": [
           {
             "type": "command",

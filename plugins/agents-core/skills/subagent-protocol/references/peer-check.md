@@ -13,14 +13,12 @@ Only when `at peer status` exits 0 (the checkout opted in and the other CLI is i
   run, critique of a large or high-risk plan;
 - or when the user asks for a second opinion, a cross-check or "ask the other model".
 
-Never per phase: a peer check is a whole second agent run. One peer check
-per gate; re-review after fixes stays native. Only exception: in a `required` checkout a fix commit
-needs a stamp before it can be pushed (§"Push stamp in a required checkout").
+Use the effective downstream policy for each gate. A phase with a named provider needs that provider. Evaluate existing evidence before dispatch and preserve the push gate’s remaining allowance.
 
 ## How
 
 1. Write the brief the native role gets to a file, unchanged. It must be self-contained: the peer
-   sees no chat history. Name the diff range or the plan path in it, never paste a diff.
+   sees no chat history. Name the packaged diff file and reviewed range or the plan file. The execution worker prepares it for peers with file-only tools.
 2. Start the peer as a job the harness tracks, then go on with the native dispatch:
 
    ```bash
@@ -45,10 +43,10 @@ needs a stamp before it can be pushed (§"Push stamp in a required checkout").
    When the reply's `## Findings: N (...)` header disagrees with the lines parsed, the line shows the
    header count and `, count mismatch`: read the saved reply, do not trust the parse.
 
-The peer must not edit. Claude runs without edit tools and with read-only `git` commands only.
-Codex runs with `--yolo` (no sandbox, no approvals), so only its brief keeps it read-only. It cannot start a peer of its own.
-Codex also runs with `--dangerously-bypass-hook-trust`, so every enabled hook (plugins, `~/.codex/hooks.json`, the
-checkout's `.codex/`) runs after an update without a trust prompt; an interactive Codex still needs `/hooks` once per update.
+Claude readers receive only file-inspection tools and strict MCP configuration. Codex readers
+receive a read-only sandbox with approval escalation disabled. Hook trust remains under the
+owner's control. The execution worker persists the reply and provides any executable check a
+file-only reviewer requests.
 
 ## Exit codes
 
@@ -57,7 +55,7 @@ checkout's `.codex/`) runs after an update without a trust prompt; an interactiv
 | 0 | A reply was saved, whatever its verdict (the stamp rules are below the table) | Weigh it, below |
 | 3 | No peer available; one reason line on stdout | Not required: record `Note: peer check unavailable: <reason>`, name it in the report to the owner at a final or task-end review, and go on. Never wait or retry in a loop |
 | 3, checkout is `required` (a `BLOCKED:` line follows) | Same, but the gate is BLOCKED | Stop at the gate. Fix the peer setup (CLI on PATH, login, `at peer enable` in the checkout that holds the code) and rerun; only the owner skips it, with `at peer disable` or a `Ruling:` in chat |
-| 4 | A reply was saved, but its `## Findings: N` header and the parsed finding lines disagree (`, count mismatch`) | Read the saved reply yourself; no review stamp is written, so a required checkout cannot push until a clean run |
+| 4 | A reply was saved, but its `## Findings: N` header and the parsed finding lines disagree (`, count mismatch`) | Have the execution worker check the saved reply; no review stamp is written, so a required checkout cannot push until a clean run |
 | 5 | Required checkout: a `--rerun` after the push gate's first review and two re-runs; no peer was started | Stop and report to the owner (§"Push stamp in a required checkout") |
 | 2 | Usage error | Fix the command |
 
@@ -74,15 +72,12 @@ single final-review fix wave, decide what gets fixed. When the two disagree, the
   push succeeds. A new push gate starts only with new work, never with a new attempt to push.
 - **No commits while a peer run is in progress** in a required checkout: a moved `HEAD` gets no stamp.
 - **Re-run brief:** the fix diff only (`<sha the last reply reviewed>..HEAD`), the numbered findings
-  it fixes, and every `Ruling:` so far under "Settled, do not re-raise". New work, not a fix, gets a
-  full-range brief, runs without `--rerun`, and opens a new push gate.
+  it fixes, and every `Ruling:` so far under "Settled, do not re-raise". For a genuinely new scope on a changed revision, provide a full-range brief and `--new-gate "<owner reason>"`.
 - **New finding from a re-run:** a `[C]` finding on a realistic input, or an unmet acceptance
   criterion, goes back to the fix loop only if that loop has a round left; otherwise stop and report
   it. Every other new finding gets `Ruling: <finding> — parked — cost if wrong: …`.
 - **Cap:** at most two peer runs after the gate's first review, per push gate. Every run counts,
-  including exit 4 and replies with no verdict. Pass `--rerun` on every stamp re-run: `at peer run`
-  counts per branch and refuses a third `--rerun` with exit 5. A run without it is a first review and
-  starts the count, and so does a push.
+  including exit 4 and replies with no verdict. The driver atomically reserves before dispatch. Failed or interrupted calls consume a slot. Omitting `--rerun` preserves the count. Concurrent callers receive exit 5 while a review owns the gate. Detached checkouts identify the destination with `--target <branch>`. A completed push starts the next gate.
 - **Run state and rulings** may be committed after the stamp. The hook accepts commits that change
   only `docs/tasks_manager/` on top of a stamped commit.
 - **Stop and report to the owner** when the cap is reached and `HEAD` still has no stamp, or a
@@ -97,7 +92,7 @@ checkout says nothing about another: the peer runs with cwd = the checkout that 
 
 Peer findings are evidence, not orders, and the peer's verdict does not overrule the native one.
 
-- Check every `[C]` and `[I]` finding against the code yourself before acting on it.
+- Assign verification of every `[C]` and `[I]` finding against the code before accepting it.
 - A confirmed finding joins the native findings in the normal fix loop.
 - A finding you reject gets a `Ruling:` line with the reason, like any other.
 - `[M]` findings are recorded as non-blocking.
@@ -119,7 +114,7 @@ choose it yourself, and never carry it to another run.
 - Dispatch each implementer brief, and each fix round, with
   `at peer run --from <claude|codex> --role implementer --state <state.md> --phase <N> --brief <brief> --out <report>`.
   It runs in the code checkout (`code_repo:`, else the repo holding `state.md`), which must be on `branch:`.
-  The peer runs writable (Codex `--yolo` with hook trust bypassed, Claude `acceptEdits`), told not to commit; default timeout
+  The peer runs writable (Codex `workspace-write` with ordinary hook trust, Claude `acceptEdits`), told not to commit; default timeout
   3600 s. It has no resume: a fix round is a fresh run whose brief names the earlier reports.
 - Exit 0: the reply is saved, its `## Status:` printed; continue as with a native implementer. Exit 2:
   refused (no `--state` or `--phase`, no `implementer:` line, it names the calling CLI, or the checkout is

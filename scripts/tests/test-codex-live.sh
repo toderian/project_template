@@ -42,9 +42,9 @@ if version(actual) < version("0.147.0"):
 if expected and version(actual) != version(expected):
     raise SystemExit(f"FAIL: expected Codex {expected}, found {actual}")
 PYVERSION
-# task_run.Harness passes it to every headless codex exec; a Codex without it fails every peer run
-"$CODEX_BIN" exec --help | grep -q -- --dangerously-bypass-hook-trust || \
-  fail "codex exec has no --dangerously-bypass-hook-trust"
+# Role-local sandbox selection must exist on the installed runtime.
+"$CODEX_BIN" exec --help | grep -q -- '--sandbox <SANDBOX_MODE>' || \
+  fail "codex exec cannot select an explicit role sandbox"
 
 WORKDIR="$(mktemp -d "$ROOT/.codex-live.XXXXXX")"
 trap 'rm -rf "${WORKDIR}"' EXIT
@@ -89,7 +89,7 @@ while IFS= read -r policy; do
 done < <(find "$CACHE_BASE" -path '*/skills/*/agents/openai.yaml' -type f | sort)
 
 ROLE_COUNT="$(find "$CORE_CACHE/codex/agents" -maxdepth 1 -name '*.toml' -type f | wc -l | tr -d ' ')"
-[[ "$ROLE_COUNT" == "6" ]] || fail "installed payload exposes $ROLE_COUNT Codex roles, expected 6"
+[[ "$ROLE_COUNT" == "7" ]] || fail "installed payload exposes $ROLE_COUNT Codex roles, expected 7"
 for role in "$CORE_CACHE"/codex/agents/*.toml; do
   grep -q '^name = "' "$role" || fail "$role has no role name"
   grep -q '^description = "' "$role" || fail "$role has no role description"
@@ -127,8 +127,8 @@ export PATH="$CORE_CACHE/bin:$PATH"
 (
   cd "$PROJECT"
   HOME="$TEST_HOME" at init --all >/dev/null
-  [[ "$(find .codex/agents -maxdepth 1 -name '*.toml' -type f | wc -l | tr -d ' ')" == "6" ]] || \
-    fail "at init did not seed all six Codex roles"
+  [[ "$(find .codex/agents -maxdepth 1 -name '*.toml' -type f | wc -l | tr -d ' ')" == "7" ]] || \
+    fail "at init did not seed all seven Codex roles"
   [[ "$(HOME="$TEST_HOME" at seed-path)" == "$CORE_CACHE/seed/AGENTS.md" ]] || \
     fail "at seed-path did not resolve the installed Codex cache"
   HOME="$TEST_HOME" at doctor --codex >/dev/null || fail "at doctor --codex failed"
@@ -149,4 +149,4 @@ export PATH="$CORE_CACHE/bin:$PATH"
   HOME="$TEST_HOME" at repos-check >/dev/null || fail "seeded repo registry failed validation"
 )
 
-echo "test-codex-live: ok (Codex $ACTUAL_VERSION, 76 skills, 10 policies, 6 roles)"
+echo "test-codex-live: ok (Codex $ACTUAL_VERSION, 76 skills, 10 policies, 7 roles)"

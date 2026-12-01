@@ -27,6 +27,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+import task_objective
+import task_run_evidence as evidence
+
 import task_size  # lib/task_size.py, next to this file
 
 STATUS_RE = re.compile(r"^\s*(?:#+\s*)?Status:\s*(DONE_WITH_CONCERNS|DONE|NEEDS_CONTEXT|BLOCKED)\b", re.M)
@@ -159,7 +162,7 @@ class State:
             out += [""] + self.ledger + [""]
             if not stamped and self.path.exists() and self.path.read_text(encoding="utf-8") == "\n".join(out):
                 return
-        self.path.write_text("\n".join(out), encoding="utf-8")
+        task_objective.atomic_text(self.path, "\n".join(out))
 
 
 # ---- harness ---------------------------------------------------------------------
@@ -173,21 +176,73 @@ class Harness:
         # Reasoning effort, as the CLI names it; None leaves the CLI's own default. Like the model,
         # the strong one applies to reviewers and the fix round that follows two failed rounds.
         self.effort, self.strong_effort = effort, strong_effort or effort
-        self.checks = list(checks or [])  # reviewers may run exactly these, nothing else
         if name == "claude":  # never the owner's default, which may be a top-tier model reserved for the orchestrator
             model = model or CLAUDE_MODEL
         self.model, self.strong = model, strong or model
         self.driver_cmd = driver_cmd
         self.log = log
         self.timeout, self.budget_usd = timeout, budget_usd
-        self.cost_usd = 0.0  # running total of what Claude reported (Codex reports nothing)
+        self.cost_usd = 0.0
+        self._usage_lock = threading.Lock()
+        self._last = threading.local()
+
+    def _claude_writer_tools(self, env):
+        # Restricted file tools enforce checkout boundaries. Add a shell only on a host where
+        # the CLI confirms a strict sandbox. The driver owns any checks that need that shell.
+        settings = '{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"excludedCommands":[]}}'
+        command = [self.driver_cmd or "claude", "--restricted", "--settings", settings, "sandbox", "status"]
+        try:
+            status = sh(command, self.repo, env=dict(env, AT_TASK_ROLE="capability-check"), timeout=10)
+            posture = json.loads(status.stdout) if not status.returncode else {}
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            posture = {}
+        if (isinstance(posture, dict) and posture.get("enabled") is True and posture.get("strictMode") is True
+                and not posture.get("unavailableReason")):
+            return ["--restricted", "--tools", "Read,Glob,Grep,Edit,Write,Bash", "--allowedTools", "Bash",
+                    "--settings", settings]
+        return ["--restricted", "--tools", "Read,Glob,Grep,Edit,Write"]
+
+    def _codex_tools(self, env):
+        # MCP servers execute outside the command sandbox. Remove every configured server
+        # from this role without changing the owner’s local configuration or hook trust.
+        cmd = [self.driver_cmd or "codex", "mcp", "list", "--json"]
+        try:
+            proc = sh(cmd, self.repo, env=dict(env, AT_TASK_ROLE="capability-check"), timeout=10)
+            servers = json.loads(proc.stdout)
+            if proc.returncode or not isinstance(servers, list):
+                raise ValueError()
+            flags = []
+            for server in servers:
+                if server.get("enabled", True):
+                    name = server["name"]
+                    if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
+                        raise ValueError()
+                    flags.extend(["-c", f"mcp_servers.{name}.enabled=false"])
+            return flags
+        except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
+            raise DispatchError("Codex cannot verify the role’s tool capabilities; check codex mcp list --json") from exc
+
+    def dispatch_metadata(self) -> dict:
+        return getattr(self._last, "usage", {}).copy()
+
+    @property
+    def supports_blind(self) -> bool:
+        return self.name == "codex"
+
+    def blind_blocker(self, public_interface: str | None) -> str | None:
+        import task_blind
+        return task_blind.preflight(self, public_interface)
+
+    def ask_blind(self, *, criteria: str, public_interface: str) -> tuple[str, str | None]:
+        import task_blind
+        return task_blind.validate(self, criteria, public_interface)
 
     def _sh(self, role: str, cmd: list[str], *, env: dict[str, str], input: str | None = None,
-            stdin=None) -> subprocess.CompletedProcess:
+            stdin=None, cwd: Path | None = None) -> subprocess.CompletedProcess:
         with _LIVE_LOCK:
             if _STOPPING.is_set():
                 raise DispatchError(f"{role}: not started, the run is being stopped")
-            p = subprocess.Popen(cmd, cwd=str(self.repo), env=env, text=True, start_new_session=True,
+            p = subprocess.Popen(cmd, cwd=str(cwd or self.repo), env=env, text=True, start_new_session=True,
                                  stdin=subprocess.PIPE if input is not None else stdin,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             _LIVE.add(p)
@@ -210,6 +265,9 @@ class Harness:
     def run(self, role: str, prompt: str, *, writable: bool, strong: bool = False,
             session: str | None = None, env: dict[str, str] | None = None) -> tuple[str, str | None]:
         """Dispatch one subagent; return (final message, session id or None)."""
+        self._last.usage = {}
+        if writable != (role in ("implementer", "execution-worker")) or role == "spec-validator":
+            raise DispatchError(f"{role}: requested capability differs from the role contract")
         model = self.strong if strong else self.model
         effort = self.strong_effort if strong else self.effort
         system = card_body(self.core_root, role)
@@ -231,14 +289,16 @@ class Harness:
             if effort:
                 cmd += ["--effort", effort]
             if writable:
-                # acceptEdits covers file edits; Bash needs its own allow rule or every test run is
-                # denied in -p mode. The plugin's dangerous-git/bash hooks still gate each command.
-                cmd += ["--permission-mode", "acceptEdits", "--allowedTools", "Bash"]
+                # Restrict tools even if the caller has broader local permissions.
+                tools = self._claude_writer_tools(run_env)
+                cmd += ["--permission-mode", "acceptEdits", *tools, "--strict-mcp-config", "--disable-slash-commands"]
+                if "Bash" not in tools:
+                    cmd[2] += "\nYour file tools are scoped to this checkout. Report executable checks for the execution worker to run."
             else:
-                cmd += ["--permission-mode", "dontAsk",
-                        "--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"]
-                if self.checks:  # exact-match rules: the check commands and nothing else
-                    cmd += ["--allowedTools", ",".join(f"Bash({c})" for c in self.checks)]
+                # A shell allowlist can still mutate tracked files through a test, git option or
+                # inherited user permission. A reviewer requests executable checks from the worker.
+                cmd += ["--permission-mode", "dontAsk", "--tools", "Read,Glob,Grep",
+                        "--strict-mcp-config", "--disable-slash-commands"]
             if self.budget_usd:
                 cmd += ["--max-budget-usd", str(self.budget_usd)]
             if session:
@@ -246,34 +306,47 @@ class Harness:
             proc = self._sh(role, cmd, env=run_env, stdin=subprocess.DEVNULL)  # -p waits 3 s on an open stdin
             self._log(role, cmd, proc)
             if proc.returncode != 0:
-                raise DispatchError(f"{role}: claude exited {proc.returncode}: {proc.stderr.strip()[-400:]}")
+                raise DispatchError(f"{role}: claude exited {proc.returncode}: {self._failure_reason(proc.stderr)}")
             try:
                 data = json.loads(proc.stdout)
             except json.JSONDecodeError:
                 return proc.stdout, None
             if isinstance(data, list):
                 data = next((d for d in reversed(data) if d.get("type") == "result"), data[-1] if data else {})
+            models = data.get("modelUsage")
+            if isinstance(models, dict) and len(models) == 1:
+                self._last.usage["effective_model"] = next(iter(models))
+            if isinstance(data.get("effort"), str):
+                self._last.usage["effective_effort"] = data["effort"]
             cost = data.get("total_cost_usd")
             if isinstance(cost, (int, float)):
-                self.cost_usd += float(cost)
-                with self.log.open("a", encoding="utf-8") as fh:
-                    fh.write(f"cost: ${cost:.4f} (run total ${self.cost_usd:.4f})\n")
+                self._last.usage["cost_usd"] = float(cost)
+                with self._usage_lock:
+                    self.cost_usd += float(cost)
+                    with self.log.open("a", encoding="utf-8") as fh:
+                        fh.write(f"cost: ${cost:.4f} (run total ${self.cost_usd:.4f})\n")
             return str(data.get("result", "")), data.get("session_id")
         # codex
         out_file = self.log.parent / f"last-message-{role}-{uuid.uuid4().hex[:8]}.txt"  # parallel reviewers share a role
-        # --yolo: no sandbox, no approvals; a read-only role is held by its prompt alone.
-        # --dangerously-bypass-hook-trust: headless exec has no trust prompt, so after a plugin update
-        # every hook (our guards included) would be skipped until /hooks is run interactively.
-        cmd = [self.driver_cmd or "codex", "exec", "-C", str(self.repo), "--yolo",
-               "--dangerously-bypass-hook-trust", "-o", str(out_file),
-               "-m", model or CODEX_MODEL]
+        # Retain the owner's persisted hook trust. The filesystem sandbox and denied escalation
+        # apply independently of hook availability. Workers have no reason to launch other agents.
+        cmd = [self.driver_cmd or "codex", "exec", "-C", str(self.repo),
+               "--sandbox", "workspace-write" if writable else "read-only", "-c", 'approval_policy="never"',
+               "--ignore-rules", "--disable", "apps", "--disable", "multi_agent", "--disable", "multi_agent_v2",
+               "-c", "sandbox_workspace_write.writable_roots=[]", *self._codex_tools(run_env), "-o", str(out_file), "-m", model or CODEX_MODEL]
         if effort:
             cmd += ["-c", f'model_reasoning_effort="{effort}"']
         cmd += ["--cyber-access-program", CODEX_CYBER, "-"]
         proc = self._sh(role, cmd, input=system + "\n\n---\n\n" + prompt, env=run_env)
         self._log(role, cmd, proc)
         if proc.returncode != 0:
-            raise DispatchError(f"{role}: codex exited {proc.returncode}: {proc.stderr.strip()[-400:]}")
+            raise DispatchError(f"{role}: codex exited {proc.returncode}: {self._failure_reason(proc.stderr)}")
+        # The startup banner names resolved settings. A missing banner leaves them unknown.
+        header = proc.stderr.partition("--------")[2].partition("--------")[0]
+        for label, field in (("model", "effective_model"), ("reasoning effort", "effective_effort")):
+            match = re.search(rf"^{label}: ([\w.-]+)$", header, re.M)
+            if match:
+                self._last.usage[field] = match[1]
         message = proc.stdout
         if out_file.exists():
             message = out_file.read_text(encoding="utf-8")
@@ -297,12 +370,27 @@ class Harness:
             parts.append(f"cyber {CODEX_CYBER}")
         return ", ".join(parts)
 
+    @staticmethod
+    def _failure_reason(stderr: str) -> str:
+        # CLI stderr can include the complete prompt, tool output and provider diagnostics.
+        # Only known categories travel in committed dispatch receipts.
+        message = stderr.casefold()
+        for keys, reason in ((("not logged in", "unauthorized", "authentication"), "provider login required"),
+                             (("rate limit", "quota"), "provider rate or quota limit"),
+                             (("sandbox", "bubblewrap"), "check local sandbox capabilities"),
+                             (("unknown option", "unexpected argument"), "check installed CLI version")):
+            if any(key in message for key in keys):
+                return reason
+        return "check the provider CLI in this checkout"
+
     def _log(self, role: str, cmd: list[str], proc: subprocess.CompletedProcess) -> None:
+        # Logs are portable run artifacts. Prompts, role bodies and raw model stderr stay private.
+        hidden_after = {"-p", "--append-system-prompt", "--resume"}
+        shown = [("<omitted>" if i and cmd[i - 1] in hidden_after else c) for i, c in enumerate(cmd)]
         with self.log.open("a", encoding="utf-8") as fh:
-            shown = [c if len(c) < 80 else c[:77] + "..." for c in cmd]
             fh.write(f"\n### {now_iso()} {role} rc={proc.returncode}\n$ {' '.join(shown)}\n")
-            if proc.stderr.strip():
-                fh.write(proc.stderr.strip()[-2000:] + "\n")
+            if proc.returncode:
+                fh.write(self._failure_reason(proc.stderr) + "\n")
 
 
 # ---- prompts ---------------------------------------------------------------------
@@ -339,8 +427,8 @@ def implementer_prompt(runs_rel: str, n: int, project: str, round_no: int = 0, s
 # One rung of the test-scope ladder (execute-plan step 9) and the long-command rule. A subagent's foreground command
 # is moved to the background after 180 seconds and it then rarely learns that the command ended; hence two minutes.
 CHECK_SCOPE = ("Run the checks named in the brief and the tests of the files you touched, and record real output in the report. "
-               "Do not run the whole test suite: the orchestrator runs it once, before the commit. "
-               "Do not start a command you expect to run longer than two minutes: name it in your reply and the orchestrator runs it.")
+               "Do not run the whole test suite: the execution worker runs it once, before the commit. "
+               "Do not start a command you expect to run longer than two minutes: name it in your reply and the execution worker runs it.")
 SIZE_SEVERITY = "An unjustified fixture or test-ratio flag is critical (FAIL), stricter than a code flag: bulk data growth has no logic to review."
 TEST_REDUNDANCY = ("Also flag tests asserting one behaviour at several layers, and fixtures holding derived or copied data; "
                    "every new or changed test must map to a Test plan row.")
@@ -350,8 +438,16 @@ def reviewer_prompt(runs_rel: str, n: int, stage: str, base_rev: str, round_no: 
     base = f"{runs_rel}/phase-{n}"
     suffix = "" if stage == "both" else f"-{stage}"
     report = f"{base}/re-review-{round_no}{suffix}.md" if round_no else f"{base}/review{suffix}.md"
-    scope = (f"Re-review round {round_no}: judge first whether each item in {base}/findings-{round_no}.md is resolved "
-             "without a new defect, then the diff as a whole.\n") if round_no else ""
+    if round_no:
+        return (f"Stage: {stage}\nRe-review round {round_no}: resolve each open item in {base}/findings-{round_no}.md.\n"
+                f"Diff: {base}/fix-{round_no}.patch (actual repair delta).\n"
+                f"Size: {base}/size-fix-{round_no}.md. Read {base}/brief.md only for a disputed acceptance criterion.\n"
+                "Retain the {F-id} of each unresolved item even when wording or its line number changes. Identify the "
+                "criterion or invariant, failing behavior and affected path. Admit a new blocking finding "
+                "only for a critical regression on a realistic input or an unmet acceptance criterion (name it). "
+                "List unrelated suggestions separately as advisory. Scope fence: read-only.\n"
+                f"Your reply is saved to {report}: ## Status / ## Verdict / ## Findings, numbered [C|I|M] findings and evidence.")
+    scope = ""
     if stage == "both":
         scope += ("You are the only reviewer of this phase: give a verdict per item of the phase checklist first "
                   "(met / not met, one line each), then the quality findings.\n")
@@ -470,13 +566,17 @@ def tick_phase(task_path: Path, n: int, entry: str) -> None:
             cells = line.split("|")
             cells[2] = f" {stamp} "
             lines[i] = "|".join(cells)
-    try:
-        at = lines.index("## Completion harvest")
-        while at > 0 and (not lines[at - 1].strip() or lines[at - 1].strip() == "---"):
-            at -= 1
-        lines[at:at] = [""] + entry.split("\n") + [""]
-    except ValueError:
-        lines += [""] + entry.split("\n")
+    headings = [(i, s.strip().casefold()) for i, s in enumerate(lines) if s.startswith("## ")]
+    start = next((i for i, title in headings if title == "## execution log"), None)
+    if start is None:
+        at = next((i for i, title in headings if title in ("## completion harvest", "## completion summary")), len(lines))
+        prefix = ["", "## Execution log", ""]
+    else:
+        at = next((i for i, _ in headings if i > start), len(lines))
+        prefix = [""]
+    while at > 0 and lines[at - 1].strip() in ("", "---"):
+        at -= 1
+    lines[at:at] = prefix + entry.split("\n") + [""]
     task_path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -503,6 +603,7 @@ class Runner:
         import task_brief  # noqa: E402  (agents-tasks skill script)
         self.tb = task_brief
         self.args, self.repo, self.core_root = args, repo, core_root
+        self.objective_repo = repo
         self.task = task_brief.load_task(repo, args.task_id)
         self.runs = repo / task_brief.RUNS_DIR / self.task.taskid
         self.runs_rel = self.runs.relative_to(repo).as_posix()
@@ -531,18 +632,32 @@ class Runner:
 
     # -- lock: one driver (or orchestrator) per run directory
     def acquire_lock(self) -> None:
-        if self.lock.exists() and not self.args.force_unlock:
-            pid, host, started = (self.lock.read_text(encoding="utf-8").split() + ["?", "?", "?"])[:3]
-            alive = host == os.uname().nodename and pid.isdigit() and _pid_alive(int(pid))
-            if alive:
-                raise RunError(f"run in progress (pid {pid} on {host} since {started}); "
-                               f"wait for it or pass --force-unlock")
-            self.say(f"replacing stale lock (pid {pid} on {host}, not running)")
-        self.lock.write_text(f"{os.getpid()} {os.uname().nodename} {now_iso()}\n", encoding="utf-8")
+        self.owner = task_objective.locked(self.runs, nonblocking=True)
+        try:
+            self.owner.__enter__()
+        except BlockingIOError as exc:
+            raise RunError("run in progress; wait for its execution worker") from exc
+        try:
+            if self.lock.exists():
+                fields = self.lock.read_text(encoding="utf-8").split() + ["?", "?", "?"]
+                pid, host, started = fields[:3]
+                if host == os.uname().nodename and pid.isdigit() and _pid_alive(int(pid)):
+                    raise RunError(f"run in progress (pid {pid} on {host} since {started})")
+                if host != os.uname().nodename and not self.args.force_unlock:
+                    raise RunError(f"cannot confirm lock owner on host {host}; verify it stopped before --force-unlock")
+                self.say(f"replacing stale lock (pid {pid} on {host})")
+            self.lock_token = f"{os.getpid()} {os.uname().nodename} {now_iso()} {uuid.uuid4().hex}\n"
+            task_objective.atomic_text(self.lock, self.lock_token)
+        except BaseException:
+            self.owner.__exit__(None, None, None)
+            raise
 
     def release_lock(self) -> None:
-        if self.lock.exists() and self.lock.read_text(encoding="utf-8").split()[:1] == [str(os.getpid())]:
-            self.lock.unlink()
+        try:
+            if self.lock.exists() and self.lock.read_text(encoding="utf-8") == self.lock_token:
+                self.lock.unlink()
+        finally:
+            self.owner.__exit__(None, None, None)
 
     # -- helpers
     def say(self, msg: str) -> None:
@@ -561,9 +676,71 @@ class Runner:
                            f"commit); inspect it, undo with `git reset --soft {base}`, then rerun")
 
     def dispatch(self, role: str, prompt: str, *, writable: bool, strong: bool = False,
-                 session: str | None = None, stage: str = "", phase: int = 0) -> tuple[str, str | None]:
-        return self.harness.run(role, prompt, writable=writable, strong=strong, session=session,
-                                env={"AT_TASK_STAGE": stage, "AT_TASK_PHASE": str(phase)})
+                 session: str | None = None, stage: str = "", phase: int = 0,
+                 key=None, peer_cli: str | None = None) -> tuple[str, str | None]:
+        directory = self.runs / (f"phase-{phase}" if phase else "final") / "dispatches"
+        if key is None:
+            key = str(uuid.uuid4())  # independent wave dispatch; its parent owns the integration checkpoint
+        def invoke():
+            if peer_cli:
+                return self.peer_review(prompt, directory, key, "phase" if phase else "final")
+            return self.harness.run(role, prompt, writable=writable, strong=strong, session=session,
+                                    env={"AT_TASK_STAGE": stage, "AT_TASK_PHASE": str(phase)})
+        def recorded(attempt):
+            return evidence.dispatch(directory, [key, role, stage, phase, attempt], invoke, role=role,
+                                     provider=peer_cli or self.harness.name, stage=stage or "implementation", phase=phase, session=session,
+                                     model=self.harness.strong if strong else self.harness.model,
+                                     effort=self.harness.strong_effort if strong else self.harness.effort,
+                                     metadata=None if peer_cli else getattr(self.harness, "dispatch_metadata", None))
+        try:
+            reply, returned = recorded("dispatch")
+            if role in ("reviewer", "security-auditor") and not peer_cli and (
+                parse_status(reply) == "MISSING" or not VERDICT_RE.search(reply)
+            ):
+                prompt = STATUS_REMINDER + "For a review, also supply exactly one ## Verdict: PASS | FAIL.\n" + prompt
+                session = returned if self.harness.name == "claude" else None
+                reply, returned = recorded("format")
+            return reply, returned
+        except ValueError as exc:
+            raise RunError(str(exc)) from exc
+
+    def peer_review(self, prompt, directory, key, gate):
+        brief = directory / f"peer-{evidence.digest(key)}.md"
+        out = brief.with_suffix(".reply")
+        task_objective.atomic_text(brief, prompt)
+        proc = sh([str(self.core_root / "bin/at"), "peer", "run", "--from", self.harness.name,
+                   "--role", "reviewer", "--gate", gate, "--brief", str(brief), "--out", str(out)], self.repo)
+        if proc.returncode or not out.is_file():
+            raise DispatchError(f"peer unavailable: {last_output_line(proc)}")
+        return out.read_text(encoding="utf-8"), None
+
+    def policy(self, state, gate, paths=None):
+        import review_policy
+        try:
+            decision = review_policy.resolve(self.repo, code_rev=state.front.get("code_policy_rev") or state.front["base_rev"], gate=gate,
+                                             paths=paths, caller=self.harness.name)
+        except review_policy.PolicyError as exc:
+            raise RunError(str(exc)) from exc
+        if blockers := decision["blockers"]:
+            raise RunError("; ".join(blockers))
+        return decision
+
+    def criteria_digest(self):
+        criteria = evidence.criteria(self.tb.load_task(self.repo, self.task.taskid))
+        normalized = re.sub(r"\[[xX]\]", "[ ]", json.dumps(criteria, sort_keys=True))
+        return evidence.digest(normalized)
+
+    def check_final_capabilities(self, decision):
+        if "blind" in decision["perspectives"]:
+            if reason := self.harness.blind_blocker(self.args.public_interface):
+                raise RunError(reason)
+
+    def objective_path(self):
+        return self.repo / task_objective.locate(self.objective_repo, self.task.taskid)[0].relative_to(self.objective_repo)
+
+    def objective_paths(self):
+        pointer = task_objective.store(self.repo) / f"{self.task.taskid}.json"
+        return list(dict.fromkeys([self.objective_path(), pointer]))
 
     # -- state
     def open_state(self) -> State:
@@ -572,18 +749,29 @@ class Runner:
             ns = argparse.Namespace(runtime=self.harness.name, base=self.head(),
                                     branch=self.git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip(),
                                     work_mode="same-branch", autonomy="L1")
-            path.write_text(self.tb.render_state(self.task, self.repo, ns), encoding="utf-8")
+            task_objective.atomic_text(path, self.tb.render_state(self.task, self.repo, ns))
             self.say(f"opened {path.relative_to(self.repo)}")
         errors, _ = self.tb.check_state(path, self.task, self.repo)
         if errors:
             raise RunError("state.md is invalid; fix it first:\n  " + "\n  ".join(errors))
-        return State(path)
+        state = State(path)
+        if state.front.get("code_repo") and self.tb.code_checkout(state.front, self.repo).resolve() != self.repo.resolve():
+            raise RunError("separate code_repo needs a delegated native execution worker in that checkout")
+        if state.front.get("base_rev") in (None, "", "unknown"):
+            if any(row[1] != "pending" for row in state.rows):
+                raise RunError("legacy run missing its starting revision; reconcile base_rev before dispatch")
+            state.save(base_rev=state.front.get("code_policy_rev") or state.front.get("hub_policy_rev") or self.head())
+        if state.front.get("runtime") != self.harness.name:
+            state.save(runtime=self.harness.name)
+        return state
 
     def dirty(self, where: Path | None = None) -> list[str]:
         """`git status --porcelain` lines outside the run directory (the driver's own files) and the morning reports
         (`at task report` leaves them untracked), in checkout `where`."""
-        return [l for l in sh(["git", "status", "--porcelain"], where or self.repo).stdout.splitlines()
-                if not l[3:].startswith((self.runs_rel, self.reports_rel + "/"))]
+        metadata = {p.relative_to(self.repo).as_posix() for p in self.objective_paths()}
+        status = sh(["git", "status", "--porcelain", "--untracked-files=all"], where or self.repo)
+        return [line for line in status.stdout.splitlines()
+                if not line[3:].startswith((self.runs_rel + "/", self.reports_rel + "/")) and line[3:] not in metadata]
 
     def require_clean_tree(self) -> None:
         if dirty := self.dirty():
@@ -594,7 +782,10 @@ class Runner:
     def stage_code(self) -> str:
         """Stage the phase's work (everything outside the run directory; in a lane also outside the task file, which
         is the integration checkout's) and return its tree id: what the reviewers see, and what the commit must carry."""
-        keep_out = [f":(exclude){self.runs_rel}", f":(exclude){self.reports_rel}"] + ([f":(exclude){self.task_rel}"] if self.lane else [])
+        keep_out = [f":(exclude){p.relative_to(self.repo)}" for p in self.objective_paths()]
+        keep_out.extend([f":(exclude){self.runs_rel}", f":(exclude){self.reports_rel}"])
+        if self.lane:
+            keep_out.append(f":(exclude){self.task_rel}")
         self.git("add", "-A", "--", ".", *keep_out)
         return self.git("write-tree").stdout.strip()
 
@@ -607,7 +798,8 @@ class Runner:
 
     def bookkeeping_paths(self) -> list[str]:
         """The driver's own files: the run directory (not the lock), the task file, the ledgers the sync writes."""
-        return [self.runs_rel, self.task_rel, *(p.relative_to(self.repo).as_posix() for p in self.ledger_outputs if p.exists()),
+        outputs = self.objective_paths() + self.ledger_outputs
+        return [self.runs_rel, self.task_rel, *(p.relative_to(self.repo).as_posix() for p in outputs if p.exists()),
                 f":(exclude){self.runs_rel}/lock"]
 
     def park(self, state: State, n: int, why: str) -> None:
@@ -619,10 +811,73 @@ class Runner:
     def phase(self, state: State, n: int) -> bool:
         pdir = self.runs / f"phase-{n}"
         pdir.mkdir(exist_ok=True)
-        self.require_clean_tree()
-        for cmd in self.args.check:
-            if sh(["bash", "-lc", cmd], self.repo).returncode != 0:
-                raise RunError(f"baseline check failed before phase {n}: {cmd}")
+        checkpoint_path = pdir / "gate.json"
+        gate = task_objective.read_json(checkpoint_path, {})
+        gate_name = f"phase-{n}"
+        import task_lanes
+        initial_policy = self.policy(state, "phase", task_lanes.fence(self.task, n))
+        limit = min(self.args.max_rounds, initial_policy["fix_cap"])
+        cap, used = task_objective.allowance(self.objective_repo, self.task.taskid, gate_name, limit)
+        import review_policy
+        changed_candidate = (gate.get("exhausted") and gate.get("outside_identity")
+                             and review_policy.coverage(initial_policy, self.task.path) != gate["outside_identity"])
+        if gate.get("exhausted") and not changed_candidate and (used >= cap or gate.get("stopped_at_cap", -1) >= cap):
+            state.set(n, status="parked" if self.unattended else "blocked")
+            state.save()
+            self.say(f"{gate_name} exhausted ({used}/{cap}); review evidence and authorize a scoped extension if needed")
+            return False
+        if not gate and (used or task_objective.is_exhausted(self.objective_repo, self.task.taskid, gate_name)) and used >= cap:
+            self.park(state, n, f"predecessor exhausted the {gate_name} allowance ({used}/{cap}); see objective history")
+            state.save()
+            return False
+        resuming = bool(gate) and (gate.get("exhausted") or state.row(n)[1] in ("implementing", "fixing", "reviewing"))
+        if resuming and gate.get("stash"):
+            self.require_clean_tree()
+            applied = self.git("stash", "apply", gate["stash"])
+            if applied.returncode:
+                raise RunError(f"could not restore work from {gate['stash']}; reconcile its checkout before continuing")
+            del gate["stash"]
+            task_objective.write_json(checkpoint_path, gate)
+        if not resuming:
+            self.require_clean_tree()
+            for cmd in self.args.check:
+                if sh(["bash", "-lc", cmd], self.repo).returncode != 0:
+                    raise RunError(f"baseline check failed before phase {n}: {cmd}")
+            retries = gate.get("operational_retries", -1) + 1
+            if retries > 1:
+                raise RunError(f"{gate_name} already retried an operational failure; reconcile checkpoint {checkpoint_path}")
+            for receipt in (pdir / "dispatches").glob("*.json"):
+                event = task_objective.read_json(receipt)
+                if event.get("status") == "reserved":
+                    raise RunError(f"indeterminate dispatch {event['id']}; reconcile its saved work before retrying {receipt}")
+            # Import an older exhausted row conservatively; its original evidence may predate receipts.
+            old_waves = sorted(pdir.glob("findings-*.md")) if not gate else []
+            for old in old_waves:
+                task_objective.reserve(self.objective_repo, self.task.taskid, gate_name, limit, "legacy/" + old.name)
+            cap, used = task_objective.allowance(self.objective_repo, self.task.taskid, gate_name, limit)
+            if old_waves and used >= cap:
+                task_objective.write_json(checkpoint_path, {"exhausted": True, "legacy": True, "findings": [p.name for p in old_waves]})
+                raise RunError(f"{gate_name} exhausted at {used}/{cap} from legacy findings; reconcile its saved edits")
+            gate = {"base": self.head(), "id": uuid.uuid4().hex, "operational_retries": retries,
+                    "starting_wave": used, "wave": used, "verdicts": {}, "exhausted": False,
+                    "initial_attempt": int(state.row(n)[2]) + 1}
+            task_objective.write_json(checkpoint_path, gate)
+        if gate.get("status") == "accepted" and self.head() != gate["base"]:
+            subject = self.git("log", "-1", "--format=%s").stdout.strip()
+            prefix = f"feat: {self.task.taskid} phase {n} — "
+            exclude = [f":(exclude){path}" for path in (self.runs_rel, self.task_rel, self.reports_rel,
+                       self.objective_path().relative_to(self.repo), *(p.relative_to(self.repo) for p in self.ledger_outputs))]
+            if (subject.startswith(prefix) and self.git("diff", "--quiet", gate["reviewed_tree"], "HEAD", "--", ".", *exclude).returncode == 0
+                    and self.git("rev-parse", "--short", "HEAD^").stdout.strip() == gate["base"]):
+                state.set(n, status="committed", commit=self.head(), open="0")
+                state.note(f"Phase {n}: recovered committed review from {self.head()} ({gate['reviewed_tree']})")
+                state.save()
+                return self.post_phase_checks(state, n)
+            raise RunError(f"{gate_name}: accepted tree recorded but HEAD differs; reconcile the reviewed commit before retrying")
+        if gate.get("policy") and gate["policy"] != initial_policy["fingerprint"] and state.row(n)[1] != "committed":
+            raise RunError(f"{gate_name} review policy changed; reconcile saved reviews before continuing")
+        if gate.get("legacy"):
+            raise RunError(f"legacy phase needs a worker to reconcile findings and saved edits in {pdir}")
 
         brief = pdir / "brief.md"
         brief.write_text(self.tb.render_brief(self.task, n, self.repo), encoding="utf-8")
@@ -632,45 +887,70 @@ class Runner:
             fh.write("Scope fence: only the files this phase requires; report NEEDS_CONTEXT for anything else.\n")
             for l in notes:
                 fh.write(l + "\n")
-        base = self.head()
-        attempt = int(state.row(n)[2]) + 1
-        state.set(n, status="implementing", attempt=str(attempt), spec="—", quality="—",
-                  security="—" if self.args.security else "n/a", open="0", agent="—")
-        state.note(f"Phase {n}: BASE {base}; attempt {attempt} ({self.harness.name})")
-        state.save(current_phase=str(n))
-        self.say(f"phase {n}: implementer")
+        base = gate["base"]
+        dispatch_head = self.head()
+        if not gate["verdicts"]:
+            attempt = gate.get("initial_attempt", int(state.row(n)[2]) + 1)
+            state.set(n, status="implementing", attempt=str(attempt), spec="—", quality="—",
+                      security="—" if self.args.security else "n/a", open="0", agent="—")
+            state.note(f"Phase {n}: BASE {base}; attempt {attempt} ({self.harness.name})")
+            state.save(current_phase=str(n))
+            self.say(f"phase {n}: implementer")
 
-        reply, session = self.dispatch("implementer", implementer_prompt(self.runs_rel, n, self.project),
-                                       writable=True, phase=n)
-        if parse_status(reply) == "MISSING":  # the SubagentStop hook does this for subagents; once, like it
-            self.say(f"phase {n}: reply lacks a status block; asking once more")
-            reply, session = self.dispatch("implementer", STATUS_REMINDER + implementer_prompt(self.runs_rel, n, self.project),
-                                           writable=True, phase=n,
-                                           session=session if self.harness.name == "claude" else None)
-        (pdir / "implementer-reply.md").write_text(reply, encoding="utf-8")
-        self.must_not_have_committed(n, base)
-        status = parse_status(reply)
-        if status in ("NEEDS_CONTEXT", "BLOCKED", "MISSING"):
-            state.set(n, status="blocked")
-            state.note(f"Phase {n}: implementer returned {status}; see {self.runs_rel}/phase-{n}/implementer-reply.md")
-            state.save()
-            self.say(f"phase {n}: implementer {status}; stopping")
-            return False
+            reply, session = self.dispatch("implementer", implementer_prompt(self.runs_rel, n, self.project),
+                                           writable=True, phase=n, key=[gate["id"], "initial"])
+            if parse_status(reply) == "MISSING":  # the SubagentStop hook does this for subagents; once, like it
+                self.say(f"phase {n}: reply lacks a status block; asking once more")
+                reply, session = self.dispatch("implementer", STATUS_REMINDER + implementer_prompt(self.runs_rel, n, self.project),
+                                               writable=True, phase=n, key=[gate["id"], "format"],
+                                               session=session if self.harness.name == "claude" else None)
+            (pdir / "implementer-reply.md").write_text(reply, encoding="utf-8")
+            self.must_not_have_committed(n, dispatch_head)
+            status = parse_status(reply)
+            if status in ("NEEDS_CONTEXT", "BLOCKED", "MISSING"):
+                state.set(n, status="blocked")
+                state.note(f"Phase {n}: implementer returned {status}; see {self.runs_rel}/phase-{n}/implementer-reply.md")
+                state.save()
+                self.say(f"phase {n}: implementer {status}; stopping")
+                return False
 
-        verdicts = self.review_round(state, n, pdir, base, round_no=0)
-        round_no = 0
+            verdicts = self.review_round(state, n, pdir, base, round_no=0, generation=gate["id"])
+            gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree, session=session, policy=initial_policy["fingerprint"])
+            task_objective.write_json(checkpoint_path, gate)
+        else:
+            verdicts, self.reviewed_tree, session = gate["verdicts"], gate["reviewed_tree"], gate.get("session")
+            self.phase_size = task_size.measure(self.repo, base)
+        if changed_candidate:
+            # Evidence changed outside the model loop. Revalidate it once without replenishing the repair allowance.
+            verdicts = self.review_round(state, n, pdir, base, 0, generation=[gate["id"], "changed", self.criteria_digest()])
+            gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree)
+            task_objective.write_json(checkpoint_path, gate)
+        round_no = gate["wave"]
         grew: list[set[str]] = []  # code files each fix round grew, in round order
         structural = None
-        while not verdicts_pass(verdicts) and round_no < self.args.max_rounds:
-            round_no += 1
-            items = [f"{i}. [{sev}] {text}  (from {stage})" for i, (sev, text, stage)
+        while not verdicts_pass(verdicts) and (gate.get("pending_wave") or round_no < cap):
+            if any(v.get("operational") for v in verdicts.values()):
+                state.set(n, status="blocked")
+                state.note(f"Phase {n}: review returned an incomplete report; see {pdir}/gate.json")
+                state.save()
+                return False
+            if gate.get("pending_wave"):
+                round_no = gate["pending_wave"]
+            else:
+                round_no = task_objective.reserve(self.objective_repo, self.task.taskid, gate_name, limit,
+                                                  f"{self.task.taskid}/{gate['id']}/{round_no + 1}")
+                gate.update(pending_wave=round_no, exhausted=False)
+                task_objective.write_json(checkpoint_path, gate)
+            previous_tree = gate["reviewed_tree"]
+            items = [f"{i}. [{sev}] {{{evidence.finding_id(text)}}} {text}  (from {stage})" for i, (sev, text, stage)
                      in enumerate(open_findings(verdicts), 1)]
             (pdir / f"findings-{round_no}.md").write_text(
                 f"# Open findings — phase {n}, round {round_no}\n\n" + "\n".join(items) + "\n", encoding="utf-8")
-            state.set(n, status="fixing", attempt=str(int(state.row(n)[2]) + 1), open=str(len(items)))
-            state.note(f"Phase {n}: fix round {round_no}/{self.args.max_rounds} ({len(items)} open)")
+            attempt = gate.get("initial_attempt", 1) + round_no - gate.get("starting_wave", 0)
+            state.set(n, status="fixing", attempt=str(attempt), open=str(len(items)))
+            state.note(f"Phase {n}: fix round {round_no}/{cap} ({len(items)} open)")
             state.save()
-            strong = round_no >= self.args.max_rounds
+            strong = round_no >= 3
             # Structural-round rule: two rounds that each grew the same code file get a restructuring
             # round on the strong model instead of a third guard.
             repeat = set.intersection(*grew[-2:]) if len(grew) >= 2 else set()
@@ -680,20 +960,34 @@ class Runner:
             self.say(f"phase {n}: fix round {round_no} ({'structural' if structural else 'fresh, strong' if strong else 'resume' if resume else 'fresh'})")
             reply, new_session = self.dispatch("implementer",
                                                implementer_prompt(self.runs_rel, n, self.project, round_no, strong, structural),
-                                               writable=True, strong=strong, session=resume, phase=n)
+                                               writable=True, strong=strong, session=resume, phase=n, key=[gate["id"], "fix", round_no])
             session = new_session or session
             (pdir / f"implementer-reply-{round_no}.md").write_text(reply, encoding="utf-8")
-            self.must_not_have_committed(n, base)
+            self.must_not_have_committed(n, dispatch_head)
             if (status := parse_status(reply)) in ("NEEDS_CONTEXT", "BLOCKED", "MISSING"):  # its edits are unreviewed: never commit them
                 state.set(n, status="blocked", open=str(len(items)))
                 state.note(f"Phase {n}: fix round {round_no} implementer returned {status}; see {self.runs_rel}/phase-{n}/implementer-reply-{round_no}.md")
                 state.save()
                 self.say(f"phase {n}: fix round {round_no} implementer {status}; stopping")
                 return False
-            verdicts = self.review_round(state, n, pdir, base, round_no=round_no)
+            verdicts = self.review_round(state, n, pdir, base, round_no, previous=verdicts,
+                                         before=previous_tree, generation=gate["id"])
+            gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree, wave=round_no, session=session)
+            gate.pop("pending_wave")
+            task_objective.write_json(checkpoint_path, gate)
+            if self.reviewed_tree == previous_tree and not verdicts_pass(verdicts):
+                gate.update(exhausted=True, stopped_at_cap=cap, blocker="repair left reviewed contents and failing criteria unchanged")
+                task_objective.write_json(checkpoint_path, gate)
+                task_objective.exhaust(self.objective_repo, self.task.taskid, gate_name, limit)
+                state.set(n, status="blocked", open=str(len(open_findings(verdicts))))
+                state.note(f"Phase {n}: repair {round_no} made no change; failing example and disposition in {pdir.name}/gate.json")
+                state.save()
+                return False
             grew.append(set(self.last_size.code_growth()))
             if structural and repeat & grew[-1]:
                 state.set(n, status="blocked", open=str(len(open_findings(verdicts))))
+                gate.update(exhausted=True, blocker=f"structural repair still grew {structural}")
+                task_objective.write_json(checkpoint_path, gate)
                 state.note(f"Phase {n}: structural round still grew {structural}; the shape is wrong for these findings — "
                            f"decide a redesign or accept the size by hand, then set the row to pending and rerun")
                 state.save()
@@ -711,8 +1005,11 @@ class Runner:
                 self.say(f"phase {n}: at the review cap with no critical finding; continuing (--at-review-cap continue)")
             else:
                 state.set(n, status="blocked", open=str(len(open_items)))
+                task_objective.exhaust(self.objective_repo, self.task.taskid, gate_name, limit)
+                gate.update(exhausted=True, blocker="fix-loop cap", open_findings=open_items)
+                task_objective.write_json(checkpoint_path, gate)
                 state.note(f"Phase {n}: fix-loop cap reached with {len(open_items)} open finding(s); "
-                           f"add Ruling: lines (or fix by hand), set the row to pending, and rerun")
+                           f"see phase-{n}/gate.json for open findings; a further fix requires a recorded objective extension")
                 state.save()
                 self.say(f"phase {n}: did not converge; row set to blocked")
                 return False
@@ -746,6 +1043,9 @@ class Runner:
                  f"**Test results:** {', '.join(self.args.check) or 'no --check command configured'}: pass.\n"
                  f"**Size:** {size}.\n"
                  f"**Outcome:** see `{self.runs_rel}/phase-{n}/` for the brief, report and reviews.")
+        gate.update(status="accepted", decision=decision, checks=self.args.check, criteria=self.criteria_digest(),
+                    policy=initial_policy["fingerprint"], reviewed_tree=self.reviewed_tree)
+        task_objective.write_json(checkpoint_path, gate)
         if self.lane:
             self.lane_entry = entry
         else:
@@ -811,90 +1111,129 @@ class Runner:
         flagged = ", ".join(report.flagged()) or "none"
         return f"+{report.added}/−{report.deleted}, code net {report.net('code'):+d}, test net {report.net('test'):+d}, fixture net {report.net('fixture'):+d}; flagged: {flagged}"
 
-    def review_round(self, state: State, n: int, pdir: Path, base: str, round_no: int) -> dict[str, dict]:
-        self.reviewed_tree = self.stage_code()  # staged, so new files show in the diff
-        diff = self.git("diff", base, self.reviewed_tree, "--", ".", f":(exclude){self.runs_rel}").stdout
-        (pdir / "diff.patch").write_text(diff, encoding="utf-8")
-        if not diff.strip():
-            # Nothing changed this phase — usually an earlier phase already delivered it. Review the
-            # phase against everything the run has produced so far rather than failing on principle.
+    def review_round(self, state: State, n: int, pdir: Path, base: str, round_no: int,
+                     previous=None, before=None, generation=None) -> dict[str, dict]:
+        import review_policy
+        self.reviewed_tree = self.stage_code()
+        diff_args = ["--", ".", f":(exclude){self.runs_rel}", f":(exclude){self.objective_path().relative_to(self.repo)}"]
+        left = before or base
+        diff = self.git("diff", "--binary", left, self.reviewed_tree, *diff_args).stdout
+        if not diff.strip() and not round_no:
             run_base = state.front.get("base_rev", base)
-            diff = self.git("diff", run_base, "--", ".", f":(exclude){self.runs_rel}").stdout
-            (pdir / "diff.patch").write_text(
-                f"# No changes since BASE {base}: the implementer reports the phase was already satisfied.\n"
-                f"# Below: the whole run's diff since {run_base}, for judging this phase's checklist.\n" + diff,
-                encoding="utf-8")
+            diff = (f"# No changes since BASE {base}; reviewing phase criteria against prior work.\n" +
+                    self.git("diff", run_base, self.reviewed_tree, *diff_args).stdout)
             state.note(f"Phase {n}: implementer changed nothing; reviewing against the run diff since {run_base}")
+        delta = pdir / (f"fix-{round_no}.patch" if round_no else "diff.patch")
+        task_objective.atomic_text(delta, diff)
         _, self.last_size = task_size.write_phase(self.repo, self.runs, self.task.path, self.task.taskid, n, base,
-                                                  fix_round=round_no or None)
+                                                  fix_round=round_no or None, fix_base=before)
         self.phase_size = task_size.measure(self.repo, base) if round_no else self.last_size
         if round_no:
             state.note(f"Note: Phase {n} fix {round_no}: {self.size_line(self.last_size, growth=True)}")
-        state.set(n, status="reviewing"); state.save()
-        if self.mode == "small":
-            jobs = {"both": ("reviewer", reviewer_prompt(self.runs_rel, n, "both", base, round_no))}
-        else:
-            jobs = {"spec": ("reviewer", reviewer_prompt(self.runs_rel, n, "spec", base, round_no)),
-                    "quality": ("reviewer", reviewer_prompt(self.runs_rel, n, "quality", base, round_no))}
-        if self.args.security:
-            jobs["security"] = ("security-auditor", security_prompt(self.runs_rel, n, base))
+        state.set(n, status="reviewing")
+        state.save()
+        paths = self.git("diff", "--name-only", "-z", left, self.reviewed_tree, *diff_args).stdout.split("\0")
+        decision = self.policy(state, "phase", paths)
+        changed_paths = [path for path in paths if path]
+        docs_only = bool(changed_paths) and all(Path(path).suffix.lower() in (".md", ".rst", ".txt") for path in changed_paths)
+        combined = self.mode == "small" or (docs_only and self.args.mode != "large")
+        if previous is not None:
+            combined = "both" in previous
+        stages = {"both"} if combined else {"spec", "quality"}
+        required = set(decision["perspectives"])
+        if decision.get("separate_native") and required & {"spec", "quality"}:
+            stages.discard("both")
+            stages.update(["spec", "quality"])
+        if self.args.security or "security" in required:
+            stages.add("security")
+        if decision["providers"]:
+            stages.add("peer")
+        jobs = sorted(stages)
+        if previous is not None:
+            jobs = [k for k in jobs if k not in previous or not verdicts_pass({k: previous[k]})]
+            # Reopen another perspective only when the repair crosses its boundary. Pinned owner
+            # path rules take precedence; ambiguous trust/contract changes get independent coverage.
+            changed = "\n".join(l for l in diff.splitlines() if l.startswith(("+", "-")))
+            if "security" in stages and ("security" in required or re.search(
+                    r"auth|credential|secret|subprocess|permission|socket|https?://|untrusted|deserialize", changed, re.I)):
+                jobs.append("security")
+            if "spec" in stages and (self.task_rel in paths or any(
+                    re.search(r"(^|/)(contracts?|schemas?|api)(/|\.)", path) for path in paths)):
+                jobs.append("spec")
+            jobs.extend(stages & required)
+            if decision["providers"]:
+                jobs.append("peer")
+            jobs = sorted(set(jobs))
         self.say(f"phase {n}: reviews ({', '.join(jobs)})" + (f" re-review {round_no}" if round_no else ""))
-        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-            futures = {k: pool.submit(self.dispatch, role, prompt, writable=False, strong=True, stage=k, phase=n)
-                       for k, (role, prompt) in jobs.items()}
-            replies = {k: f.result()[0] for k, f in futures.items()}
-        out: dict[str, dict] = {}
+        out = dict(previous or {})
+        before_coverage = review_policy.coverage(decision, self.task.path) if required or decision["providers"] else None
+        def check(k):
+            role = "security-auditor" if k == "security" else "reviewer"
+            prompt = (security_prompt(self.runs_rel, n, base) if k == "security" and not round_no else
+                      reviewer_prompt(self.runs_rel, n, k if k != "peer" else "both", base, round_no))
+            reply, _ = self.dispatch(role, prompt, writable=False, strong=True, stage=k, phase=n,
+                                     key=[generation, round_no, self.reviewed_tree, decision["fingerprint"]],
+                                     peer_cli=decision["selected_peer"] if k == "peer" else None)
+            return reply
+        with ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
+            replies = dict(zip(jobs, pool.map(check, jobs)))
         for k, reply in replies.items():
             suffix = "" if k == "both" else f"-{k}"
             name = f"re-review-{round_no}{suffix}.md" if round_no else f"review{suffix}.md"
-            (pdir / name).write_text(reply, encoding="utf-8")
-            out[k] = {"verdict": parse_verdict(reply), "findings": findings(reply), "header": findings_header(reply), "file": name}
+            task_objective.atomic_text(pdir / name, reply)
+            out[k] = review_result(reply, name)
+            if round_no and not out[k]["operational"]:
+                known = {evidence.finding_id(text) for _, text, _ in open_findings(previous)}
+                admitted = []
+                advisories = []
+                for severity, text in out[k]["findings"]:
+                    if severity == "C" or evidence.finding_id(text) in known or re.search(
+                            r"unmet (?:acceptance )?criterion|criterion(?: absent| not met|:)|acceptance criterion", text, re.I):
+                        admitted.append((severity, text))
+                    else:
+                        advisories.append(text)
+                if advisories:
+                    out[k]["advisories"] = advisories
+                    out[k]["findings"] = admitted
+                    if not admitted:
+                        out[k]["verdict"] = "PASS"
+                    state.note(f"Ruling: phase {n} repair {round_no} {k} — {len(advisories)} unrelated advisory item(s) parked in {name}")
             if k == "both":
                 state.set(n, spec=out[k]["verdict"], quality=out[k]["verdict"])
-            else:
+            elif k != "peer":
                 state.set(n, **{k: out[k]["verdict"]})
+            if verdicts_pass({k: out[k]}) and (required or decision["providers"]) and review_policy.passed(pdir / name):
+                for view in (["quality", "spec"] if k == "both" else ["quality"] if k == "peer" else [k]):
+                    review_policy.record(decision, pdir, view, decision["selected_peer"] if k == "peer" else self.harness.name,
+                                         pdir / name, self.task.path, before=before_coverage, dedicated=k in ("spec", "quality", "security"))
+        if verdicts_pass(out) and (missing := review_policy.missing(decision, pdir, self.task.path)):
+            raise RunError(f"phase {n} missing required evidence: {', '.join(missing)}")
+        if round_no:
+            outstanding = {evidence.finding_id(t) for _, t, _ in open_findings(out)}
+            disposition = [{"finding": t, "source": st, "status": "open" if evidence.finding_id(t) in outstanding else "resolved"}
+                           for _, t, st in open_findings(previous)]
+            task_objective.write_json(pdir / f"disposition-{round_no}.json", disposition)
         state.save()
         return out
 
     def final_review(self, state: State) -> bool:
-        base = state.front.get("base_rev", "")
-        _, report = task_size.write_final(self.repo, self.runs, self.task.taskid, base)
-        state.note(f"Note: run size {self.size_line(report)}")
-        if report.net("code") >= 600 or len(report.files) >= 15:
-            state.note(f"Note: PR size {len(report.files)} files, code net {report.net('code'):+d}; split candidate — "
-                       "decide before opening a PR")
-        ks: tuple = (1,) if self.mode == "small" else (1, 2, "simplicity")
-        self.say(f"final review ({len(ks)} reviewer(s): Stage: both" + (" + simplicity" if self.mode == "small" else ", simplicity") + ")")
-        with ThreadPoolExecutor(max_workers=len(ks)) as pool:
-            futures = [pool.submit(self.dispatch, "reviewer",
-                                   final_prompt(self.runs_rel, k, base, self.task_rel, simplicity=self.mode == "small"),
-                                   writable=False, strong=True, stage=f"final-{k}") for k in ks]
-            replies = [f.result()[0] for f in futures]
-        ok = True
-        notes = []
-        for k, reply in zip(ks, replies):
-            (self.runs / f"final-review-{k}.md").write_text(reply, encoding="utf-8")
-            v = parse_verdict(reply)
-            crit = [f for f in findings(reply) if f[0] == "C"]
-            notes.append(f"final review {k}: {v}, {len(findings(reply))} finding(s), {len(crit)} critical")
-            state.note("Note: " + notes[-1])
-            ok = ok and v == "PASS" and not crit
-        state.save()
-        if ok:
-            tick_acceptance(self.task.path, (
-                f"### {now_iso()} - Final review (at task run, {self.harness.label()})\n\n"
-                f"**Actions taken:** {len(ks)} whole-task reviewer(s) — {'; '.join(notes)}.\n"
-                f"**Size:** {self.size_line(report)}.\n"
-                f"**Outcome:** acceptance criteria ticked; non-critical findings stay in "
-                f"`{self.runs_rel}/final-review-*.md` for the completion summary."))
-        return ok
+        import task_run_final
+        return task_run_final.finish(self, state)
 
     def run(self) -> int:
-        state = self.open_state()
         self.acquire_lock()
+        state = None
         try:
+            self.task = self.tb.load_task(self.repo, self.args.task_id)
+            if problem := checkout_problem(self.repo, self.task):
+                raise RunError(problem)
+            if pending := task_objective.pending_native(task_objective.locate(self.objective_repo, self.task.taskid)[1]):
+                raise RunError(f"{pending[0]} has unresolved native repair {pending[1]!r}; recover its worker reply before dispatch")
+            state = self.open_state()
             return self._run(state)
-        except RunError as exc:
+        except (RunError, ValueError) as exc:
+            if state is None:
+                raise RunError(str(exc)) from exc
             n = int(state.front.get("current_phase", "0") or 0)
             if n and state.row(n)[1] in ("implementing", "reviewing", "fixing"):
                 state.set(n, status="blocked")
@@ -902,13 +1241,12 @@ class Runner:
             note = f"Note: run aborted: {' '.join(str(exc).split())[:300]}"
             state.ledger = [l for l in state.ledger if l != note] + [note]  # once, and last: the report reads the last one
             state.save()
-            raise
+            raise RunError(str(exc)) from exc
         finally:
             self.release_lock()
 
     def decide_mode(self, state: State) -> None:
-        """Small: the orchestrator-side rung (one reviewer per phase, one final reviewer, none for one
-        phase). Large: the full pipeline. `--mode auto` picks large on any large trigger the driver
+        """Small uses a combined phase reviewer and a whole-task review. Large adds distinct perspectives. `--mode auto` picks large on any large trigger the driver
         can see; it cannot count files, so the skill's ~10-file rule is not applied here."""
         text = self.task.path.read_text(encoding="utf-8")
         reasons = []
@@ -946,12 +1284,19 @@ class Runner:
         name = f"at task run: {self.task.taskid} phase {n} not finished"
         self.git("reset", "-q")  # the size report leaves intent-to-add entries, which make `git stash` refuse
         proc = self.git("stash", "push", "-u", "-m", name, "--", ".", f":(exclude){self.runs_rel}",
-                        f":(exclude){self.reports_rel}")  # a morning report is the owner's, never a phase's
+                        f":(exclude){self.reports_rel}", *(f":(exclude){p.relative_to(self.repo)}" for p in self.objective_paths()))  # a morning report is the owner's, never a phase's
         if proc.returncode != 0:
             state.note(f"Note: phase {n}: `git stash` failed ({proc.stderr.strip()[-200:]}); its edits are still in the working tree")
             state.save()
             raise RunError(f"git stash failed for phase {n}; its edits are still in the working tree: {proc.stderr.strip()[-300:]}")
         if "No local changes" not in proc.stdout:
+            gate = self.runs / f"phase-{n}/gate.json"
+            if gate.exists():
+                checkpoint = task_objective.read_json(gate)
+                checkpoint["stash"] = self.git("rev-parse", "stash@{0}").stdout.strip()
+                import review_policy
+                checkpoint["outside_identity"] = review_policy.coverage(self.policy(state, "phase"), self.task.path)
+                task_objective.write_json(gate, checkpoint)
             state.note(f'Note: phase {n}: its edits are in `git stash` as "{name}" (`git stash list`); pop it to fix by hand')
             self.say(f"phase {n}: its edits are kept in `git stash` ({name})")
         if self.unattended:  # a blocked row stays blocked otherwise; its notes say why
@@ -963,7 +1308,24 @@ class Runner:
         if stop := task_lanes.open_wave(self, state):
             print(f"at task run: {stop}", file=sys.stderr)
             return 1
+        import checkout_readiness
         self.decide_mode(state)
+        fences = [task_lanes.fence(self.task, n) for n in range(1, len(state.rows) + 1) if not self.args.phase or n == self.args.phase]
+        paths = [item for fence in fences for item in fence] if all(fences) else None
+        if all(r[1] == "committed" for r in state.rows):
+            paths = self.git("diff", "--name-only", state.front["base_rev"]).stdout.splitlines()
+            paths += self.git("ls-files", "--others", "--exclude-standard").stdout.splitlines()
+        phase_policy = self.policy(state, "phase", paths)
+        final_policy = self.policy(state, "final", paths) if not self.args.phase else None
+        if final_policy and not self.args.final_review and (final_policy["providers"] or final_policy["perspectives"]):
+            raise RunError("--no-final-review conflicts with this checkout's required final review")
+        if final_policy:
+            self.check_final_capabilities(final_policy)
+        if not self.args.dry_run:
+            try:
+                checkout_readiness.check(self.repo, state.front.get("code_policy_rev") or state.front["base_rev"])
+            except checkout_readiness.NotReady as exc:
+                raise RunError(str(exc)) from exc
         self.lanes = 1 if self.args.phase else self.args.lanes
         todo = [int(r[0]) for r in state.rows if r[1] != "committed"]
         if self.args.phase:
@@ -971,6 +1333,17 @@ class Runner:
         if not todo:
             self.say("every phase is already committed")
         if self.args.dry_run:
+            for decision in [phase_policy, final_policy]:
+                if decision:
+                    self.say(f"[dry-run] {decision['gate']} requirements {decision['perspectives']}; providers {decision['providers']}; "
+                             f"fix cap {decision['fix_cap']}; source {decision['sources'] or 'defaults'}")
+            if existing := task_objective.read_json(self.runs / "final-outcome.json"):
+                self.say(f"[dry-run] recorded final {existing['status']}: {existing['identity']}")
+            for n in todo:
+                if gate := task_objective.read_json(self.runs / f"phase-{n}/gate.json"):
+                    cap, used = task_objective.allowance(self.objective_repo, self.task.taskid, f"phase-{n}",
+                                                         min(self.args.max_rounds, phase_policy["fix_cap"]))
+                    self.say(f"[dry-run] phase {n} repair waves {used}/{cap}; prior verdicts {list(gate.get('verdicts', {}))}")
             for line in task_lanes.planned_waves(self, state, todo) if self.lanes > 1 else []:
                 self.say(f"[dry-run] {line}")
             for n in todo:
@@ -1009,9 +1382,12 @@ class Runner:
                 state.set(n, status="blocked")
                 state.note(f"Phase {n}: run aborted — {str(exc).split(':')[0]} dispatch failed; see {self.runs_rel}/driver.log")
                 state.save()
+            if state.row(n)[1] == "parked":
+                continue
             if state.row(n)[1] != "blocked":
                 return 1  # committed, but the post-phase checks failed: stop, as before
-            self.set_aside(state, n)
+            if not task_objective.read_json(self.runs / f"phase-{n}/gate.json", {}).get("stash"):
+                self.set_aside(state, n)
         for n in pending:  # still waiting on a dependency that is blocked, parked or not run
             waits = ", ".join(str(d) for d in phase_deps(self.task, n) if state.row(d)[1] not in self.done_rows)
             if (note := f"Note: parked phase {n}: waits on phase {waits}, which is not committed") not in state.ledger:
@@ -1025,27 +1401,20 @@ class Runner:
             return 1 if "blocked" in statuses else 4
         ok = True
         if self.args.final_review and not self.args.phase and all(r[1] == "committed" for r in state.rows):
-            if self.mode == "small" and len(state.rows) == 1:
-                self.say("single phase in small mode: its review is the whole-task review")
-                state.note("Note: final review skipped — one phase, small mode; phase 1 review stands for the task")
-                state.save()
-                tick_acceptance(self.task.path, (
-                    f"### {now_iso()} - Final review (at task run, {self.harness.label()})\n\n"
-                    "**Outcome:** one phase in small mode; the phase review is the whole-task review; "
-                    "acceptance criteria ticked."))
-            else:
-                ok = self.final_review(state)
+            ok = self.final_review(state)
         self.commit_run_dir(f"chore: {self.task.taskid} run state")
-        self.done = ok and all(r[1] == "committed" for r in state.rows)
+        self.done = ok and self.args.final_review and not self.args.phase and all(r[1] == "committed" for r in state.rows)
         return 0 if ok else 1
 
     def commit_run_dir(self, message: str) -> None:
-        dirty = [l for l in self.git("status", "--porcelain", "--", self.runs_rel, self.task_rel).stdout.splitlines()
+        paths = [self.runs_rel, self.task_rel]
+        paths.extend(str(p.relative_to(self.repo)) for p in self.objective_paths() if p.exists())
+        dirty = [l for l in self.git("status", "--porcelain", "--", *paths).stdout.splitlines()
                  if not l.endswith("/lock")]
         if self.args.no_commit or not dirty:
             return
-        self.git("add", "--", self.runs_rel, self.task_rel, f":(exclude){self.runs_rel}/lock")
-        proc = self.git("commit", "-q", "-m", message, "--", self.runs_rel, self.task_rel)  # only these paths: the user's staged work stays staged
+        self.git("add", "--", *paths, f":(exclude){self.runs_rel}/lock")
+        proc = self.git("commit", "-q", "-m", message, "--", *paths)  # only these paths: the user's staged work stays staged
         if proc.returncode != 0:
             raise RunError(f"commit `{message.splitlines()[0]}` failed: {(proc.stderr or proc.stdout).strip()[-400:]}")
 
@@ -1072,9 +1441,19 @@ def may_commit_open(v: dict[str, dict]) -> bool:
     parsed count, and no critical anywhere. Any doubt is no: so a reply without a counted header always parks."""
     def sound(x: dict) -> bool:
         h = x["header"]
-        return (x["verdict"] == "FAIL" and bool(x["findings"]) and h is not None and set(h[1]) == set("CIM")
+        return (not x.get("operational") and x["verdict"] == "FAIL" and bool(x["findings"]) and h is not None and set(h[1]) == set("CIM")
                 and sum(h[1].values()) == h[0] == len(x["findings"]) and h[1]["C"] == 0 and not any(s == "C" for s, _ in x["findings"]))
     return bool(v) and all(sound(x) for x in v.values() if x["verdict"] == "FAIL" or any(s == "C" for s, _ in x["findings"]))
+
+
+def review_result(reply, name):
+    blocked = parse_status(reply) not in ("DONE", "DONE_WITH_CONCERNS") or not VERDICT_RE.search(reply)
+    items = findings(reply)
+    header = findings_header(reply)
+    malformed = (len(VERDICT_RE.findall(reply)) != 1 or len(STATUS_RE.findall(reply)) != 1
+                 or (header and (header[0] != len(items) or header[1].get("C", 0) != sum(s == "C" for s, _ in items))))
+    return {"verdict": "FAIL" if blocked or malformed else parse_verdict(reply), "findings": items,
+            "header": header, "operational": bool(blocked or malformed), "file": name}
 
 
 def verdicts_pass(v: dict[str, dict]) -> bool:
@@ -1083,10 +1462,17 @@ def verdicts_pass(v: dict[str, dict]) -> bool:
 
 def open_findings(v: dict[str, dict]) -> list[tuple[str, str, str]]:
     out = []
-    for stage in ("spec", "quality", "security", "both"):
+    for stage in v:
         if stage in v and (v[stage]["verdict"] == "FAIL" or any(s == "C" for s, _ in v[stage]["findings"])):
             out += [(s, t, stage) for s, t in v[stage]["findings"]] or [("C", f"{stage} review returned FAIL without findings", stage)]
-    return out
+    seen = set()
+    unique = []
+    for item in out:
+        key = evidence.finding_id(item[1])
+        if key not in seen:
+            unique.append(item)
+            seen.add(key)
+    return unique
 
 
 def lanes_arg(v: str) -> int:
@@ -1112,6 +1498,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mode", choices=("small", "large", "auto"), default="auto",
                    help="small: one reviewer per phase, one final reviewer; large: the full pipeline; "
                         "auto (default): large on >=3 phases, --security, a Repos row naming 2+ repos, a Design section or Execution: orchestrated")
+    p.add_argument("--public-interface", help="public endpoint or interface descriptor for a separate blind acceptance worker")
     p.add_argument("--max-rounds", type=int, default=3)
     p.add_argument("--project", help="one-line project context for the implementer prompt")
     p.add_argument("--no-commit", action="store_true", help="stop after reviews pass; leave the tree uncommitted")
@@ -1125,7 +1512,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeout", type=int, default=1800, metavar="SECONDS", help="per-dispatch limit (default 1800)")
     p.add_argument("--budget-usd", type=float, default=5.0, metavar="USD",
                    help="per-dispatch spend cap passed to claude -p (default 5; 0 disables; Codex: timeout only)")
-    p.add_argument("--force-unlock", action="store_true", help="replace a lock left by another live run")
+    p.add_argument("--force-unlock", action="store_true", help="replace an abandoned marker from another host after verifying its owner stopped")
     p.add_argument("--dry-run", action="store_true", help="print the dispatches without running any harness")
     p.add_argument("--driver-cmd", help=argparse.SUPPRESS)  # test hook: binary standing in for the harness
     return p
@@ -1138,6 +1525,9 @@ def main(argv: list[str], repo: Path, core_root: Path, tasks_scripts: Path) -> i
         if not args.harness:
             print("at: neither `claude` nor `codex` is on PATH", file=sys.stderr)
             return 2
+    if args.max_rounds < 0:
+        print("at task run: --max-rounds must be nonnegative", file=sys.stderr)
+        return 2
     if args.lanes > 1 and args.no_commit:
         print("at task run: --lanes needs commits to merge; drop --no-commit", file=sys.stderr)
         return 2
@@ -1177,6 +1567,24 @@ def run_chain(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scrip
     return 1 if 1 in codes else 4 if 4 in codes else max(codes)
 
 
+def checkout_problem(repo, task):
+    import sup_workers
+    try:
+        registry, mapped = sup_workers._repos(repo)
+    except sup_workers.Refused as exc:
+        return f"{task.taskid}: cannot resolve task checkouts: {exc}"
+    foreign = []
+    for slug in sorted(sup_workers._task_repos(repo, task.taskid, task.meta)):
+        if slug in mapped or slug in registry:
+            checkout = sup_workers._checkout(repo, slug, mapped).resolve()
+            if checkout != repo.resolve():
+                foreign.append(f"{slug} ({checkout})")
+    if foreign:
+        return (f"{task.taskid}: task Repos maps code to {', '.join(foreign)}; delegate a native execution "
+                "worker to each code checkout, with the hub responsible for integration evidence")
+    return None
+
+
 def preflight(repo: Path, tasks_scripts: Path, ids: list[str]) -> list[str]:
     """Every id well formed with a task file, and every `After:` graph valid, before the first task runs."""
     sys.path.insert(0, str(tasks_scripts))
@@ -1189,10 +1597,18 @@ def preflight(repo: Path, tasks_scripts: Path, ids: list[str]) -> list[str]:
         try:
             task = task_brief.load_task(repo, tid)
             problems += [f"{tid}: {p}" for p in after_problems(task)]
-            front = task_brief.state_front(repo / task_brief.RUNS_DIR / tid / "state.md")  # resumed run only
-            if front.get("code_repo") and task_brief.code_checkout(front, repo).resolve() != repo.resolve():
-                problems.append(f"{tid}: at task run does not support code_repo yet; run agents-core:execute-plan, "
-                                "with `implementer:` for a peer implementer")
+            if problem := checkout_problem(repo, task):
+                problems.append(problem)
+            run_dir = repo / task_brief.RUNS_DIR / tid
+            if run_dir.is_dir():
+                try:
+                    with task_objective.locked(run_dir, nonblocking=True):
+                        front = task_brief.state_front(run_dir / "state.md")
+                        if front.get("code_repo") and task_brief.code_checkout(front, repo).resolve() != repo.resolve():
+                            problems.append(f"{tid}: at task run does not support code_repo yet; run agents-core:execute-plan "
+                                            "with a delegated execution worker in each checkout")
+                except BlockingIOError:
+                    pass  # Runner.acquire_lock reports the live owner; no state was read.
         except SystemExit as exc:  # load_task exits when the file is missing
             problems.append(f"{tid}: no task file ({exc})")
     return problems

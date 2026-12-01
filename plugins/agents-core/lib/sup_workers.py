@@ -79,6 +79,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import checkout_readiness
 import sup_state as st
 from task_lanes import SLUG
 
@@ -1350,6 +1351,69 @@ def _link_local(profile: str, hub: Path, cwd: Path) -> list[str]:
     return skipped
 
 
+def _preflight(hub: Path, cwd: Path, pack: dict, task: str) -> dict:
+    """Bind the owner-approved definitions to the start revisions and the actual pack worktrees."""
+    import review_policy
+    import sup
+    _, mp = _repos(hub)
+    default = sup.default_branch(hub)
+    base = _git(cwd, "merge-base", "HEAD", f"refs/heads/{default}")
+    if base.returncode:
+        raise Refused(f"{cwd}: cannot establish the task start revision on {default}")
+    hub_rev = base.stdout.strip()
+    roots = {cwd: hub_rev}
+    targets = {}
+    for slug in sorted(_pack_repos(pack, hub, task)):
+        path = _pack_wt(_checkout(hub, slug, mp), pack)
+        tip = (pack.get("tips") or {}).get(slug)
+        if not tip:
+            raise Refused(f"{path}: missing pack start revision for {slug}")
+        roots[path] = tip
+        targets[slug] = path
+    task_file = next(iter(sorted((hub / sup.TODOS).glob(f"{task}-*.md"))), None)
+    resources, fences = [], {}
+    if task_file:
+        from task_lanes import fence, split_entry
+        parsed = sup._brief().parse_task(task, task_file)
+        resources = [x.strip().split()[0].strip("`") for x in re.split("[,;]", sup._resources(parsed, task_file))
+                     if x.strip() and x.strip().lower() != "none"]
+        default_checkout = next(iter(targets.values())) if len(targets) == 1 else cwd
+        for n in range(1, len(parsed.phases) + 1):
+            for entry in fence(parsed, n) or []:
+                slug, path = split_entry(entry)
+                checkout = targets.get(slug, cwd) if slug else default_checkout
+                fences.setdefault(checkout, []).append(path)
+    try:
+        for path, rev in roots.items():
+            # A sibling-only task checks consent in that sibling. The hub still adds its rules.
+            if path != cwd or not targets or cwd in fences:
+                paths = fences.get(path)
+                if paths and any((path / item).is_dir() or not Path(item).suffix for item in paths):
+                    paths = None  # a directory or unknown fence can contain a sensitive file
+                gates = ["phase", "final", "closeout"]
+                if targets or pack.get("parallel"):
+                    gates.append("integration")
+                for gate in gates:
+                    policy = review_policy.resolve(path, cwd, code_rev=rev, hub_rev=hub_rev,
+                                                   gate=gate, caller="claude", paths=paths)
+                    if policy["blockers"]:
+                        raise Refused(f"{path}: {gate} review unavailable: " + ", ".join(policy["blockers"]))
+            for stage in dict.fromkeys(["dispatch", *resources]):
+                checkout_readiness.check(path, rev, stage)
+    except (checkout_readiness.NotReady, review_policy.PolicyError) as e:
+        raise Refused(str(e)) from e
+    return {str(path): rev for path, rev in roots.items()}
+
+
+def recheck(profile: str, row: dict, resource: str) -> None:
+    roots = row.get("readiness_bases")
+    if roots is None and row.get("cwd"):  # an in-flight worker created before the readiness record
+        task = row["task"]
+        roots = _preflight(st.hub(profile), Path(row["cwd"]), st.pack_of(profile, task) or {}, task)
+    for path, rev in (roots or {}).items():
+        checkout_readiness.check(Path(path), rev, resource)
+
+
 @_command(lock=False)
 def cmd_start_worker(profile: str, args) -> int:
     """Under the lock: check and write a `starting` row (it counts against the cap, so a second start cannot pass).
@@ -1380,6 +1444,9 @@ def cmd_start_worker(profile: str, args) -> int:
         for e in st.profile_local(profile, hub, check=False):
             if "/" not in e.rstrip("/") and not e.endswith("/") and (Path(cwd) / e).is_symlink():
                 print(f"{e}: linked, not writable by the worker: a file at the hub root; put it in a directory to make it writable")
+        bases = _preflight(hub, Path(cwd), pack, task)
+        with st.locked(profile):
+            st.set_worker(profile, session, cwd=cwd, readiness_bases=bases)
         env = clean_env(AGENTS_SUPERVISOR=profile, AGENTS_SUP_TASK=task)
         prompt = worker_prompt(profile, task, handoff=getattr(args, "handoff", False))
         dirs = _add_dirs(profile, hub, cwd)

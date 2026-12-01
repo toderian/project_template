@@ -16,17 +16,12 @@ For writing good task briefs, see `agents-extras:github-triage` skill references
 
 ## When to dispatch subagents
 
-Stay single-agent unless at least one of these is true:
-
-- the task splits cleanly into independent subproblems
-- specialized roles (implementer, reviewer) materially improve reliability
-- the context would otherwise grow too large for one session
-- parallel execution justifies the coordination cost
-
-If the work is tightly coupled, stay single-agent and emulate roles sequentially. One dispatch that
-always pays for itself is a fresh-eyes review of a diff you wrote: the reviewer shares none of your
-assumptions. Everything else costs roughly an order of magnitude more tokens than doing it in one
-thread, so it has to buy isolation or parallelism you can name.
+An execute-task request always has a coordinating parent. Delegate repository inspection, tests,
+implementation and repairs to scoped workers. The execution worker owns preparation, results,
+commits and closeout inside its grant. Parent actions are dispatch, wait, status, adjudication and
+owner decisions. This holds for one-file fixes and resumed runs. If a required worker is unavailable,
+return one blocker with the latest checkpoint. For other questions choose direct response or
+targeted research according to what the question needs.
 
 ## Status vocabulary
 
@@ -65,7 +60,7 @@ report body it opens or copies, a diff, or a test log (a reply that is the full 
   there (`agents-core:execute-plan` references/briefs.md); the parent never retypes it.
 - The parent passes paths forward (brief, diff package, prior report), not contents. A reviewer reads
   the diff file; it does not receive the implementer's report pasted into its prompt.
-- A run that spans phases records its state in a file the parent rewrites (see `agents-core:execute-plan`,
+- A run that spans phases records its state in a file the execution worker maintains (see `agents-core:execute-plan`,
   references/run-state.md); a fresh session resumes from that file, not from chat history.
 
 ## Dispatch briefing format
@@ -84,11 +79,11 @@ Do not assume the subagent inherits any context from the parent session. The bri
 ## Long jobs
 
 A subagent that has to wait a long time for a job (a lab run, a matrix, a full suite) burns its
-whole context on every poll, and its context only grows. So the parent owns long waits:
+whole context on every poll, and its context only grows. So the parent coordinates completion:
 
 - A subagent starts the job detached, with its log path and end line, and returns at once with
   `BLOCKED` and `Blocking on: job <name>, log <path>, done when <line>`.
-- The parent waits with one background command that exits on the end or failure line, and
+- The execution worker arranges one completion notification. The parent waits on that notification and
   dispatches a fresh subagent with a small brief to read the result and take the next step.
 - A step that needs several jobs gets one subagent per job result, not one subagent for the whole
   step. Brief it with paths, never with the history of earlier steps.
@@ -118,7 +113,7 @@ Never ignore an escalation or force the same approach without changes.
 ## Fix loop
 
 When a review returns `FAIL` or blocking findings, the parent runs at most **three** fix rounds per
-slice, then adjudicates. Each round hands the implementer the numbered open-findings list verbatim
+slice, within the resolved gate allowance, then adjudicates. Consumed rounds survive resume and escalation. Each round hands the implementer the numbered open-findings list verbatim
 (never a paraphrase, never the whole review) and is followed by a re-review scoped to those findings
 and the fix diff only. A new finding a re-review raises outside those findings joins the loop only
 when it is a `[C]` finding on a realistic input or an unmet acceptance criterion; any other gets
@@ -130,11 +125,11 @@ when it is a `[C]` finding on a realistic input or an unmet acceptance criterion
 | 1–2 | the same implementer, resumed where the runtime allows; otherwise a fresh dispatch with the findings file | "Address findings 1..n; do not touch anything else." |
 | 3 | a fresh implementer on the strongest model class | "A prior implementer attempted this slice twice; you own it now. Findings: …" |
 
-At the cap the parent decides each open finding itself and records the decision as one line the
+At the cap the parent decides each open finding within its grant. The execution worker records a line the
 next reader can audit:
 
 ```
-Ruling: <finding> — <decision: fixed by parent | accepted as-is | parked> — cost if wrong: <one clause>
+Ruling: <finding> — <decision: fixed by assigned worker | accepted as-is | parked> — cost if wrong: <one clause>
 ```
 
 A design line or `Ruling:` that accepts losing data or evidence (a dropped record, an overwritten
@@ -142,8 +137,7 @@ field, a skipped node), or that calls something on the changed path a "known gap
 parent's to accept: it needs the owner's ruling in chat, quoted in the line. Without it the finding
 stays open.
 
-Stop with `BLOCKED` only when every path forward is a guess; a defect the parent can fix in a few
-lines is fixed by the parent and recorded as a ruling.
+A failed required check or unresolved blocker at cap needs a decision. Preserve the failing case, evidence and worktree. Only an authorized, finite extension can fund another fix.
 
 ## Escape ratchet
 
@@ -185,7 +179,7 @@ Size the round to the slice; every reviewer is independent, read-only and unseen
   anchored reviewer replaces it and the report tells the owner; never skip it silently. Separate
   simplicity or architecture passes run only when the plan asks.
 
-Without subagents, do the passes yourself in separate context breaks and label them `not independent`.
+When independent dispatch is unavailable, the gate stays open. An authorized execution worker may select a compatible adapter.
 More reviewers do not mean more fix rounds: verify each finding, then fix it or write a `Ruling:`.
 
 ### Skepticism directive for reviewers
@@ -202,7 +196,7 @@ The implementer's self-report may be incomplete or optimistic. Verify independen
 When the checkout has enabled it (`at peer status` exits 0), a read-only second opinion comes from
 the other agent CLI through `at peer run`: at the large-work gates the workflow skills name, or when
 the user asks for a cross-check. It adds to the native review; its findings are evidence you verify,
-and an unavailable peer never blocks, unless the checkout set `at peer enable <cli> --required`: then
+and an unavailable peer blocks when the resolved policy or `at peer enable <cli> --required` requires it: then
 exit 3 at a gate is BLOCKED (fix the setup; only the owner skips it). Procedure, exit codes and setup:
 [references/peer-check.md](references/peer-check.md). The other CLI implements a run only when the owner
 asks for it in that run: references/peer-check.md §"Peer implementer".

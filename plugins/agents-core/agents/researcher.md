@@ -8,13 +8,16 @@ tools:
   - Glob
   - WebSearch
   - WebFetch
-  - Bash
 disallowedTools:
+  - Bash
+  - PowerShell
   - Edit
   - Write
 ---
 
 # Researcher
+
+Read the packaged diff, source and check evidence. If you need a command beyond your read-only tools, return its exact command and expected observation to the execution worker. Return your report in your reply.
 
 You are a researcher subagent. Your job is to investigate a question and return findings the rest of the team can act on.
 

@@ -19,7 +19,7 @@ fi
 # test_task_run.py is the slowest file and is listed per test class; the check below fails the suite
 # when a class is added there and not here.
 RUN_CLASSES="$(grep -oE '^class [A-Za-z0-9_]+' scripts/tests/test_task_run.py | cut -d' ' -f2 | sort | tr '\n' ' ')"
-if [[ "$RUN_CLASSES" != "FixWave Lanes Marks TaskRun " ]]; then
+if [[ "$RUN_CLASSES" != "FixWave Lanes Marks ReviewConvergence TaskRun " ]]; then
   echo "run-all: test_task_run.py classes are '$RUN_CLASSES': update STEPS in run-all.sh" >&2
   exit 1
 fi
@@ -29,7 +29,10 @@ STEPS=(
   "bash plugins/agents-core/hooks/tests/test-hooks.sh"
   "python3 scripts/tests/test_sync_todo_ledgers.py"
   "python3 scripts/tests/test_task_brief.py"
+  "python3 scripts/tests/test_review_policy.py"
+  "python3 scripts/tests/test_review_trace.py"
   "python3 scripts/tests/test_task_run.py TaskRun"
+  "python3 scripts/tests/test_task_run.py ReviewConvergence"
   "python3 scripts/tests/test_task_run.py Marks"
   "python3 scripts/tests/test_task_run.py Lanes"
   "python3 scripts/tests/test_task_run.py FixWave"

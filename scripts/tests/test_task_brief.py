@@ -83,9 +83,21 @@ class RunState(unittest.TestCase):
         subprocess.run(["git", "-C", str(code), "config", "agents.peerRequired", "true"], check=True)
         self.assertEqual(run(tmp, "run-state", "check", "TST-003").returncode, 0)  # mid-run check never demands it
         c = run(tmp, "run-state", "check", "TST-003", "--final")
-        self.assertEqual(c.returncode, 1); self.assertIn("final-review-peer.md is missing", c.stderr)
-        (tmp / "docs/tasks_manager/_runs/TST-003/final-review-peer.md").write_text("Peer: codex\n")
-        self.assertEqual(run(tmp, "run-state", "check", "TST-003", "--final").returncode, 0)
+        self.assertEqual(c.returncode, 1); self.assertIn("provider:peer", c.stderr)
+        report = tmp / "docs/tasks_manager/_runs/TST-003/final-review-peer.md"
+        report.write_text("Peer: codex\n")
+        self.assertEqual(run(tmp, "run-state", "check", "TST-003", "--final").returncode, 1)
+        import sys
+        sys.path.insert(0, str(SCRIPT.resolve().parents[4] / "agents-core/lib"))
+        import review_policy
+        task = next((tmp / "docs/tasks_manager/_todos").glob("TST-003*"))
+        decision = review_policy.resolve(code, tmp, caller="claude")
+        report.write_text("Peer: codex (model test), role reviewer\n## Status: DONE\n## Verdict: PASS\n")
+        review_policy.record(decision, report.parent, "quality", "codex", report, task)
+        checked = run(tmp, "run-state", "check", "TST-003", "--final")
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        (code / "late.txt").write_text("repair after the review")
+        self.assertEqual(run(tmp, "run-state", "check", "TST-003", "--final").returncode, 1)
     def test_phase_commits_are_checked_in_the_code_checkout(self):
         tmp = fresh(git=True); code = fresh(git=True)
         subprocess.run(["git", "-C", str(code), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "code only"], check=True)

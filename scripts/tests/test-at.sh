@@ -1068,8 +1068,8 @@ assert_stdout_contains "$PEER_OUT" "peer codex (reviewer): FAIL, 2 finding(s), 1
   "the summary line counts each finding once"
 assert_contains "$WORKDIR/peer-out/r.md" "Peer: codex (model gpt-test, effort default, cyber daybreak_blue), role reviewer" "the saved reply names the peer and model"
 assert_contains "$WORKDIR/peer-out/r.md" "## Verdict: FAIL" "the saved reply holds the peer's text"
-assert_contains "$PEER_CALLS" "codex|depth=1|exec -C $PEER_REPO --yolo" "codex runs with --yolo, marked as a peer"
-assert_contains "$PEER_CALLS" "--yolo --dangerously-bypass-hook-trust -o" "codex runs its hooks without a trust prompt"
+assert_contains "$PEER_CALLS" "codex|depth=1|exec -C $PEER_REPO --sandbox read-only" "codex runs read-only, marked as a peer"
+assert_stdout_lacks "$(cat "$PEER_CALLS")" "--dangerously-bypass-hook-trust" "codex respects persisted hook trust"
 assert_contains "$PEER_CALLS" "-m gpt-test" "the model from agents.peers is passed on"
 assert_contains "$PEER_CALLS" "--cyber-access-program daybreak_blue -" "codex runs under Daybreak Blue"
 assert_contains "$PEER_CALLS" "|fenced" "the brief carries the read-only fence"
@@ -1077,9 +1077,7 @@ assert_contains "$PEER_CALLS" "|fenced" "the brief carries the read-only fence"
 : > "$PEER_CALLS"
 PEER_OUT="$(peer "" critic run --from codex --role plan-critic --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/c.md")"
 assert_stdout_contains "$PEER_OUT" "peer claude (plan-critic): REVISE, 1 finding(s), 0 critical" "a plan verdict is reported as given"
-assert_contains "$PEER_CALLS" "--disallowedTools Edit,Write,MultiEdit,NotebookEdit" "a claude peer has no edit tools"
-assert_contains "$PEER_CALLS" "--allowedTools Bash(git show:*),Bash(git diff:*),Bash(git log:*),Bash(git status:*)" \
-  "a claude peer may run read-only git only"
+assert_contains "$PEER_CALLS" "--tools Read,Glob,Grep --strict-mcp-config" "a Claude peer has only file inspection tools"
 
 # The caller picks model and effort per call; agents.peers holds the defaults (<cli>:<model>:<effort>).
 : > "$PEER_CALLS"
@@ -1105,7 +1103,7 @@ assert_stdout_contains "$PEER_OUT" "FAIL, 2 finding(s)" "the reminded reply is t
 
 PEER_OUT="$(peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/e.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "3" "a CLI that exits non-zero is 'unavailable', not a failed review"
-assert_stdout_contains "$PEER_OUT" "peer: unavailable (reviewer: codex exited 1: error: not logged in run the login command first)" \
+assert_stdout_contains "$PEER_OUT" "peer: unavailable (reviewer: codex exited 1: provider login required)" \
   "the reason is one line and carries the CLI's own error"
 assert_missing "$WORKDIR/peer-out/e.md" "no reply file is written for an unavailable peer"
 peer 1 empty run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/e.md" >/dev/null
@@ -1176,7 +1174,7 @@ assert_eq "$PEER_RC" "3" "required mode keeps exit 3"
 assert_stdout_contains "$PEER_OUT" "BLOCKED: peer review is required" "required mode prints BLOCKED on unavailability"
 # Push gate cap: the first review and two --rerun runs; a third --rerun exits 5 without starting the peer.
 peer_rev() { peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/g.md" "$@"; }
-assert_stdout_contains "$(peer_rev)" "peer: run 1 of 3 in this push gate" "a run without --rerun is the gate's first review"
+assert_stdout_contains "$PEER_OUT" "peer: run 1 of 3 in this push gate" "a failed dispatch consumes its reservation"
 PEER_OUT="$(peer 1 mismatch run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/g.md" --rerun)"; PEER_RC=$?
 assert_eq "$PEER_RC" "4" "a re-run with a count mismatch still exits 4"
 assert_stdout_contains "$PEER_OUT" "peer: run 2 of 3 in this push gate" "a reply that exits 4 counts toward the gate"
@@ -1184,10 +1182,9 @@ assert_stdout_contains "$(peer_rev --rerun)" "peer: run 3 of 3 in this push gate
 CALLS_BEFORE="$(wc -l < "$PEER_CALLS")"
 PEER_OUT="$(peer_rev --rerun)"; PEER_RC=$?
 assert_eq "$PEER_RC" "5" "a third --rerun in one push gate exits 5"
-assert_stdout_contains "$PEER_OUT" "Stop and report to the owner" "the cap names the next step"
+assert_stdout_contains "$PEER_OUT" "report unresolved items to the owner" "the cap names the next step"
 assert_eq "$(wc -l < "$PEER_CALLS")" "$CALLS_BEFORE" "the capped run starts no peer CLI"
-assert_stdout_contains "$(peer_rev)" "peer: run 1 of 3 in this push gate" "a first review of new work starts a new count"
-peer_rev --rerun >/dev/null; peer_rev --rerun >/dev/null
+peer_rev >/dev/null; assert_eq "$?" "5" "omitting --rerun cannot reset the gate"
 git -C "$PEER_REPO" update-ref "refs/remotes/origin/$(git -C "$PEER_REPO" symbolic-ref --short HEAD)" HEAD
 assert_stdout_contains "$(peer_rev --rerun)" "peer: run 1 of 3 in this push gate" "a push (new remote sha) starts a new count"
 peer 1 ok disable >/dev/null

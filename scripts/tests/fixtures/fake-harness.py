@@ -23,12 +23,17 @@ if os.environ.get("FAKE_ENV_LOG"):
 role = os.environ.get("AT_TASK_ROLE", "?"); stage = os.environ.get("AT_TASK_STAGE", ""); phase = os.environ.get("AT_TASK_PHASE", "0")
 scenario = os.environ.get("FAKE_SCENARIO", "pass")
 argv = sys.argv[1:]
+if argv[:3] == ["mcp", "list", "--json"]:
+    print("[]"); sys.exit(0)
+if argv[-2:] == ["sandbox", "status"]:
+    print('{"enabled":true,"strictMode":true}'); sys.exit(0)
+
 codex = argv[:1] == ["exec"]
 def claude_prompt(argv):
     # Parse like the real CLI: options with values consume exactly one argument each
     # (tool lists are comma-joined, so a space-separated list here would be a driver bug);
     # the single positional left over is the prompt. A missing/duplicate positional is an error.
-    valued = {"--output-format", "--append-system-prompt", "--model", "--permission-mode", "--allowedTools",
+    valued = {"--tools", "--settings", "--output-format", "--append-system-prompt", "--model", "--permission-mode", "--allowedTools",
               "--disallowedTools", "--max-budget-usd", "--resume", "--effort"}
     positionals, i = [], 0
     while i < len(argv):
@@ -46,12 +51,12 @@ if not codex and not prompt.startswith(("Project:", "Fix round", "A prior implem
     sys.stderr.write(f"fake claude: prompt does not look like a driver prompt: {prompt[:60]!r}\n"); sys.exit(3)
 calls = pathlib.Path(os.environ["FAKE_CALLS"]); calls.parent.mkdir(parents=True, exist_ok=True)
 with calls.open("a") as fh:
-    mode = argv[argv.index("--permission-mode") + 1] if "--permission-mode" in argv else ("yolo" if "--yolo" in argv else "-")
+    mode = argv[argv.index("--permission-mode") + 1] if "--permission-mode" in argv else (argv[argv.index("--sandbox") + 1] if "--sandbox" in argv else "-")
     allowed = argv[argv.index("--allowedTools") + 1] if "--allowedTools" in argv else "-"
     budget = argv[argv.index("--max-budget-usd") + 1] if "--max-budget-usd" in argv else "-"
     effort = argv[argv.index("--effort") + 1] if "--effort" in argv else next(
         (a.split("=", 1)[1].strip('"') for a in argv if a.startswith("model_reasoning_effort=")), "")
-    fh.write(f"{role}|{stage}|{phase}|{'codex' if codex else 'claude'}|resume={'--resume' in argv}|ro={'--disallowedTools' in argv or (codex and 'Scope fence: read-only' in prompt)}|mode={mode}|allowed={allowed}|budget={budget}"
+    fh.write(f"{role}|{stage}|{phase}|{'codex' if codex else 'claude'}|resume={'--resume' in argv}|ro={mode == 'read-only' or ('--tools' in argv and argv[argv.index('--tools') + 1] == 'Read,Glob,Grep')}|mode={mode}|allowed={allowed}|budget={budget}"
              + ("|structural" if "Do not add another guard" in prompt else "") + ("|size" if "\nSize: " in prompt else "") + (f"|effort={effort}" if effort else "") + "\n")
 if scenario == "hang":
     import time; time.sleep(5)
@@ -74,9 +79,22 @@ if role == "implementer":
             fh.write(f"work for phase {phase}, round {calls.read_text().count(f'implementer||{phase}|')}\n")
             if scenario == "grow" and prompt.startswith(("Fix round", "Two fix rounds")):
                 fh.write("guard\n" * 50)
+        if scenario == "final-repair" and stage == "final-fix":
+            repair = pathlib.Path("sensitive/repair.txt")
+            repair.parent.mkdir(exist_ok=True)
+            repair.write_text("correct result\n")
+        if scenario == "late-regression" and "Fix round " in prompt:
+            p.joinpath("result.py").write_text("permission = 'unexpected'\n" if "Fix round 1" in prompt else "permission = 'expected'\n")
         if os.environ.get("FAKE_SHARED"):
             pathlib.Path(os.environ["FAKE_SHARED"]).write_text(f"phase {phase}\n")
         reply = "Done.\n\n## Status: DONE\n## Summary: wrote src/phase.py"
+elif role == "reviewer" and stage == "final-1" and (scenario == "unmet-acceptance" or
+        (scenario == "final-repair" and not pathlib.Path("sensitive/repair.txt").exists())):
+    reply = "## Status: DONE\n## Verdict: FAIL\n## Findings: 1 (C:1 I:0 M:0)\n1. [C] src/result.py:1 — unmet criterion: missing WidgetError"
+elif scenario == "late-regression" and stage == "quality" and not pathlib.Path("src/result.py").exists():
+    reply = "## Status: DONE\n## Verdict: FAIL\n## Findings: 1 (C:1 I:0 M:0)\n1. [C] src/result.py:1 — unmet criterion: missing result"
+elif scenario == "late-regression" and stage == "security" and pathlib.Path("src/result.py").exists() and "unexpected" in pathlib.Path("src/result.py").read_text():
+    reply = "## Status: DONE\n## Verdict: FAIL\n## Findings: 1 (C:1 I:0 M:0)\n1. [C] src/result.py:1 — real new regression: repair returns incorrect permission"
 elif role == "reviewer" and stage == "quality" and scenario == "grow":
     reply = "## Status: DONE_WITH_CONCERNS\n## Verdict: FAIL\n## Findings: 1 (C:1 I:0 M:0)\n1. [C] src/phase.py:1 — still racy\n## Report: r.md"
 elif role == "reviewer" and stage == "spec" and scenario == "fail-once" and seen == 1:

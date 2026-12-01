@@ -67,7 +67,16 @@ Default to subtraction. Every new file, abstraction, or dependency needs a reaso
 
 Run the plan through the rubric in the `agents-core:planning-workflow` skill (references/plan-critique.md). The reviewer scores it on five axes (assumption audit, scope creep, existing solutions, minimalism, uncertainty), then issues PROCEED, REVISE, or BLOCKED. Plans below the PROCEED threshold are revised, not waved through.
 
-When dispatching to a subagent for critique, use `.claude/agents/plan-critic.md`. Otherwise apply the rubric on the main thread under the critic personality (the `critic` personality (subagent-protocol skill, references/personalities/critic.md)).
+Dispatch an independent `plan-critic` for formal review. When planning belongs to an execute-task
+thread, its execution worker records the reservation and verdict. Before dispatch use
+`at task objective critique <id> --scope <stable-scope> --plan <plan-file>`. Record the result with
+`at task objective verdict <id> --scope <stable-scope> --verdict <verdict> --ruling <decision>`.
+Unchanged evidence reuses the recorded verdict. REVISE permits one more critique on a changed plan.
+At exhaustion retain its blockers and ask for disposition. Record any explicitly authorized finite
+extension with `at task objective extend`. A successor continuing the same outcome links to its
+predecessor with `at task objective link <successor> <predecessor> --reason <why>` and carries
+consumed allowance and rulings. Keep unrelated outcomes separate. For discussion-only planning,
+a critique in chat carries the same scope and bound. The separate spec workflow retains its own cap.
 
 For a plan of large or high-risk work, also send the critique brief to the other agent CLI when the checkout enabled it: `at peer run --role plan-critic`, per `agents-core:subagent-protocol` §"Peer check".
 

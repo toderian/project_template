@@ -72,7 +72,7 @@ command and exit code. Never take "passed" from the execution log. A test that c
 
 ### 5. Independent passes
 
-Dispatch read-only, in parallel, per `agents-core:subagent-protocol`:
+The execution worker reads the final and closeout decisions with `at review-policy --evidence <run-dir> --criterion <task-file>`, passing the recorded checkout, revisions and runtime. Reuse a matching recorded perspective after checking its range, independence and criterion coverage. Required fresh commands in step 4 run on every verification. Dispatch each outstanding independent check per `agents-core:subagent-protocol`:
 
 - `spec-validator` over the acceptance criteria only (spec-blind). It may write throwaway tests
   under a scratch path outside the repo; nothing lands in the tree.
@@ -81,13 +81,12 @@ Dispatch read-only, in parallel, per `agents-core:subagent-protocol`:
   from `at task size <ID> --final --base <base>` (`_runs/<ID>/size.md`; with `--base` it needs no
   `state.md`, so it works after the run directory is gone — delete the file it leaves afterwards).
 
-For every task, also send the reviewer brief to `at peer run --role reviewer` →
+For an outstanding peer check, send the reviewer brief to `at peer run --role reviewer` →
 `_runs/<ID>/verify-peer.md` (a scratch path when the run directory is gone), per
 `agents-core:subagent-protocol` §"Peer check". An unavailable peer does not block unless the
 checkout is `--required`, but the report names it.
 
-Without subagents, do both passes yourself in a separate context break and label them
-`not independent`.
+A missing independent reviewer leaves the gate open. Record each returned PASS with `at review-policy --record` so closeout can consume it. A blind pass requires a separate fresh validator and the worker’s explicit `--blind` attestation.
 
 ### 6. Report
 

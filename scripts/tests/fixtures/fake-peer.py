@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stand-in for `claude` / `codex` in the `at peer` tests (test-at.sh copies it under both names).
 
-Recognises the argv shapes `at peer run` produces (codex: `exec ... --yolo --dangerously-bypass-hook-trust
+Recognises the argv shapes `at peer run` produces (codex: `exec ... --sandbox read-only
 -o FILE -`, brief on stdin; claude: `-p <brief> --output-format json ...`). Each call appends
 `<cli>|depth=<AT_PEER_DEPTH>|<argv>[|fenced]` to FAKE_PEER_CALLS. FAKE_PEER picks the behaviour:
   ok         a review with a FAIL verdict, one critical finding listed twice and one minor
@@ -20,6 +20,11 @@ Recognises the argv shapes `at peer run` produces (codex: `exec ... --yolo --dan
 """
 import json, os, pathlib, sys, time
 argv = sys.argv[1:]
+if argv[:3] == ["mcp", "list", "--json"]:
+    print("[]"); sys.exit(0)
+if argv[-2:] == ["sandbox", "status"]:
+    print('{"enabled":true,"strictMode":true}'); sys.exit(0)
+
 codex = argv[:1] == ["exec"]
 prompt = sys.stdin.read() if codex else argv[argv.index("-p") + 1]
 checkout = next(("|" + ln.split(",")[0] for ln in prompt.splitlines() if ln.startswith("Code checkout: ")), "")

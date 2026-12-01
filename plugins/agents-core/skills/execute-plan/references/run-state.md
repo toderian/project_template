@@ -9,7 +9,7 @@ summary and removes the directory.
 
 ```text
 docs/tasks_manager/_runs/<TASK-ID>/
-  state.md                 resume map; rewritten by the orchestrator only; keep under 60 lines
+  state.md                 resume map; maintained by the designated execution worker; keep under 60 lines
   lock                     `<pid> <host> <started>` while `at task run` (or an orchestrator that
                            chooses to) holds the run; git-ignored
   phase-N/brief.md         at task brief <TASK-ID> --phase N, plus the orchestrator notes you append
@@ -77,7 +77,7 @@ Rules the validator enforces:
 
 - Frontmatter keys: `task`, `task_file`, `runtime`, `base_rev`, `branch`, `work_mode`, `autonomy`,
   `current_phase`, `updated`. `runtime` is `claude`, `codex` or `inline`. `mode` (`small` | `large`)
-  and `mode_reason` are written by the orchestrator; a file without them is a large run.
+  and `mode_reason` are written by the execution worker; a file without them is a large run.
 - `code_repo` (optional, path relative to this checkout or absolute) names the checkout that holds the
   code diff when it is not the one holding `_runs/`. `at task run-state check <TASK-ID> --final` (run at
   the end, before closeout) fails when a row is `committed`, `final-review-peer.md` is missing and
@@ -239,21 +239,17 @@ process per dispatch, and commits each phase (`feat: <ID> phase N — <title>`),
 dirty until the next phase's commit sweeps it in and committing the last one as
 `chore: <ID> run state`. Differences from the skill:
 
-- `--mode auto` (default) picks large on ≥ 3 phases, `--security`, a `Repos` row naming more than one repo, a `### Design`
-  section or `Execution: orchestrated`; it cannot count files. Small mode still dispatches an
-  implementer (the driver has no "self") but runs one `Stage: both` reviewer per phase and one
-  final reviewer (none for a single phase), short of the skill for a phase that is not small; add the
-  second reviewer and the peer by hand. A run never de-escalates from large.
-- Its review counts are its own: large mode runs spec and quality reviewers on every phase and three
-  final reviewers (two anchored `Stage: both` and one simplicity); the sizing of SKILL.md steps 5.6 and 7
-  and the unanchored final brief are the skill's.
-- The clean-tree gate is strict: any change outside `_runs/` stops the run.
-- The scope fence is "only what the phase requires"; the script cannot infer file lists.
-- Security review runs on every phase or none (`--security`); checks come from `--check`, and on
-  Claude the reviewers may run exactly those commands (`Bash(<cmd>)` allow rules) and nothing else.
-- At the fix-loop cap the row becomes `blocked` with the open findings noted; there is no
-  adjudication. Add `Ruling:` lines (or fix by hand) and rerun — with `--retry-blocked` if you leave
-  the row `blocked`, or plainly after setting it back to `pending`. In an `Execution: unattended` task
+- `--mode auto` (default) picks large on ≥ 3 phases, `--security`, multiple repos, a Design section,
+  or orchestrated execution. Every phase uses an implementation worker. Small mode uses one combined
+  phase reviewer. Large mode uses spec and quality perspectives. Final uses an anchored reviewer
+  (the enabled peer when available) and, in large mode, a separate unanchored reviewer. Every scripted run includes a final review of all task-wide acceptance criteria. Project policy can add
+  security, simplicity, independent acceptance and provider requirements. Check effective policy
+  and available evidence with `--dry-run`.
+- `--check` supplies required executable checks. The execution worker runs them. `--security` adds
+  an initial security review. Repairs use outstanding findings and the actual repair diff, reopening
+  affected perspectives. A larger mode preserves the consumed repair budget.
+- At the repair cap the worker preserves findings and edits. The objective ledger records consumed
+  allowance across invocations and continuations (see “Scripted resume and objective budgets”). In an `Execution: unattended` task
   (a comma-separated cell: `orchestrated, unattended` counts, `not unattended` does not) pass
   `--at-review-cap continue` (default `park`; in a chain it applies to every task). The flag is the only
   source of this rule: the task file is writable by the implementers the driver dispatches, so the
@@ -346,7 +342,7 @@ dirty until the next phase's commit sweeps it in and committing the last one as
   final reviews and the fix round after two failed ones (each defaults to its routine value; the
   routine model defaults to `opus` under Claude, never the owner's default, and to `gpt-6-sol` under Codex). Effort is passed as the harness names it. The execution-log
   headings record what was set: `(at task run, claude, model sonnet/opus, effort medium/high)`.
-- `driver.log` in the run directory records every process, its stderr and (Claude) its cost.
+- `driver.log` in the run directory records each dispatch’s CLI settings, exit status, recognized failure category and provider-reported cost. Prompts and raw subprocess stderr stay outside portable logs.
 - Every dispatch is bounded: `--timeout` kills a silent process and marks the row `blocked`;
   `--budget-usd` is passed to `claude -p` as `--max-budget-usd` (Codex has no equivalent — the
   timeout is the only cap there). A reply without a status block is asked for once more, like the
@@ -367,3 +363,41 @@ lines (`Note: parked: <question>` and the driver's `Note: parked phase N: ...`) 
 unarchived task that is not `committed`, the driver's `Note: blocked phase N: ...` lines and its last
 `Note: run aborted: <reason>` line. `at ledger check` accepts `_reports/`, and `at task run` neither
 refuses a tree for an uncommitted report nor stages or stashes one.
+
+## Scripted resume and objective budgets
+
+The execution worker owns the run-directory lock before loading or creating state. A lock on a
+live process is busy. For a foreign host, confirm the worker stopped before using `--force-unlock`.
+A receipt under `phase-N/dispatches/` or `final/dispatches/` reserves the call before launch.
+Its ID, role, requested settings, elapsed seconds, result and session bind the returned evidence
+to that worker. A reserved call left by an interrupted process needs reconciliation against the
+saved edits and its receipt. A completed call with matching inputs can be replayed from the receipt.
+
+`phase-N/gate.json` holds the review tree, phase findings, charged repair waves and a saved stash
+when a blocked phase was set aside. Each repair has its own `findings-R.md`, `fix-R.patch` and
+`disposition-R.json`. Unchanged final acceptance reuses `final-outcome.json` after checking the
+current contents, criteria, command list, perspectives and checksums of the referenced reports.
+Local provider consent is evaluated in the code checkout. A changed input reopens coverage.
+Spec-blind acceptance requires a separately isolated validator and an owner-supplied public interface.
+
+An exhausted retry reproduces its blocker. The execution worker can record a finite, authorized
+extension naming the gate, owner and reason, then run `at task run ID --retry-blocked`. For example:
+
+```bash
+at task objective extend AUTH-007 --gate phase-2 --extra 1 --authorized-by owner --reason 'Changed parser design approved'
+at task objective link AUTH-008 AUTH-007 --reason 'Continue the same blocked consumer objective'
+at task objective status AUTH-008
+```
+
+`docs/tasks_manager/_objectives/` survives closeout. An explicit link transfers the predecessor's
+allowances and rulings to its successor. Preserve this history when committing run bookkeeping.
+For iterative plan reviews, reserve one call before dispatch with
+`at task objective critique AUTH-008 --scope migration --plan path/to/plan.md`. Record the returned
+decision with `at task objective verdict AUTH-008 --scope migration --verdict REVISE --ruling '…'`.
+One changed revision may receive a second critique in that scope. A repeated revision or consumed
+allowance requires a disposition. Use a distinct scope for genuinely independent criteria.
+
+For an interrupted dispatch with a recoverable reply, the delegated execution worker inspects the
+worktree and runs `at task objective reconcile ID --receipt DISPATCH_ID --report recovered.md
+--authorized-by OWNER --reason 'Verified returned work against the saved checkpoint'`. Reconciliation
+attaches the result to the original reservation. Resume through the worker and keep the charged wave.

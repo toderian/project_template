@@ -17,6 +17,7 @@ Exit codes: 0 ok, 1 errors, 2 usage.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -189,12 +190,21 @@ def render_brief(task: Task, n: int, root: Path) -> str:
 
 def render_state(task: Task, root: Path, args: argparse.Namespace) -> str:
     task_rel = task.path.relative_to(root).as_posix()
+    policy_revisions = []
+    code = code_checkout({"code_repo": getattr(args, "code_repo", "")}, root)
+    for name, checkout in (("hub_policy_rev", root), ("code_policy_rev", code)):
+        if checkout.is_dir() and (checkout / ".git").exists():
+            pinned = subprocess.run(["git", "-C", str(checkout), "rev-parse", "--verify", "HEAD"],
+                                    capture_output=True, text=True)
+            if pinned.returncode == 0:
+                policy_revisions.append(f"{name}: {pinned.stdout.strip()}")
     out = [
         "---",
         f"task: {task.taskid}",
         f"task_file: {task_rel}",
         f"runtime: {args.runtime}",
         f"base_rev: {args.base}",
+        *policy_revisions,
         f"branch: {args.branch}",
         f"work_mode: {args.work_mode}",
         f"autonomy: {args.autonomy}",
@@ -315,10 +325,42 @@ def check_state(path: Path, task: Task, root: Path, final: bool = False) -> tupl
     if final and any(c[1] == "committed" for c in rows if len(c) >= 9):
         if not code_ok:  # fail closed: an unreadable code checkout must not skip the peer requirement
             errors.append(f"{rel}: code_repo {code_repo!r} is not a git checkout, so the peer requirement cannot be checked")
-        elif peer_required(code) and not (path.parent / "final-review-peer.md").is_file():
-            errors.append(f"{rel}: phases are committed but {path.parent.relative_to(root).as_posix()}/final-review-peer.md "
-                          f"is missing and the peer is required in {code} (run `at peer run --role reviewer` from there "
-                          "with the final-review brief)")
+        else:
+            lib = Path(os.environ.get("AT_CORE_LIB", Path(__file__).resolve().parents[4] / "agents-core" / "lib"))
+            sys.path.insert(0, str(lib))
+            try:
+                import review_policy
+            except ImportError:
+                errors.append(f"{rel}: agents-core review resolver unavailable; run through at task run-state check")
+            else:
+                try:
+                    code_rev = front.get("code_policy_rev") or front.get("base_rev")
+                    hub_rev = front.get("hub_policy_rev") or ("HEAD" if code_repo else code_rev)
+                    code_rev = code_rev if code_rev not in ("unknown", "", None) else "HEAD"
+                    hub_rev = hub_rev if hub_rev not in ("unknown", "", None) else "HEAD"
+                    previous = code_rev
+                    for row in rows:
+                        if len(row) < 9 or row[1] != "committed" or not git_has_commit(code, row[7]):
+                            continue
+                        touched = review_policy.changed_paths(code, previous, row[7])
+                        decision = review_policy.resolve(code, root, code_rev=code_rev, hub_rev=hub_rev,
+                                                         gate="phase", caller=front.get("runtime"), paths=touched)
+                        missing = review_policy.missing(decision, path.parent / f"phase-{row[0]}", task.path,
+                                                        heads={str(code.resolve()): row[7]})
+                        if missing:
+                            errors.append(f"{rel}: phase {row[0]} lacks current evidence for {', '.join(missing)}")
+                        previous = row[7]
+                    touched = review_policy.changed_paths(code, code_rev)
+                    for gate in ("final", "closeout"):
+                        decision = review_policy.resolve(code, root, code_rev=code_rev, hub_rev=hub_rev,
+                                                         gate=gate, caller=front.get("runtime"), paths=touched)
+                        obligations = review_policy.missing(decision, path.parent, task.path)
+                        if obligations:
+                            errors.append(f"{rel}: {gate} lacks current passing evidence for {', '.join(obligations)}; "
+                                          "use at review-policy --record after the independent review")
+                        errors.extend(f"{rel}: {item}" for item in decision["blockers"] if "changed after" in item)
+                except (OSError, ValueError) as exc:
+                    errors.append(f"{rel}: cannot validate review evidence: {exc}")
     for line in ledger:
         if not line.startswith(LEDGER_PREFIXES) or (line.startswith("Phase ") and not re.match(r"^Phase \d+:", line)):
             errors.append(f"{rel}: ledger line must start with `Phase N:`, `Ruling:`, `Decision:`, `Interface:`, `Note:` "

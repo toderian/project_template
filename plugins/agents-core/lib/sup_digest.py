@@ -20,8 +20,8 @@ Done check, built from the hub and the state: the task landed (`sup_state.landed
 branch; no live worker; no open blocking question; no lease held or owed; the archived file has no unchecked checkbox under
 a `Phase N` heading and no open entry (a list item not checked `[x]`) in a `Parked` section; every branch the pack records
 (`branches: {repo: branch}`, repo = the hub or a sibling directory of the hub) exists.
-Spec items of "Done check" not built: the run's final review passed, and the checks ran (the run state `_runs/<ID>/` lives
-in the worker's worktree and is gone after landing, so the hub and the state hold no record of either); downstream pins
+Landing validates opted-in final and closeout requirements against the portable bundle and refuses unwaived skipped checks.
+The done check does not validate downstream pins
 (no manifest names them); and "commits exist on the named branches" beyond the branch existing, and the task file's Repos
 row (not parsed: a repo's reason for having no branch is free text).
 Exit codes: 0 ok, 2 usage, 3 refused. stdlib only.
@@ -118,6 +118,8 @@ def _section_problems(text: str) -> list[str]:
             title = h.group(2).strip()
             if re.match(r"Phase\s+\d+", title, re.I):
                 scope, level = "phase", len(h.group(1))
+            elif title.lower() == "acceptance criteria":
+                scope, level = "acceptance", len(h.group(1))
             elif re.match(r"Parked\b", title, re.I):
                 scope, level = "parked", len(h.group(1))
             elif scope == "parked" and len(h.group(1)) > level:
@@ -125,8 +127,8 @@ def _section_problems(text: str) -> list[str]:
             else:
                 scope = None
             continue
-        if scope == "phase" and UNCHECKED.match(ln):
-            bad.append(f"unchecked phase item: {ln.strip()[:60]}")
+        if scope in ("phase", "acceptance") and UNCHECKED.match(ln):
+            bad.append(f"unchecked {scope} item: {ln.strip()[:60]}")
         elif scope == "parked" and re.match(r"\s*[-*]\s+\S", ln) and not re.match(r"\s*[-*]\s+\[[xX]\]", ln):
             bad.append(f"open Parked entry: {ln.strip()[:60]}")
     return bad
@@ -507,8 +509,29 @@ def _ticks(profile: str, since: str | None) -> list[dict]:
     return rows
 
 
-def _num(v) -> float:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+def _times(pairs: list[tuple]) -> dict:
+    """Summed minutes of intervals with two recorded endpoints, plus denominator."""
+    minutes = [(end - start) / 60 for start, end in pairs if start is not None and end is not None and end >= start]
+    return {"observed": len(minutes), "unknown": len(pairs) - len(minutes),
+            "minutes_sum": round(sum(minutes), 1) if minutes else None}
+
+
+def _activity(events: list[dict]) -> dict:
+    workers, resources, busy, wait = {}, {}, [], []
+    for e in events:
+        k, t, s, ts = e["kind"], e.get("task"), e.get("session"), _epoch(e.get("ts"))
+        if k in ("started", "restarted"):
+            workers.setdefault((t, s), ts)
+        if k in ("stopped", "waiting", "done", "dead", "need") or (k == "ask" and e.get("blocking")):
+            if (t, s) in workers:
+                busy.append((workers.pop((t, s)), ts))
+        key = (t, e.get("resource"))
+        if k == "need":
+            resources.setdefault(key, ts)
+        elif key in resources and (k in ("denied", "released") or (k == "granted" and s and not e.get("queued"))):
+            wait.append((resources.pop(key), ts))
+    return {"worker_active": _times(busy + [(t, None) for t in workers.values()]),
+            "resource_wait": _times(wait + [(t, None) for t in resources.values()])}
 
 
 def measure(profile: str, since: str | None = None) -> dict:
@@ -528,14 +551,20 @@ def measure(profile: str, since: str | None = None) -> dict:
         t1 = _epoch(q.get("answered"))
         if q.get("answer") is not None and t0 is not None and t1 is not None:
             mins.append(max(0.0, (t1 - t0) / 60))
-    restart = []  # minutes from an answer to the same task's next `restarted`
+    restart, pending = [], {}
     for e in events:
-        if e.get("kind") != "answered" or not e.get("task"):
-            continue
-        nxt = next((r for r in events if r.get("kind") == "restarted" and r.get("reason") != "dead" and r.get("task") == e["task"] and r["id"] > e["id"]), None)
-        t0, t1 = _epoch(e.get("ts")), _epoch(nxt.get("ts")) if nxt else None
-        if t0 is not None and t1 is not None:
-            restart.append(max(0.0, (t1 - t0) / 60))
+        t, kind = e.get("task"), e.get("kind")
+        if kind == "answered" and t:
+            pending.setdefault(t, {})[e.get("q")] = _epoch(e.get("ts"))
+        if kind == "restarted" and e.get("reason") == "answer":
+            current = pending.get(t, {})
+            # Old wakes lack question IDs. Only one outstanding answer is unambiguous.
+            ids = e["questions"].split() if "questions" in e else list(current) if len(current) == 1 else []
+            end = _epoch(e.get("ts"))
+            for qid in ids:
+                start = current.pop(qid, None)
+                if start is not None and end is not None and end >= start:
+                    restart.append((end - start) / 60)
     try:  # `sup:` lines are the supervisor's own commands, not the owner's touches
         lines = (sup_state.profile_dir(profile) / "touch.log").read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -545,11 +574,26 @@ def measure(profile: str, since: str | None = None) -> dict:
     ticks = _ticks(profile, since)
     wall = {}
     for p in sup_state.list_packs(profile):
-        starts = [_epoch(e.get("ts")) for e in events if e.get("kind") == "started" and e.get("task") in p["tasks"]]
-        ends = [_epoch(e.get("ts")) for e in events if e.get("kind") == "landed" and e.get("task") in p["tasks"]]
-        starts, ends = [x for x in starts if x is not None], [x for x in ends if x is not None]
-        if starts and ends:
-            wall[p["name"]] = round((max(ends) - min(starts)) / 60, 1)
+        task_ids = set(p["tasks"])
+        starts = [e for e in events if e["kind"] == "started" and e.get("task") in task_ids]
+        ends = [e for e in events if e["kind"] == "landed" and e.get("task") in task_ids]
+        if starts or ends:
+            complete = ({e["task"] for e in starts} == {e["task"] for e in ends} == task_ids
+                        and all(_epoch(e.get("ts")) is not None for e in starts + ends))
+            wall[p["name"]] = (round((max(_epoch(e["ts"]) for e in ends) - min(_epoch(e["ts"]) for e in starts)) / 60, 1)
+                               if complete else None)
+    costs = [t["cost"] for t in ticks if type(t.get("cost")) in (float, int)]
+    durations = [t["duration"] for t in ticks if type(t.get("duration")) in (float, int)]
+    intervals = _activity(events)
+    owner_requests = [q for q in allq if q.get("blocking") and (
+        q.get("for_owner") or q.get("source") in ("sup", "tick") or q.get("by") == "owner")]
+    intervals["owner_wait"] = _times([(_epoch(q.get("escalated") or q.get("ts")), _epoch(q.get("answered")))
+                                      for q in owner_requests])
+    wake_counts = {}
+    for e in events:
+        if e["kind"] == "restarted":
+            key = e.get("reason") or "unknown"
+            wake_counts[key] = wake_counts.get(key, 0) + 1
     med, mx = _median_max(mins)
     rmed, rmx = _median_max(restart)
     return {
@@ -560,8 +604,10 @@ def measure(profile: str, since: str | None = None) -> dict:
         "answer_to_restart_minutes_median": rmed, "answer_to_restart_minutes_max": rmx,
         "events": len(events), "events_by_kind": dict(sorted(by_kind.items())),
         "ticks": len(ticks), "tick_failures": sum(1 for t in ticks if not t.get("ok")),
-        "tick_cost_total": round(sum(_num(t.get("cost")) for t in ticks), 4),
-        "tick_duration_total": round(sum(_num(t.get("duration")) for t in ticks), 1),
+        "tick_cost_total": round(sum(costs), 4) if len(costs) == len(ticks) else None,
+        "tick_cost_known": round(sum(costs), 4) if costs else None, "tick_cost_observed": len(costs),
+        "tick_duration_total": round(sum(durations), 1) if len(durations) == len(ticks) else None,
+        "restart_reasons": wake_counts, "intervals": intervals,
         "worker_restarts": sum(1 for e in events if e.get("kind") == "restarted" and e.get("reason") == "dead"),
         "wakes": sum(1 for e in events if e.get("kind") == "restarted" and e.get("reason") != "dead"), "dead_workers": count("dead"), "tick_failed_events": count("tick_failed"),
         "tasks_landed": count("landed"), "pack_wall_minutes": wall,

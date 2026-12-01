@@ -3,8 +3,8 @@
 A session running in Claude Code can ask Codex to review, and the reverse, when this checkout has
 opted in: `git config agents.peers "<cli>[:<model>[:<effort>]] ..."` (local git config, so per repo and never
 committed — the peer's provider receives the brief and every file the peer reads). The peer never
-edits: Codex runs with `--yolo` (no sandbox) and is told not to edit, Claude runs without the edit
-tools and with read-only git commands only. The dispatch itself is `task_run.Harness`, the same code `at task run` uses;
+edits: Codex runs inside its read-only sandbox, Claude receives only file-inspection
+tools. The dispatch itself is `task_run.Harness`, the same code `at task run` uses;
 Codex runs on gpt-6-sol unless a model is set, under the Daybreak Blue cyber access program.
 
 Exit codes of `at peer run` / `at peer status`: 0 a reply was saved (whatever its verdict) or a peer
@@ -12,9 +12,8 @@ is available; 3 no peer available, with one reason line; 2 usage error. A caller
 without the peer", never as a failed review, unless this checkout set `agents.peerRequired`
 (`at peer enable <cli> --required`): then 3 is also followed by a `BLOCKED` line and a gate must stop.
 4 a reply was saved but its findings count disagrees with its lines (no stamp). In a required checkout a
-reviewer run counts toward its push gate (<git-common-dir>/agents/peer-gates/<branch>): a run without
-`--rerun` is the gate's first review and starts the count; after two `--rerun` runs a third exits 5 without
-starting the peer, until a push or a first review starts a new count.
+reviewer run counts toward its push gate (<git-common-dir>/agents/peer-gates/<branch>): the first
+review and two further attempts consume its budget across retries, including failed dispatches.
 
 `--role implementer` is the one writable role. It ignores `agents.peers`: it runs only when the run
 state named by `--state` carries `implementer: <cli>`, a line the orchestrator writes when the owner
@@ -26,6 +25,10 @@ Python 3 stdlib only. Imported by lib/at.py; do not run directly.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -47,8 +50,6 @@ MISMATCH = 4  # reply saved, but its findings header and the parsed lines disagr
 CAPPED = 5  # required checkout: a --rerun after the gate's first review and GATE_RERUNS re-runs
 MOVED_HEAD = 6  # the implementer committed or moved HEAD; its reply is saved, the caller inspects
 GATE_RERUNS = 2  # peer-check.md "Push stamp in a required checkout": at most two runs after the first
-# The only shell commands a Claude peer may run; Codex runs with --yolo and only its brief keeps it read-only.
-READ_ONLY_GIT = ["git show:*", "git diff:*", "git log:*", "git status:*"]
 SCOPE_FENCE = "Scope fence: read-only; do not edit files, commit, or start agents.\n\n"
 IMPLEMENTER_FENCE = ("Scope fence: edit only the files the brief allows; do not commit, push, reset, stash, "
                      "or start agents. The caller reviews and commits your work.\n\n")
@@ -80,13 +81,17 @@ def parse_entries(value: str) -> tuple[list[tuple[str, str | None, str | None]],
 
 
 def configured(repo: Path) -> list[tuple[str, str | None, str | None]]:
-    proc = _git_config(repo, "--get", CONFIG_KEY)
-    return parse_entries(proc.stdout)[0] if proc.returncode == 0 else []
+    return parse_entries(checkout_config(repo, CONFIG_KEY))[0]
+
+
+def checkout_config(repo: Path, key: str, *options: str) -> str:
+    proc = _git_config(repo, "--show-scope", *options, "--get", key)
+    scope, _, value = proc.stdout.rstrip("\n").partition("\t")
+    return value if proc.returncode == 0 and scope in ("local", "worktree") else ""
 
 
 def required(repo: Path) -> bool:
-    proc = _git_config(repo, "--type=bool", "--get", REQUIRED_KEY)
-    return proc.returncode == 0 and proc.stdout.strip() == "true"
+    return checkout_config(repo, REQUIRED_KEY, "--type=bool") == "true"
 
 
 def _git_out(repo: Path, *a: str) -> str | None:
@@ -98,14 +103,14 @@ def head_sha(repo: Path) -> str | None:
     return _git_out(repo, "rev-parse", "HEAD")
 
 
-def patch_id(repo: Path) -> str | None:
+def patch_id(repo: Path, sha: str = "HEAD") -> str | None:
     """Id of the branch diff against the protected branch; block-dangerous-git.sh computes the same one."""
     names = (_git_config(repo, "--get", "agents.protectedBranches").stdout.strip() or "main master develop").split()
     for name in names:
         for ref in (f"refs/heads/{name}", f"refs/remotes/origin/{name}"):  # local only, no network
-            base = _git_out(repo, "merge-base", ref, "HEAD")
+            base = _git_out(repo, "merge-base", ref, sha)
             if base:
-                return _diff_patch_id(repo, base, "HEAD")
+                return _diff_patch_id(repo, base, sha)
     return None
 
 
@@ -152,7 +157,7 @@ def stamp_reviewed(repo: Path, sha: str | None) -> str | None:
     common = _git_out(repo, "rev-parse", "--git-common-dir")
     if not sha or not common:
         return None
-    pid = patch_id(repo)
+    pid = patch_id(repo, sha)
     for name in (sha, f"patch-{pid}" if pid else None):
         if name:
             stamp = (repo / common) / "agents" / "peer-reviewed" / name  # an absolute `common` wins over `repo`
@@ -161,35 +166,68 @@ def stamp_reviewed(repo: Path, sha: str | None) -> str | None:
     return sha
 
 
-def _gate_file(repo: Path) -> tuple[Path, str] | None:
-    """The run count of this branch's push gate, and the remote sha that names the gate.
+class GateError(Exception):
+    pass
 
-    A gate runs from the first peer review of unpushed commits until a push: the push moves
-    refs/remotes/<remote>/<branch>, so a new remote sha starts a new gate. Only the branch's own
-    remote ref names it: an upstream on another branch moves with other people's pushes. A
-    detached HEAD has no gate, so it is not capped."""
-    common = _git_out(repo, "rev-parse", "--git-common-dir")
+
+@contextlib.contextmanager
+def push_reservation(repo: Path, args, fix_cap=GATE_RERUNS):
+    """Hold ownership across dispatch. Kernel unlocks on death; consumed attempts remain on disk."""
     branch = _git_out(repo, "symbolic-ref", "--short", "-q", "HEAD")
-    if not common or not branch:
-        return None
-    name = _git_config(repo, "--get", f"branch.{branch}.remote").stdout.strip() or "origin"
-    remote = _git_out(repo, "rev-parse", "--verify", "-q", f"refs/remotes/{name}/{branch}") or "-"
-    return (repo / common) / "agents" / "peer-gates" / branch.replace("/", "%2F"), remote
-
-
-def gate_runs(repo: Path, rerun: bool) -> tuple[Path, str, int] | None:
-    """Peer runs so far in this push gate; a run without --rerun is a first review and starts at 0.
-    None when the branch cannot be named."""
-    found = _gate_file(repo)
-    if not found:
-        return None
-    path, remote = found
-    try:
-        saved_remote, runs = path.read_text(encoding="utf-8").split()
-        count = int(runs) if saved_remote == remote and rerun else 0
-    except (OSError, ValueError):
-        count = 0
-    return path, remote, count
+    if not branch and not args.target:
+        raise GateError("detached HEAD: supply --target <destination-branch> to identify its push gate")
+    target = args.target or branch
+    if not _git_out(repo, "check-ref-format", "--branch", target):
+        raise GateError(f"invalid push destination {target!r}")
+    common = _git_out(repo, "rev-parse", "--git-common-dir")
+    if not common:
+        raise GateError("push gate needs a Git checkout")
+    remote = getattr(args, "remote", None) or _git_config(repo, "--get", f"branch.{target}.remote").stdout.strip() or "origin"
+    tip = _git_out(repo, "rev-parse", "--verify", "-q", f"refs/remotes/{remote}/{target}") or "-"
+    store = repo / common / "agents" / "peer-gates"
+    store.mkdir(parents=True, exist_ok=True)
+    identity = hashlib.sha256(f"{remote}/{target}".encode()).hexdigest()
+    counter = store / f"{identity}.json"
+    with (store / f"{identity}.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise GateError(f"review already in progress for {remote}/{target}; wait for its result") from None
+        try:
+            history = json.loads(counter.read_text()) if counter.exists() else []
+            if not isinstance(history, list):
+                raise ValueError("invalid push history")
+            if not history:
+                legacy = store / target.replace("/", "%2F")
+                if legacy.is_file():
+                    old_tip, runs = legacy.read_text().split()
+                    history.append(dict(remote_tip=old_tip, runs=int(runs), reason="imported legacy push gate"))
+            row = history[-1] if history else {}
+            reason = args.new_gate
+            # A bookkeeping-only SHA change is still the same scope. Git's immutable
+            # tree entries cover all files, modes and binary contents without reading blobs.
+            tree = subprocess.check_output(["git", "-C", str(repo), "ls-tree", "-rz", "HEAD"]).split(b"\0")
+            content = hashlib.sha256(b"\0".join(line for line in tree if b"\tdocs/tasks_manager/" not in line)).hexdigest()
+            if reason and (not reason.strip() or row.get("content") == content or row.get("head") == head_sha(repo)):
+                raise GateError("a new scope needs changed reviewed content and an owner's reason")
+            pushed = row.get("remote_tip") != tip and tip != "-" and row.get("head") and subprocess.run(
+                ["git", "-C", str(repo), "merge-base", "--is-ancestor", row["head"], tip], capture_output=True).returncode == 0
+            if reason or not row or pushed:
+                row = dict(remote_tip=tip, runs=0, target=f"{remote}/{target}",
+                           reason=reason or ("destination advanced" if history else "first review"))
+                history.append(row)
+            if row["runs"] >= fix_cap + 1:
+                raise GateError(f"this push gate already had {row['runs']} peer runs; report unresolved items to the owner")
+            row["runs"] += 1
+            row["head"] = head_sha(repo)
+            row["content"] = content
+            with tempfile.NamedTemporaryFile(mode="w", dir=store, delete=False) as handle:
+                json.dump(history, handle)
+            Path(handle.name).replace(counter)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise GateError(f"unreadable push budget in {counter}; inspect the saved history: {exc}") from exc
+        print(f"peer: run {row['runs']} of {fix_cap + 1} in this push gate")
+        yield
 
 
 def caller(from_arg: str | None) -> str | None:
@@ -421,21 +459,48 @@ def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts
     except OSError as exc:
         print(f"at peer run: cannot read --brief: {exc}", file=sys.stderr)
         return 2
-    peer, reason = pick(repo, args.from_cli)
-    if not peer:
-        return _unavailable(reason, repo)
-    cli, model, effort = peer[0], args.model or peer[1], args.effort or peer[2]
-    gate = gate_runs(repo, args.rerun) if args.role == "reviewer" and required(repo) else None
-    if gate and gate[2] > GATE_RERUNS:
-        print(f"at peer run: this push gate already had {gate[2]} peer runs (the first review and {GATE_RERUNS} "
-              "re-runs). Stop and report to the owner (peer-check.md, Push stamp in a required checkout). "
-              "A full-range review of new work is a first review: run it without --rerun.")
+    import push_policy
+    push_review = args.role == "reviewer" and args.gate in ("push", "final")
+    try:
+        target = args.target or _git_out(repo, "symbolic-ref", "--short", "-q", "HEAD")
+        gate = push_policy.resolve(repo, "HEAD", target or "", args.remote, caller(args.from_cli)) if push_review else None
+        if gate:
+            if not target:
+                raise GateError("detached HEAD: supply --target <destination-branch>")
+            if gate["blockers"]:
+                print("BLOCKED: " + "; ".join(gate["blockers"]))
+                return UNAVAILABLE
+            brief += (f"\nProject push gate. Review the committed range {gate['base']}..{gate['sha']} for "
+                      f"{gate['remote']}/{target}. Required perspectives: {', '.join(gate['perspectives']) or 'peer review'}. "
+                      "Inspect that entire range and return a single PASS or FAIL verdict.")
+        peer, reason = pick(repo, args.from_cli)
+        if not peer:
+            return _unavailable(reason, repo)
+        cli, model, effort = peer[0], args.model or peer[1], args.effort or peer[2]
+        guarded = push_review and (bool(gate) or required(repo))
+        with push_reservation(repo, args, gate["fix_cap"] if gate else GATE_RERUNS) if guarded else contextlib.nullcontext():
+            return run_review(args, repo, core_root, brief, cli, model, effort, gate)
+    except push_policy.policy.PolicyError as exc:
+        print(f"BLOCKED: project push policy: {exc}")
+        return UNAVAILABLE
+    except GateError as exc:
+        print(f"at peer run: {exc}")
         return CAPPED
+
+
+def run_review(args, repo, core_root, brief, cli, model, effort, gate):
     env = {DEPTH_ENV: "1"}
     reviewed = head_sha(repo)  # the commit under review; HEAD may move while the peer runs
-    with tempfile.TemporaryDirectory() as tmp:
+    with contextlib.ExitStack() as stack:
+        tmp = stack.enter_context(tempfile.TemporaryDirectory())
+        if gate:
+            common = repo / _git_out(repo, "rev-parse", "--git-common-dir")
+            package = stack.enter_context(tempfile.NamedTemporaryFile(dir=common, suffix=".patch"))
+            package.write(gate["patch"])
+            package.flush()
+            brief += f"\nCommitted diff for that exact range (read this file): {package.name}"
         harness = task_run.Harness(cli, repo, core_root, model, None, None, Path(tmp) / "peer.log",
-                                   args.timeout or 900, None, checks=READ_ONLY_GIT, effort=effort)
+                                   args.timeout or 900, None, effort=effort)
         try:
             message, session = harness.run(args.role, brief, writable=False, env=env)
             if message.strip() and task_run.parse_status(message) == "MISSING":
@@ -447,10 +512,6 @@ def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts
             return _unavailable(str(exc), repo)
     if not message.strip():
         return _unavailable(f"{cli} returned an empty reply", repo)
-    if gate:  # every reply counts, whatever its verdict (peer-check.md)
-        gate[0].parent.mkdir(parents=True, exist_ok=True)
-        gate[0].write_text(f"{gate[1]} {gate[2] + 1}\n", encoding="utf-8")
-        print(f"peer: run {gate[2] + 1} of {GATE_RERUNS + 1} in this push gate")
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(f"Peer: {cli} ({describe(*_codex_defaults(cli, model, effort))}), role {args.role}, {task_run.now_iso()}\n\n"
@@ -474,8 +535,11 @@ def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts
             print("peer: reply has no status line or no verdict, no review stamp")
         elif head_sha(repo) != reviewed:
             print("peer: HEAD changed during the review, no review stamp; review the new HEAD")
-        else:
+        elif args.gate in ("push", "final"):
             stamp_reviewed(repo, reviewed)
+            if gate and gate["sha"] == reviewed:
+                import push_policy
+                push_policy.save(repo, gate, cli, out)
     return 0
 
 
@@ -505,6 +569,11 @@ def build_parser() -> argparse.ArgumentParser:
                                       "high); default is the one in agents.peers, else the CLI's own")
     run.add_argument("--timeout", type=int, help="seconds before the peer is killed "
                                                  f"(default 900; {IMPLEMENTER_TIMEOUT} for --role implementer)")
+    run.add_argument("--gate", choices=("phase", "final", "push"), default="push",
+                     help="only whole-range final/push reviews participate in the push gate")
+    run.add_argument("--remote", help="destination remote for a push review (default: branch remote or origin)")
+    run.add_argument("--target", help="intended destination branch; required on detached HEAD for a required peer")
+    run.add_argument("--new-gate", metavar="OWNER_REASON", help="start a new scope on a changed revision, recording the owner decision")
     run.add_argument("--rerun", action="store_true",
                      help="required checkout: a stamp re-run on a fix diff in the same push gate; a gate allows its "
                           f"first review and {GATE_RERUNS} re-runs, and exit {CAPPED} refuses one more")

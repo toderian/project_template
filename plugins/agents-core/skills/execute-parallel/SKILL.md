@@ -22,6 +22,11 @@ back together.
 Not for: a runtime without subagents (inline), a plan with fewer than two units runnable at once,
 or units whose files overlap. Those go to `agents-core:execute-plan` as they are.
 
+The requesting thread dispatches and reconciles. Assign each checkout operation below to its
+execution worker. Implementers own scoped fixes and independent reviewers own verdicts. Only
+one worker writes each checkout. The integration worker owns worktree creation, merges, tests
+and evidence. A missing worker reports its last checkpoint and parks the affected lane.
+
 ## Process
 
 ### 1. Build the waves
@@ -83,7 +88,7 @@ In the integration checkout, one lane at a time, lowest phase or task id first:
 
 1. `git merge --no-ff <lane branch>`. A merge, not a rebase or squash: the SHAs in the run state stay
    valid.
-2. On a conflict: resolve it yourself only when both sides are additive (two entries in a list or
+2. On a conflict: have the integration worker resolve it only when both sides are additive (two entries in a list or
    registry). Otherwise abort the merge and dispatch a fresh implementer in that lane to rebuild its
    change on the integration branch's current commit; its diff is reviewed again.
 3. Run the full checks after **each** merge, so a failure names its lane. Fix it in that lane's

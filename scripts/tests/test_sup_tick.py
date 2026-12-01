@@ -402,6 +402,9 @@ class Sup(unittest.TestCase):
         text = Path(buf.getvalue().strip()).read_text(); self.assertIn("Use A or B?", text); self.assertIn("recommendation: A", text)
 
     def op_setup(self):
+        subprocess.run(["git", "-C", str(self.hub), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(self.hub), "-c", "user.name=test", "-c", "user.email=t@localhost",
+                        "commit", "-qm", "base", "--allow-empty"], check=True)
         script = Path(self.tmp.name) / "scan.sh"; out = Path(self.tmp.name) / "scan.out"
         script.write_text(f'#!/bin/sh\necho "$@" > {out}\nls "$AGENTS_LEASE_DIR" >> {out}\nexit ${{SCAN_RC:-0}}\n'); script.chmod(0o755)
         Path(self.spec).write_text(json.dumps({"resources": [{"name": "lab", "minutes": 5, "scripts": [str(script)]}]}))

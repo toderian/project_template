@@ -321,7 +321,7 @@ class Done(Base):
 class Measure(Base):
     def test_numbers_come_from_events_queue_ticks_and_touch_log(self):
         st.write_pack(P, {"name": "pk", "tasks": ["TASK-1", "TASK-2"]})
-        st.emit(P, "started", task="TASK-1")
+        st.emit(P, "started", task="TASK-1"); st.emit(P, "started", task="TASK-2")
         self.clock += 60; q1 = st.queue_add(P, "TASK-1", "a?"); st.emit(P, "ask", task="TASK-1", q=q1)
         q2 = st.queue_add(P, "TASK-2", "b?"); st.emit(P, "ask", task="TASK-2", q=q2)
         self.clock += 120; st.queue_close(P, q1, "x", "owner"); st.emit(P, "answered", task="TASK-1", q=q1, by="owner")
@@ -352,6 +352,23 @@ class Measure(Base):
         self.assertIn("owner_touches: 2", self.cli("measure", "--profile", P)[1])
         self.assertEqual(json.loads(self.cli("measure", "--profile", P, "--since", "2999-01-01", "--json")[1])["questions"], 0)
         self.assertEqual(self.cli("measure", "--profile", P, "--since", "yesterday")[0], 2)
+
+    def test_consumed_intervals_have_endpoints_and_unknown_cost_stays_unknown(self):
+        st.emit(P, "started", "TASK-1", "session-1")
+        self.clock += 120; st.emit(P, "need", "TASK-1", "session-1", resource="lab")
+        self.clock += 60; st.emit(P, "granted", "TASK-1", resource="lab", queued=True)
+        self.clock += 120; st.emit(P, "granted", "TASK-1", "session-1", resource="lab", acquired=True)
+        st.emit(P, "restarted", "TASK-1", "session-1", reason="resource")
+        st.emit(P, "need", "TASK-2", "session-2", resource="lab")
+        st.write_pack(P, {"name": "pending", "tasks": ["TASK-1", "TASK-2"]})
+        (st.profile_dir(P) / "ticks.jsonl").write_text('{"cost":0.2,"duration":2}\n{"cost":null}\n')
+        m = dg.measure(P)
+        self.assertIsNone(m["tick_cost_total"])
+        self.assertEqual((m["tick_cost_observed"], m["tick_cost_known"]), (1, 0.2))
+        self.assertIsNone(m["pack_wall_minutes"]["pending"])
+        self.assertEqual(m["intervals"]["resource_wait"], {"observed": 1, "unknown": 1, "minutes_sum": 3.0})
+        self.assertEqual(m["intervals"]["worker_active"], {"observed": 1, "unknown": 1, "minutes_sum": 2.0})
+        self.assertEqual(m["restart_reasons"], {"resource": 1})
 
     def test_since_accepts_any_iso_form(self):
         st.queue_add(P, "TASK-1", "a?")

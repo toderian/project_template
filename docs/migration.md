@@ -139,3 +139,47 @@ If a harness still shows the old skills, they are stale global symlinks — see
 There is nothing to migrate: run `at init` (with the `--with-*` flags you want), add
 `CLAUDE.md`, and remove the template remote (`git remote remove template`, or `templates` —
 check `git remote -v`) if one is set.
+
+### Adopt bounded review requirements
+
+Keep repo instructions for obligations expressed in prose. To make selected requirements checkable,
+copy `plugins/agents-core/seed/review-policy.example.json` into the downstream checkout as
+`.agents/review-policy.json`, adapt it and commit it on the trusted starting revision. Each gate adds
+required perspectives and peer providers. Per-gate fix caps across a hub and code checkout use the
+smaller explicit allowance. Path globs apply to checkout-relative paths. The optional file contains
+inert JSON. `separate_native: true` requires one dedicated native dispatch per named perspective, plus any required peer. Record those perspectives with `--dedicated` after separate workers return. To resume with different committed policy, have the owner reconcile the change and record
+the new pinned revisions. To return to built-in selection, remove the policy before starting a new run.
+
+The delegated execution worker can preview in a hub or solo plan checkout without opening a task:
+
+```bash
+at review-policy --from claude --gate final --code-repo ../code --code-rev <code-base> --hub-rev <hub-base>
+```
+
+Local `at peer enable` records consent separately in each checkout. A required named provider must be
+the opposite CLI, enabled there and available on PATH. The resolver prints provenance, effective
+requirements, available peer and any preflight blockers. Use a separate decision for each code checkout.
+For unknown future edits, omitting `--path` applies all sensitive rules conservatively.
+
+After a fresh independent review the execution worker persists its report under the run directory.
+Pass the same pinned revision arguments on each command:
+
+```bash
+at review-policy --from claude --gate final --prepare --criterion "$task"
+# Dispatch the worker; use the before value returned by the preparation command.
+at review-policy --from claude --gate final --record "$run" --criterion "$task" --before "$before" \
+  --perspective quality --provider codex --report "$run/final-review-peer.md"
+at review-policy --from claude --gate closeout --evidence "$run" --criterion "$task"
+```
+
+The report must pass and match the current code, criteria and reviewed range. A blind spec-validation
+record also requires a fresh public-interface-only dispatch and `--blind`. Native workers attest their
+actual permissions and independence. A prompt alone cannot enforce those capabilities.
+
+Project `push` rules use the destination remote's integration branch. A checkout can pin a different
+trusted ref with `git config --local agents.reviewPolicyBase <ref>`. A required provider or perspective
+needs a passing receipt for the committed range and destination. Obtain it with
+`at peer run --from <claude|codex> --gate push --role reviewer --target <branch> --remote <remote> --brief <path> --out <path>`.
+An eligible whole-range final peer review issues the same receipt. The checkout must enable the peer
+locally. A zero push fix cap allows one dispatch. Use final or closeout gates for blind, unanchored
+or dedicated native obligations, which need their own dispatch contexts.

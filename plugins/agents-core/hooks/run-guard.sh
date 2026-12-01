@@ -82,7 +82,7 @@ write_status() {
     echo "transcript=$(printf '%s' "${INPUT}" | jq -r '.transcript_path // ""' | ascii)"
     echo "mode=$(printf '%s' "${INPUT}" | jq -r '.permission_mode // ""' | ascii)"
   } > "${tmp}"; } 2>/dev/null && mv -f "${tmp}" "${MARKER}.status" 2>/dev/null || rm -f "${tmp}"
-  sup_signal "$1"
+  sup_signal "$1" "${text}"
   notify_owner "$1" "${text}"
 }
 
@@ -104,7 +104,8 @@ sup_signal() {
   local what=() out
   case "$1" in
     DONE) what=(done close_questions=moot) ;;  # the registry side closes this session's open questions as moot
-    BLOCKED|GAVE_UP|EMPTY) what=(stopped "status=$1") ;;
+    BLOCKED) what=(stopped "status=$1" "reason=$2") ;;
+    GAVE_UP|EMPTY) what=(stopped "status=$1") ;;
     *) return 0 ;;
   esac
   out=$(sup_event "${what[@]}") && [ "${out}" = watcher ] && SUP_HANDLED=1

@@ -37,7 +37,7 @@ Scope fence: <files/dirs you may touch>. Nothing else. Do not commit or stage. D
 Do not read AGENTS.md, CLAUDE.md, or other skills.
 Interfaces and rulings from earlier phases are in the brief's orchestrator notes; honour them.
 Start the report with a ## Test plan before writing code: one row per behaviour in the phase checklist -> the single lowest layer that proves it -> test name(s); a test outside the plan needs a one-line reason; fixtures listed with expected size, one of 500 lines or more needs a reason.
-Run the checks named in the brief and the tests of the files you touched, and record real output in the report. Do not run the whole test suite: the orchestrator runs it once, before the commit. Do not start a command you expect to run longer than two minutes: name it in your reply and the orchestrator runs it.
+Run the checks named in the brief and the tests of the files you touched, and record real output in the report. Do not run the whole test suite: the execution worker runs it once, before the commit. Do not start a command you expect to run longer than two minutes: name it in your reply and the execution worker runs it.
 Model hint: <Opus (the card default; Sonnet for a mechanical phase), medium effort | Opus, high effort for round 3>.
 End with the ## Status: block (DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED) and the Report: line.
 ```
@@ -121,7 +121,7 @@ Brief and scope fence are unchanged: docs/tasks_manager/_runs/<TASK-ID>/phase-N/
 Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/report-fix-<R>.md
 Prefer a fix that restructures or deletes over one that adds a flag, ref, effect, lock or retry; if you add one anyway, say in the report why the structure cannot absorb it.
 Do not commit. Do not widen the scope; report NEEDS_CONTEXT if a finding cannot be fixed inside it.
-Run the checks named in the brief and the tests of the files you touched, and record real output in the report. Do not run the whole test suite: the orchestrator runs it once, before the commit. Do not start a command you expect to run longer than two minutes: name it in your reply and the orchestrator runs it.
+Run the checks named in the brief and the tests of the files you touched, and record real output in the report. Do not run the whole test suite: the execution worker runs it once, before the commit. Do not start a command you expect to run longer than two minutes: name it in your reply and the execution worker runs it.
 End with the ## Status: block and the Report: line.
 ```
 
@@ -171,7 +171,7 @@ Acceptance criteria:
 - Phase commits are scoped and do not include unrelated cleanup.
 - No blocking regressions, security issues, or maintainability problems remain.
 Context: <plan/task file>, docs/tasks_manager/_runs/<TASK-ID>/state.md (rulings are decisions, not defects),
-git diff <base_rev>..HEAD.
+docs/tasks_manager/_runs/<TASK-ID>/final/diff.patch (range <base_rev>..HEAD).
 Size: docs/tasks_manager/_runs/<TASK-ID>/size.md (whole run; Flagged: lines need a reason, including fixture and test-ratio flags. An unjustified fixture or test-ratio flag is critical (FAIL), stricter than a code flag: bulk data growth has no logic to review. Redundant tests across layers are findings). One pass across all phases for tests duplicated between phases and fixtures duplicating each other; findings go into the one fix wave.
 Consequence checklist: each item is answered in `## Evidence` as one line, or `n/a: <why>`:
 1. every caller of a function whose signature, return values or errors changed;
@@ -190,13 +190,13 @@ the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 
 ## Final review 2, unanchored (step 7, either mode, `Stage: both`, the final `reviewer`)
 
 Reviewer 2 gets no plan, design, `Ruling:` lines or state file, so it cannot check conformance to
-decisions that may themselves be wrong: it looks for what breaks. Fill the goal sentence and the base revision yourself;
+decisions that may themselves be wrong: it looks for what breaks. The execution worker supplies the goal sentence and reviewed range;
 do not add context.
 
 ```text
 Stage: both
 Task description: <one sentence: the goal of the whole task>. Find what breaks.
-Diff: git diff <base_rev>..HEAD
+Diff: docs/tasks_manager/_runs/<TASK-ID>/final/diff.patch (range <base_rev>..HEAD)
 Consequence checklist: each item is answered in `## Evidence` as one line, or `n/a: <why>`:
 1. every caller of a function whose signature, return values or errors changed;
 2. the full behaviour of helpers the change starts relying on (fallthrough and default branches);
@@ -217,7 +217,7 @@ the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 
 Stage: simplicity
 Task description: Review the completed execution of this approved plan for avoidable complexity.
 Judge only avoidable complexity: duplicated wiring, guards coordinating other guards, abstractions with one caller, files that grew in a phase meant to shrink them, one behaviour tested at several layers, near-duplicate cases, fixtures that copy derived data. Tag each finding delete | shrink | reuse | yagni. Verdict FAIL when a flagged file, fixture or test ratio has no justification in the task file, the run ledger or the reports, or when the code net exceeds a Shape: line the plan states.
-Context: <plan/task file>, docs/tasks_manager/_runs/<TASK-ID>/state.md, git diff <base_rev>..HEAD.
+Context: <plan/task file>, docs/tasks_manager/_runs/<TASK-ID>/state.md, docs/tasks_manager/_runs/<TASK-ID>/final/diff.patch (range <base_rev>..HEAD).
 Size: docs/tasks_manager/_runs/<TASK-ID>/size.md
 Scope fence: read-only; do not edit files.
 Model hint: Opus, highest effort.
@@ -230,5 +230,5 @@ the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 
 Recorded in `state.md`, one per finding left open at the cap:
 
 ```text
-Ruling: <finding, ≤ 1 line> — <fixed by orchestrator | accepted as-is | parked: <why>> — cost if wrong: <one clause>
+Ruling: <finding, ≤ 1 line> — <fixed by assigned worker | accepted as-is | parked: <why>> — cost if wrong: <one clause>
 ```

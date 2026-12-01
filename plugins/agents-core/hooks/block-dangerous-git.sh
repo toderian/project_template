@@ -133,6 +133,13 @@ is_protected() {
 # unchanged keeps the stamp. Same computation as peer.py patch_id. $1 is the ref being pushed (HEAD
 # when none is named); `dir` is the caller's checkout directory. With an empty diff, commits after a
 # stamped one that change only docs/tasks_manager/ (run state, rulings, ledgers) keep that stamp.
+project_push_review() {
+  [ -z "$PUSH_DELETE" ] || return 0
+  local reason
+  reason=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/push_policy.py" "$dir" "${1:-HEAD}" "$2" "$PUSH_REMOTE" 2>&1) \
+    || deny_push "$reason"
+}
+
 require_review() {
   local ref="${1:-HEAD}" sha common base i files pid b r mb
   [ -z "$PUSH_DELETE" ] || return 0  # deleting a remote branch pushes no commit
@@ -202,6 +209,7 @@ stack_lease_ok() {
 
 require_confirmed() {
   local target="$1" confirmed="$2"
+  project_push_review "$PUSH_SRC" "$target"
   is_protected "$target" || { require_review "$PUSH_SRC"; return 0; }
   [ "$confirmed" = "$target" ] && return 0
   deny_push "push to protected branch '$target'. Ask the user in chat first. Only after an explicit yes, rerun as 'git -c ${CONFIRM_KEY}=${target} push <remote> ${target}'; the user then confirms a second time in the permission prompt."
@@ -211,6 +219,7 @@ check_push_segment() {
   local -a tok
   read -ra tok <<< "$1"
   local n=${#tok[@]} i=0 dir="$PUSH_DIR" confirmed="" tags_only="" arg dst
+  local PUSH_REMOTE="" delete_all=""
   PUSH_SRC=HEAD; PUSH_DELETE=""
   local -a positional=()
   local lease_branch=""
@@ -224,6 +233,8 @@ check_push_segment() {
   if [ -n "$lease_branch" ]; then
     PROTECTED_BRANCHES=$(git -C "$dir" config --get agents.protectedBranches 2>/dev/null || echo "main master develop")
     stack_lease_ok "$lease_branch" || deny_push "force push is never allowed; the one exception is 'at pr stack --push' of a plain branch name in a Stack: line of this session's armed run (not the default, an integration or a protected branch), from a checkout whose origin/HEAD resolves (git remote set-head origin --auto)."
+    PUSH_REMOTE=origin
+    project_push_review "$lease_branch" "$lease_branch"
     require_review "$lease_branch"
     return 0
   fi
@@ -252,8 +263,10 @@ check_push_segment() {
       --force*|+*) deny_push "force push is never allowed." ;;
       --all|--mirror|--branches) deny_push "'$arg' may reach a protected branch; push one named branch at a time." ;;
       --tags) tags_only=1 ;;
-      --delete|-d) PUSH_DELETE=1 ;;
-      -o|--push-option|--repo|--receive-pack|--exec) i=$((i + 1)) ;;
+      --delete|-d) delete_all=1 ;;
+      --repo) i=$((i + 1)); PUSH_REMOTE="${tok[i]}" ;;
+      --repo=*) PUSH_REMOTE="${arg#--repo=}" ;;
+      -o|--push-option|--receive-pack|--exec) i=$((i + 1)) ;;
       --) ;;
       --*) ;;
       -*) case "$arg" in *f*) deny_push "force push is never allowed." ;; esac ;;
@@ -262,6 +275,12 @@ check_push_segment() {
     i=$((i + 1))
   done
 
+  if [ -n "$PUSH_REMOTE" ]; then
+    positional=("$PUSH_REMOTE" "${positional[@]}")
+  else
+    PUSH_REMOTE="${positional[0]:-}"
+  fi
+  PUSH_DELETE="$delete_all"
   if [ "${#positional[@]}" -le 1 ]; then
     [ -n "$tags_only" ] && return 0
     # No refspec: git picks the target from HEAD, upstream and push config.
@@ -281,6 +300,7 @@ check_push_segment() {
   fi
 
   for arg in "${positional[@]:1}"; do
+    PUSH_DELETE="$delete_all"
     dst="${arg##*:}"
     case "$arg" in :*) PUSH_DELETE=1 ;; esac  # `:branch` deletes the remote branch
     PUSH_SRC="${arg%%:*}"; [ -n "$PUSH_SRC" ] || PUSH_SRC=HEAD

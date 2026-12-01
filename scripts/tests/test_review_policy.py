@@ -1,0 +1,307 @@
+"""Cross-checkout resolution, reviewed input binding, archive handoff and atomic push limits."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+LIB = Path(__file__).resolve().parents[2] / "plugins/agents-core/lib"
+sys.path.insert(0, str(LIB))
+import peer
+import review_policy as policy
+import task_report
+
+
+class ReviewPolicy(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.hub, self.code = [self.root / name for name in ("hub", "code")]
+        for repo in (self.hub, self.code):
+            repo.mkdir()
+            self.git(repo, "init", "-qb", "main")
+            self.git(repo, "config", "user.name", "test")
+            self.git(repo, "config", "user.email", "test@local")
+            self.git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+        self.task = self.hub / "docs/tasks_manager/_todos/X-001-F_example.md"
+        self.task.parent.mkdir(parents=True)
+        self.task.write_text("# Example\n### Acceptance criteria\n- [ ] Works.\n\n## Completion summary\nDone.\n")
+        self.run = self.hub / "docs/tasks_manager/_runs/X-001"
+        self.run.mkdir(parents=True)
+        self.pass_report = self.run / "final-review-peer.md"
+        self.pass_report.write_text("Peer: codex (model test), role reviewer\n## Status: DONE\n## Verdict: PASS\n")
+        self.which = patch("peer.shutil.which", return_value="/fake/bin")
+        self.which.start()
+        self.addCleanup(self.which.stop)
+
+    def git(self, repo, *argv):
+        return subprocess.check_output(["git", "-C", str(repo), *argv], text=True).strip()
+
+    def install(self, repo, gates, sensitive=None):
+        target = repo / policy.POLICY
+        target.parent.mkdir(exist_ok=True)
+        target.write_text(json.dumps({"version": 1, "gates": gates, "sensitive": sensitive or []}))
+        self.git(repo, "add", policy.POLICY)
+        self.git(repo, "commit", "-qm", "owner policy")
+        return self.git(repo, "rev-parse", "HEAD")
+
+    def test_native_repair_and_successor_plan_share_finite_allowance_without_task_ledger(self):
+        repo = self.code
+        at = str(LIB.parent / "bin/at")
+        def objective(*args):
+            return subprocess.run([at, "task", "objective", *args], cwd=repo, capture_output=True, text=True)
+        plans = repo / "docs/_plans"
+        plans.mkdir(parents=True)
+        for slug in ("original", "successor"):
+            (plans / (slug + ".md")).write_text("# An existing standalone plan\n")
+        self.assertNotEqual(objective("status", "../non-plan").returncode, 0)
+        rev = self.install(repo, {"final": {"fix_cap": 1}})
+        gate = ["--gate", "final", "--from", "codex", "--code-rev", rev, "--hub-rev", rev, "--limit", "3"]
+        def reserve(slug, key):
+            return objective("reserve", slug, "--key", key, *gate)
+        self.assertEqual(reserve("original", "a").returncode, 0)
+        self.assertEqual(reserve("original", "a").returncode, 4)
+        self.assertEqual(reserve("original", "b").returncode, 4)
+        self.assertEqual(objective("link", "successor", "original", "--reason", "same acceptance").returncode, 0)
+        self.assertEqual(reserve("successor", "b").returncode, 4)
+        report = plans / "_runs/original/fix.md"
+        report.write_text("## Status: DONE\nWorker corrected the fixture.\n")
+        self.assertEqual(objective("finish", "successor", "--gate", "final", "--key", "a",
+                                   "--report", str(report)).returncode, 0)
+        self.assertEqual(reserve("successor", "a").returncode, 3)
+        self.assertEqual(reserve("successor", "b").returncode, 1)
+        self.assertEqual(objective("extend", "successor", "--gate", "final", "--extra", "1",
+                                   "--reason", "confirmed new consumer", "--authorized-by", "owner").returncode, 0)
+        self.assertEqual(reserve("successor", "b").returncode, 0)
+        self.assertFalse((repo / "docs/tasks_manager").exists())
+
+    def test_strict_hub_with_sensitive_sibling_and_consent(self):
+        self.install(self.hub, {"phase": {"fix_cap": 2, "providers": ["codex"]}})
+        rev = self.install(self.code, {"phase": {"fix_cap": 1}}, [
+            {"path": "src/auth/*", "gates": {"phase": {"perspectives": ["security"]}}}])
+        def resolve(caller, path):
+            return policy.resolve(self.code, self.hub, code_rev=rev, gate="phase", caller=caller, paths=[path])
+        self.assertTrue(resolve("claude", "docs/note")["blockers"])
+        self.git(self.code, "config", "agents.peers", "codex")
+        doc = resolve("claude", "docs/note")
+        self.assertEqual((doc["perspectives"], doc["fix_cap"], doc["blockers"]), ([], 1, []))
+        self.assertTrue(resolve("codex", "src/auth/key")["blockers"])
+        self.assertEqual(resolve("claude", "src/auth/key")["perspectives"], ["security"])
+        (self.code / policy.POLICY).write_text('{"version":1,"gates":{}}')
+        self.assertEqual(resolve("claude", "src/auth/key")["perspectives"], ["security"])
+        self.assertEqual(policy.resolve(self.hub, gate="phase", caller="claude")["fix_cap"], 2)
+        self.git(self.code, "commit", "-qam", "changed policy")
+        self.assertIn("changed after", resolve("claude", "docs/note")["blockers"][0])
+
+    def test_report_tamper_inputs_and_independent_blind_requirement(self):
+        self.install(self.hub, {"final": {"perspectives": ["quality"], "providers": ["codex"]},
+                                "closeout": {"perspectives": ["quality", "blind"]}})
+        self.git(self.code, "config", "agents.peers", "codex")
+        decision = policy.resolve(self.code, self.hub, caller="claude")
+        closeout = policy.resolve(self.code, self.hub, caller="claude", gate="closeout")
+        before = policy.coverage(decision, self.task)
+        policy.record(decision, self.run, "quality", "codex", self.pass_report, self.task, before=before)
+        self.assertEqual(policy.missing(decision, self.run, self.task), [])
+        self.assertEqual(policy.missing(closeout, self.run, self.task), ["blind"])
+        self.task.write_text(self.task.read_text().replace("[ ]", "[x]"))
+        self.assertEqual(policy.coverage(decision, self.task), before)
+        (self.code / "extra").write_text("new input")
+        with self.assertRaisesRegex(policy.PolicyError, "changed during dispatch"):
+            policy.record(decision, self.run, "quality", "codex", self.pass_report, self.task, before=before)
+        (self.code / "extra").unlink()
+        with self.assertRaisesRegex(policy.PolicyError, "separate fresh"):
+            policy.record(closeout, self.run, "blind", "codex", self.pass_report, self.task, blind=True)
+        self.pass_report.write_text("## Status: DONE\n## Verdict: FAIL\n## Verdict: PASS\n")
+        self.assertFalse(policy.passed(self.pass_report))
+        self.assertEqual(policy.missing(decision, self.run, self.task), ["quality", "provider:codex"])
+
+    def test_strict_native_perspectives_cannot_be_filled_by_one_combined_reviewer(self):
+        self.install(self.code, {"final": {"perspectives": ["spec", "quality"], "providers": ["codex"],
+                                            "separate_native": True}})
+        self.git(self.code, "config", "agents.peers", "codex")
+        decision = policy.resolve(self.code, self.hub, caller="claude")
+        policy.record(decision, self.run, "quality", "codex", self.pass_report, self.task)
+        self.assertEqual(policy.missing(decision, self.run, self.task), ["quality", "spec"])
+        for stage in ("spec", "quality"):
+            native = self.run / (stage + ".md")
+            native.write_text("## Status: DONE\n## Verdict: PASS\n")
+            policy.record(decision, self.run, stage, "claude", native, self.task, dedicated=True)
+        self.assertEqual(policy.missing(decision, self.run, self.task), [])
+
+    def test_standalone_plan_checkoff_preserves_evidence_but_editing_its_goal_reopens_it(self):
+        plan = self.hub / "docs/_plans/standalone.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("# Plan\n\n## Acceptance criteria\n- [ ] Seven words.\n")
+        decision = policy.resolve(self.hub, caller="codex")
+        before = policy.coverage(decision, plan)
+        plan.write_text(plan.read_text().replace("[ ]", "[x]") + "\n## Completion summary\nVerified.\n")
+        self.assertEqual(policy.coverage(decision, plan), before)
+        plan.write_text(plan.read_text().replace("Seven", "Eight"))
+        self.assertNotEqual(policy.coverage(decision, plan), before)
+
+    def test_parallel_dispatch_report_counts_each_id_once_and_preserves_privacy(self):
+        d = self.run / "phase-1/dispatches"
+        d.mkdir(parents=True)
+        event = dict(id="r1", role="reviewer", status="completed", started="2026-01-01T10:00:00+00:00",
+                     finished="2026-01-01T10:01:00+00:00", elapsed_seconds=60, reply="private")
+        for marker in ("copy1", "copy2"):
+            (d / (marker + ".json")).write_text(json.dumps(event))
+        (d / "third.json").write_text(json.dumps(dict(event, id="r2")))
+        summary = "\n".join(task_report.activity(self.run))
+        self.assertIn("Dispatches: 2", summary)
+        self.assertIn("60.0s.", summary)
+        self.assertIn("120.0s over 2/2", summary)
+        self.assertIn("unknown; coverage 0/2", summary)
+        self.assertNotIn("private", summary)
+
+    def test_project_push_gate_reserves_and_checks_same_range_and_destination(self):
+        self.install(self.code, {"push": {"fix_cap": 0, "providers": ["codex"], "perspectives": ["quality"]}})
+        self.git(self.code, "checkout", "-qb", "feature")
+        (self.code / "change").write_text("one")
+        self.git(self.code, "add", "change")
+        self.git(self.code, "commit", "-qm", "change")
+        command = ["run", "--from", "claude", "--role", "reviewer", "--gate", "push",
+                   "--brief", str(self.task), "--out", str(self.root / "reply")]
+        hook = LIB.parent / "hooks/block-dangerous-git.sh"
+        def push(refspec, remote="origin", cwd=None):
+            command = f"git push {remote} {refspec}"
+            return subprocess.run([hook], input=json.dumps({"tool_input": {"command": command}, "cwd": str(cwd or self.code)}),
+                                  capture_output=True, text=True)
+        for manifest in ("hooks.json", "hooks.codex.json"):
+            self.assertIn("block-dangerous-git.sh", (hook.parent / manifest).read_text())
+        self.assertIn("missing passing project push review", push("feature").stderr)
+        (self.code / "nested").mkdir()
+        self.assertEqual(push("feature", cwd=self.code / "nested").returncode, 2)
+        with patch.object(peer.task_run.Harness, "run", return_value=("## Status: DONE\n## Verdict: PASS", None)) as run:
+            self.assertEqual(peer.main(command, self.code, LIB.parent), peer.UNAVAILABLE)
+            run.assert_not_called()
+            self.git(self.code, "config", "agents.peers", "codex")
+            self.assertEqual(peer.main(command, self.code, LIB.parent), 0)
+            self.assertIn("quality", run.call_args.args[1])
+            self.assertIn("committed range", run.call_args.args[1])
+            self.assertEqual(peer.main(command, self.code, LIB.parent), peer.CAPPED)
+            self.assertEqual(run.call_count, 1)
+        self.assertEqual(push("feature").returncode, 0)
+        self.assertEqual(push("feature:other").returncode, 2)
+        self.assertEqual(push("feature", "other").returncode, 2)
+        (self.code / "change").write_text("two")
+        self.git(self.code, "commit", "-qam", "late")
+        self.assertEqual(push("feature").returncode, 2)
+
+    def test_project_push_failure_and_unsupported_requirement_do_not_stamp(self):
+        import push_policy
+        self.install(self.code, {"push": {"providers": ["codex"]}})
+        self.git(self.code, "config", "agents.peers", "codex")
+        self.git(self.code, "checkout", "-qb", "feature")
+        cmd = ["run", "--from", "claude", "--role", "reviewer", "--gate", "push",
+               "--brief", str(self.task), "--out", str(self.root / "reply")]
+        with patch.object(peer.task_run.Harness, "run", return_value=("## Status: DONE\n## Verdict: FAIL", None)):
+            self.assertEqual(peer.main(cmd, self.code, LIB.parent), 0)
+        with self.assertRaisesRegex(policy.PolicyError, "missing passing"):
+            push_policy.admit(self.code, "HEAD", "feature", "origin")
+        self.git(self.code, "checkout", "main")
+        self.install(self.code, {"push": {"perspectives": ["blind"]}})
+        with self.assertRaisesRegex(policy.PolicyError, "final/closeout"):
+            push_policy.admit(self.code, "HEAD", "feature", "origin")
+
+    def test_atomic_push_cap_detached_and_crashed_dispatch(self):
+        args = argparse.Namespace(target=None, new_gate=None)
+        with peer.push_reservation(self.code, args):
+            with self.assertRaisesRegex(peer.GateError, "in progress"):
+                with peer.push_reservation(self.code, args):
+                    self.fail("overlapping owner")
+        script = ("import os,sys; from pathlib import Path; from types import SimpleNamespace; import peer; "
+                  "gate=peer.push_reservation(Path(sys.argv[1]),SimpleNamespace(target=None,new_gate=None)); "
+                  "gate.__enter__(); os._exit(17)")
+        proc = subprocess.run([sys.executable, "-c", script, str(self.code)], env={**os.environ, "PYTHONPATH": str(LIB)})
+        self.assertEqual(proc.returncode, 17)
+        self.git(self.code, "checkout", "-q", "--detach")
+        with self.assertRaisesRegex(peer.GateError, "detached HEAD"):
+            with peer.push_reservation(self.code, args):
+                self.fail()
+        args.target = "main"
+        with peer.push_reservation(self.code, args):
+            pass
+        with self.assertRaisesRegex(peer.GateError, "already had 3"):
+            with peer.push_reservation(self.code, args):
+                self.fail()
+
+    def test_two_declared_siblings_keep_distinct_baselines_receipts_and_commits(self):
+        other = self.hub.parent / "other"
+        other.mkdir()
+        self.git(other, "init", "-qb", "main")
+        self.git(other, "config", "user.name", "test")
+        self.git(other, "config", "user.email", "test@local")
+        self.git(other, "commit", "-qm", "other base", "--allow-empty")
+        (self.hub / ".local").mkdir()
+        (self.hub / ".local/repos.map").write_text(f"first: {self.code}\nsecond: {other}\n")
+        (self.hub / ".gitignore").write_text(".local/\n")
+        self.task.write_text("| Field | Value |\n|---|---|\n| Repos | first, second |\n" + self.task.read_text())
+        self.git(self.hub, "add", ".gitignore", str(self.task))
+        self.git(self.hub, "commit", "-qm", "task")
+        hub_base = self.git(self.hub, "rev-parse", "HEAD")
+        receipts, commits = [], []
+        for repo in [self.code, other]:
+            start = self.install(repo, {"final": {"perspectives": ["quality"]}})
+            (repo / "guide").write_text("guide")
+            self.git(repo, "add", "guide"); self.git(repo, "commit", "-qm", "docs: X-001 guide")
+            commits.append(self.git(repo, "rev-parse", "--short", "HEAD"))
+            report = self.run / (repo.name + "-quality.md")
+            report.write_text("## Status: DONE\n## Verdict: PASS\n")
+            d = policy.resolve(repo, self.hub, code_rev=start, hub_rev=hub_base, caller="claude")
+            policy.record(d, self.run, "quality", "claude", report, self.task)
+            receipts.append((repo, start, d))
+        state = self.run / "state.md"
+        state.write_text(f"---\ntask: X-001\nruntime: claude\nbase_rev: {hub_base}\n---\n" + "".join(
+            f"| {n} | committed | 1 | PASS | PASS | n/a | 0 | {sha} | worker |\n" for n, sha in enumerate(commits, 1)))
+        task_report.archive_evidence(self.hub, "X-001")
+        for (repo, start, d), sha, slug in zip(receipts, commits, ("first", "second")):
+            self.assertIn(f"Review base: {slug} {start}", self.task.read_text())
+            self.assertIn(f"Commit: {slug} {sha}", self.task.read_text())
+            self.assertEqual(policy.archive_missing(self.hub, self.task.read_text(), d), [])
+        (other / "guide").write_text("changed")
+        self.assertEqual(policy.archive_missing(self.hub, self.task.read_text(), receipts[1][2]), ["quality"])
+        self.assertEqual(policy.archive_missing(self.hub, self.task.read_text(), receipts[0][2]), [])
+
+    def test_archive_survives_move_and_rejects_late_code(self):
+        base = self.install(self.code, {"final": {"perspectives": ["quality"]},
+                                        "closeout": {"perspectives": ["quality"]}})
+        hub_base = self.git(self.hub, "rev-parse", "HEAD")
+        (self.code / "lib").write_text("first")
+        self.git(self.code, "add", "lib")
+        self.git(self.code, "commit", "-qm", "feat: X-001 first")
+        phase = self.git(self.code, "rev-parse", "--short", "HEAD")
+        (self.code / "lib").write_text("repair")
+        self.git(self.code, "commit", "-qam", "fix: X-001 review repair")
+        fix = self.git(self.code, "rev-parse", "HEAD")
+        (self.run / "state.md").write_text(f"---\ntask: X-001\nruntime: claude\nbase_rev: {hub_base}\nhub_policy_rev: {hub_base}\n"
+            f"code_repo: {self.code}\ncode_policy_rev: {base}\n---\n| 1 | committed | 1 | PASS | PASS | n/a | 0 | {phase} | worker |\n")
+        decision = policy.resolve(self.code, self.hub, caller="claude", code_rev=base, hub_rev=hub_base)
+        policy.record(decision, self.run, "quality", "codex", self.pass_report, self.task)
+        task_report.archive_evidence(self.hub, "X-001")
+        live = task_report.build(self.hub, "X-001", None)[1]
+        import shutil
+        shutil.rmtree(self.run)
+        dest = self.task.parent.parent / "_todos_archived" / self.task.name
+        dest.parent.mkdir()
+        self.task.rename(dest)
+        self.git(self.hub, "add", ".")
+        self.git(self.hub, "commit", "-qm", "archive")
+        archived = task_report.build(self.hub, "X-001", None)[1]
+        for report in (live, archived):
+            self.assertIn(f"code@{phase}", report)
+            self.assertIn(f"code@{fix}", report)
+        heads = {str(self.code): "HEAD", str(self.hub): "HEAD"}
+        self.assertEqual(policy.archive_missing(self.hub, dest.read_text(), decision, heads=heads), [])
+        (self.code / "lib").write_text("late")
+        self.git(self.code, "commit", "-qam", "late alteration")
+        self.assertEqual(policy.archive_missing(self.hub, dest.read_text(), decision, heads=heads), ["quality"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -67,6 +67,68 @@ class Land(Base):
         msg = g(self.hub, "log", "-1", "--format=%B").stdout
         self.assertTrue(msg.startswith("feat: TST-001 Add thing"), msg); self.assertIn("Task: TST-001\nArchive: refs/archive/task/TST-001", msg)
 
+    def test_landing_requires_archive_evidence_and_resolved_acceptance(self):
+        write(self.hub / ".agents/review-policy.json", json.dumps({"version": 1, "gates": {"final": {"perspectives": ["blind"]}}}))
+        g(self.hub, "add", ".agents"); g(self.hub, "commit", "-qm", "owner review requirement")
+        wt = self.task("TST-001")
+        self.refused("TST-001", "lacks archived evidence: blind")
+        path = wt / ARCH / "TST-001-F_x.md"
+        write(path, path.read_text() + "\n### Acceptance criteria\n- [ ] original goal\n")
+        g(wt, "commit", "-qam", "unresolved criterion")
+        self.refused("TST-001", "unchecked acceptance item")
+
+    def test_checkout_local_peer_requirement_cannot_land_without_evidence(self):
+        g(self.hub, "config", "--local", "agents.peerRequired", "true")
+        self.task("TST-001")
+        self.refused("TST-001", "lacks archived evidence: provider:peer")
+
+    def test_destination_moved_while_waiting_for_lease_preserves_branch_and_worktree(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+        sys.path.insert(0, str(SUP.parent))
+        import sup
+        wt = self.task("TST-001")
+        real_lease = sup._with_lease
+        def land_after_other_commit(name, fn, task):
+            write(self.hub / "unrelated.md", "An independent change.\n")
+            g(self.hub, "add", "unrelated.md")
+            g(self.hub, "commit", "-qm", "unrelated change")
+            return real_lease(name, fn, task)
+        err = StringIO()
+        with patch.dict(os.environ, self.env, clear=True), patch.object(sup, "_with_lease", land_after_other_commit), redirect_stderr(err):
+            self.assertEqual(sup.main(["land", "TST-001", "--repo", str(self.hub)]), 3)
+        self.assertIn("destination or task branch changed", err.getvalue())
+        self.assertEqual(g(self.hub, "log", "-1", "--format=%s").stdout.strip(), "unrelated change")
+        self.assertTrue(wt.exists())
+        self.assertEqual(g(wt, "branch", "--show-current").stdout.strip(), "task/TST-001")
+
+    def test_landing_validates_conflict_free_destination_changes_against_reviewed_snapshot(self):
+        lib = ROOT / "plugins/agents-core/lib"
+        sys.path.insert(0, str(lib))
+        import review_policy, task_report
+        write(self.hub / ".agents/review-policy.json", json.dumps({"version": 1, "gates": {"final": {"perspectives": ["quality"]}}}))
+        taskfile = f"{TODO}/TST-001-F_x.md"
+        write(self.hub / taskfile, "## Change docs\n\n### Acceptance criteria\n- [x] Docs checked.\n\n## Completion summary\nDone.\n")
+        g(self.hub, "add", "-A"); g(self.hub, "commit", "-qm", "policy")
+        start = g(self.hub, "rev-parse", "HEAD").stdout.strip()
+        wt = pathlib.Path(self.sup("worktree", "TST-001").stdout.strip())
+        write(wt / "guide", "approved")
+        g(wt, "add", "guide"); g(wt, "commit", "-qm", "docs: TST-001 guide")
+        path = wt / "docs/tasks_manager/_runs/TST-001"
+        write(path / "state.md", f"---\ntask: TST-001\nruntime: claude\nbase_rev: {start}\n---\n")
+        write(path / "final-quality.md", "## Status: DONE\n## Verdict: PASS\n")
+        decision = review_policy.resolve(wt, wt, code_rev=start, hub_rev=start, caller="claude")
+        review_policy.record(decision, path, "quality", "claude", path / "final-quality.md", wt / taskfile)
+        task_report.archive_evidence(wt, "TST-001")
+        (wt / ARCH).mkdir(parents=True)
+        (wt / taskfile).rename(wt / ARCH / pathlib.Path(taskfile).name)
+        shutil.rmtree(path)
+        g(wt, "add", "-A"); g(wt, "commit", "-qm", "closeout")
+        self.assertEqual(self.sup("land", "TST-001", "--dry-run").returncode, 0)
+        write(self.hub / "setup.txt", "new prerequisite"); g(self.hub, "add", "setup.txt"); g(self.hub, "commit", "-qm", "new default")
+        self.refused("TST-001", "update task/TST-001 with main")
+
     def test_conventional_title_keeps_its_type(self):
         self.task("TST-001", title="fix: Repair thing"); self.assertEqual(self.sup("land", "TST-001").returncode, 0)
         self.assertTrue(g(self.hub, "log", "-1", "--format=%s").stdout.startswith("fix: TST-001 Repair thing"))
@@ -311,7 +373,7 @@ class Land(Base):
 
     def archive(self, wt, line):
         src = next((wt / TODO).glob("TST-001-*.md")); text = re.sub(r"(\| Status\s+\| )open", r"\1done", src.read_text())
-        write(wt / ARCH / src.name, text); src.unlink()
+        write(wt / ARCH / src.name, text.replace("- [ ]", "- [x]")); src.unlink()
         write(wt / "docs/tasks_manager/_done.md", line + "\n"); g(wt, "add", "-A"); g(wt, "commit", "-q", "-m", "close out")
 
     def test_generated_ledger_conflict_is_rebuilt(self):
@@ -329,7 +391,7 @@ class Land(Base):
     def close_synced(self, tid, extra=""):
         """A task worktree that archives `tid` (with `extra` appended) and commits the synced ledgers, as complete-task does."""
         wt = pathlib.Path(self.sup("worktree", tid).stdout.strip()); src = next((wt / TODO).glob(f"{tid}-*.md"))
-        write(wt / ARCH / src.name, re.sub(r"(\| Status\s+\| )open", r"\1done", src.read_text()) + extra); src.unlink()
+        write(wt / ARCH / src.name, re.sub(r"(\| Status\s+\| )open", r"\1done", src.read_text()).replace("- [ ]", "- [x]") + extra); src.unlink()
         subprocess.run([sys.executable, str(SYNC), "--root", str(wt)], check=True, capture_output=True)
         g(wt, "add", "-A"); g(wt, "commit", "-q", "-m", f"close {tid}")
         return wt

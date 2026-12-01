@@ -34,6 +34,16 @@ class Event(unittest.TestCase):
                          ("TASK-1", self.S, "Q1", "BLOCKED"))
         self.assertNotIn("env_task", events[0])  # env and row agree: no field
 
+    def test_identical_blocked_stop_emits_one_owner_notice_event(self):
+        st.set_worker("p1", self.S, task="TASK-1", state="running")
+        for _ in range(3):
+            result = self.run_event("stopped", "--session", self.S, "status=BLOCKED", "reason=review allowance exhausted")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        events = st.events_since("p1", 0)
+        self.assertEqual(len(events), 1); self.assertEqual(events[0]["reason"], "review allowance exhausted")
+        self.assertEqual(self.run_event("stopped", "--session", self.S, "status=BLOCKED", "reason=changed decision").returncode, 0)
+        self.assertEqual(len(st.events_since("p1", 0)), 2)
+
     def test_done_with_close_questions_closes_only_this_workers_own_open_questions(self):
         st.set_worker("p1", self.S, task="TASK-1")
         mine = st.queue_add("p1", "TASK-1", "which?"); other = st.queue_add("p1", "TASK-2", "what?")

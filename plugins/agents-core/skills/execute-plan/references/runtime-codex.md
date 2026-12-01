@@ -1,79 +1,57 @@
 # Runtime: Codex
 
-Use this reference when you can spawn agents from the project's `.codex/agents/*.toml` roles
-(`implementer`, `reviewer`, `security-auditor`, `spec-validator`, `plan-critic` — generated from the
-plugin's agent cards, so the contracts match Claude Code's) but cannot resume a finished agent by id.
+## Native dispatch
 
-## Dispatch
+The requesting thread assigns one worker per task action and waits for its result. Named roles
+live under `.codex/agents/*.toml`. Verify the loaded role and sandbox before dispatch. When the
+launcher has no role selector, pass the role contract and check the actual permissions separately.
+A prompt cannot remove a writable shell or establish blind isolation. If the launcher lacks the
+required capability, an authorized execution worker can use a compatible scripted adapter. If
+that worker is unavailable, return the affected gate and checkpoint.
 
-- Spawn a subagent with the role name and the prompt from `references/briefs.md`. The role's
-  `developer_instructions` carry the card; your prompt carries the paths and the contract. The parent
-  receives the agent's final summary — insist on the status block by naming the reply limit.
-- Roles do not carry tool fences on Codex. Restate them in the prompt every time: implementers "do
-  not commit, do not spawn agents"; reviewers "read-only, do not edit files".
-- Run the phase reviewers in parallel; they are read-only, so parallel is safe. Never run two
-  write-capable agents on the same tree at once: one implementer at a time.
-- Subagents inherit the parent's sandbox. Run the session with a workspace-write sandbox; in a
-  non-interactive run any action that needs a new approval fails inside the subagent and surfaces to
-  you as an error, which you treat as `BLOCKED`.
-- Pass paths, not contents.
+Keep the parent session persisted when it must launch children. In the 0.172.0 pilot, an ephemeral
+parent failed to create a child. A persisted parent dispatched a child that found the seeded
+regression. Ephemeral leaf processes are suitable when they need no children.
 
-## Fix rounds: fresh every time
-
-There is no resume-by-id. Every fix round is a fresh dispatch of the same role with the round prompt
-and the `findings-R.md` path; the `Agent` column stays `—`. Because the new agent has no memory of
-the phase, the round prompt must also name the implementer's `report.md` and earlier `report-fix-R.md`
-files so it can read what was already done. Round 3 still switches to the strongest model.
-
-## Model hints
-
-The spawn takes a model override and a reasoning-effort override; omitted, the child inherits the
-parent's. This section is the repository's standing instruction to set them, which is the explicit
-request the spawn tool asks for before an override:
-
-| Dispatch | Model | Effort |
+| Assignment | Role | Typical effort |
 |---|---|---|
-| implementer, rounds 1–2 | the default subagent model | medium |
-| implementer, round 3 and final fix wave | strongest available | high |
-| phase reviewers, scoped re-review | strongest available | high |
-| plan-critic, final reviewers, security-auditor | strongest available | highest available |
+| Locate ownership, callers or prior art | researcher, read-only | low, increase for conflicting sources |
+| Challenge an uncertain design, dependency or migration | plan-critic, read-only | high |
+| Implement one scoped change or repair | implementer, one writable checkout | medium, high for difficult integration |
+| Prepare evidence, run checks, commit or close out | execution-worker, named checkout and grant | low to medium |
+| Verify criteria, failure paths or a fix delta | reviewer, read-only | high for risk or uncertain behavior |
+| Review changed trust boundary | security-auditor, read-only | high |
+| Test public behavior from criteria | spec-validator, fresh isolated workspace | medium to high |
 
-A model and effort the runtime does not support together are refused with the supported efforts
-listed: retry once with the nearest one. Where a session cannot override per spawn, run the whole
-session on the model and effort you would want the reviewers to have.
+Use owner-selected models and the harness's supported efforts. A cheaper routine model is an
+option for mechanical tasks. Keep the stronger selected model for ambiguous designs and
+consequence-heavy reviews. Record requested and effective role, model, effort and fresh/resumed
+status when exposed. Leave unavailable fields unknown. A named role and a different model have
+distinct purposes. Independence requires a separate worker with the required inputs.
 
-## Hooks
+Dispatch a fresh Codex implementer for repairs. Pass open findings, actual fix delta and previous
+implementation report paths. For a blind validator pass only criteria and the public interface,
+without inherited conversation or access to the code checkout. A writable worktree alone still
+exposes the implementation.
 
-The plugin's hooks are installed through `hooks.codex.json`; after `at update`, review and trust
-them in `/hooks` or they silently stay off. They apply to subagents as to the parent; the
-`SubagentStop` hook sends a role subagent back once when its final message lacks the `## Status:`
-block, so a missing block after that means re-dispatch fresh.
-Once the hooks are trusted, the run guard and context budget work in Codex. Arm without `--watch`,
-which is not supported in Codex. Past the context budget, finish the phase and end the run on
-`Run: HANDOFF` as in Claude.
-The budget rule is the same as in Claude and reads the repo's `.claude/settings*.json`.
-In a seeded checkout, `autoCompactWindow` is set, so there is no budget stop; Codex compacts on its own
-at `model_auto_compact_token_limit` in `~/.codex/config.toml` (not written by `at init`).
-Set `git config agents.contextBudget <n>` for the `Run: HANDOFF` stop.
+## Scripted driver
 
-## Peer check
+The delegated execution worker may run `at task run <TASK-ID> --harness codex`. Each reviewer uses
+`--sandbox read-only`. Implementers use `workspace-write`. The driver persists returned reports.
+The runtime keeps its ordinary hook-trust rules. Review new hook definitions through `/hooks`
+when updating installed plugins. Expired trust must be resolved before depending on those hooks.
 
-Pass `--from codex` to `at peer run` and `at peer status`. The peer (`claude -p`) needs the network:
-run the command outside the sandbox when asked for approval, or enable `network_access` under
-`[sandbox_workspace_write]`; otherwise it exits 3: the gate goes on without the peer, or is BLOCKED when
-the code checkout is `required`. Run it in the foreground, never detached with `&` or `nohup`, with
-cwd = the checkout that holds the code diff.
+For a required blind gate on Linux, `--public-interface /absolute/path/to/exported-cli` supplies
+an owner-approved standalone ELF executable. The worker verifies that Codex can write to a fresh
+test directory while the checkout and a private sibling are unreadable. A new validator session
+receives only the copied public binary, criteria and a writable test area. The driver reruns the retained Python unittest entry point `tests/test_acceptance.py` against a pristine copy of the binary in a clean sandbox with the same permissions. Missing, empty or failing tests invalidate a claimed pass. Other public interfaces
+need an independently isolated native test host. The driver reports a preflight blocker where
+the selected surface cannot supply that capability.
 
-## Two more fallbacks
+## Peer and resume
 
-- **Scripted driver**: `at task run <TASK-ID> --harness codex` runs the same loop with no
-  orchestrator session at all — one `codex exec` process per implementer or reviewer dispatch
-  (`--yolo`: no sandbox and no approvals, so reviewers stay read-only by prompt alone;
-  `--dangerously-bypass-hook-trust`: every enabled hook runs after a plugin update without the interactive `/hooks` review; `gpt-6-sol` unless `--model` is set, under
-  `--cyber-access-program daybreak_blue`; the role card prepended to the prompt, `-o` for the final message), the identical `_runs/` files, and a commit per phase. It does not adjudicate: at the
-  fix-loop cap it marks the row `blocked` and exits 1 for you to add `Ruling:` lines and rerun. See
-  `references/run-state.md` §"Scripted driver". It refuses a run whose `state.md` `code_repo`
-  is another checkout (exit 2); use this skill there. Never start `claude -p` or `codex exec` by hand for a
-  role: `at peer run` and `at task run` carry the model, flags, scope fence and caps.
-- **Inline**: no subagent tooling in this session — switch `runtime:` to `inline` and follow
-  `references/inline-execution.md`.
+Use the code checkout and `--from codex` to resolve the peer. Required-provider preflight runs
+before model dispatch. If the only locally enabled peer is Codex, a Codex parent cannot supply
+the opposite provider. Preserve that blocker and the checkpoint. Resume with the authorized
+worker and the same effective policy. The existing Codex run guard supports arming without
+`--watch`.
