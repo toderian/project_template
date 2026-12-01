@@ -933,6 +933,75 @@ run_case "guard: Codex Stop without Run declaration is sent back" "${GUARD_HOOK}
   "$(codex_guard_payload sess-armed 'Finished for now.')" 2
 run_case "guard: Codex Stop with BLOCKED declaration passes" "${GUARD_HOOK}" \
   "$(codex_guard_payload sess-armed 'Run: BLOCKED x')" 0
+# Dispatch the generated Stop command against a guard armed by a native Codex worker.
+# Its thread differs from the coordinator session shared by the shell and the Stop payload.
+CODEX_STOP=$(jq -er '.hooks.Stop[].hooks[].command | select(contains("/hooks/run-guard.sh"))' "${HOOKS_DIR}/hooks.codex.json")
+codex_stop() {
+  codex_guard_payload "$1" "$2" | PLUGIN_ROOT="${HOOKS_DIR}/.." "${BASH_BIN}" -c "${CODEX_STOP}" >/dev/null 2>&1
+  echo "$?"
+}
+CODEX_A="${WORKDIR}/codex-a.md"
+CODEX_B="${WORKDIR}/codex-b.md"
+printf '| 1 | pending |\n' > "${CODEX_A}"
+printf '| 1 | pending |\n' > "${CODEX_B}"
+AT_GUARD="${HOOKS_DIR}/../bin/at"
+check "guard: delegated arm accepts both tasks under the coordinator session" 0 \
+  "$(env -u CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID=coordinator CODEX_THREAD_ID=child \
+    "${AT_GUARD}" run-guard arm "${CODEX_A}" "${CODEX_B}" >/dev/null; echo $?)"
+check "guard: child has no independent marker" 0 "$(test ! -e "${AGENTS_RUN_GUARD_DIR}/child"; echo $?)"
+check "guard: unrelated session in same checkout can stop" 0 "$(codex_stop unrelated 'Run: WAITING worker')"
+check "guard: Codex final before any status question sends coordinator back" 2 "$(codex_stop coordinator 'I dispatched both workers.')"
+check "guard: Codex status final cannot park on worker completion" 2 "$(codex_stop coordinator 'Run: WAITING both workers')"
+printf '| 1 | committed |\n' > "${CODEX_A}"
+check "guard: Codex stays active after only one accepted task completes" 2 "$(codex_stop coordinator 'Run: WAITING second worker')"
+printf '| 1 | committed |\n' > "${CODEX_B}"
+check "guard: Codex closes out when both tasks finish" 0 "$(codex_stop coordinator 'Both tasks complete.')"
+check "guard: Codex completion is recorded for coordinator" 0 \
+  "$(grep -qx 'kind=DONE' "${AGENTS_RUN_GUARD_DIR}/coordinator.status"; echo $?)"
+# The first task needs a decision. Its sibling has a worker in flight when the owner pauses.
+printf '| 1 | blocked |\n' > "${CODEX_A}"
+printf '| 1 | implementing |\n' > "${CODEX_B}"
+codex_guard_cli() {
+  env -u CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID=coordinator "${AT_GUARD}" run-guard "$@" >/dev/null
+}
+codex_guard_cli arm "${CODEX_A}" "${CODEX_B}"
+check "guard: one blocked task leaves its sibling in-turn" 2 \
+  "$(codex_stop coordinator 'Run: WAITING for the second task')"
+check "guard: declaring the first task blocked cannot abandon the implementing sibling" 2 \
+  "$(codex_stop coordinator 'Run: BLOCKED owner decision for the first task')"
+codex_guard_cli disarm
+check "guard: an explicit owner pause allows an open turn to end" 0 "$(codex_stop coordinator 'Paused.')"
+codex_guard_cli arm "${CODEX_A}" "${CODEX_B}"
+check "guard: resuming restores both outstanding checkpoints" 2 \
+  "$(codex_stop coordinator 'Run: WAITING for the second task')"
+printf '| 1 | committed |\n' > "${CODEX_B}"
+check "guard: after the independent task finishes the owner decision can end the turn" 0 \
+  "$(codex_stop coordinator 'Run: BLOCKED owner decision for the first task')"
+check "guard: completing an independent task never marks the blocked task done" 0 \
+  "$(grep -qx 'kind=BLOCKED' "${AGENTS_RUN_GUARD_DIR}/coordinator.status"; echo $?)"
+# The open task's state file has a blocked first row. Later active phases count too,
+# including under a valid strict owner-only declaration. Archived tasks are inactive.
+SIBLING_ROOT="${WORKDIR}/codex-sibling-task"
+SIBLING_TODO="${SIBLING_ROOT}/docs/tasks_manager/_todos/SIB-001-F_sibling.md"
+SIBLING_STATE="${SIBLING_ROOT}/docs/tasks_manager/_runs/SIB-001/state.md"
+mkdir -p "$(dirname "${SIBLING_TODO}")" "$(dirname "${SIBLING_STATE}")"
+printf '### Unattended run\nOwner only: release\n' > "${SIBLING_TODO}"
+printf 'task\t%s\tSIB-001\n' "${SIBLING_ROOT}" > "${AGENTS_RUN_GUARD_DIR}/sibling"
+for active in fixing reviewing; do
+  printf '| 1 | blocked |\n| 2a | %s |\n' "${active}" > "${SIBLING_STATE}"
+  check "guard: strict owner-only stop reconciles later ${active} phase in same ledger" 2 \
+    "$(codex_stop sibling 'Run: BLOCKED owner-only: release')"
+done
+run_case "guard: Claude keeps its existing strict stop for the same ledger" "${GUARD_HOOK}" \
+  "$(guard_payload sibling 'Run: BLOCKED owner-only: release')" 0
+printf '| 1 | blocked |\n| 2a | pending |\n| 3 | parked |\n' > "${SIBLING_STATE}"
+check "guard: dependent future phases can share a genuine owner-only blocker" 0 \
+  "$(codex_stop sibling 'Run: BLOCKED owner-only: release')"
+rm "${SIBLING_TODO}"
+printf '| 1 | implementing |\n' > "${SIBLING_STATE}"
+printf 'state\t%s\n' "${CODEX_A}" >> "${AGENTS_RUN_GUARD_DIR}/sibling"
+check "guard: archived task's stale phase does not hold current blocked work" 0 \
+  "$(codex_stop sibling 'Run: BLOCKED owner decision')"
 run_case "guard: Run: WAITING with a named job is allowed" "${GUARD_HOOK}" \
   "$(guard_payload sess-armed $'Dispatched.\n\nRun: WAITING implementer a12f for phase 2')" 0
 run_case "guard: Run: BLOCKED with a decision is allowed" "${GUARD_HOOK}" \
@@ -1110,6 +1179,10 @@ check "guard: the same question again sends nothing" 1 "$(note_count '^Run ASK' 
 # markup around the question is stripped on both sides
 note_hook sess-n $'Needs you: **push the tag?**\nRun: WAITING reviewer b7' >/dev/null
 check "guard: a different question notifies again" 1 "$(note_count '^Run ASK: GRD-001 push the tag?$' 1)"
+note_setup sess-n; : > "${NOTE_LOG}"
+check "guard: Codex keeps the turn open while an independent task needs the owner" 2 \
+  "$(AGENTS_NOTIFY_CMD="${NOTE_CMD}" codex_stop sess-n $'Needs you: approve fixture?\nRun: WAITING worker')"
+check "guard: Codex still notifies the owner about that question" 1 "$(note_count '^Run ASK: GRD-001 approve fixture?$' 1)"
 note_setup sess-n; : > "${NOTE_LOG}"
 AGENTS_SUPERVISOR=p1 AGENTS_SUP_DIR="${WORKDIR}/sup-none" note_hook sess-n $'Needs you: supervised?\nRun: WAITING implementer a12f' >/dev/null
 check "guard: a supervised Needs you line sends nothing" 0 "$(note_count '^Run ASK' 1)"

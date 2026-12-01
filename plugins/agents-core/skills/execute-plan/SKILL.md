@@ -58,13 +58,19 @@ fix wave, stop and report the remaining issues instead of looping.
 ## Run to the end
 
 A run is finished when every row is `committed` and closeout is done, or when every row left is
-`parked` or `blocked`. A committed phase, a written summary and a compacted context are not stopping
-points: report progress in a line and start the next row in the same turn.
+`parked` or `blocked`. Apply this across **all** accepted tasks. After dispatch, wait for the
+workers in the open turn. Match results to their gates and have the execution worker checkpoint
+the evidence. A worker can send a progress message with an artifact while it is still running.
+Before final closeout, collect its terminal result and verify every assigned action is closed.
+Advance each runnable task.
+If one task needs the owner, continue its independent siblings. Honor an explicit pause or stop.
 
 - Step 3 arms the run guard. From then on a turn may end mid-run only when the last message carries,
   on a line of its own, `Run: WAITING <the background job or subagent that will report back>` or
   `Run: BLOCKED <what only the owner can decide>`; a Stop hook sends anything else back to the first
-  open row. `WAITING` needs something running now that will wake the session. `BLOCKED` is for when
+  open row. An out-of-turn `WAITING` requires a running job **and a verified way to wake this
+  coordinator on this client**. Without that mechanism, use the native wait in the open turn,
+  even when the guard is unavailable. A worker notification alone cannot collect its result. `BLOCKED` is for when
   no open row can proceed without the owner. A merge is never a stop: `at pr merge`, and on a refusal
   stack the next work with `at pr stack <url>`. Under an owner grant (an `### Unattended run` section
   or `at grant`) the only stop is `Run: BLOCKED owner-only: <one item of the task's Owner only: line>`;
@@ -76,8 +82,9 @@ points: report progress in a line and start the next row in the same turn.
 - A question to the owner goes through `agents-core:ask` once, never as a bare sentence. Until it is
   answered, every later progress or status message keeps `Needs you: <the question, one line>` just
   above its `Run:` line; the Stop hook notifies the owner.
-- A status reply starts with `<parent or run id> › <child> phase N: <row state>`, then the `Needs you:`
-  line when a question is open. `at task status` prints the same facts with no model turn.
+- Answer a status question with a progress update in the open turn. For each accepted task give
+  its latest verified result, active worker or next action, and concrete blocker if any. Resume
+  dispatch or waiting immediately. `at task status` can read checkpoints without a model turn.
 
 ## Process
 
@@ -220,8 +227,9 @@ permits it.
    §"Peer implementer"); never on your own judgement.
 4. Arm the run guard, on a resumed run too: `at run-guard arm <TASK-ID>` with every task of an
    authorized chain (`at run-guard arm TASK-280 TASK-282 TASK-276`), or the path of `state.md` for a plan
-   without the task ledger. Exit 3 means this harness has no hook for it: keep §"Run to the end" by
-   hand. The guard ends itself when the tasks are archived; `at run-guard disarm` is the owner's.
+   without the task ledger. Confirm the marker belongs to the requesting session when a worker
+   arms on its behalf. If the identity or hook is unavailable, record that and use the in-turn
+   wait above. The guard ends itself when the tasks are archived; `at run-guard disarm` is the owner's.
    When the task's `### Unattended run` section says `Watch: on`, arm with the watchdog instead:
    `at run-guard arm --watch --budget-usd <its watch budget> --max-resumes <its restarts> <TASK-ID>`,
    plus `--allow-bypass` only when that section has an `allow bypass` line. A detached watcher then
@@ -438,6 +446,12 @@ After the final review passes, delegate verified tracked-task closeout to the ex
 authorized work, without waiting for a separate closure request. Only close when the whole task
 scope is complete, including other repositories when applicable. Continue an already-authorized
 task chain after closeout succeeds; otherwise report its blocker and keep dependent tasks waiting.
+
+Collect the verification and review workers' successful terminal results before authorizing final
+closeout. The closeout worker performs the remaining ledger or archive writes and returns their
+evidence. Even after its last write, wait in-turn for that worker's terminal result. A committed
+row can make the Stop hook report `DONE` while the worker is still running. Use the successful
+terminal result to answer the owner directly. On failure, reconcile the writes before retrying.
 
 Merges at closeout: open the hub PR when the hub branch is not the default one, record it as `PR: <url>`
 and run `at pr merge` on it in the same step (it waits up to 10 min for pending checks); on a refusal fix

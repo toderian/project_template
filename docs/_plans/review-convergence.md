@@ -168,9 +168,18 @@ An independent review of the expanded roadmap identified two sequencing issues i
 - Implemented local template changes for phases 1–7. Runner, policy, permissions and supervisor changes share a gate decision and dispatch evidence. The plan run ledger records review findings, remediation and repository verification. [Run ledger](_runs/review-convergence/state.md)
 - Implemented phase 8 opt-in pilot tooling. Harmless downstream trials and their sample sizes are recorded with the migration instructions. Publishing and downstream adoption remain separate maintainer actions. [Downstream pilot](../meta/review-convergence-pilot.md) · [Migration instructions](../migration.md)
 
-## Proposed follow-up — Codex integration and task continuity
+## Follow-up — Codex integration and task continuity
 
-Status: planned after the eight completed phases. Open a separate run ledger when implementation starts. Use template 1.23.1 as the comparison point. In the RedMesh Hub `graybox-fixes` VS Code thread, which loaded 1.19.5, two workers had finished by 15:44 UTC. Their results waited until the owner asked for status at 18:59. An earlier interruption followed an explicit credit limit. Measure these events separately.
+The [local continuity run](_runs/codex-task-continuity/state.md) tracks the work introduced in `73a9769`. The downstream dispatch additions in `46d0158` have a separate execution scope. Use template 1.23.1 as the comparison point. In the RedMesh Hub `graybox-fixes` VS Code thread, which loaded 1.19.5, two workers had finished by 15:44 UTC. Their results waited until the owner asked for status at 18:59. An earlier interruption followed an explicit credit limit. Measure these events separately.
+
+**Status after integrating v1.23.2 (2 December 2026).** The release includes the coordinator wait, sibling-progress and terminal-closeout fixes. Hosted CI exercises the deterministic continuity cases. The separate local dispatch work through `201f338` adds sandbox declaration diagnostics, child-owned review attribution and missing-reviewer recovery. Those four local commits are outside the v1.23.2 tag. [Continuity ledger](_runs/codex-task-continuity/state.md) · [Local dispatch execution record](local-subagent-dispatch.md)
+
+| Surface or rollout | Evidence and remaining work |
+|---|---|
+| Interactive Codex CLI 0.172.0 | Assignment-only passed with the guard on and off. The status interruption passed on the guard-off retry. Both ordinary armed status trials had inconclusive receipt ordering. A staged armed diagnostic passed. Repeat the ordinary armed case with observable delivery before claiming it passed. [Terminal results](_runs/codex-task-continuity/pilot.md) |
+| Headless Codex CLI | Explicit resume, unchanged replay, missing-role and model fallback, and a one-slot retry were exercised. Automatic recovery after credit exhaustion and fallback on a client with no role selector remain unverified. [Headless observations](_runs/codex-task-continuity/pilot.md) |
+| RedMesh VS Code extension | Run the two-task status scenario on an isolated extension host with the guard enabled and disabled. Record terminal worker delivery and the next coordinator action. The remote CLI bridge provided no extension-host evidence. |
+| Downstream product repos | Section E remains the adoption checklist. The disposable CLI fixtures did not exercise PO-005 in its product checkout, the saved-draft journey, or production fleet polling. |
 
 **Acceptance for an active session.** Give the coordinator two independent, harmless tasks. Ask for status between dispatch and worker completion, then send no more messages. Both results must be consumed, checked against their respective acceptance criteria, and closed out within the pilot time limit. A second owner prompt to advance either task fails the run. Repeat with the guard unavailable. If one task genuinely needs the owner, the other must still finish.
 

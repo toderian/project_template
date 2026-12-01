@@ -1567,8 +1567,9 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
     if not run_watch.ID_RE.fullmatch(session or ""):
         if rest[0] == "status" and "--line" in rest:
             return 0  # the status line asks quietly
-        print("at: run-guard: this harness exposes no session id (CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID), so no hook "
-              "can hold the turn open. Follow the `Run:` declaration rule by hand.", file=sys.stderr)
+        print("at: run-guard: this harness exposes no session id (CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID). "
+              "Keep this turn open, wait for workers, collect their results and advance every runnable task.",
+              file=sys.stderr)
         return 3
     marker = run_guard_dir() / session
     if rest[0] == "context":
@@ -1669,8 +1670,10 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
     with os.fdopen(fd, "w") as out:
         out.write("\n".join(lines) + "\n")
     os.replace(tmp, marker)
-    print(f"run-guard: armed for this session ({len(lines) - len(meta)} target(s)); the turn ends only on "
-          "`Run: WAITING <job>` or `Run: BLOCKED <decision>` until they are done")
+    waiting = ("wait for workers inside this turn; report `Run: BLOCKED <decision>` only when no target can advance"
+               if source == "codex" and not os.environ.get("AGENTS_SUPERVISOR")
+               else "the turn ends only on `Run: WAITING <job>` or `Run: BLOCKED <decision>` until they are done")
+    print(f"run-guard: armed for this session ({len(lines) - len(meta)} target(s)); {waiting}")
     if not want_watch:
         return 0
     if "pid" not in {x.split("\t")[1] for x in meta}:

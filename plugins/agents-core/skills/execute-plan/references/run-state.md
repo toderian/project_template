@@ -94,7 +94,8 @@ Rules the validator enforces:
   listed PR), `Verified: PASS <ISO time>` (a plan without the ledger, once verify passes), and the
   lines `at pr` writes itself: `Merge pending: <url> <branch> <gate>` (a code PR that waits for the
   owner), `Merged: <url> <sha> <time> [grant=<scope>]` and `Stack: <branch> <url> <base branch> <base sha>`.
-- `Agent` holds a subagent id when the runtime can resume by id (Claude Code); otherwise `—`.
+- `Agent` holds the worker id where the runtime exposes one. Use it to match a returned result
+  or query a live worker where supported. Leave `—` when unavailable.
   The scripted driver writes `waits` there for a row it parked only because a dependency is not
   committed: such a row reruns by itself once the dependency commits; clear the cell and it needs
   `--retry-blocked` like a row parked for its own reason.
@@ -108,7 +109,8 @@ the phase including fix rounds.
 (`~/.local/state/agents-template/run-guard/<session id>`): the targets, plus `meta` lines (`pid`,
 `cwd`, `armed`). While a guarded task is still in `_todos/`, or a guarded `state.md` has a row that is
 not `committed`, the plugin's Stop hook (`run-guard.sh`) ends a turn only on a `Run: WAITING …` or
-`Run: BLOCKED …` line (typed reasons below); a supervised session (`AGENTS_SUPERVISOR` set) past its context budget may also
+`Run: BLOCKED …` line (typed reasons below). Unsupervised Codex returns a `WAITING` stop to the
+open turn because it has no verified wake. A supervised session (`AGENTS_SUPERVISOR` set) past its context budget may also
 end on `Run: HANDOFF` as its last line, which records `kind=HANDOFF` and has the supervisor start a fresh
 session that resumes from `state.md`; only after the supervisor sent it a context budget note (which the
 `sup-note.sh` PostToolUse hook shows after its next Bash call), else the stop is sent back. An
@@ -205,16 +207,20 @@ A resumed run starts from the file, not from memory:
    last `Note: handoff:` line (a session that passed its context budget) names where to pick up.
 4. If `lock` exists and names a live process on this host, another run is in progress: stop.
    A dead pid is a stale lock from an aborted run; delete it and continue.
-5. `git status --short`. Uncommitted changes inside a phase's scope fence mean an implementer was
-   interrupted: package them as `diff.patch` and go straight to review for that phase, or discard them
-   only with the user's consent.
-6. Continue at the first row that is not `committed`:
+5. Match every outstanding dispatch with its worker, current status, returned report and gate
+   reservation. Collect a completed result once or wait for a live worker. If its status is
+   unknown, establish whether a writer still owns the checkout before assigning another one.
+6. For a confirmed interrupted worker, inspect `git status --short` and the scoped delta.
+   Have a worker finish or repair partial work and verify the criterion before submitting it
+   for review. Preserve existing changes unless the owner authorizes discarding them.
+   Continue each task at its first open row:
    - `pending` → step 5 from the brief.
-   - `implementing` → the brief exists; dispatch a fresh implementer (a stale `Agent` id from another
-     session cannot be resumed; leave it and continue).
-   - `reviewing` / `fixing` → regenerate `diff.patch` from `BASE` and rerun the reviews or the pending
-     fix round; the `findings-R.md` files say where the loop stopped.
-   - `blocked` / `parked` → a human decision is recorded as missing; ask before continuing.
+   - `implementing` → collect a finished worker or wait for an active one. If its result was
+     lost, inspect its checkout and existing reports before deciding which work remains.
+   - `reviewing` / `fixing` → reconcile current diff, gate evidence and repair reservation.
+     Dispatch only outstanding checks or an authorized outstanding repair.
+   - `blocked` / `parked` → check the recorded dependency or owner decision; resume when
+     resolved and advance independent tasks meanwhile.
 7. Arm the run guard again: the marker belongs to the session that wrote it.
 8. Set `runtime:` to the runtime you detected now — it may differ from the session that started the run.
 
