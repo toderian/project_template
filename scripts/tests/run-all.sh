@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-# As a pre-commit hook, git exports GIT_INDEX_FILE (relative: .git/index); every test that runs git in
-# a temporary repository would then open that path and fail. The tests read the working tree, not the index.
-unset GIT_INDEX_FILE
+# Git hooks export repository-local settings such as GIT_DIR and GIT_INDEX_FILE.
+# Let each command discover its repository from its working directory, including test fixtures.
+git_local_vars="$(git rev-parse --local-env-vars)"
+while IFS= read -r name; do
+  unset "$name"
+done <<< "$git_local_vars"
 python3 scripts/build.py --check
 # Inside the release test (test-release.sh releases a throwaway copy of this tree) the suite has
 # already run once on the same files, in the run that started the test. A release changes only the
@@ -24,6 +27,7 @@ if [[ "$RUN_CLASSES" != "FixWave Lanes Marks ReviewConvergence TaskRun " ]]; the
   exit 1
 fi
 STEPS=(
+  "bash scripts/tests/test-run-all-hook.sh"
   "python3 scripts/tests/test_codex_compat.py"
   "python3 scripts/tests/test_codex_continuity.py"
   "for p in plugins/*/; do claude plugin validate \"\$p\" >/dev/null || exit 1; done; claude plugin validate . >/dev/null"

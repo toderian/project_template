@@ -18,6 +18,9 @@ jobs:
       - name: Generated files are up to date
         run: python3 scripts/build.py --check
 
+      - name: Linked-worktree pre-commit isolation
+        run: bash scripts/tests/test-run-all-hook.sh
+
       - name: Static Codex compatibility
         run: python3 scripts/tests/test_codex_compat.py
 

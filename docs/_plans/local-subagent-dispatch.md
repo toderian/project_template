@@ -49,7 +49,7 @@ Deliver phases 1–3 as independently reviewable changes. Phase 2 can proceed in
 
 ## Work for the originating machine or client
 
-Remote release v1.23.2 (`ac286e8`) covers the Codex coordinator and guard changes. The four local dispatch commits through `201f338` still need a later release for downstream installation. Use the existing terminal pilot as the CLI baseline. The next client-specific test is the RedMesh extension scenario below. The parent roadmap records the ordinary armed CLI case that still needs conclusive receipt timing. [Continuity pilot](_runs/codex-task-continuity/pilot.md) · [Parent roadmap](review-convergence.md)
+Release v1.23.2 (`ac286e8`) covers the Codex coordinator and guard changes. Version 1.23.3 packages the four dispatch commits through `201f338` and fixes Git fixture isolation in the linked-worktree release gate. Use the existing terminal pilot as the CLI baseline. The next client-specific test is the RedMesh extension scenario below. The parent roadmap records the ordinary armed CLI case that still needs conclusive receipt timing. [Continuity pilot](_runs/codex-task-continuity/pilot.md) · [Parent roadmap](review-convergence.md)
 
 | Origin | Work there | Evidence to bring back |
 |---|---|---|
