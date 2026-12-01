@@ -1,0 +1,747 @@
+build: ok
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 0.125s
+
+OK
+PASS: git: push --force blocks
+PASS: git: reset --hard blocks
+PASS: git: checkout . (bare dot) blocks
+PASS: git: checkout -- . (bare dot) blocks
+PASS: git: restore . (bare dot) blocks
+PASS: git: clean -fd blocks
+PASS: git: branch -D blocks
+PASS: git: chained cd && bare git push blocks (target unresolved)
+PASS: git: push feature branch allowed
+PASS: git: cd && push named feature branch allowed
+PASS: git: bare push on feature branch allowed
+PASS: git: push HEAD on feature branch allowed
+PASS: git: cd <feature checkout> && bare push allowed
+PASS: git: cd <feature checkout>; push HEAD allowed
+PASS: git: relative cd into a feature checkout allowed
+PASS: git: pushd <feature checkout> && bare push allowed
+PASS: git: cd <main checkout> && bare push blocks as protected
+PASS: git: cd <main checkout> && push HEAD blocks as protected
+PASS: git: cd <main checkout> with the marker allowed
+PASS: git: cd through a variable && bare push blocks (unresolved)
+PASS: git: cd - && bare push blocks (unresolved)
+PASS: git: cd in a subshell && bare push blocks (unresolved)
+PASS: git: popd && bare push blocks (unresolved)
+PASS: git: cd with extra words && bare push blocks (unresolved)
+PASS: git: cd after the push does not matter
+PASS: git: push without peerRequired needs no stamp
+PASS: git: required peer, push feature branch without stamp blocks
+PASS: git: required peer, bare push without stamp blocks
+PASS: git: required peer, tags-only push needs no stamp
+PASS: git: required peer, branch delete needs no stamp
+PASS: git: required peer, empty-source refspec deletes and needs no stamp
+PASS: git: required peer, force push still blocks
+PASS: git: required peer, push with a stamp for HEAD allowed
+PASS: git: required peer, a new commit needs a new stamp
+PASS: git: required peer, run-state commit on an unstamped commit still blocks
+PASS: git: required peer, docs/tasks_manager-only commits after a stamp allowed
+PASS: git: required peer, a code commit after run-state commits needs a new stamp
+PASS: git: required peer, moving code into docs/tasks_manager needs a new stamp
+PASS: git: patch stamp, same branch passes
+PASS: git: patch stamp, a docs/tasks_manager-only commit keeps it
+PASS: git: patch stamp survives a rebase onto a changed base
+Squash commit -- not updating HEAD
+PASS: git: patch stamp survives a squash
+PASS: git: patch stamp survives a merge of the base
+PASS: git: patch stamp, a whitespace-only change loses it
+PASS: git: patch stamp, a content change loses it
+PASS: git: patch stamp, an old sha stamp still passes
+PASS: peer.py and the hook compute the same patch id
+PASS: git: required peer, protected branch still blocks without the marker
+PASS: git: push --tags allowed
+PASS: git: push main blocks
+PASS: git: push quoted main blocks
+PASS: git: push HEAD:develop blocks
+PASS: git: push delete master blocks
+PASS: git: bare push on main blocks
+PASS: git: push --all blocks
+PASS: git: push -uf blocks (force)
+PASS: git: push +refspec blocks (force)
+PASS: git: push --force-with-lease blocks
+PASS: git: confirmed push main allowed
+PASS: git: marker for another branch does not confirm main
+PASS: git: confirmed force push main still blocks
+PASS: git: protectedBranches glob override blocks release/1
+PASS: git: protectedBranches override frees main
+PASS: git: add .creds/ path still blocks
+PASS: git: forced add still blocks
+PASS: git: add -f blocks
+PASS: git: combined short flags with f block
+PASS: git: forced add in a later segment blocks
+PASS: git: quoted .creds/ path still blocks
+PASS: git: -f in a later commit message allows
+PASS: git: -f in a multi-line commit message allows
+PASS: git: rm -f in a heredoc commit message allows
+PASS: git: heredoc message quoting a forced add allows
+PASS: git: heredoc message quoting a force push allows
+PASS: git: .creds/ in a later commit message allows
+PASS: git: grep for the forced-add text allows
+PASS: git: echo of the forced-add text allows
+PASS: git: forced add after a heredoc still blocks
+PASS: git: force push after a heredoc still blocks
+PASS: git: checkout .gitignore no longer blocks
+PASS: git: restore .config no longer blocks
+PASS: git: commit message ending in 'git push' no longer blocks
+PASS: git: commit message with mid-string 'git push' no longer blocks
+PASS: git: single-quoted mid-string 'git push' no longer blocks
+PASS: git: jq missing fails closed
+PASS: bash: rm -rf / blocks
+PASS: bash: rm -rf /* blocks
+PASS: bash: curl pipe to bash blocks
+PASS: bash: fork bomb blocks
+PASS: bash: sudo rm -rf / blocks
+PASS: bash: env VAR=1 rm -rf / blocks
+PASS: bash: xargs rm -rf / blocks
+PASS: bash: rm -rf / --no-preserve-root blocks
+PASS: bash: rm -rf ./build stays allowed
+PASS: bash: rm -rf /tmp/scratch-dir stays allowed
+PASS: bash: peer run in a detached subshell blocks
+PASS: bash: nohup peer run blocks
+PASS: bash: setsid peer run blocks
+PASS: bash: path-qualified peer run with a trailing & blocks
+PASS: bash: peer run with & on a continuation line blocks
+PASS: bash: foreground peer run with redirects stays allowed
+PASS: bash: peer run piped with 2>&1 and |& stays allowed
+PASS: bash: & in a heredoc brief before a foreground peer run stays allowed
+PASS: bash: a & job that does not run the peer stays allowed
+PASS: bash: a & job after a foreground peer run on the same line stays allowed
+PASS: bash: & in a quoted brief name stays allowed
+PASS: bash: a commit message naming a detached peer run stays allowed
+PASS: bash: a peer run in a { } group sent to the background blocks
+PASS: bash: a peer run heading an && list sent to the background blocks
+PASS: bash: a peer run heading an || list sent to the background blocks
+PASS: bash: an apostrophe inside double quotes does not hide a detached peer run
+PASS: bash: a here-string does not hide the next line's detached peer run
+PASS: bash: redirect into .env blocks
+PASS: bash: append into .creds/ blocks
+PASS: bash: redirect into a quoted nested .env.local blocks
+PASS: bash: cp onto .env blocks
+PASS: bash: mv into .creds/ blocks
+PASS: bash: tee into .creds/ blocks
+PASS: bash: sed -i on .env blocks
+PASS: bash: redirect into .creds/x.example blocks
+PASS: bash: redirect into .env.example stays allowed
+PASS: bash: reading .env stays allowed
+PASS: bash: copying out of .creds/ stays allowed
+PASS: bash: redirect into .envoy.yaml stays allowed
+PASS: bash: a commit message that mentions a .env redirect stays allowed
+PASS: bash: a heredoc body that mentions a .creds/ redirect stays allowed
+PASS: bash: a heredoc written into .env blocks
+PASS: bash: a command after a heredoc is still checked
+PASS: bash: a quoted redirect target into .creds/ blocks
+PASS: bash: cp onto a quoted .env blocks
+PASS: bash: tee into a quoted .creds/ path blocks
+PASS: bash: sed -i on a quoted .env blocks
+PASS: bash: cp onto .env with a trailing redirect blocks
+PASS: bash: a multi-line commit message that mentions a .env write stays allowed
+PASS: bash: an arithmetic shift is not a heredoc
+PASS: bash: quoted heredoc syntax is not a heredoc
+PASS: bash: tee into .envrc blocks
+PASS: bash: redirect into deploy/prod.env blocks
+PASS: bash: clobber redirect into .env blocks
+PASS: bash: redirect into environment.ts stays allowed
+PASS: bash: a quoted word holding a redirect is text
+PASS: bash: a quoted .env target with a space blocks
+PASS: bash: cp into a quoted .creds/ path with a space blocks
+PASS: bash: cp onto .env before a comment blocks
+PASS: bash: cp -t into .creds/ blocks
+PASS: bash: mv --target-directory=.creds blocks
+PASS: bash: a redirect inside a comment is not a write
+PASS: bash: an escaped quote inside a message stays text
+PASS: bash: cp onto .env inside if/then blocks
+PASS: bash: cp onto .env behind a VAR=value prefix blocks
+PASS: bash: sudo -u root tee into .env blocks
+PASS: bash: sed --in-place on .env blocks
+PASS: bash: a line continuation does not hide the target
+PASS: bash: a heredoc tag with a dash closes and later lines are checked
+PASS: bash: cp -t naming a .env source is a read
+PASS: bash: tee reading .env on stdin is a read
+PASS: bash: the $(cat <<'EOF') commit form is text
+PASS: bash: a <<\EOF heredoc body is text
+PASS: bash: a source word with -t in it is not cp -t
+PASS: bash: a .env source under a dir with -t in it is a read
+PASS: bash: sed -Ei on .env blocks
+PASS: bash: a write inside a quoted command substitution blocks
+PASS: bash: a double quote inside single quotes in $( ) does not hide later writes
+PASS: bash: an arithmetic shift in (( )) is not a heredoc
+PASS: bash: EOF) closes a heredoc inside $( )
+PASS: bash: a tab-indented tag does not close a plain << heredoc
+PASS: bash: cp onto .env as an if condition blocks
+PASS: bash: cp onto .env as a case action blocks
+PASS: bash: install onto .env with trailing options blocks
+PASS: bash: a write in backticks inside double quotes blocks
+PASS: bash: cp from .env with a trailing option is a read
+PASS: bash: copying a .env into . blocks
+PASS: bash: copying .env.example into . stays allowed
+PASS: bash: a $( ) path prefix does not hide a .env target
+PASS: bash: install into .creds/ fed by a here-string blocks
+PASS: bash: an unclosed (( on one line does not leak into a later heredoc
+PASS: bash: << inside for (( )) is not a heredoc
+PASS: bash: cp from a process substitution onto .env blocks
+PASS: bash: diff of two process substitutions reading .env is a read
+PASS: bash: a .env glob copied into . blocks
+PASS: bash: an ANSI-C quoted .creds/ target blocks
+PASS: bash: a nested $( ) path prefix does not hide a .env target
+PASS: bash: # after an escaped space is not a comment
+PASS: bash: >& into .env blocks
+PASS: bash: cp named by its path onto .env blocks
+PASS: bash: cp -vt into .creds blocks
+PASS: bash: cp -vt naming a .env source is a read
+PASS: bash: install onto .env with -o root after it blocks
+PASS: bash: a partly quoted heredoc tag closes
+PASS: bash: tee into .env inside an output process substitution blocks
+PASS: bash: cp onto .env with a $( ) source blocks
+PASS: bash: sed -i on .env with a $( ) script blocks
+PASS: bash: cp .env{.example,} blocks
+PASS: bash: tee after a process substitution holding a redirect blocks
+PASS: bash: a repo script named install is not install
+PASS: bash: > inside [[ ]] is a comparison
+PASS: bash: a path that leaves .creds/ through .. is not in it
+PASS: bash: case inside a quoted $( ) does not leak into later lines
+PASS: bash: .env.local.example is a scaffold
+PASS: bash: a quoted [[ argument does not hide a later redirect
+PASS: bash: a quoted case argument inside $( ) does not hide a later write
+PASS: bash: command -p does not hide cp
+PASS: bash: a write inside a function body blocks
+PASS: bash: a glob that matches .creds blocks
+PASS: bash: a subshell inside a quoted $( ) does not hide tee
+PASS: bash: <> opens .env for writing
+PASS: bash: BSD sed -I on .env blocks
+PASS: bash: braces inside a quoted sed script are not expanded
+PASS: bash: a dotfile bracket glob does not crash the guard
+PASS: bash: an unclosed [ in a path does not crash the guard
+PASS: bash: copying dotfiles into . by bracket glob blocks
+PASS: bash: cp -S.txt does not read the suffix as -t
+PASS: bash: braces after a quoted directory still expand
+PASS: bash: a multi-line single-quoted message stays text
+PASS: bash: jq missing fails closed
+PASS: write: .creds/ path blocks
+PASS: write: .env blocks
+PASS: write: secrets path blocks
+PASS: write: .env.example stays allowed
+PASS: write: .creds/config.example blocks
+PASS: write: .creds/x.template blocks
+PASS: write: config/app.env.example stays allowed
+PASS: write: ordinary source file stays allowed
+PASS: write: jq missing fails closed
+PASS: write: docs/secrets-rotation.md stays allowed
+PASS: write: docs/private-key-policy.md stays allowed
+PASS: write: config/credentials/prod.json blocks
+PASS: write: id_rsa blocks
+PASS: write: credentials.json blocks
+PASS: write: secrets.yaml blocks
+PASS: write: prod.env blocks
+PASS: write: .envrc blocks
+PASS: write: id_ecdsa blocks
+PASS: write: key.pfx blocks
+PASS: write: docs/secrets.md stays allowed
+PASS: write: src/environment.ts stays allowed
+PASS: write: path through a symlink into .creds/ blocks
+PASS: write: absolute path through a symlink into .creds/ blocks
+PASS: write: path through a symlink into an ordinary directory stays allowed
+PASS: apply_patch: '*** Add File: .creds/token.txt' blocks
+PASS: apply_patch: '*** Update File: src/app.py' stays allowed
+PASS: apply_patch: '*** Add File: .creds/token.example' blocks
+PASS: todo-name: valid task filename stays allowed
+PASS: todo-name: invalid task filename blocks
+PASS: todo-name: reserved I prefix blocks
+PASS: todo-name: valid inbox filename stays allowed
+PASS: todo-name: jq missing fails closed
+PASS: todo-name via apply_patch: '*** Add File: docs/tasks_manager/_todos/bad name.md' blocks
+PASS: remind: done todo with harvest fields emits reminder
+PASS: remind: done todo missing harvest fields emits reminder
+PASS: remind: non-terminal status stays silent
+PASS: remind: promoted inbox item emits reminder
+PASS: remind: jq missing fails closed
+PASS: status: reply ending in ## Status: DONE stays allowed
+PASS: status: reviewer verdict block stays allowed
+PASS: status: NEEDS_CONTEXT stays allowed
+PASS: status: prose without a status block is sent back
+PASS: status: unknown status word is sent back
+PASS: status: already-continued subagent is never sent back again
+PASS: status: empty final message is allowed (cannot judge)
+PASS: status: jq missing fails closed
+PASS: report: a valid Report: path passes the stop
+PASS: report: the reply is written byte for byte
+PASS: report: abs.md is skipped and the stop passes
+PASS: report: up.md is skipped and the stop passes
+PASS: report: review.txt is skipped and the stop passes
+PASS: report: out.md is skipped and the stop passes
+PASS: report: review.md is skipped and the stop passes
+PASS: report: no skipped path was written
+PASS: report: a reply without a status block is sent back
+PASS: report: a reply without a status block writes nothing
+PASS: report: a reply without Report: passes
+PASS: report: a reply without Report: writes nothing
+PASS: report: the send-back names the Report: line verbatim, no shell error
+PASS: report: an existing file is never overwritten
+PASS: report: state.md is refused
+PASS: report: the Report: line after the real status line wins
+PASS: report: a symlinked directory leaving docs/ is refused
+PASS: report: a corrected reply on the second stop passes
+PASS: report: a corrected reply on the second stop is written
+PASS: guard: a phase summary with open rows is sent back
+PASS: guard: Codex Stop without Run declaration is sent back
+PASS: guard: Codex Stop with BLOCKED declaration passes
+PASS: guard: Run: WAITING with a named job is allowed
+PASS: guard: Run: BLOCKED with a decision is allowed
+PASS: guard: a bare Run: BLOCKED names nothing and is sent back
+PASS: guard: Run: DONE with open rows is sent back
+PASS: guard: a session that never armed is untouched
+PASS: guard: a state-file target with a pending row is sent back
+PASS: guard: empty final message is allowed (cannot judge)
+PASS: guard: jq missing lets the stop through
+PASS: guard: the sixth sent-back in a row is let through
+PASS: guard: an archived task ends the guard
+PASS: guard: the marker is kept and marked DONE once nothing is open
+PASS: guard: a DONE marker lets a stop through even if a target is open again
+PASS: guard: status WAITING run
+PASS: guard: .status kind WAITING
+PASS: guard: .status text of a declaration
+PASS: guard: .status transcript
+PASS: guard: .status mode
+PASS: guard: status BLOCKED run
+PASS: guard: .status kind BLOCKED
+PASS: guard: status EMPTY run
+PASS: guard: .status kind EMPTY
+PASS: guard: status GAVE_UP run
+PASS: guard: .status kind GAVE_UP
+PASS: guard: .status has a last_stop time
+PASS: guard: WAITING that mentions BLOCKED
+PASS: guard: .status kind is the keyword, WAITING
+PASS: guard: a long non-ASCII declaration
+PASS: guard: .status text is at most 300 characters
+PASS: guard: .status text has no non-ASCII byte
+PASS: guard: .status has one kind line, the forged DONE is inert
+PASS: guard: the send-back starts the instruction on its own line
+PASS: guard: the first send-back prints nothing before its own text
+PASS: guard: a CRLF marker is read fully
+PASS: guard: a marker without a trailing newline is read fully
+PASS: guard: a missing state file lets the stop through
+PASS: guard: the note names the missing state file
+PASS: guard: it is recorded as GAVE_UP, not DONE
+PASS: guard: it lets every later stop through too
+PASS: guard: a missing state file next to an open one still sends back
+PASS: guard: a count file with shell syntax is not evaluated
+PASS: guard: nothing ran from the count file
+PASS: guard: an unwritable count file lets the stop through
+PASS: guard: a missing lib lets the stop through quietly
+PASS: guard: paths with spaces work
+PASS: guard: a BLOCKED stop exits 0 and prints only {}
+PASS: guard: a BLOCKED stop notifies with the task id and the decision
+PASS: guard: the body carries the task id and the reason
+PASS: guard: the same decision is sent once
+PASS: guard: another decision is another message
+PASS: guard: a WAITING stop sends nothing; model text reached the log as text (title and body)
+PASS: guard: a WAITING stop sends nothing
+PASS: guard: model text is never run as a command
+PASS: guard: the title is capped at 200 characters
+PASS: guard: GAVE_UP notifies
+PASS: guard: GAVE_UP never carries the model's message
+PASS: guard: no command configured, exit 0 and silent
+PASS: guard: a failing command never changes the stop
+PASS: guard: a failing or missing command leaves no key, so a later command sends
+PASS: guard: the same event is sent once a command works
+PASS: guard: the payload cwd's git config command runs
+PASS: guard: a marker cwd with its own agents.notifyCommand does not run it
+PASS: guard: a payload cwd that is not a directory sends nothing
+PASS: guard: an unwritable .sent still lets the stop through
+PASS: guard: a slow notify command does not delay the hook
+PASS: guard: DONE sends one 'Run finished'
+PASS: guard: an empty last message notifies EMPTY
+PASS: guard: a Needs you line notifies the question once
+PASS: guard: the ASK key is ask-<cksum of ASK and the question>
+PASS: guard: a Needs you stop keeps .status kind WAITING
+PASS: guard: the same question again sends nothing
+PASS: guard: a different question notifies again
+PASS: guard: a supervised Needs you line sends nothing
+PASS: guard: a read-only guard dir prints no shell error
+PASS: guard: a bare WAITING supervisor line without AGENTS_SUPERVISOR is sent back as before
+PASS: guard: no event without AGENTS_SUPERVISOR
+PASS: guard: a WAITING supervisor line is allowed to stop
+PASS: guard: it is recorded as WAITING supervisor
+PASS: guard: it emits waiting
+PASS: guard: the registry row is waiting for the resource
+PASS: guard: the Run: prefix form parks too, with the event and the row
+PASS: guard: markup around the line is stripped from the id
+PASS: guard: Run: WAITING supervisor without the variable stops as an ordinary WAITING, with no event
+PASS: guard: a marker line followed by more text is sent back
+PASS: guard: a bullet is not the marker
+PASS: guard: the phrase inside a line is not the marker
+PASS: guard: a marker with trailing words is not the marker
+PASS: guard: a marker in a code block that the message goes on after is sent back
+PASS: guard: none of these wrote an event or a status
+PASS: guard: no open request for the id: sent back, nothing written
+PASS: guard: a closed question is no open request
+PASS: guard: a path as the id is sent back, nothing written
+PASS: guard: a quoted old marker then a real BLOCKED is BLOCKED, with its event
+PASS: guard: a BLOCKED declared before the marker line wins
+PASS: guard: BLOCKED stops and emits stopped
+PASS: guard: an empty message emits stopped EMPTY
+PASS: guard: Run: HANDOFF as the last line stops, emits stopped HANDOFF and sets the row
+PASS: guard: a HANDOFF with no live watcher notifies the owner
+PASS: guard: Run: HANDOFF without AGENTS_SUPERVISOR, or followed by more text, is sent back
+PASS: guard: Run: HANDOFF from a worker that got no context budget note is sent back
+PASS: guard: Run: HANDOFF from an unregistered session is sent back
+PASS: guard: with the watcher alive a HANDOFF does not notify the owner
+PASS: guard: an unwritable supervisor state never changes a BLOCKED stop
+PASS: guard: an unwritable supervisor state does not park: sent back
+PASS: guard: a Run: WAITING supervisor that could not park is an ordinary WAITING (the watchdog may restart it)
+PASS: guard: a held profile lock does not park the stop
+PASS: guard: the wait for a held lock is bounded
+PASS: guard: without timeout on PATH the park still writes its event
+PASS: guard: DONE emits done and sets the row
+PASS: guard: the DONE event asks the registry to close the session's open questions as moot
+PASS: guard: GAVE_UP emits stopped
+PASS: guard: a supervised BLOCKED with no watcher notifies the owner
+PASS: guard: with the watcher alive the event is written and the owner is not notified by the hook
+PASS: guard: a watch.pid with a reused pid is no watcher: the owner is notified
+PASS: sup-note: no note: silent
+PASS: sup-note: not a worker (no AGENTS_SUP_TASK): silent, the note stays
+PASS: sup-note: a path as the task is refused
+PASS: sup-note: the note is shown once as additionalContext
+PASS: sup-note: then it is marked delivered and the next call is silent
+PASS: context: under the budget a commit gets no note
+PASS: context: a Codex rollout past the budget gives the note
+PASS: context: the Codex rollout writes .ctx
+PASS: context: a Codex rollout past the budget refuses a new brief
+PASS: context: a missing transcript fails open
+PASS: context: over the budget a command that is not a commit gets no note
+PASS: context: under AGENTS_SUPERVISOR there is no note
+PASS: context: over the budget a commit gets the note
+PASS: context: and .ctx holds the context
+PASS: context: the note repeats after a later commit while .ctx exists
+PASS: context: then at task brief is refused with the same text
+PASS: context: a command that is not a brief passes
+PASS: context: under AGENTS_SUPERVISOR a brief is not refused
+PASS: context: a Write of a phase brief is refused while .ctx exists
+PASS: context: an apply_patch adding a phase brief is refused while .ctx exists
+PASS: context: a Write of another file passes
+PASS: context: without .ctx a Write of a phase brief passes
+PASS: context: a hook started by a relative path still runs at run-guard context
+PASS: guard: an unsupervised Run: HANDOFF without .ctx is sent back
+PASS: guard: an unsupervised Run: HANDOFF with .ctx is let through as HANDOFF
+PASS: guard: and the owner is told to clear and resume
+PASS: guard: under AGENTS_SUPERVISOR a .ctx does not let a HANDOFF through (the supervisor branch decides)
+PASS: remind: an open run exits 0
+PASS: remind: names the first open row and the skill
+PASS: remind: no marker is silent
+PASS: remind: a DONE marker is silent
+PASS: remind: a finished run is silent
+PASS: remind: the same open run prints with jq (so the missing-jq case below ran the hook)
+PASS: remind: missing jq is silent and exits 0
+PASS: remind: the status cell is plain and capped
+PASS: drift: a repo that matches the seed is silent
+PASS: drift: one missing routing row prints one line
+PASS: drift: missing ask rules join the same line
+PASS: drift: a peer-check session (at peer run) is silent
+PASS: drift: an empty PATH (no jq, no python3) stays silent and exits 0
+PASS: drift: a repo that was never seeded is silent
+PASS: drift: outside a git repository is silent
+PASS: drift: a cwd that does not exist is silent
+
+Summary: 439 passed, 0 failed.
+..................
+----------------------------------------------------------------------
+Ran 18 tests in 5.953s
+
+OK
+............fatal: Not a valid object name 2c6c0cd^{commit}
+.
+----------------------------------------------------------------------
+Ran 13 tests in 12.405s
+
+OK
+/tmp/tmpa238_4il/docs/tasks_manager/_runs/TST-003/state.md
+.....................
+----------------------------------------------------------------------
+Ran 21 tests in 71.254s
+
+OK
+...................
+----------------------------------------------------------------------
+Ran 19 tests in 126.914s
+
+OK
+.....................
+----------------------------------------------------------------------
+Ran 21 tests in 127.955s
+
+OK
+....
+----------------------------------------------------------------------
+Ran 4 tests in 30.803s
+
+OK
+............................................
+----------------------------------------------------------------------
+Ran 44 tests in 133.456s
+
+OK
+.................
+----------------------------------------------------------------------
+Ran 17 tests in 36.497s
+
+OK
+......../home/vi/work/vitalii/repos/project_template/scripts/tests/test_sup_state.py:43: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpxfzhxxgs/p/events.jsonl' mode='a' encoding='UTF-8'>
+  (st.profile_dir("p") / "events.jsonl").open("a").write("not json\n"); self.assertEqual(st.emit("p", "dead"), 3)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.../home/vi/work/vitalii/repos/project_template/scripts/tests/test_sup_state.py:54: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmp7ur6_70r/p/events.jsonl' mode='a' encoding='UTF-8'>
+  d = st.profile_dir("p"); st.emit("p", "dead"); (d / "events.jsonl").open("a").write('{"id": 2, "ki')
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.......
+----------------------------------------------------------------------
+Ran 18 tests in 0.439s
+
+OK
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 15.412s
+
+OK
+........................................................................
+----------------------------------------------------------------------
+Ran 72 tests in 132.914s
+
+OK
+.........................
+----------------------------------------------------------------------
+Ran 25 tests in 12.521s
+
+OK
+............................
+----------------------------------------------------------------------
+Ran 28 tests in 3.304s
+
+OK
+......................
+----------------------------------------------------------------------
+Ran 22 tests in 13.779s
+
+OK
+at: sup: tick left 1 events unhandled; cursor stops before the first
+.at: sup: tick left 1 events unhandled; cursor stops before the first
+..at: sup: another tick is running
+.at: sup: tick failed: timed out after 3s; cursor stays
+.at: sup: tick left 2 events unhandled; cursor stops before the first
+....at: sup: only the owner's chat may run this
+.at: sup: cannot read the profile source: local entry '../lab/' must be a relative path with no empty, '.' or '..' part, not starting with ':', not .local/repos.map
+at: sup: cannot read the profile source: local entry 'src/' is not ignored by git in /tmp/tmpoi41wf6g/hub (write `src`, not `src/`, in .gitignore)
+at: sup: cannot read the profile source: local entry '.local/repos.map' must be a relative path with no empty, '.' or '..' part, not starting with ':', not .local/repos.map
+at: sup: cannot read the profile source: local entry 'a\\b' must be a relative path with no empty, '.' or '..' part, not starting with ':', not .local/repos.map
+at: sup: cannot read the profile source: local entry 'a\x01b' must be a relative path with no empty, '.' or '..' part, not starting with ':', not .local/repos.map
+at: sup: cannot read the profile source: local entry 'lab' is a parent of another entry
+at: sup: cannot read the profile source: local entry ':lab' must be a relative path with no empty, '.' or '..' part, not starting with ':', not .local/repos.map
+.at: sup: cannot read the profile source: worker_model must be a model name, e.g. opus
+at: sup: cannot read the profile source: reviewer_model must be a model name, e.g. opus
+at: sup: cannot read the profile source: token_budget_per_task must be a positive integer (input-equivalent tokens)
+at: sup: cannot read the profile source: token_budget_per_task must be a positive integer (input-equivalent tokens)
+at: sup: cannot read the profile source: context_budget must be a non-negative integer (tokens of context; 0 = off)
+at: sup: cannot read the profile source: context_budget must be a non-negative integer (tokens of context; 0 = off)
+.at: sup: cannot read the profile source: every resource needs a name matching [a-z0-9][a-z0-9-]*
+at: sup: cannot read the profile source: resource lab: scripts must be a list of absolute paths
+at: sup: cannot read the profile source: resource lab: ttl must be a finite number of minutes above 0, not '-1'
+.at: sup: refused: this command is for the owner or the supervisor, not a worker session
+at: sup: refused: this command is for the owner or the supervisor, not a worker session
+at: sup: refused: this command is for the owner or the supervisor, not a worker session
+at: sup: refused: this command is for the owner or the supervisor, not a worker session
+.at: sup: refusing to overwrite (use --force): /tmp/tmpq8v4w801/sup/rm/conf/profile.json, /tmp/tmpq8v4w801/sup/rm/conf/settings.json, /tmp/tmpq8v4w801/sup/rm/conf/tables.json, /tmp/tmpq8v4w801/sup/rm/conf/.claude/agents/rm-supervisor.md, /tmp/tmpq8v4w801/sup/rm/conf/.claude/agents/rm-adviser.md, /tmp/tmpq8v4w801/sup/rm/conf/.claude/agents/rm-operator.md
+..at: sup: other.sh is not one script of lab (known: scan.sh)
+at: sup: /bin/true is not one script of lab (known: scan.sh)
+at: sup: full-suite is not a resource of profile rm
+at: sup: nope is not a resource of profile rm
+at: sup: resource '../x' must match [a-z0-9][a-z0-9-]*
+lease: lab is held, holder session someone-else, task -, 4 min left
+..at: sup: no chat token of profile rm: start a chat with `at sup chat --profile rm`
+...at: sup: tick left 1 events unhandled; cursor stops before the first
+....at: sup: tick failed: exit 0, no `TICK done:` line; cursor stays
+at: sup: tick failed: exit 1, no `TICK done:` line; cursor stays
+at: sup: tick failed: timed out after 0.5s; cursor stays
+...
+----------------------------------------------------------------------
+Ran 28 tests in 17.111s
+
+OK
+initialised rm: 6 files in /tmp/tmpszxrwym2/sup/rm/conf; hub /tmp/tmpszxrwym2/hub
+initialised rm: 6 files in /tmp/tmp_2j5ds3d/sup/rm/conf; hub /tmp/tmp_2j5ds3d/hub
+tick: 1 events handled; cursor at 2
+initialised rm: 6 files in /tmp/tmp9qr9f7cm/sup/rm/conf; hub /tmp/tmp9qr9f7cm/hub
+tick: 1 events needed no judgement; cursor at 1
+initialised rm: 6 files in /tmp/tmpcsch1cs4/sup/rm/conf; hub /tmp/tmpcsch1cs4/hub
+tick: 1 events handled; cursor at 1
+initialised rm: 6 files in /tmp/tmppf25dl9t/sup/rm/conf; hub /tmp/tmppf25dl9t/hub
+initialised rm: 6 files in /tmp/tmp43hmxkya/sup/rm/conf; hub /tmp/tmp43hmxkya/hub
+tick: 2 events handled; cursor at 2
+initialised rm: 6 files in /tmp/tmpql_bdle1/sup/rm/conf; hub /tmp/tmpql_bdle1/hub
+initialised rm: 6 files in /tmp/tmpvxp_8q07/sup/rm/conf; hub /tmp/tmpvxp_8q07/hub
+initialised rm: 6 files in /tmp/tmpoi41wf6g/sup/rm/conf; hub /tmp/tmpoi41wf6g/hub
+warning: the hub /tmp/tmpoi41wf6g/hub has 1 uncommitted change(s); `at sup land` refuses until they are committed or removed
+initialised rm: 6 files in /tmp/tmpoi41wf6g/sup/rm/conf; hub /tmp/tmpoi41wf6g/hub
+warning: the hub /tmp/tmpoi41wf6g/hub has 1 uncommitted change(s); `at sup land` refuses until they are committed or removed
+initialised rm: 6 files in /tmp/tmpoi41wf6g/sup/rm/conf; hub /tmp/tmpoi41wf6g/hub
+warning: the hub /tmp/tmpoi41wf6g/hub has 1 uncommitted change(s); `at sup land` refuses until they are committed or removed
+initialised rm: 6 files in /tmp/tmp3e06kfhd/sup/rm/conf; hub /tmp/tmp3e06kfhd/hub
+initialised rm: 6 files in /tmp/tmp3e06kfhd/sup/rm/conf; hub /tmp/tmp3e06kfhd/hub
+initialised rm: 6 files in /tmp/tmp6z9vih4y/sup/rm/conf; hub /tmp/tmp6z9vih4y/hub
+initialised rm: 6 files in /tmp/tmpq8v4w801/sup/rm/conf; hub /tmp/tmpq8v4w801/hub
+initialised rm: 6 files in /tmp/tmpq8v4w801/sup/rm/conf; hub /tmp/tmpq8v4w801/hub
+initialised rm: 6 files in /tmp/tmpszggqv0u/sup/rm/conf; hub /tmp/tmpszggqv0u/hub
+tick: 4 events handled; cursor at 4
+initialised rm: 6 files in /tmp/tmp5b5wl9x1/sup/rm/conf; hub /tmp/tmp5b5wl9x1/hub
+initialised rm: 6 files in /tmp/tmpmap9yisz/sup/rm/conf; hub /tmp/tmpmap9yisz/hub
+initialised rm: 6 files in /tmp/tmpn5rptdao/sup/rm/conf; hub /tmp/tmpn5rptdao/hub
+initialised rm: 6 files in /tmp/tmpz9t3grwp/sup/rm/conf; hub /tmp/tmpz9t3grwp/hub
+initialised rm: 6 files in /tmp/tmpa1qafxib/sup/rm/conf; hub /tmp/tmpa1qafxib/hub
+tick: 1 events handled; cursor at 4
+initialised rm: 6 files in /tmp/tmps2tw70ks/sup/rm/conf; hub /tmp/tmps2tw70ks/hub
+initialised rm: 6 files in /tmp/tmphscy_f8u/sup/rm/conf; hub /tmp/tmphscy_f8u/hub
+initialised rm: 6 files in /tmp/tmp2zb24kng/sup/rm/conf; hub /tmp/tmp2zb24kng/hub
+tick: 1 events handled; cursor at 1
+initialised rm: 6 files in /tmp/tmp2v9_rbrs/sup/rm/conf; hub /tmp/tmp2v9_rbrs/hub
+initialised rm: 6 files in /tmp/tmpkifvpyl8/sup/rm/conf; hub /tmp/tmpkifvpyl8/hub
+tick: 1 events handled; cursor at 2
+initialised rm: 6 files in /tmp/tmp24ip3t_l/sup/rm/conf; hub /tmp/tmp24ip3t_l/hub
+tick: 2 events needed no judgement; cursor at 2
+/usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 3772147 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 3774736 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+at: sup: a watcher is already running for p (pid 3774736)
+........../usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 3787507 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+....................................at: sup: this command is for the supervisor and the owner, not for a worker session
+at: sup: this command is for the supervisor and the owner, not for a worker session
+at: sup: this command is for the supervisor and the owner, not for a worker session
+at: sup: this command is for the supervisor and the owner, not for a worker session
+.......
+----------------------------------------------------------------------
+Ran 54 tests in 81.952s
+
+OK
+watcher started for p (pid 3772147)
+watcher stopped for p
+watcher not running for p
+watcher started for p (pid 3774736)
+watcher running for p (pid 3774736)
+watcher stopped for p
+watcher not running for p
+no watcher running for p
+....../usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 3775580 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.........................../usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 3792136 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 3792166 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+................./home/vi/work/vitalii/repos/project_template/scripts/tests/test_sup_workers.py:181: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpgfswaswn/sessions' mode='r' encoding='UTF-8'>
+  self.assertEqual(open(self.t / "sessions").read().split(), [row["session"]])
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.............
+----------------------------------------------------------------------
+Ran 63 tests in 69.452s
+
+OK
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 17.008s
+
+OK
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 50.351s
+
+OK
+.......
+----------------------------------------------------------------------
+Ran 7 tests in 10.716s
+
+OK
+......................
+----------------------------------------------------------------------
+Ran 22 tests in 46.047s
+
+OK
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 55.343s
+
+OK
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 17.847s
+
+OK
+usage: at doctor [-h] [--claude | --codex | --all] [--drift]
+at doctor: error: argument --claude: not allowed with argument --codex
+OK    repository only
+at doctor: 1 ok, 0 warning(s), 0 problem(s)
+at: npx is not on PATH — the caveman skill for Codex was skipped (install Node, then re-run `at update --codex`)
+at update: --codex requested, but no Codex agents-template installation was found.
+agents-core shipping this `at`: 1.20.0
+  claude:
+    agents-core      1.1.0
+
+at update --check: read-only. Run `at update` to refresh the marketplace and update these plugins, then restart the CLI to load them.
+For the repo side: `at doctor` reports routing-table drift; agents-core:setup-project adopts it.
+agents-core shipping this `at`: 1.20.0
+  claude:
+    agents-core      1.2.0
+
+companion caveman@caveman (JuliusBrussee/caveman) for claude: installed
+Restart the CLI to load the updated plugins — a running session keeps the old ones.
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+agents-core shipping this `at`: 1.20.0
+  claude:
+    agents-core      1.2.0
+
+companion caveman@caveman (JuliusBrussee/caveman) for claude: installed
+Restart the CLI to load the updated plugins — a running session keeps the old ones.
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+agents-core shipping this `at`: 1.20.0
+  codex:
+    agents-core      1.2.0
+
+companion caveman@caveman (JuliusBrussee/caveman) for codex: installed
+Restart the CLI to load the updated plugins — a running session keeps the old ones.
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+agents-core shipping this `at`: 1.20.0
+  claude:
+    agents-core      1.2.0
+  codex:
+    agents-core      1.2.0
+
+companion caveman@caveman (JuliusBrussee/caveman) for claude: installed
+companion caveman@caveman (JuliusBrussee/caveman) for codex: installed
+Restart the CLI to load the updated plugins — a running session keeps the old ones.
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+at update: no agents-template plugins are installed on this machine.
+Install them first: at bootstrap
+agents-core shipping this `at`: 1.20.0
+  claude:
+    agents-core      1.2.0
+  codex:
+    agents-core      1.2.0
+
+Restart the CLI to load the updated plugins — a running session keeps the old ones.
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+test-at: 588 passed, 0 failed
+npm notice
+npm notice New minor version of npm available! 11.11.0 -> 11.21.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v11.21.3
+npm notice To update run: npm install -g npm@11.21.3
+npm notice
+WARNING: inbox holds 1 untriaged idea(s), oldest I-001 captured 90 days ago (promote or drop them: agents-tasks:triage-inbox)
+test-codex-live: ok (Codex 0.172.0, 76 skills, 10 policies, 6 roles)
+SKIP: real release run (AT_RELEASE_TEST_FULL=0; run-all.sh sets it while the release files match HEAD)
+test-release: 13 passed, 0 failed
+run-all: ok

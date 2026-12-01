@@ -10,9 +10,9 @@
 #         apply_patch of a `_runs/*/phase-*/brief.md` (a hand-written brief). Exit 2, the same note on stderr.
 #
 # The session then ends on `Run: HANDOFF`, which hooks/run-guard.sh lets through only when .ctx exists.
-# Fails open: a supervised session, a command that matches neither, no marker, no jq, no transcript, a transcript in
-# an unknown format (a Codex rollout) or any `at` failure is exit 0 with no output. The first test is a string match
-# on the payload, so an ordinary Bash call costs no jq and no python.
+# Reads a Claude transcript or a Codex rollout. Fails open: a supervised session, a command that matches neither,
+# no marker, no jq, no transcript, an unknown format or any `at` failure is exit 0 with no output. The first test is
+# a string match on the payload, so an ordinary Bash call costs no jq and no python.
 
 IFS= read -r -d '' INPUT || true  # read first, with a builtin: an unread payload breaks the writer's pipe
 MODE="${1:-}"

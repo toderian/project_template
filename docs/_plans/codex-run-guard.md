@@ -117,15 +117,15 @@ Acceptance:
 
 Shape: `sup_digest.py` +≤ 25 lines; one fixture rollout of ≤ 10 lines; docs ≤ 12 lines.
 
-- [ ] `last_context`: when a line is a Codex `event_msg` of type `token_count`, return
+- [x] `last_context`: when a line is a Codex `event_msg` of type `token_count`, return
       `info.last_token_usage.input_tokens`. Read backwards, as it does now. Claude parsing stays the same.
-- [ ] `test_sup_digest.py` (or the existing context tests): a Codex rollout fixture gives the last
+- [x] `test_sup_digest.py` (or the existing context tests): a Codex rollout fixture gives the last
       `input_tokens`. A rollout with no `token_count` gives None.
-- [ ] `test-hooks.sh`: `context-guard.sh` with a Codex payload, a rollout past the budget and an armed
+- [x] `test-hooks.sh`: `context-guard.sh` with a Codex payload, a rollout past the budget and an armed
       marker refuses `at task brief`.
-- [ ] `runtime-codex.md` §Hooks: the guard and the budget work in Codex once the hooks are trusted;
+- [x] `runtime-codex.md` §Hooks: the guard and the budget work in Codex once the hooks are trusted;
       `--watch` is not supported; past the budget the run ends on `Run: HANDOFF` as in Claude.
-- [ ] CHANGELOG under Unreleased.
+- [x] CHANGELOG under Unreleased.
 
 Acceptance:
 - `at run-guard context --transcript <codex rollout>` exits 1 past the budget and 0 under it.
@@ -238,3 +238,6 @@ Acceptance: tag `v1.21.0` exists, `at version` reports 1.21.0, and both caches a
   `AT_TASK_ROLE`. Peer runs: 2 of 4 (implement, fix 1). Reviews: reviewer FAIL (1 I) → fix 1 → re-review PASS;
   security PASS (5 M: 4 fixed, 1 ruled). Live: Codex armed, was sent back on "done", stopped on `Run: BLOCKED`;
   a subagent's end fires SubagentStop, not Stop. See docs/_plans/_runs/codex-run-guard/phase-1/.
+- 2026-12-01, phase 2 (base 69ffeb5, codex peer run 1 of 4): `last_context` reads a Codex rollout's last
+  `token_count`; the hook test flips to note written and brief refused; runtime-codex.md no longer says exit 3.
+  Review PASS (2 M ruled); run-all ok.

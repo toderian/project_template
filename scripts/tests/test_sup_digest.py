@@ -217,7 +217,10 @@ class Status(Base):
         (t / "none.jsonl").write_text(filler * 3)
         self.assertIsNone(dg.last_context(t / "none.jsonl"))
         self.assertIsNone(dg.last_context(t / "missing.jsonl"))
-        self.assertIsNone(dg.last_context(ROOT / "scripts/tests/fixtures/transcripts/codex-rollout.jsonl"))
+        self.assertEqual(dg.last_context(ROOT / "scripts/tests/fixtures/transcripts/codex-rollout.jsonl"), 240000)
+        no_usage = t / "codex-no-usage.jsonl"
+        no_usage.write_text(json.dumps({"type": "event_msg", "payload": {"type": "token_count", "info": None}}) + "\n")
+        self.assertIsNone(dg.last_context(no_usage))
 
     def test_no_profile_is_a_usage_error(self):
         code, _, err = self.cli("status", "--hub", str(self.hub))

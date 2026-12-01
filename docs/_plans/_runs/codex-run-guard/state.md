@@ -17,7 +17,7 @@ updated: 2026-12-01T11:30:00
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
 | 1 | committed | 1 | PASS | PASS | PASS | 0 | 15dc278 | codex peer |
-| 2 | pending | 0 | - | - | - | - | - | - |
+| 2 | committed | 1 | PASS | PASS | - | 0 | (this commit) | codex peer |
 | 3 | pending | 0 | - | - | - | - | - | - |
 | 4 | pending | 0 | - | - | - | - | - | - |
 
@@ -38,3 +38,8 @@ Phase 1: re-review 1 PASS (0 findings); run-all ok after fix 1; live check ran b
 Note: handoff: next row phase 2 (status pending). The orchestrator's context passed the budget after phase 1. A fresh session resumes with agents-core:execute-plan docs/_plans/codex-run-guard.md. Phase 2: hand-write phase-2/brief.md from the plan's "### Phase 2" and Critique history fixes 3 and 5 (reuse scripts/tests/fixtures/transcripts/codex-rollout.jsonl; flip test_sup_digest.py:~220 None→240000 and test-hooks.sh:~1237 fail-open→note written; add an "info":null line; fix the last_context docstring, the context-guard.sh header, and runtime-codex.md "exits 3"/"never Run: HANDOFF"; CHANGELOG under Unreleased). Dispatch with plugins/agents-core/bin/at peer run --from claude --role implementer --state <state.md> --phase 2 (implementer: codex, owner's Decision above). Then one reviewer (docs plus small code), run-all, commit, final unanchored review, closeout.
 Decision: owner added phase 3 (autocompact instead of handoff) and phase 4 (release 1.21.0): "then we should configure that in project template too", "add it to our plan, we will release it too"; codex implements phase 3 under the same implementer decision; phase 4 is the orchestrator's, and the push waits for the owner's explicit yes
 Note: handoff: after phase 2, continue with phase 3 (plan §Phase 3) the same way (codex peer, one reviewer, run-all, commit), then phase 4 (release), then the final unanchored review before the push
+Phase 2: BASE 69ffeb5
+Phase 2: peer codex DONE (run 1 of 4), report phase-2/report.md
+Phase 2: review PASS (0 C/I, 2 M); run-all ok
+Ruling: phase 2 M1 (no Codex-shaped rollout without token_count in tests) — accepted — none.jsonl covers a file with no usable entry, and the null-info case covers the Codex shape — cost if wrong: none, both paths return None
+Ruling: phase 2 M2 (size note said +27 net) — fixed in size.md (+22 net, within shape)

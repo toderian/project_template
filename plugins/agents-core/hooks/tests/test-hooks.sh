@@ -1261,8 +1261,13 @@ printf 'task\t%s\tGRD-001\nmeta\tcwd\t%s\n' "${GUARD_REPO}" "${WORKDIR}" > "${AG
 rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}".*
 unset AGENTS_SUPERVISOR
 check "context: under the budget a commit gets no note" "rc=0" "$(ctx_hook post "${WORKDIR}/ctx-small.jsonl" 'git commit -m x')"
-check "context: an unknown transcript (Codex rollout) fails open" "rc=0 no" \
-  "$(ctx_hook post "${CODEX_ROLLOUT}" 'git commit -m x') $([ -e "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" ] && echo yes || echo no)"
+CODEX_TEXT='context 240000 past the budget: start no new phase; finish this one, write `Note: handoff:` in state.md, commit, end the turn on `Run: HANDOFF`.'
+check "context: a Codex rollout past the budget gives the note" "${CODEX_TEXT}" \
+  "$(ctx_note "${CODEX_ROLLOUT}" 'git commit -m x')"
+check "context: the Codex rollout writes .ctx" "240000" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" 2>/dev/null)"
+check "context: a Codex rollout past the budget refuses a new brief" "${CODEX_TEXT} rc=2" \
+  "$(ctx_hook pre "${CODEX_ROLLOUT}" 'at task brief GRD-001 --phase 3' | tr '\n' ' ' | sed 's/ $//')"
+rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
 check "context: a missing transcript fails open" "rc=0" "$(ctx_hook post "${WORKDIR}/nope.jsonl" 'git commit -m x')"
 check "context: over the budget a command that is not a commit gets no note" "rc=0" "$(ctx_hook post "${WORKDIR}/ctx-big.jsonl" 'git status')"
 check "context: under AGENTS_SUPERVISOR there is no note" "rc=0" "$(AGENTS_SUPERVISOR=p1 ctx_hook post "${WORKDIR}/ctx-big.jsonl" 'git commit -m x')"

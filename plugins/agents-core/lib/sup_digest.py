@@ -321,6 +321,24 @@ def _context_of(usage: dict) -> int:
     return int(sum(_n(usage, k) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")))
 
 
+def _codex_context_of(line: str) -> int | None:
+    if '"token_count"' not in line or '"event_msg"' not in line:
+        return None
+    try:
+        rec = json.loads(line)
+        if not isinstance(rec, dict):
+            return None
+        payload = rec.get("payload")
+        if rec.get("type") != "event_msg" or not isinstance(payload, dict) or payload.get("type") != "token_count":
+            return None
+        info = payload.get("info")
+        usage = info.get("last_token_usage") if isinstance(info, dict) else None
+        value = usage.get("input_tokens") if isinstance(usage, dict) else None
+        return value if type(value) is int else None
+    except (ValueError, TypeError):
+        return None
+
+
 def _transcript_usage(path: Path, seen: dict) -> list[tuple[str, dict, bool]]:
     """(model, usage, sidechain) of each assistant API message in one transcript, in order; one entry per message id
     (claude writes a line per content block, each with the same usage). `seen` holds the ids of every transcript read
@@ -344,9 +362,9 @@ def _transcript_usage(path: Path, seen: dict) -> list[tuple[str, dict, bool]]:
 
 
 def last_context(transcript, block: int = 256 * 1024) -> int | None:
-    """The current context (input + cache write + cache read) of the main thread's last usage entry in a claude
-    transcript, read backwards in `block`-sized pieces (a long log is tens of MB); None when the file cannot be read,
-    is in another format (a Codex rollout) or holds no usage entry. Used by `at run-guard context`."""
+    """Current context from the last main-thread Claude usage (input + cache write + cache read) or Codex token_count
+    event (last_token_usage.input_tokens, including cached tokens). Read backwards in `block`-sized pieces;
+    None when unreadable or no usable entry exists. Used by `at run-guard context`."""
     try:
         with open(transcript, "rb") as fh:
             end, tail = fh.seek(0, os.SEEK_END), b""
@@ -356,9 +374,13 @@ def last_context(transcript, block: int = 256 * 1024) -> int | None:
                 lines = (fh.read(end - start) + tail).split(b"\n")
                 tail = lines.pop(0) if start else b""  # maybe cut at the block edge: joined to the next block
                 for raw in reversed(lines):
-                    got = _usage_of(raw.decode("utf-8", "replace"))
+                    line = raw.decode("utf-8", "replace")
+                    got = _usage_of(line)
                     if got and not got[2]:
                         return _context_of(got[1])
+                    codex = _codex_context_of(line)
+                    if codex is not None:
+                        return codex
                 end = start
     except (OSError, TypeError, ValueError):
         return None

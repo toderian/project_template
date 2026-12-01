@@ -48,8 +48,9 @@ The plugin's hooks are installed through `hooks.codex.json`; after `at update`, 
 them in `/hooks` or they silently stay off. They apply to subagents as to the parent; the
 `SubagentStop` hook sends a role subagent back once when its final message lacks the `## Status:`
 block, so a missing block after that means re-dispatch fresh.
-`at run-guard arm` exits 3 here (no guard, no hand-off notice): past the context budget, end the turn
-on `Run: BLOCKED context budget: …` per SKILL.md step 5 "Context budget", never on `Run: HANDOFF`.
+Once the hooks are trusted, the run guard and context budget work in Codex. Arm without `--watch`,
+which is not supported in Codex. Past the context budget, finish the phase and end the run on
+`Run: HANDOFF` as in Claude.
 
 ## Peer check
 
