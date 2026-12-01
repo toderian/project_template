@@ -133,6 +133,65 @@ Acceptance:
 
 Checks for both phases: `bash scripts/tests/run-all.sh`, plus the phase 1 live check.
 
+### Phase 3: autocompact instead of handoff
+
+Added 2026-12-01 by the owner: "then we should configure that in project template too", "add it to our
+plan, we will release it too".
+
+Why: the seed `.claude/settings.json` sets `"autoCompactWindow": 300000` (931b148), but the run guard's
+budget defaults to 150k (`at.py:1478`). The budget always trips first, so the orchestrator stops at a phase
+boundary on `Run: HANDOFF` and waits for the owner. Compaction would have handled it, because `state.md` is
+the resume source either way. The guard is also sticky: while `<session>.ctx` exists, `context-guard.sh pre`
+refuses `at task brief` until a re-arm, even after `/compact` brought the context back down.
+
+Out: changing the 300k window; the supervisor's own budget (`sup_watch.CONTEXT_BUDGET`); writing the Codex
+compaction key (`model_auto_compact_token_limit`). `at init` does not write `.codex/config.toml`, so a
+docs note is enough.
+
+Shape: `at.py` +≤ 20 lines; `context-guard.sh` +≤ 12 lines; tests ≤ 60 lines; docs ≤ 15 lines.
+
+- [ ] `_run_guard_context`: when `git config agents.contextBudget` is unset and the session repo's
+      `.claude/settings.local.json` or `.claude/settings.json` sets `autoCompactWindow` (any value), the
+      budget is 0 (off). An explicit `agents.contextBudget` wins. Without a window, the 150k default stays.
+- [ ] `context-guard.sh pre`: while `.ctx` exists and the command opens a brief, run `at run-guard context`
+      (same timeout as `post`). Exit 0 (under budget or unknown) removes `.ctx` and allows the brief.
+      Exit 1 refuses as today and rewrites `.ctx`.
+- [ ] Tests:
+  - [ ] `test-at.sh`: budget off with `autoCompactWindow` set and no `contextBudget`; on with an explicit
+        `contextBudget`.
+  - [ ] `test-hooks.sh`: `pre` allows the brief and deletes `.ctx` when the transcript is under budget;
+        refuses when over.
+- [ ] Docs:
+  - [ ] execute-plan SKILL.md step 5 "Context budget": compaction is the default where `autoCompactWindow`
+        is set; HANDOFF is the fallback for an explicit budget; after a compaction, re-read `state.md`
+        before the next row.
+  - [ ] `context-guard.sh` note text: offer `/compact` as an alternative to a fresh session.
+  - [ ] README §autoCompactWindow, and `runtime-codex.md` (the Codex key).
+  - [ ] CHANGELOG under Unreleased.
+
+Acceptance:
+- In a seeded checkout with no `agents.contextBudget`, an armed run past 150k never gets the handoff note.
+- With `git config agents.contextBudget 150000`, the note appears as today.
+- After `/compact` brings the context under that budget, `at task brief` is allowed with no re-arm.
+
+### Phase 4: release
+
+- [ ] Run `date`. Change CHANGELOG "Unreleased" to `## 1.21.0 — <date>`. It holds the hook-trust fix
+      (dd97fbd) and phases 1–3.
+- [ ] Before `release.sh`, check that `EXPECT_CODEX_VERSION` equals the installed `codex --version`.
+- [ ] `scripts/release.sh 1.21.0`, in the background. It refuses an unclean tree: exclude the owner's
+      untracked `reports/` and `research_notes/` through `.git/info/exclude` for that run only, then restore
+      the file.
+- [ ] Push `master` and tag `v1.21.0` only after the owner's explicit yes, using
+      `git -c agents.allowProtectedPush=master push origin master` and `git push origin v1.21.0`.
+- [ ] `at update`, then `at doctor --drift` must be silent.
+- [ ] Tell the owner:
+  - [ ] Restart the CLI.
+  - [ ] In Codex, open `/hooks` and trust the updated agents-core hooks. Interactive sessions need this
+        once per update.
+
+Acceptance: tag `v1.21.0` exists, `at version` reports 1.21.0, and both caches are at 1.21.0.
+
 ## Risks and unknowns
 
 - **`CODEX_SESSION_ID` is undocumented.** A later Codex may rename it. Then `arm` exits 3 with the
@@ -144,6 +203,12 @@ Checks for both phases: `bash scripts/tests/run-all.sh`, plus the phase 1 live c
   is off silently. `at doctor` cannot see Codex trust state. The docs say to run `/hooks` after `at update`.
 - **Codex autocompact** (300k in the owner's config) can reset context below the budget, so the
   budget may never trip. That is harmless.
+- **Compaction drift (phase 3).** A compacted summary can lose detail. `state.md` stays the source of
+  truth, and the orchestrator re-reads it after a compaction.
+- **Per-turn cost (phase 3).** Compacting at 300k means turns cost up to ~300k input tokens before
+  compaction. The owner chose 300k, trading fewer stops for a higher per-turn cost.
+- **User-level window only (phase 3).** `at` reads project settings. A window set only in
+  `~/.claude/settings.json` leaves the 150k budget on. Documented.
 
 ## Critique history
 
