@@ -24,6 +24,9 @@
 # An unsupervised session may end on it too once hooks/context-guard.sh wrote <session_id>.ctx (its context past the
 # budget): the stop is HANDOFF and the owner is told to `/clear`, then `/agents-core:execute-plan <ids>`.
 #
+# As the Notification hook (`run-guard.sh notification`), an armed run's permission prompt notifies the owner (kind
+# PROMPT), or, for a supervised worker, queues a watcher notice of kind `prompt`; see the entry point below.
+#
 # Anything else is sent back to the next open row (exit 2 + reason on stderr). The guard is keyed
 # by session id, so other sessions in the same checkout are never touched. When every guarded task
 # is archived and every guarded state file is fully committed it marks the run DONE (below) and
@@ -108,13 +111,13 @@ sup_signal() {
   return 0
 }
 
-# notify_owner <kind> <text>: tells the owner about a stop that needs them or a run that ended, through
+# notify_owner <kind> <text> [key]: tells the owner about a stop that needs them or a run that ended, through
 # `at notify` (the owner's own command). Detached with every fd redirected, so the hook never waits,
 # prints, or changes its exit code; any failure (no python3, no `at`, no command) is silent.
-# The event key is a hash (once per distinct decision; DONE once per arm), never raw text.
+# The event key is a hash (once per distinct decision; DONE once per arm), never raw text; [key] overrides it.
 notify_owner() {
   local at ids title key cwd
-  case "$1" in BLOCKED|GAVE_UP|EMPTY|DONE|HANDOFF|ASK) ;; *) return 0 ;; esac
+  case "$1" in BLOCKED|GAVE_UP|EMPTY|DONE|HANDOFF|ASK|PROMPT) ;; *) return 0 ;; esac
   [ -z "${SUP_HANDLED}" ] || return 0
   at="$(cd "$(dirname "${BASH_SOURCE[0]}")/../bin" 2>/dev/null && pwd)/at"
   cwd=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""')  # the harness's cwd, never the marker's (session-writable)
@@ -123,13 +126,67 @@ notify_owner() {
   ids=$(awk -F'\t' '$1 == "task" { sub(/\r$/, "", $3); printf "%s ", $3 }' "${MARKER}" 2>/dev/null | ascii | cut -c1-100)
   title="Run $1: ${ids}${2}"
   [ "$1" = DONE ] && title="Run finished: ${ids}${MERGE_NOTE}"
-  key=$(printf '%s' "$1 $2" | cksum | cut -d' ' -f1)
+  key=${3:-$(printf '%s' "$1 $2" | cksum | cut -d' ' -f1)}
   ( export AGENTS_RUN_GUARD_DIR="$(cd "${GUARD_DIR}" 2>/dev/null && pwd)"  # absolute before the cd
     cd "${cwd}" 2>/dev/null  # where `git config agents.notifyCommand` is read; AGENTS_NOTIFY_CMD needs no cwd
     printf 'tasks: %s\nreason: %s\n' "${ids}" "$2" | "${at}" notify "$(printf '%s' "${title}" | cut -c1-200)" \
       --event "$(printf '%s' "$1" | tr A-Z a-z)-${key}" --session "${SESSION}" >/dev/null 2>&1 & ) >/dev/null 2>&1
   return 0
 }
+
+# sup_prompt <text> <key>: a supervised worker's permission prompt as a watcher notice in the profile's queue
+# (`at sup queue`: source watcher, non-blocking, notice kind `prompt`, the task from the worker's registry row), once
+# while an open notice carries the same key. Only the owner can answer a permission prompt, so it reaches the owner
+# too, with the same key: naming the queue entry, or plain when the queue write fails (no profile, no row).
+# Detached and bounded like notify_owner; any failure is silent.
+sup_prompt() {
+  local t=()
+  command -v timeout >/dev/null && t=(timeout 10)
+  ( qid=$("${t[@]}" python3 - "$(dirname "${BASH_SOURCE[0]}")/../lib" "${SESSION}" "$1" "$2" <<'PY' 2>/dev/null
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import sup_state as s
+session, text, key = sys.argv[2:5]
+profile = s.current_profile()
+if not profile or not s.profile_dir(profile, create=False).is_dir():
+    sys.exit(1)
+with s.locked(profile, wait=4):
+    row = s.worker_for(profile, session=session)
+    if not row:
+        sys.exit(1)
+    task = row.get("task") or os.environ.get("AGENTS_SUP_TASK") or ""
+    task = task if s.TASK.match(task) else None
+    qid = next((q["id"] for q in s.queue(profile) if q.get("notice") == "prompt" and q.get("key") == key), None)
+    if not qid:
+        qid = s.queue_add(profile, task, f"prompt {task or ''}: {text}"[:200], source="watcher", blocking=False)
+        s.queue_mark(profile, qid, notice="prompt", key=key)
+    print(qid)
+PY
+    ) && [ -n "${qid}" ] && notify_owner PROMPT "supervisor ${AGENTS_SUPERVISOR} queued ${qid}: $1" "$2" \
+      || notify_owner PROMPT "$1" "$2"
+  ) </dev/null >/dev/null 2>&1 &
+  return 0
+}
+
+# Notification entry point (`run-guard.sh notification`, matcher permission_prompt): an armed run's permission prompt
+# reaches the owner as kind PROMPT; a supervised worker's also goes to the supervisor's queue. The once-only key is
+# the hash of the session and the message plus a 10-minute bucket (AGENTS_PROMPT_BUCKET in tests): a burst notifies
+# once, a later prompt with the same generic text notifies again. Always exits 0 and prints {}: never blocks the session.
+if [ "${1:-}" = notification ]; then
+  if [ "$(printf '%s' "${INPUT}" | jq -r '.notification_type // ""' 2>/dev/null)" = permission_prompt ]; then
+    PROMPT_TEXT=$(printf '%s' "${INPUT}" | jq -j '.message // ""' 2>/dev/null | tr '\n' ' ' | ascii | cut -c1-300)
+    PROMPT_TEXT="${PROMPT_TEXT:-a permission prompt is waiting}"
+    BUCKET=$(printf '%s' "${AGENTS_PROMPT_BUCKET:-$(( $(date +%s) / 600 ))}" | tr -cd '0-9' | cut -c1-12)
+    PROMPT_KEY="$(printf '%s' "${SESSION} ${PROMPT_TEXT}" | cksum | cut -d' ' -f1)-${BUCKET:-0}"
+    if [ -n "${AGENTS_SUPERVISOR:-}" ]; then
+      sup_prompt "${PROMPT_TEXT}" "${PROMPT_KEY}"
+    else
+      notify_owner PROMPT "${PROMPT_TEXT}" "${PROMPT_KEY}"
+    fi
+  fi
+  echo '{}'
+  exit 0
+fi
 
 # marker_targets: "<kind><TAB><a><TAB><b>" per task or state line of the marker, CR stripped
 marker_targets() {

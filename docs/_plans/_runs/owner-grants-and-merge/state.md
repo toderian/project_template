@@ -8,7 +8,7 @@ base_rev: 629226f
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 5
+current_phase: 6
 updated: 2026-12-01T06:58:09
 ---
 # Run ledger — owner-grants-and-merge
@@ -19,8 +19,8 @@ updated: 2026-12-01T06:58:09
 | 2 | committed | 1 | PASS | PASS | PASS* | 2 | 0e8d7d8 | - |
 | 3 | committed | 1 | PASS | PASS | PASS* | 15 | d787b56 | - |
 | 4 | committed | 1 | PASS | PASS | PASS | 14 | 1fd8904 | - |
-| 5 | committing | 1 | PASS | PASS | PASS | 3 | - | - |
-| 6 | pending | 0 | - | - | - | - | - | - |
+| 5 | committed | 1 | PASS | PASS | PASS | 3 | 0ad8c45 | - |
+| 6 | committing | 1 | PASS | PASS | n/a | 4 | - | - |
 | 7 | pending | 0 | - | - | - | - | - | - |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
@@ -53,3 +53,7 @@ Ruling: phase 4 spec M2: ready --pack silent when nothing set; documented, keeps
 Ruling: phase 4 re-review-1 minors fixed by the orchestrator (parse_pending needs the space after the colon like run-open.sh; sup_ask docstring no longer claims run-guard follows Parent). run-open.sh counting more pending forms than parse_pending is the fail-safe direction; kept.
 Phase 5: BASE 1fd8904
 Ruling: phase 5 review minors: docstring fixed and decide data-loss + failing-lookup tests added by the orchestrator (test-hooks 621/0); session-row-over-AGENTS_SUP_TASK untested (copied from _run); the extra <=5 s level lookup per supervised send-back at strict is accepted.
+Phase 6: BASE 0ad8c45
+Decision: phase 6: a supervised worker's permission prompt also notifies the owner (the tick cannot answer a permission prompt); plan step 2's "not as a direct notification" is overridden because the phase goal is notifying the owner.
+Decision: phase 6: the once-only prompt key includes the task/session and a 10-minute bucket, so a later prompt with the same generic message notifies again.
+Ruling: phase 6 re-review-1 minor (any writer failure, incl. timeout, takes the plain fallback notice): accepted, the owner still hears once.

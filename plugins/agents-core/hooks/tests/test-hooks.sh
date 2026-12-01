@@ -1744,6 +1744,64 @@ for cmd in 'git remote set-head origin --auto' 'git remote set-head origin -a' '
 done
 lease_case "trust inputs: an unarmed session may set them" sess-none 'git config agents.protectedBranches none' 0
 
+# Notification hook (`run-guard.sh notification`): an armed run's permission prompt notifies the owner once per session,
+# message and 10-minute bucket; a supervised worker also queues a watcher notice of kind prompt; never blocks
+PR_SUP="${WORKDIR}/sup-prompt"
+export AGENTS_RUN_GUARD_DIR="${WORKDIR}/prompt-guard"; mkdir -p "${AGENTS_RUN_GUARD_DIR}"
+prompt_hook() {  # <session> [notification_type] [env assignments...]: stdout, then "exit=<code>"; bucket 100 unless set
+  local s="$1" type="${2:-permission_prompt}"; shift 2 2>/dev/null || shift $#
+  jq -n --arg s "${s}" --arg t "${type}" --arg c "${WORKDIR}" \
+    '{hook_event_name: "Notification", session_id: $s, cwd: $c, notification_type: $t, message: "Claude needs your permission to use Bash"}' \
+    | env -u AGENTS_SUPERVISOR AGENTS_NOTIFY_CMD="${NOTE_CMD}" AGENTS_PROMPT_BUCKET=100 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" \
+      "${BASH_BIN}" "${GUARD_HOOK}" notification 2>/dev/null
+  echo "exit=$?"
+}
+# prompt_queue <task> <n>: open prompt notices of <task> from the watcher, non-blocking (waits up to 6 s for n)
+prompt_queue() {
+  local q='[.[] | select(.notice == "prompt" and .source == "watcher" and .blocking == false and .task == $t
+    and (.question | startswith("prompt " + $t + ": Claude needs")))] | length' c
+  for _ in $(seq 30); do c=$(jq --arg t "$1" "${q}" "${PR_SUP}/p1/queue.json" 2>/dev/null); [ "${c:-0}" -ge "$2" ] && break; sleep 0.2; done
+  sleep 0.6; jq --arg t "$1" "${q}" "${PR_SUP}/p1/queue.json" 2>/dev/null
+}
+SUP_ENV=(AGENTS_SUPERVISOR=p1 AGENTS_SUP_DIR="${PR_SUP}")
+note_setup sess-pr; : > "${NOTE_LOG}"
+check "prompt: an armed run exits 0 and prints only {}" $'{}\nexit=0' "$(prompt_hook sess-pr)"
+check "prompt: an armed run notifies the owner with the message" 1 \
+  "$(note_count '^Run PROMPT: GRD-001 Claude needs your permission to use Bash$' 1)"
+check "prompt: the key is prompt-<cksum of session and message>-<bucket>" 1 \
+  "$(ls "${AGENTS_RUN_GUARD_DIR}/sess-pr.sent" | grep -cx "prompt-$(printf '%s' 'sess-pr Claude needs your permission to use Bash' | cksum | cut -d' ' -f1)-100")"
+prompt_hook sess-pr >/dev/null
+check "prompt: the same prompt in the same bucket sends nothing" 1 "$(note_count '^Run PROMPT' 2)"
+prompt_hook sess-pr "" AGENTS_PROMPT_BUCKET=101 >/dev/null
+check "prompt: the same prompt in a later bucket sends again" 2 "$(note_count '^Run PROMPT' 2)"
+: > "${NOTE_LOG}"
+check "prompt: a session that is not armed exits 0" $'{}\nexit=0' "$(prompt_hook sess-unarmed)"
+check "prompt: a session that is not armed sends nothing" 0 "$(note_count '^Run PROMPT' 1)"
+note_setup sess-pr; prompt_hook sess-pr idle_prompt >/dev/null
+check "prompt: another notification type sends nothing" 0 "$(note_count '^Run PROMPT' 1)"
+mkdir -p "${PR_SUP}"
+AGENTS_SUP_DIR="${PR_SUP}" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import sup_state as s
+s.profile_dir("p1"); s.set_worker("p1", "sess-pr-sup", task="GRD-001"); s.set_worker("p1", "sess-pr-sup2", task="GRD-002")' \
+  "${HOOKS_DIR}/../lib"
+note_setup sess-pr-sup; note_setup sess-pr-sup2; : > "${NOTE_LOG}"
+check "prompt: a supervised worker exits 0" $'{}\nexit=0' "$(prompt_hook sess-pr-sup "" "${SUP_ENV[@]}")"
+check "prompt: a supervised worker queues one watcher notice of kind prompt" 1 "$(prompt_queue GRD-001 1)"
+check "prompt: a supervised worker's prompt reaches the owner, naming the queue entry" 1 \
+  "$(note_count '^Run PROMPT: GRD-001 supervisor p1 queued Q[0-9]*: Claude needs your permission to use Bash$' 1)"
+prompt_hook sess-pr-sup "" "${SUP_ENV[@]}" >/dev/null
+check "prompt: the same supervised prompt in the same bucket queues and sends nothing" "1 1" \
+  "$(prompt_queue GRD-001 2) $(note_count '^Run PROMPT' 2)"
+prompt_hook sess-pr-sup2 "" "${SUP_ENV[@]}" >/dev/null
+check "prompt: another worker with the same prompt queues its own notice" "1 1" "$(prompt_queue GRD-002 1) $(prompt_queue GRD-001 2)"
+note_setup sess-pr-norow; : > "${NOTE_LOG}"
+prompt_hook sess-pr-norow "" "${SUP_ENV[@]}" >/dev/null
+check "prompt: a supervised worker with no registry row notifies the owner directly" 1 \
+  "$(note_count '^Run PROMPT: GRD-001 Claude needs your permission to use Bash$' 1)"
+note_setup sess-pr; : > "${NOTE_LOG}"
+check "prompt: no jq exits 0 and prints only {}" $'{}\nexit=0' "$(prompt_hook sess-pr "" PATH="${NONEXISTENT_PATH}")"
+check "prompt: no jq sends nothing" 0 "$(note_count '^Run PROMPT' 1)"
+unset AGENTS_RUN_GUARD_DIR
+
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
