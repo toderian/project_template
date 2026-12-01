@@ -2,6 +2,48 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.22.0 — 2026-12-01
+
+### Added
+
+- **Owner grants.** The owner gives a run merge or autonomy rights before it starts or while it runs, and only
+  the owner can:
+  - a prompt that holds nothing but the phrase: `allow merge <TASK|pack>`, `revoke merge <TASK|pack>`,
+    `autonomy <strict|decide|full> <TASK|pack|profile>`;
+  - or the shell, `! at grant merge|revoke|level …`.
+
+  Grants live outside the repo in `${XDG_STATE_HOME:-~/.local/state}/agents-template/grants/<repo-key>/`. A
+  task's grant wins over its pack's, and a pack's over its profile's. A profile cannot grant a merge.
+  `at grant show|check` reads them. Codex takes typed grants too.
+- **`at pr merge <PR-URL> --task <ID>`**, the one way a run merges.
+  - **Hub PRs** merge on their own once open and green, and the remote branch is removed. A hub is either:
+    - a repo the owner marked with `at grant hub <path>`;
+    - or a docs/.config-only PR in the ledger repo while the code lives elsewhere.
+  - **A code PR** needs the owner's merge grant, green CI, the review stamp and a passed verify newer than the
+    head. Otherwise it is recorded as `Merge pending:` and the owner is notified once.
+  - A pending merge never stops a run. `at pr stack` starts dependent work on the PR branch. `at pr status`
+    shows where each PR stands.
+  - A repo that owns its `.claude/settings.json` adds `Bash(at pr merge:*)`, `Bash(at pr stack:*)` and
+    `Bash(at pr status:*)` to its allow list by hand.
+- **Runs stop only for owner-only items.** A run whose task has an `### Unattended run` section or a grant is
+  strict: `Run: BLOCKED` passes only as `owner-only: <item>` matching the task's `Owner only:` line, or the
+  default line "code-repo merge (unless granted), release, deploy, anything that loses data or evidence". A
+  merge stop is sent back in every run. A task that only awaits the owner's merges ends as DONE with the PRs
+  listed.
+- **Supervisor autonomy levels.** `strict` behaves as today. `decide` answers worker questions with a recorded
+  `Decision:` and escalates only `Owner only:` and data-loss items. `full` also decides `Owner only:` items. A
+  child whose sibling's code PR is pending starts stacked on it instead of being parked. `at sup level` prints a
+  task's level, and `ready --pack` shows the level and merge grant.
+- **Permission prompts notify the owner** in an armed run, once per prompt and session within 10 minutes. A
+  supervised worker also queues a notice. Codex gets no prompt notification: it has no Notification hook.
+
+### Changed
+
+- In an armed run, raw merges (`gh pr merge`, merge API calls and the GraphQL merge mutations, including ones
+  built from variables) are denied in favour of `at pr merge`. A stacked branch may be force-pushed only with
+  the pinned `--force-with-lease=refs/heads/<b>:<sha>` form.
+- `at notify` exits 1 when a configured send fails.
+
 ## 1.21.0 — 2026-12-01
 
 ### Changed
@@ -52,6 +94,7 @@ Notable changes to agents-template. All four plugins share the version of the re
 
 - `scripts/tests/run-all.sh` unsets `GIT_INDEX_FILE`, which git exports to the pre-commit hook and which broke
   every worktree test in temporary repos.
+
 
 ## 1.19.5 — 2026-11-30
 
