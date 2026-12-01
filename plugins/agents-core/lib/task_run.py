@@ -254,8 +254,11 @@ class Harness:
             return str(data.get("result", "")), data.get("session_id")
         # codex
         out_file = self.log.parent / f"last-message-{role}-{uuid.uuid4().hex[:8]}.txt"  # parallel reviewers share a role
-        # --yolo: no sandbox, no approvals; a read-only role is held by its prompt alone
-        cmd = [self.driver_cmd or "codex", "exec", "-C", str(self.repo), "--yolo", "-o", str(out_file),
+        # --yolo: no sandbox, no approvals; a read-only role is held by its prompt alone.
+        # --dangerously-bypass-hook-trust: headless exec has no trust prompt, so after a plugin update
+        # every hook (our guards included) would be skipped until /hooks is run interactively.
+        cmd = [self.driver_cmd or "codex", "exec", "-C", str(self.repo), "--yolo",
+               "--dangerously-bypass-hook-trust", "-o", str(out_file),
                "-m", model or CODEX_MODEL]
         if effort:
             cmd += ["-c", f'model_reasoning_effort="{effort}"']

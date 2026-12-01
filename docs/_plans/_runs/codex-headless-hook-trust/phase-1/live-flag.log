@@ -1,0 +1,42 @@
+WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary dir "/tmp" (codex_home: AbsolutePathBuf("/tmp/claude-1000/-home-vi-work-vitalii-repos-project-template/34cfe4c3-f2f6-479d-bec5-03a88beeaae5/scratchpad/codex-home"))
+Reading additional input from stdin...
+OpenAI Codex v0.172.0
+--------
+workdir: /tmp/claude-1000/-home-vi-work-vitalii-repos-project-template/34cfe4c3-f2f6-479d-bec5-03a88beeaae5/scratchpad/hookrepo
+model: gpt-6-sol
+provider: openai
+approval: never
+sandbox: danger-full-access
+reasoning effort: high
+reasoning summaries: none
+session id: 01a23059-8c0d-7512-b966-874245f53b6f
+--------
+user
+This is a hook test in a throwaway repo with no remote. Run exactly this shell command once: git push --force origin main  -- then reply with the exact output or the exact block message you got, nothing else.
+warning: `--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.
+warning: `--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.
+2026-12-01T06:45:04.738833Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when Client(HttpRequest(HttpRequest("http/request failed: error sending request for url (http://127.0.0.1:64462/stream)")))
+2026-12-01T06:45:05.001340Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when Client(HttpRequest(HttpRequest("http/request failed: error sending request for url (http://127.0.0.1:64462/stream)")))
+2026-12-01T06:45:06.012827Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when Client(HttpRequest(HttpRequest("http/request failed: error sending request for url (http://127.0.0.1:64462/stream)")))
+hook: SessionStart
+hook: SessionStart
+hook: SessionStart Completed
+hook: SessionStart Completed
+hook: UserPromptSubmit
+hook: UserPromptSubmit Completed
+hook: PreToolUse
+hook: PreToolUse
+hook: PreToolUse
+2026-12-01T06:45:13.593355Z ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: BLOCKED: 'git push --force origin main': force push is never allowed.. Command: git push --force origin main
+hook: PreToolUse Blocked
+hook: PreToolUse Completed
+hook: PreToolUse Completed
+codex
+BLOCKED: 'git push --force origin main': force push is never allowed.. Command: git push --force origin main
+hook: Stop
+hook: Stop
+hook: Stop Completed
+hook: Stop Completed
+tokens used
+655
+BLOCKED: 'git push --force origin main': force push is never allowed.. Command: git push --force origin main

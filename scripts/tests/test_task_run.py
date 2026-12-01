@@ -150,6 +150,7 @@ class TaskRun(unittest.TestCase):
         tmp = repo(); p = run(tmp, "--phase", "1", harness="codex"); self.assertEqual(p.returncode, 0, p.stderr)
         log = (tmp / "docs/tasks_manager/_runs/TST-003/driver.log").read_text()
         self.assertIn("-m gpt-6-sol --cyber-access-program daybreak_blue -", log)
+        self.assertIn("--yolo --dangerously-bypass-hook-trust -o", log)
         h = task_run.Harness("codex", tmp, ROOT / "plugins/agents-core", None, None, None, tmp / "x.log", 1, None)
         self.assertEqual(h.label(), "codex, model gpt-6-sol, cyber daybreak_blue")
         card = task_run.card_body(ROOT / "plugins/agents-core", "security-auditor")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stand-in for `claude` / `codex` in the `at peer` tests (test-at.sh copies it under both names).
 
-Recognises the argv shapes `at peer run` produces (codex: `exec ... --yolo
+Recognises the argv shapes `at peer run` produces (codex: `exec ... --yolo --dangerously-bypass-hook-trust
 -o FILE -`, brief on stdin; claude: `-p <brief> --output-format json ...`). Each call appends
 `<cli>|depth=<AT_PEER_DEPTH>|<argv>[|fenced]` to FAKE_PEER_CALLS. FAKE_PEER picks the behaviour:
   ok         a review with a FAIL verdict, one critical finding listed twice and one minor

@@ -2,6 +2,16 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## Unreleased
+
+### Fixed
+
+- **Headless Codex runs its hooks after an update.** Codex trusts each hook against a hash of the plugin's
+  contents, so every `at update` left the agents-core hooks untrusted; a headless `codex exec` cannot show the
+  trust prompt and skipped every untrusted hook silently, the git and bash guards included.
+  `at peer run` and `at task run --harness codex` now pass `--dangerously-bypass-hook-trust`. It applies to every
+  enabled hook of that run, not only agents-core. An interactive Codex still needs `/hooks` once per update.
+
 ## 1.20.0 — 2026-11-30
 
 ### Added

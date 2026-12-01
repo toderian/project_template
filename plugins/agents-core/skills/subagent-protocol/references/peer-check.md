@@ -47,6 +47,8 @@ needs a stamp before it can be pushed (§"Push stamp in a required checkout").
 
 The peer must not edit. Claude runs without edit tools and with read-only `git` commands only.
 Codex runs with `--yolo` (no sandbox, no approvals), so only its brief keeps it read-only. It cannot start a peer of its own.
+Codex also runs with `--dangerously-bypass-hook-trust`, so every enabled hook (plugins, `~/.codex/hooks.json`, the
+checkout's `.codex/`) runs after an update without a trust prompt; an interactive Codex still needs `/hooks` once per update.
 
 ## Exit codes
 
@@ -117,7 +119,7 @@ choose it yourself, and never carry it to another run.
 - Dispatch each implementer brief, and each fix round, with
   `at peer run --from <claude|codex> --role implementer --state <state.md> --phase <N> --brief <brief> --out <report>`.
   It runs in the code checkout (`code_repo:`, else the repo holding `state.md`), which must be on `branch:`.
-  The peer runs writable (Codex `--yolo`, Claude `acceptEdits`), told not to commit; default timeout
+  The peer runs writable (Codex `--yolo` with hook trust bypassed, Claude `acceptEdits`), told not to commit; default timeout
   3600 s. It has no resume: a fix round is a fresh run whose brief names the earlier reports.
 - Exit 0: the reply is saved, its `## Status:` printed; continue as with a native implementer. Exit 2:
   refused (no `--state` or `--phase`, no `implementer:` line, it names the calling CLI, or the checkout is
