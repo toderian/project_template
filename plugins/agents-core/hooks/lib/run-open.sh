@@ -15,18 +15,40 @@ first_open_row() {
   }' "$1" 2>/dev/null
 }
 
+# read_capped <file>: the file's first MiB, only for a regular readable file (run files are session-written)
+read_capped() { [ -f "$1" ] && [ -r "$1" ] && head -c 1048576 "$1" 2>/dev/null; }
+
+# pending_merge_urls <state.md>...: the url of every `Merge pending:` PR with no `Merged:` line, PR-url shaped only
+pending_merge_urls() {
+  local f
+  for f in "$@"; do read_capped "${f}"; echo; done \
+    | awk '/^Merge pending:[[:space:]]/ && $3 != "" && !($3 in seen) { seen[$3] = 1; order[++n] = $3 }
+           /^Merged:[[:space:]]/ { merged[$2] = 1 }
+           END { for (i = 1; i <= n; i++) if (!(order[i] in merged)) print order[i] }' \
+    | grep -E '^https://[^/[:space:]]+/[^[:space:]]+/(pull|merge_requests)/[0-9]+$'
+}
+
+# awaiting_merge_only <task file> <state.md>: true when closeout left the task in _todos/ only for merges the owner
+# makes (D7): the task file has an `Awaiting merge:` line and the run state a pending merge
+awaiting_merge_only() {
+  read_capped "$1" | grep -q '^[^[:alnum:]]*Awaiting merge:' && [ -n "$(pending_merge_urls "$2")" ]
+}
+
 # run_guard_open <marker>: one "  - <target>: <what is open>" line per open target; nothing when finished.
 run_guard_open() {
-  local KIND A B ROW STATE
+  local KIND A B ROW STATE TASK_FILE
   while IFS=$'\t' read -r KIND A B || [ -n "${KIND}" ]; do  # `|| [ -n ]`: a last line without a newline
     A=${A%$'\r'}; B=${B%$'\r'}  # a CRLF marker
     case "${KIND}" in
       task)
-        if compgen -G "${A}/docs/tasks_manager/_todos/${B}-*.md" >/dev/null; then
+        TASK_FILE=$(compgen -G "${A}/docs/tasks_manager/_todos/${B}-*.md" | head -1)
+        if [ -n "${TASK_FILE}" ]; then
           ROW=""
           STATE="${A}/docs/tasks_manager/_runs/${B}/state.md"
           [ -f "${STATE}" ] && ROW=$(first_open_row "${STATE}")
-          if [ -n "${ROW}" ]; then
+          if [ -z "${ROW}" ] && [ -f "${STATE}" ] && awaiting_merge_only "${TASK_FILE}" "${STATE}"; then
+            :  # closed out, only the owner's merges are left: finished
+          elif [ -n "${ROW}" ]; then
             echo "  - ${B}: phase ${ROW} in ${STATE}"
           elif [ -f "${STATE}" ]; then
             echo "  - ${B}: every phase is committed; final validation, final review and closeout remain"

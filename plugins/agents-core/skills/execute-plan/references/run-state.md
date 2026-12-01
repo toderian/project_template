@@ -108,7 +108,7 @@ the phase including fix rounds.
 (`~/.local/state/agents-template/run-guard/<session id>`): the targets, plus `meta` lines (`pid`,
 `cwd`, `armed`). While a guarded task is still in `_todos/`, or a guarded `state.md` has a row that is
 not `committed`, the plugin's Stop hook (`run-guard.sh`) ends a turn only on a `Run: WAITING …` or
-`Run: BLOCKED …` line; a supervised session (`AGENTS_SUPERVISOR` set) past its context budget may also
+`Run: BLOCKED …` line (typed reasons below); a supervised session (`AGENTS_SUPERVISOR` set) past its context budget may also
 end on `Run: HANDOFF` as its last line, which records `kind=HANDOFF` and has the supervisor start a fresh
 session that resumes from `state.md`; only after the supervisor sent it a context budget note (which the
 `sup-note.sh` PostToolUse hook shows after its next Bash call), else the stop is sent back. An
@@ -133,6 +133,23 @@ a program run without a shell, the title as its last argument, body on stdin, on
 A `WAITING` stop with `Needs you: <question>` on the line above its `Run:` line also notifies, kind `ASK`,
 once per distinct question (key `ask-<cksum>`); the stop and `.status` stay `WAITING`, and a supervised
 session asks through `at sup ask` instead. The line stays in every message until the owner answers.
+
+Typed `BLOCKED` reasons. A merge is never a stop, in any run: `Run: BLOCKED merge: …`, or a `BLOCKED`
+naming a PR url, is sent back (counted like any send-back) with "run `at pr merge`; if it refuses,
+the owner is notified; stack the next work with `at pr stack <url>` and continue". A run is strict
+when an armed task (or the plan named by a `state.md` target's `task_file:`) has an
+`### Unattended run` section, or `at grant show <TASK-ID>` reports a grant record. A strict run lets
+`BLOCKED` through only as `Run: BLOCKED owner-only: <item>`, where `at grant check owner-only` finds
+the item whole in that section's `Owner only:` line (the `agents-core:unattended-run` default line
+when the task names none; the generic "anything that loses data or
+evidence" takes `owner-only: data-loss: <path or command>`). Anything else is sent back with "decide
+it inside `Authorised`/`Defaults`, add a `Decision:` line, continue"; the five-send-back cap still
+lets a real stop the line misses through. `Run: BLOCKED owner: <text>` stays valid for a run with
+no section and no grant. A supervised worker gets no strict check here. An unreadable task file, or an
+`at` that times out (5 s `timeout`) or is missing, fails open. A task target whose rows are all
+`committed`, whose `state.md` holds a `Merge pending:` PR with no `Merged:` line, and whose task file
+has the `Awaiting merge:` line closeout writes, is finished. When nothing is open the `DONE` notice
+lists every such PR ("N merges wait for you: …").
 
 `at run-guard arm --watch [--allow-bypass] [--budget-usd 4] [--max-resumes 4] [--interval 600]
 [--idle 90] [--until HH:MM] <targets>` also starts a detached watchdog (`at run-guard watch`, one per

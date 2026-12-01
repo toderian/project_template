@@ -6,6 +6,13 @@
 #   Run: WAITING <the background job or subagent that will report back>
 #   Run: BLOCKED <what only the owner can decide>
 #
+# A merge is never a stop (D7): `Run: BLOCKED merge: …`, or a BLOCKED naming a PR url, is sent back with the
+# `at pr stack` hint. A strict run (an armed task has an `### Unattended run` section, or `at grant show <TASK>` reports
+# a grant record) lets BLOCKED through only as `Run: BLOCKED owner-only: <item>` that `at grant check owner-only`
+# matches against a task's `Owner only:` line; anything else is sent back (counted). No strict check for a supervised
+# worker (AGENTS_SUPERVISOR set). A slow or failing `at`, or an unreadable task file, fails open (today's guard).
+# The DONE notice lists every `Merge pending:` PR of the run's state files with no `Merged:` line.
+#
 # A WAITING stop may carry `Needs you: <question>` just above its Run: line: the owner is notified (kind ASK)
 # once per distinct question, and the stop stays WAITING.
 #
@@ -112,7 +119,7 @@ notify_owner() {
   [ "$1" = GAVE_UP ] && set -- GAVE_UP "the guard let a stop through (details: at run-guard status)"  # never relay the message
   ids=$(awk -F'\t' '$1 == "task" { sub(/\r$/, "", $3); printf "%s ", $3 }' "${MARKER}" 2>/dev/null | ascii | cut -c1-100)
   title="Run $1: ${ids}${2}"
-  [ "$1" = DONE ] && title="Run finished: ${ids}"
+  [ "$1" = DONE ] && title="Run finished: ${ids}${MERGE_NOTE}"
   key=$(printf '%s' "$1 $2" | cksum | cut -d' ' -f1)
   ( export AGENTS_RUN_GUARD_DIR="$(cd "${GUARD_DIR}" 2>/dev/null && pwd)"  # absolute before the cd
     cd "${cwd}" 2>/dev/null  # where `git config agents.notifyCommand` is read; AGENTS_NOTIFY_CMD needs no cwd
@@ -121,11 +128,39 @@ notify_owner() {
   return 0
 }
 
+# marker_targets: "<kind><TAB><a><TAB><b>" per task or state line of the marker, CR stripped
+marker_targets() {
+  local kind a b
+  while IFS=$'\t' read -r kind a b || [ -n "${kind}" ]; do
+    case "${kind}" in task|state) printf '%s\t%s\t%s\n' "${kind}" "${a%$'\r'}" "${b%$'\r'}" ;; esac
+  done < "${MARKER}"
+}
+
+# pending_merges: the pending PR urls (lib/run-open.sh) across the run's state files
+pending_merges() {
+  local kind a b files=()
+  while IFS=$'\t' read -r kind a b; do
+    [ "${kind}" = task ] && a="${a}/docs/tasks_manager/_runs/${b}/state.md"
+    files+=("${a}")
+  done < <(marker_targets)
+  [ "${#files[@]}" -gt 0 ] && pending_merge_urls "${files[@]}"
+}
+ascii_lines() { LC_ALL=C tr -cd '\012\040-\176'; }
+
 OPEN=$(run_guard_open "${MARKER}")
 
 if [ -z "${OPEN}" ]; then
   rm -f "${COUNT_FILE}"
-  write_status DONE "nothing is open"
+  # a merge waiting for the owner never keeps a run open (D7): the run is done and the notice lists them
+  MERGES=$(pending_merges)
+  N=$(printf '%s' "${MERGES}" | grep -c .)
+  MERGE_NOTE="" DONE_TEXT="nothing is open"
+  if [ "${N}" -gt 0 ]; then
+    WAIT="merges wait"; [ "${N}" = 1 ] && WAIT="merge waits"
+    MERGE_NOTE="(${N} ${WAIT} for you)"
+    DONE_TEXT="nothing is open; ${N} ${WAIT} for you: $(printf '%s' "${MERGES}" | tr '\n' ' ')"
+  fi
+  write_status DONE "${DONE_TEXT}"
   echo '{}'
   exit 0
 fi
@@ -170,6 +205,88 @@ supervisor_handoff() {
   [ "${out}" = watcher ] && SUP_HANDLED=1  # no live watcher: notify_owner tells the owner, nobody else would start it
   return 0
 }
+# at_bounded <dir> <args...>: `at` run in <dir>, through a 5 s `timeout` when there is one; stderr dropped
+AT_BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/../bin" 2>/dev/null && pwd)/at"
+at_bounded() {
+  local dir="$1" t=(); shift
+  command -v timeout >/dev/null && t=(timeout 5)
+  ( cd "${dir}" 2>/dev/null && "${t[@]}" "${AT_BIN}" "$@" 2>/dev/null )
+}
+# unattended_owner_only <file>: "section" when the file has an `### Unattended run` section, then that section's
+# `Owner only:` line, if any. Nothing for an unreadable file (fails open).
+unattended_owner_only() {
+  read_capped "$1" | awk '/^#+[[:space:]]/ { ins = ($0 ~ /^###[[:space:]]+Unattended run[[:space:]]*$/); if (ins) print "section"; next }
+       ins && tolower($0) ~ /^[^a-z0-9]*owner only[^a-z0-9]*:/ { print; exit }' | ascii_lines
+}
+# the default line of agents-core:unattended-run, for a strict task whose file names none
+DEFAULT_OWNER_ONLY="Owner only: code-repo merge (unless granted), release, deploy, anything that loses data or evidence"
+# strict_scan: STRICT=1 when an armed task has an `### Unattended run` section or a grant record; OWNER_ONLY holds
+# their `Owner only:` lines. A state target's plan is its frontmatter `task_file:`, relative to its checkout. Once.
+STRICT="" OWNER_ONLY="" SCANNED=""
+strict_scan() {
+  local kind a b file root out granted
+  [ -z "${SCANNED}" ] || return 0
+  SCANNED=1
+  while IFS=$'\t' read -r kind a b; do
+    file="" granted=""
+    if [ "${kind}" = task ]; then
+      file=$(compgen -G "${a}/docs/tasks_manager/_todos/${b}-*.md" | head -1)
+      printf '%s' "${b}" | grep -qE '^[A-Z][A-Z0-9]*-[0-9]+$' \
+        && at_bounded "${a}" grant show "${b}" | grep -qE '\((merge|level): ' && granted=1
+    else
+      file=$(read_capped "${a}" | awk 'NR == 1 && !/^---/ { exit } NR > 1 && /^---/ { exit }
+                  /^task_file:/ { sub(/^task_file:[[:space:]]*/, ""); sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, ""); print; exit }')
+      if [ -n "${file}" ] && [ "${file#/}" = "${file}" ]; then
+        root=$(git -C "$(dirname "${a}")" rev-parse --show-toplevel 2>/dev/null) && file="${root}/${file}" || file=""
+      fi
+    fi
+    out=""
+    [ -n "${file}" ] && out=$(unattended_owner_only "${file}")
+    [ -n "${out}${granted}" ] || continue
+    STRICT=1
+    out=$(printf '%s\n' "${out}" | sed 1d)
+    OWNER_ONLY+="${out:-${DEFAULT_OWNER_ONLY}}"$'\n'
+  done < <(marker_targets)
+}
+# owner_only_stop <reason>: true when the reason is `owner-only: <item>` (at most 300 characters) and a task's
+# `Owner only:` line holds the item, or when `at grant check` timed out or is missing (124, 127: fail open)
+owner_only_stop() {
+  local item line rc
+  item=$(printf '%s' "$1" | sed -nE 's/^[*_`]*owner-only[*_`]*:[[:space:]]*//p')
+  [ -n "${item}" ] && [ "${#item}" -le 300 ] || return 1
+  while IFS= read -r line; do
+    [ -n "${line}" ] || continue
+    at_bounded / grant check owner-only --reason "${item}" --line "${line}" >/dev/null; rc=$?
+    case "${rc}" in 0|124|127) return 0 ;; esac
+  done <<< "${OWNER_ONLY}"
+  return 1
+}
+
+# Typed BLOCKED reasons: SEND_BACK=merge (any run, D7) or strict (a strict run, not an owner-only item). A leading
+# merge word is a merge even as an owner-only item; a PR url is one only when no owner-only item matched.
+SEND_BACK=""
+if [ -n "${DECLARED}" ]; then
+  # the kind is the keyword right after `Run:`, not any word of the line
+  DECL_TEXT=$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED)[*_`]*[[:space:]:-]+//')
+  DECL_KIND=$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED).*/\1/')
+  if [ "${DECL_KIND}" = BLOCKED ]; then
+    MERGE_WORD='^[*_`]*(owner(-only)?[*_`]*:[[:space:]]*)?(code-repo[[:space:]]+)?merge'
+    if printf '%s' "${DECL_TEXT}" | grep -qiE "${MERGE_WORD}([^a-z]|\$)" \
+      && ! printf '%s' "${DECL_TEXT}" | grep -qiE "${MERGE_WORD}[[:space:]-]+conflict"; then
+      SEND_BACK=merge
+    else
+      [ -z "${AGENTS_SUPERVISOR:-}" ] && strict_scan
+      if [ -n "${STRICT}" ] && owner_only_stop "${DECL_TEXT}"; then
+        :
+      elif printf '%s' "${DECL_TEXT}" | grep -qiE 'https?://[^[:space:]]+/(pull|merge_requests)/[0-9]'; then
+        SEND_BACK=merge
+      elif [ -n "${STRICT}" ]; then
+        SEND_BACK=strict
+      fi
+    fi
+  fi
+fi
+
 if [ -z "${MESSAGE}" ]; then
   rm -f "${COUNT_FILE}"
   write_status EMPTY "the last message was empty"
@@ -194,13 +311,10 @@ elif supervisor_park_id; then
   write_status WAITING "supervisor: ${PARK_ID}"
   echo '{}'
   exit 0
-elif [ -n "${DECLARED}" ]; then
+elif [ -n "${DECLARED}" ] && [ -z "${SEND_BACK}" ]; then
   rm -f "${COUNT_FILE}"
-  # the kind is the keyword right after `Run:`, not any word of the line
-  DECL_TEXT=$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED)[*_`]*[[:space:]:-]+//')
   # a park the supervisor refused is an ordinary WAITING: the watchdog must not take it for a parked session
   [ -n "${AGENTS_SUPERVISOR:-}" ] && case "${DECL_TEXT}" in supervisor:*) DECL_TEXT="not parked: ${DECL_TEXT}" ;; esac
-  DECL_KIND=$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED).*/\1/')
   write_status "${DECL_KIND}" "${DECL_TEXT}"
   # the question on the last non-empty line above the Run: line; a supervised worker asks through `at sup ask`
   if [ "${DECL_KIND}" = WAITING ] && [ -z "${AGENTS_SUPERVISOR:-}" ]; then
@@ -227,17 +341,30 @@ if ! echo "${COUNT}" > "${COUNT_FILE}" 2>/dev/null; then  # no count, no cap: ne
   echo '{}'
   exit 0
 fi
+[ -z "${AGENTS_SUPERVISOR:-}" ] && strict_scan  # a strict run is shown the owner-only form (scanned once)
 
 {
   echo "Run guard: this session is executing a run that is not finished, so the turn cannot end here."
   echo "Open:"
   printf '%s\n' "${OPEN}"
+  case "${SEND_BACK}" in
+    merge)
+      echo "A merge waiting for the owner does not stop the run. Run \`at pr merge\`; if it refuses, the owner is notified."
+      echo "Stack the next work on the PR branch with \`at pr stack <url>\` and continue." ;;
+    strict)
+      echo "This run has an owner grant (an \`### Unattended run\` section or \`at grant\`). Decide this inside"
+      echo "\`Authorised\`/\`Defaults\`, add a \`Decision:\` line, continue. Only an \`Owner only:\` item may stop it." ;;
+  esac
   echo "Continue at the first open row, following agents-core:execute-plan (load the skill again if"
   echo "its text is no longer in your context, and resume from state.md, not from memory)."
   echo "A summary of the phase you just finished is not a reason to stop."
   echo "End the turn only with one of these as a line of its own in your last message:"
   echo "  Run: WAITING <the background job or subagent that will report back>   (it must be running now)"
-  echo "  Run: BLOCKED <what only the owner can decide>   (only when no open row can proceed without it)"
+  if [ -n "${STRICT}" ]; then
+    echo "  Run: BLOCKED owner-only: <one whole item of the task's Owner only: line>   (only when no open row can proceed without it)"
+  else
+    echo "  Run: BLOCKED <what only the owner can decide>   (only when no open row can proceed without it)"
+  fi
   echo "The owner can switch the guard off with: at run-guard disarm"
 } >&2
 exit 2

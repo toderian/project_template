@@ -113,7 +113,7 @@ it, and write it only after they confirm.
    Checked: <date>, READY
    Authorised: <what the agent may do without asking: hosts and services it may restart or
    reconfigure, data it may delete and recreate, modes it may switch, spend>
-   Owner only: <what always waits: push, merge, release, deploy, anything that loses data or evidence>
+   Owner only: <what always waits; default: code-repo merge (unless granted), release, deploy, anything that loses data or evidence>
    Defaults: <one line per pre-answered decision: "if X, do Y">
    Watch: <on | off>
    Watch budget: <total USD for all restarts>, at most <N> restarts
@@ -122,6 +122,12 @@ it, and write it only after they confirm.
    On refusal: <what to do when the model refuses or a safety classifier stops a step>
    On shared resource: <wait up to N minutes, then park | other>
    ```
+
+   `Owner only:` never lists hub PRs: the run merges those. "code-repo merge" there means the agent
+   does not merge that PR; it is never a stop: the PR waits as `Merge pending:` and the work stacks
+   on its branch. The owner confirms this line with the section. In a run the run guard lets a turn
+   end only on `Run: BLOCKED owner-only: <one whole item of this line>`. Grants the owner types in
+   chat live in the grant store only; do not copy them into the task file.
 
    Whoever starts `at task run` passes `At review cap:` as `--at-review-cap park|continue` and
    `Lanes:` as `--lanes N`; the driver reads neither from the file. In a run inside a session these

@@ -468,6 +468,9 @@ one after another, in one session, in the order 1 to 7, each committed before th
   get through.
 - **Strict mode could send back a real owner-only stop.** That happens when `Owner only:` misses an
   item. The send-back cap (5) still lets it through. The fix is to name the item.
+- **Strict mode is a nudge, not a lock.** A strict run can still stop through `Run: WAITING` (no job
+  registry proves the job is live), through an `Owner only:` line the agent wrote itself, or after the
+  cap of 5 send-backs. That is the same-uid limit; the owner sees every stop in `at run-guard status`.
 - **Stacked work can need a redo.** If the owner rejects or reshapes a pending PR, the PRs stacked on
   it need a rebase or a rework. The chain is visible in the PR bases and `Merge pending:` lines, and
   the checks run again after each rebase.

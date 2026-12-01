@@ -1118,6 +1118,121 @@ note_setup sess-n; chmod 500 "${AGENTS_RUN_GUARD_DIR}"
 check "guard: a read-only guard dir prints no shell error" $'{}\nexit=0' "$(note_hook sess-n 'Run: BLOCKED ro' '')"
 chmod 700 "${AGENTS_RUN_GUARD_DIR}"
 
+# Typed BLOCKED reasons: a merge is never a stop (any run); a strict run stops only on a matched owner-only item
+STR_REPO="${WORKDIR}/strict-repo"; STR_STATE="${WORKDIR}/strict-state"; STR_TODOS="${STR_REPO}/docs/tasks_manager/_todos"
+mkdir -p "${STR_TODOS}" "${STR_REPO}/docs/tasks_manager/_runs/STR-001" "${STR_REPO}/docs/_plans/_runs/p" "${STR_STATE}"
+git -C "${STR_REPO}" init -q
+printf '# STR-001\n\n### Unattended run\n\nAuthorised: restart the dev host\nOwner only: release, anything that loses data or evidence\nDefaults: none\n\n## Phases\n' \
+  > "${STR_TODOS}/STR-001-F_strict.md"
+: > "${STR_TODOS}/STR-002-F_granted.md"  # no section: strict only through its grant record
+printf '| Phase | Status |\n|---|---|\n| 1 | pending |\n' > "${STR_REPO}/docs/tasks_manager/_runs/STR-001/state.md"
+printf -- '---\ntask_file: docs/_plans/p.md   # the plan\n---\n| Phase | Status |\n|---|---|\n| 1 | pending |\n' > "${STR_REPO}/docs/_plans/_runs/p/state.md"
+cp "${STR_TODOS}/STR-001-F_strict.md" "${STR_REPO}/docs/_plans/p.md"
+printf 'task\t%s\tSTR-001\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-strict"
+printf 'task\t%s\tSTR-002\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-granted"
+printf 'state\t%s\n' "${STR_REPO}/docs/_plans/_runs/p/state.md" > "${AGENTS_RUN_GUARD_DIR}/sess-plan"
+XDG_STATE_HOME="${STR_STATE}" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import grants
+grants.record(sys.argv[2], [("task", "STR-002", None, "decide")], "command", "test")' "${HOOKS_DIR}/../lib" "${STR_REPO}" >/dev/null
+TYPED_ENV=(XDG_STATE_HOME="${STR_STATE}" AGENTS_NOTIFY_CMD= GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1)  # never the real notifier
+# typed_hook <session> <message> [hook] [env assignments...]: "<exit>" then the send-back's stderr; a fresh count
+typed_hook() {
+  local s="$1" m="$2" hook="${3:-${GUARD_HOOK}}"; shift 3 2>/dev/null || shift $#
+  rm -f "${AGENTS_RUN_GUARD_DIR}/${s}.count"
+  guard_payload "${s}" "${m}" "${WORKDIR}" | env -u AGENTS_SUPERVISOR "${TYPED_ENV[@]}" "$@" "${BASH_BIN}" "${hook}" 2>&1 >/dev/null
+  echo "exit=$?"
+}
+check "typed: strict run, BLOCKED owner: <text> is sent back with the grant hint" "exit=2 1" \
+  "$(typed_hook sess-strict 'Run: BLOCKED owner: give the rulings' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'add a `Decision:` line' <<< "$o")"; })"
+check "typed: strict run, BLOCKED owner-only: release with Owner only: release is let through" "exit=0 BLOCKED release" \
+  "$(typed_hook sess-strict '**Run: BLOCKED** owner-only: release') $(status_of sess-strict kind) $(status_of sess-strict text | sed 's/^owner-only: //')"
+check "typed: strict run, the generic data item as a reason is sent back" "exit=2" \
+  "$(typed_hook sess-strict 'Run: BLOCKED owner-only: anything that loses data' | tail -1)"
+check "typed: strict run, a data-loss: reason naming the path is let through" "exit=0" \
+  "$(typed_hook sess-strict 'Run: BLOCKED owner-only: data-loss: drops the prod volume' | tail -1)"
+check "typed: strict run, WAITING is unchanged" "exit=0" "$(typed_hook sess-strict 'Run: WAITING implementer a12f' | tail -1)"
+check "typed: a grant record alone makes the run strict" "exit=2" "$(typed_hook sess-granted 'Run: BLOCKED owner: give the rulings' | tail -1)"
+check "typed: a plan's state.md target reads Owner only: from its task_file" "exit=2 exit=0" \
+  "$(typed_hook sess-plan 'Run: BLOCKED owner: x' | tail -1) $(typed_hook sess-plan 'Run: BLOCKED owner-only: release' | tail -1)"
+check "typed: no section and no grant: BLOCKED owner: <text> stops as today" "exit=0" \
+  "$(typed_hook sess-k 'Run: BLOCKED owner: give the rulings' | tail -1)"
+check "typed: AGENTS_SUPERVISOR set: no strict check here" "exit=0" \
+  "$(typed_hook sess-strict 'Run: BLOCKED owner: give the rulings' "" AGENTS_SUPERVISOR=p1 AGENTS_SUP_DIR="${WORKDIR}/sup-none" | tail -1)"
+for msg in 'Run: BLOCKED merge: https://github.com/a/code/pull/7' 'Run: BLOCKED owner needs to look at https://github.com/a/code/pull/7' \
+  'Run: BLOCKED owner-only: code-repo merge (unless granted)'; do
+  check "typed: any run sends back a merge with the at pr stack hint: ${msg}" "exit=2 1" \
+    "$(typed_hook sess-k "${msg}" | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'at pr stack <url>' <<< "$o")"; })"
+done
+check "typed: a merge send-back is counted like any send-back" 1 "$(cat "${AGENTS_RUN_GUARD_DIR}/sess-k.count")"
+check "typed: a supervised merge stop is sent back too" "exit=2" \
+  "$(typed_hook sess-k 'Run: BLOCKED merge: https://github.com/a/code/pull/7' "" AGENTS_SUPERVISOR=p1 AGENTS_SUP_DIR="${WORKDIR}/sup-none" | tail -1)"
+check "typed: a strict task with no Owner only: line uses the default line (deploy is let through)" "exit=0" \
+  "$(typed_hook sess-granted 'Run: BLOCKED owner-only: deploy' | tail -1)"
+check "typed: an owner-only item that names a PR url is matched before the url" "exit=0" \
+  "$(typed_hook sess-strict 'Run: BLOCKED owner-only: release: tag v1 from https://github.com/a/code/pull/7' | tail -1)"
+check "typed: a code-repo merge item of the Owner only: line is still a merge" "exit=2 1" \
+  "$(typed_hook sess-granted 'Run: BLOCKED owner-only: code-repo merge (unless granted)' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'at pr stack <url>' <<< "$o")"; })"
+check "typed: a merge conflict is not a merge stop" "exit=0" "$(typed_hook sess-k 'Run: BLOCKED owner: merge conflict in lib/x.py' | tail -1)"
+check "typed: a merge-conflict (hyphen) is not a merge stop" "exit=0" "$(typed_hook sess-k 'Run: BLOCKED merge-conflict in lib/x.py' | tail -1)"
+check "typed: an owner-only item over 300 characters gets no match" "exit=2" \
+  "$(typed_hook sess-strict "Run: BLOCKED owner-only: release: $(printf 'x%.0s' $(seq 300))" | tail -1)"
+check "typed: a strict send-back shows the owner-only form, not the generic one" "1 0" \
+  "$(typed_hook sess-strict 'Run: BLOCKED owner: give the rulings' | { o=$(cat); echo "$(grep -c 'Run: BLOCKED owner-only: <one whole item' <<< "$o") $(grep -c 'what only the owner can decide' <<< "$o")"; })"
+check "typed: a strict run sent back for a missing Run: line shows the owner-only form" "1 0" \
+  "$(typed_hook sess-strict 'Phase 1 is committed.' | { o=$(cat); echo "$(grep -c 'Run: BLOCKED owner-only: <one whole item' <<< "$o") $(grep -c 'what only the owner can decide' <<< "$o")"; })"
+check "typed: a run that is not strict keeps the generic form" 1 "$(typed_hook sess-k 'summary' | grep -c 'what only the owner can decide')"
+rm -f "${AGENTS_RUN_GUARD_DIR}/sess-strict.count"
+for _ in 1 2 3 4 5; do guard_payload sess-strict 'Run: BLOCKED owner: a real stop' "${WORKDIR}" | env -u AGENTS_SUPERVISOR "${TYPED_ENV[@]}" "${BASH_BIN}" "${GUARD_HOOK}" >/dev/null 2>&1; done
+check "typed: a real stop the Owner only: line misses gets through after the cap" "0 GAVE_UP" \
+  "$(guard_payload sess-strict 'Run: BLOCKED owner: a real stop' "${WORKDIR}" | env -u AGENTS_SUPERVISOR "${TYPED_ENV[@]}" "${BASH_BIN}" "${GUARD_HOOK}" >/dev/null 2>&1; echo "$? $(status_of sess-strict kind)")"
+# fails open: an unreadable task file, a hanging `at grant check` (a copy of the hook next to a fake bin/at)
+chmod 000 "${STR_TODOS}/STR-001-F_strict.md"
+check "typed: an unreadable task file fails open" "exit=0" "$(typed_hook sess-strict 'Run: BLOCKED owner: give the rulings' | tail -1)"
+chmod 600 "${STR_TODOS}/STR-001-F_strict.md"
+FAKE_PLUG="${WORKDIR}/fake-plug"; mkdir -p "${FAKE_PLUG}/hooks/lib" "${FAKE_PLUG}/bin"
+cp "${GUARD_HOOK}" "${FAKE_PLUG}/hooks/run-guard.sh"; cp "${HOOKS_DIR}/lib/run-open.sh" "${FAKE_PLUG}/hooks/lib/"
+printf '#!/bin/sh\ncase "$2:${FAKE_AT}" in check:sleep|show:sleep-show) exec sleep 30 ;; check:fail) exit 3 ;; esac\nexit 0\n' > "${FAKE_PLUG}/bin/at"; chmod +x "${FAKE_PLUG}/bin/at"
+SECONDS=0
+check "typed: an at grant check timeout fails open" "exit=0" \
+  "$(typed_hook sess-strict 'Run: BLOCKED owner-only: release' "${FAKE_PLUG}/hooks/run-guard.sh" FAKE_AT=sleep | tail -1)"
+check "typed: the at grant check is bounded" 1 "$([ "${SECONDS}" -lt 9 ] && echo 1 || echo 0)"
+check "typed: an at grant check that fails (not 124 or 127) is no match: sent back" "exit=2" \
+  "$(typed_hook sess-strict 'Run: BLOCKED owner-only: release' "${FAKE_PLUG}/hooks/run-guard.sh" FAKE_AT=fail | tail -1)"
+SECONDS=0
+check "typed: an at grant show timeout fails open (not strict, the stop goes through as today)" "exit=0" \
+  "$(typed_hook sess-granted 'Run: BLOCKED owner: give the rulings' "${FAKE_PLUG}/hooks/run-guard.sh" FAKE_AT=sleep-show | tail -1)"
+check "typed: the at grant show is bounded" 1 "$([ "${SECONDS}" -lt 9 ] && echo 1 || echo 0)"
+# a task file that is not a regular file (a FIFO) is never read: not strict, no hang
+mkfifo "${STR_TODOS}/STR-004-F_fifo.md"; printf 'task\t%s\tSTR-004\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-fifo"
+check "typed: a FIFO task file is not read" "exit=0" \
+  "$(guard_payload sess-fifo 'Run: BLOCKED owner: x' "${WORKDIR}" | timeout 20 env -u AGENTS_SUPERVISOR "${TYPED_ENV[@]}" "${BASH_BIN}" "${GUARD_HOOK}" >/dev/null 2>&1; echo "exit=$?")"
+# every row committed with only `Merge pending:` PRs left: the run is done and the notice lists them
+MP_STATE="${WORKDIR}/merge-pending/state.md"; mkdir -p "${WORKDIR}/merge-pending"
+{ printf '| Phase | Status |\n|---|---|\n| 1 | committed |\n'
+  printf 'Merge pending: https://github.com/a/code/pull/7 feat-a CI unknown\nMerge pending: https://github.com/a/code/pull/8 feat-b no stamp\n'
+  printf 'Merge pending: https://github.com/a/code/pull/9 feat-c no grant\nMerged: https://github.com/a/code/pull/9 abc 2026-12-01T00:00\n'
+  printf 'Merge pending: file:///etc/passwd-x b g\nMerge pending: https://github.com/a/code/pull/10?x=1 b g\n'; } > "${MP_STATE}"
+printf 'state\t%s\n' "${MP_STATE}" > "${AGENTS_RUN_GUARD_DIR}/sess-mp"; : > "${NOTE_LOG}"
+check "typed: only Merge pending: left, the run is DONE" $'{}\nexit=0 DONE' "$(note_hook sess-mp 'bye') $(status_of sess-mp kind)"
+check "typed: the DONE notice counts the waiting merges" 1 "$(note_count '^Run finished: (2 merges wait for you)$' 1)"
+check "typed: the DONE notice lists the pending PRs, not the merged one" "1 1 0" \
+  "$(grep -c 'pull/7' "${NOTE_LOG}") $(grep -c 'pull/8' "${NOTE_LOG}") $(grep -c 'pull/9' "${NOTE_LOG}")"
+check "typed: the DONE list keeps only PR-url tokens" "0 0" "$(grep -c 'passwd' "${NOTE_LOG}") $(grep -c 'pull/10' "${NOTE_LOG}")"
+# a task target closed out with only the owner's merges left: every row committed, a pending merge, `Awaiting merge:`
+STR_RUN5="${STR_REPO}/docs/tasks_manager/_runs/STR-005"; mkdir -p "${STR_RUN5}"
+printf '# STR-005\n\n## Execution log\n\n- Awaiting merge: https://github.com/a/code/pull/11 (closeout done)\n' > "${STR_TODOS}/STR-005-F_await.md"
+{ printf '| Phase | Status |\n|---|---|\n| 1 | committed |\n'; printf 'Merge pending: https://github.com/a/code/pull/11 feat-d CI unknown\n'; } > "${STR_RUN5}/state.md"
+printf 'task\t%s\tSTR-005\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-await"; : > "${NOTE_LOG}"
+check "typed: a task target awaiting only the owner's merges is DONE" $'{}\nexit=0 DONE' "$(note_hook sess-await 'bye') $(status_of sess-await kind)"
+check "typed: its DONE notice lists the PR" 1 "$(note_count '^Run finished: STR-005 (1 merge waits for you)$' 1)"
+check "typed: ... with the url in the body" 1 "$(grep -c 'pull/11' "${NOTE_LOG}")"
+printf 'task\t%s\tSTR-005\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-await"; rm -f "${AGENTS_RUN_GUARD_DIR}/sess-await.status"
+printf 'Merged: https://github.com/a/code/pull/11 abc 2026-12-01T00:00\n' >> "${STR_RUN5}/state.md"
+check "typed: once the PR is merged the task still needs its closeout (sent back)" "exit=2 1" \
+  "$(typed_hook sess-await 'bye' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'closeout remain' <<< "$o")"; })"
+printf '| Phase | Status |\n|---|---|\n| 1 | committed |\nMerge pending: https://github.com/a/code/pull/11 feat-d CI unknown\n' > "${STR_RUN5}/state.md"
+printf '# STR-005\n' > "${STR_TODOS}/STR-005-F_await.md"
+check "typed: a pending merge without the Awaiting merge: line keeps the task open" "exit=2" "$(typed_hook sess-await 'bye' | tail -1)"
+
 # supervised sessions (AGENTS_SUPERVISOR set): the stop is also an event, and `WAITING supervisor: <id>` parks the
 # session, but only as the last line, with an open request of a registered worker, and when the event was written
 SUP_DIR="${WORKDIR}/sup"; SUP_EVENTS="${SUP_DIR}/p1/events.jsonl"; SS=sess-sup-01

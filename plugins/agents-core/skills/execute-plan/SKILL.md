@@ -56,7 +56,11 @@ points: report progress in a line and start the next row in the same turn.
   on a line of its own, `Run: WAITING <the background job or subagent that will report back>` or
   `Run: BLOCKED <what only the owner can decide>`; a Stop hook sends anything else back to the first
   open row. `WAITING` needs something running now that will wake the session. `BLOCKED` is for when
-  no open row can proceed without the owner.
+  no open row can proceed without the owner. A merge is never a stop: `at pr merge`, and on a refusal
+  stack the next work with `at pr stack <url>`. Under an owner grant (an `### Unattended run` section
+  or `at grant`) the only stop is `Run: BLOCKED owner-only: <one item of the task's Owner only: line>`;
+  `Run: BLOCKED owner: <text>` is for a run with neither. `Merge pending:` PRs never keep a run open;
+  the final notice lists them.
 - A task marked `Execution: unattended` is decided by `agents-core:unattended-run`: inside the scope
   the owner authorised you choose and record a `Decision:` line, outside it you park the row and
   continue with what does not depend on it.
@@ -403,7 +407,8 @@ Merges at closeout: open the hub PR when the hub branch is not the default one, 
 and run `at pr merge` on it in the same step (it waits up to 10 min for pending checks); on a refusal fix
 it and retry once, then park it with a `Note:`. Never ask about
 a hub PR. List the code PRs still `Merge pending:` (`at pr status`) in the closeout report and the final
-notification ("N merges wait for you: <urls>").
+notification ("N merges wait for you: <urls>"). While one is pending, write `Awaiting merge: <url> …` in
+the task's Execution log and keep the task in `_todos/` as `in_progress`; the run guard then ends the run.
 
 For a standalone plan without a task ledger, record its completed acceptance evidence (with a
 `Verified: PASS <ISO time>` line in `state.md` once verify passes) and commit the final plan update. Downstream repos may then use `agents-core:squash-workspace-commits` for

@@ -16,8 +16,8 @@ updated: 2026-12-01T06:58:09
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
 | 1 | committed | 1 | PASS | PASS | PASS | 0 | 4388457 | - |
-| 2 | committed | 1 | PASS | PASS | PASS* | 2 | - | - |
-| 3 | pending | 0 | - | - | - | - | - | - |
+| 2 | committed | 1 | PASS | PASS | PASS* | 2 | 0e8d7d8 | - |
+| 3 | committing | 1 | PASS | PASS | PASS* | 15 | - | - |
 | 4 | pending | 0 | - | - | - | - | - | - |
 | 5 | pending | 0 | - | - | - | - | - | - |
 | 6 | pending | 0 | - | - | - | - | - | - |
@@ -41,3 +41,8 @@ Ruling: phase 2 at notify now exits 1 on a failed configured send; run_watch the
 Ruling: phase 2 fix-3 extra (text-tool skip off when the segment holds `$(` or a backtick) kept: it closes `echo $(gh pr merge 1)`.
 Ruling: phase 2 residuals accepted as same-uid limits, recorded in the plan's Risks: `Main` aliasing `main` on a case-insensitive remote; trust inputs changed by `git symbolic-ref`/`update-ref refs/remotes/origin/HEAD`, `include.path`, or editing `.git/config`.
 Ruling: phase 2 re-review-3 #1 [M] (a GraphQL merge mutation whose name is built from a variable passes the raw-merge fence) and #2 [M] (`git remote set-head origin --auto --no-auto <b>` passes) are not fixed within the 3-round cap; carried to the final review fix wave (step 7) with the auditor's fixes: deny `$` in a graphql `query=` value; allow only the exact `git remote set-head <name> (-a|--auto)` shape.
+Phase 3: BASE 0e8d7d8
+Note: carried to final fix wave: the merge fence falsely denied an orchestrator packaging command (git diff/show plus sed -i on a path containing 'owner-grants-and-merge'); find which rule matched and narrow it (a path segment holding 'merge' is not a merge command).
+Ruling: phase 3 security F1/F2: strict check is a nudge (WAITING, self-written Owner only:, cap); residual, plan Risks bullet.
+Ruling: phase 3 spec M2: a state-path target has no task, so no grant can make it strict; as designed.
+Ruling: phase 3 re-review-1 minors (hyphen merge-conflict, merged-closeout assertion) fixed by the orchestrator; test-hooks 611/0.
