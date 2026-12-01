@@ -80,6 +80,16 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT}\"/hooks/owner-grant.sh"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

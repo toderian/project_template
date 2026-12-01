@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import tempfile
 import unittest
@@ -149,6 +150,14 @@ class SkillContractTests(unittest.TestCase):
             self.assertIn("$agents-core:tdd", text)
         self.assertIn("$agents-tasks:add-task", mechanics)
         self.assertNotIn("$add-task", mechanics)
+
+    def test_codex_hooks_keep_user_prompt_submit_and_drop_notification(self) -> None:
+        generated = json.loads((ROOT / "plugins/agents-core/hooks/hooks.codex.json").read_text())["hooks"]
+        self.assertIn("UserPromptSubmit", generated)
+        self.assertNotIn("Notification", generated)
+        hook = {"hooks": [{"type": "command", "command": "x"}]}
+        rendered = build.render_codex_hooks({"hooks": {"UserPromptSubmit": [hook], "Notification": [hook]}})["hooks"]
+        self.assertEqual(sorted(rendered), ["UserPromptSubmit"])
 
 
 if __name__ == "__main__":

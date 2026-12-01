@@ -589,6 +589,8 @@ def cmd_status(args) -> int:
         print(f"at: sup: {e}", file=sys.stderr)
         return 2
     text = digest(profile, hub)
+    import grants  # lib/grants.py: the owner grants in force for the hub, each with its owner line
+    text += "".join(f"{line}\n" for line in grants.status_lines(hub))
     if args.json:
         print(json.dumps({"profile": profile, "lines": text.splitlines()}))
     else:

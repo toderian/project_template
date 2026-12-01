@@ -65,10 +65,15 @@ def render_codex_plugin(p: dict) -> str:
         out["hooks"] = "./hooks/hooks.codex.json"
     return json.dumps({k: v for k, v in out.items() if v is not None}, indent=2) + "\n"
 
+# Hook events Codex fires; any other event in hooks.json (Notification) is left out of hooks.codex.json.
+CODEX_HOOK_EVENTS = ("PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop", "SubagentStop")
+
 def render_codex_hooks(claude_hooks: dict) -> dict:
     text = json.dumps(claude_hooks)
     text = text.replace("${CLAUDE_PLUGIN_ROOT}", "${PLUGIN_ROOT}").replace("MultiEdit|", "")
-    return json.loads(text)
+    hooks = json.loads(text)
+    hooks["hooks"] = {k: v for k, v in hooks.get("hooks", {}).items() if k in CODEX_HOOK_EVENTS}
+    return hooks
 
 def render_codex_agent(md_path: Path) -> str:
     text = md_path.read_text()

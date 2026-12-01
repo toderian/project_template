@@ -1576,6 +1576,9 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
         if rec is not None:
             print(f"run-guard: watch record: {rec.get('used', '?')} of {rec.get('max_resumes', '?')} restarts used, "
                   f"budget {rec.get('budget_usd', '?')} USD" if rec else "run-guard: watch record is damaged")
+        import grants  # lib/grants.py: the owner grants in force for this repo, each with its owner line
+        for line in grants.status_lines(Path.cwd()):
+            print("run-guard: " + printable(line))
         return 0
     caps, rest = run_watch.parse_caps(rest, partial=True)  # a bad cap is a usage error before anything is written
     want_watch = "--watch" in rest
@@ -1719,6 +1722,73 @@ def cmd_notify(args: argparse.Namespace) -> int:
         with contextlib.suppress(OSError):
             os.unlink(event, dir_fd=fd)
     return 0
+
+
+def _opts(rest: list[str], names: tuple[str, ...], usage: str) -> dict[str, list[str]]:
+    """`--name value` pairs of `rest` (repeatable); anything else is a usage error."""
+    out: dict[str, list[str]] = {n: [] for n in names}
+    if len(rest) % 2 or any(rest[i] not in names for i in range(0, len(rest), 2)):
+        die(usage, code=2)
+    for i in range(0, len(rest), 2):
+        out[rest[i]].append(rest[i + 1])
+    return out
+
+
+def cmd_grant(args: argparse.Namespace) -> int:
+    """Owner grants (lib/grants.py). The owner runs the writes as `! at grant …`; the Bash hook denies them to an agent.
+    Every refusal exits non-zero and says what is missing (fail closed)."""
+    import grants  # lib/grants.py, next to this file
+    usage = ("usage: at grant merge|revoke <scope> | level <strict|decide|full> <scope> | hub|unhub <path> | show [<TASK-ID>] "
+             "| check hub --repo DIR [--state FILE]... (changed files on stdin) | check owner-only --reason R --line L\n"
+             "  <scope>: <TASK-ID> | pack <name> | profile <name>")
+    rest = list(args.rest)
+    try:
+        if rest[:1] in (["merge"], ["revoke"]) and len(rest) > 1:
+            kind, name = grants.parse_scope(rest[1:])
+            changes = [(kind, name, rest[0] == "merge", None)]
+        elif rest[:1] == ["level"] and len(rest) > 2:
+            kind, name = grants.parse_scope(rest[2:])
+            changes = [(kind, name, None, rest[1])]
+        elif rest[:1] in (["hub"], ["unhub"]) and len(rest) == 2:
+            print(grants.set_hub(rest[1], rest[0] == "hub", "at grant " + " ".join(rest)))
+            return 0
+        elif rest[:1] == ["show"] and len(rest) <= 2:
+            if len(rest) == 2:
+                eff = grants.effective(Path.cwd(), grants.parse_scope(rest[1:2])[1])
+                print(f"grant {rest[1].upper()}: merge {'allowed' if eff['merge'] else 'not granted'}; "
+                      f"level {eff['level'] or 'unset'}" + (f" ({', '.join(eff['from'])})" if eff["from"] else ""))
+            for line in grants.status_lines(Path.cwd()) if len(rest) == 1 else []:
+                print(line)
+            return 0
+        elif rest[:2] == ["check", "hub"]:
+            opts = _opts(rest[2:], ("--repo", "--state"), usage)
+            if len(opts["--repo"]) != 1:
+                die(usage, code=2)
+            state = "\n".join(Path(f).read_text(errors="replace") for f in opts["--state"])
+            files = sys.stdin.read().splitlines() if not sys.stdin.isatty() else []
+            if grants.is_hub(opts["--repo"][0], files, state):
+                print("hub")
+                return 0
+            print("not hub: no `at grant hub` marker or supervisor hub, and not a docs-only PR in a ledger repo whose "
+                  "code lives elsewhere (code_repo: or a Repos slug in .local/repos.map)")
+            return 1
+        elif rest[:2] == ["check", "owner-only"]:
+            opts = _opts(rest[2:], ("--reason", "--line"), usage)
+            if len(opts["--reason"]) != 1 or len(opts["--line"]) != 1:
+                die(usage, code=2)
+            if grants.owner_only_match(opts["--reason"][0], opts["--line"][0]):
+                print("owner-only")
+                return 0
+            print("not owner-only: the reason is not a whole item of the Owner only: line")
+            return 1
+        else:
+            die(usage, code=2)
+        for line in grants.record(Path.cwd(), changes, "command", "at grant " + " ".join(rest)):
+            print(line)
+        return 0
+    except (grants.GrantError, OSError) as e:
+        die(f"grant: {e}", code=1)
+    return 1
 
 
 def cmd_migrate(args: argparse.Namespace) -> int:
@@ -1871,6 +1941,11 @@ def build_parser() -> argparse.ArgumentParser:
                               "notify command (git config agents.notifyCommand or AGENTS_NOTIFY_CMD)")
     p_notify.add_argument("rest", nargs=argparse.REMAINDER)
     p_notify.set_defaults(func=cmd_notify)
+
+    p_grant = sub.add_parser("grant", help="merge|revoke <scope> | level <strict|decide|full> <scope> | hub|unhub <path> | show | check "
+                                           "hub|owner-only: owner grants (run by the owner as `! at grant …`)")
+    p_grant.add_argument("rest", nargs=argparse.REMAINDER)
+    p_grant.set_defaults(func=cmd_grant)
 
     p_peer = sub.add_parser("peer", help="enable <cli>[:<model>]... [--required] | disable | status | run --role R --brief F --out F [--state S --phase N]: "
                                          "read-only second opinion from the other agent CLI, or its "

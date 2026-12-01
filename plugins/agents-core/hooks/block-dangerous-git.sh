@@ -271,6 +271,51 @@ if echo "$STRIPPED_COMMAND" | grep -qE "${GIT_COMMAND_PREFIX}push([[:space:]]|$)
   done < <(printf '%s\n' "$NO_HEREDOC" | tr -d "\"'" | tr ';&|' '\n')
 fi
 
+# Owner grants (lib/grants.py): only the owner gives one, as `! at grant ...` (the `!` prefix skips this hook) or a typed
+# grant phrase in an interactive session. An agent may read them (`at grant show`, `at grant check`), never write:
+# refused are the other `at grant` subcommands (`at`, `at.py`, `xargs ... at`), python that runs or imports grants.py,
+# any command naming the store path, and a `claude`/`codex` run whose text holds a grant phrase (a child session
+# would type it). Matched with quote characters and backslashes removed (content kept, like the push check), so
+# `"at" grant`, `a\t grant` and `bash -c "at grant ..."` are caught; only a `git commit -m` message with no `$(` and no
+# backtick is left out. A store path built from variables is not caught: that is the same-uid limit the plan's Risks
+# accept.
+# The text is split into `; & |`/newline segments first and the message is cut only from a segment that starts with
+# the `git … commit` call, so `git commit -m x; bash -c -m "at grant ..."` and `bash -c -m "at grant ..." git commit`
+# keep their full text. A message holding a separator or a newline is split too, and its tail is then checked like
+# a command: a false denial, never a pass.
+GRANT_REFUSED="Only the owner grants a merge, a level or the hub: '! at grant ...' or a typed grant phrase. Ask the owner."
+GRANT_TEXT=$(printf '%s\n' "$NO_HEREDOC" | tr ';&|' '\n' \
+  | sed -E -e "\\%^[[:space:]]*${GIT_COMMAND_PREFIX}commit([[:space:]]|\$)%{" \
+    -e 's/(-m|--message)(=|[[:space:]]+)"([^"`$]|\$[^("])*"//g' \
+    -e "s/(-m|--message)(=|[[:space:]]+)'[^'\`\$]*'//g" -e '}' \
+  | tr -d "\"'\\\\" | tr '`' ' ')  # a backtick starts a command, like a space
+deny_grant() { echo "BLOCKED: '$COMMAND' $1. $GRANT_REFUSED" >&2; exit 2; }
+if echo "$GRANT_TEXT" | grep -qE 'agents-template/grants([/[:space:]]|$)'; then
+  deny_grant "names the owner-grant store"
+fi
+# python running grants.py as its script, or python code importing it (`-c "...; import grants"` spans `;`)
+if echo "$GRANT_TEXT" | grep -qE 'python[0-9.]*([[:space:]]+-[^[:space:]]+)*[[:space:]]+[^[:space:]]*grants\.py' \
+  || { echo "$GRANT_TEXT" | grep -qE '(^|[[:space:]/])python[0-9.]*([[:space:]]|$)' && echo "$GRANT_TEXT" | grep -qE \
+    'import[[:space:]]+([^;]*[[:space:],])?grants([[:space:],;.]|$)|from[[:space:]]+grants[[:space:]]|grants\.(record|set_hub|from_prompt)|(__import__|import_module)[[:space:]]*\([[:space:]]*grants'; }; then
+  deny_grant "runs or imports grants.py"
+fi
+GRANT_PHRASE='(allow|revoke)[[:space:]]+merge|autonomy[[:space:]]+(strict|decide|full)'
+# a claude or codex run anywhere in the command (wrappers: timeout, nohup, bash -c, script -qc) with a grant phrase
+if echo "$GRANT_TEXT" | grep -qE '(^|[^A-Za-z0-9_.-])(claude|codex)([^A-Za-z0-9_.-]|$)' \
+  && echo "$GRANT_TEXT" | grep -qiE "$GRANT_PHRASE"; then
+  deny_grant "hands a grant phrase to a child session"
+fi
+while IFS= read -r segment; do
+  if echo "$segment" | grep -qE '(^|[[:space:](])([^[:space:]]*/)?at(\.py)?[[:space:]]+grant([[:space:]]|$)' \
+    && ! echo "$segment" | grep -qE '(^|[[:space:](])([^[:space:]]*/)?at(\.py)?[[:space:]]+grant[[:space:]]+(show|check)([[:space:]]|$)'; then
+    deny_grant "runs at grant"
+  fi
+  if echo "$segment" | grep -qE '(^|[[:space:](])xargs([[:space:]]+[^[:space:]]+)*[[:space:]]+([^[:space:]]*/)?at(\.py)?([[:space:]]|$)' \
+    && echo "$GRANT_TEXT" | grep -qE '(^|[[:space:]])grant([[:space:]]|$)'; then
+    deny_grant "runs at grant through xargs"
+  fi
+done < <(printf '%s\n' "$GRANT_TEXT" | tr ';&|' '\n')
+
 for pattern in "${DANGEROUS_PATTERNS[@]}"; do
   if echo "$STRIPPED_COMMAND" | grep -qE "$pattern"; then
     echo "BLOCKED: '$COMMAND' matches dangerous pattern '$pattern'. The user has prevented you from doing this." >&2

@@ -2236,6 +2236,94 @@ else
   echo "SKIP: downstream-authored playbook abort (no clone source, or pinned ref unavailable, at $WRITING_SRC)"
 fi
 
+# --- at grant: the owner-grant store and the shared matchers ------------------
+GA="$WORKDIR/grant-hub"; GA_STATE="$WORKDIR/grant-state"; GA_CODE="$WORKDIR/grant-code"
+mkdir -p "$GA/docs/tasks_manager/_todos" "$GA_CODE" "$GA_STATE/sup/p1/packs"
+git -C "$GA" init -q; git -C "$GA_CODE" init -q
+touch "$GA/docs/tasks_manager/_todos/GAT-001-F_x.md" "$GA/docs/tasks_manager/_todos/GAT-002-F_y.md"
+printf '{"hub": "%s"}\n' "$GA" > "$GA_STATE/sup/p1/config.json"
+printf '{"name": "px", "tasks": ["GAT-001", "GAT-002"], "state": "running"}\n' > "$GA_STATE/sup/p1/packs/px.json"
+ga() { # ga <args...>: `at grant` in the hub checkout with the test store; stdout+stderr, then "rc=<code>"
+  (cd "$GA" && env -u AGENTS_SUPERVISOR XDG_STATE_HOME="$GA_STATE" AGENTS_SUP_DIR="$GA_STATE/sup" \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$REPO/plugins/agents-core/bin/at" grant "$@" 2>&1; echo "rc=$?")
+}
+assert_eq "$(ga merge pack px)" $'Recorded for pack px: merge allowed\nrc=0' "at grant merge pack records the pack grant"
+assert_eq "$(ga level full pack px | tail -1)" "rc=0" "at grant level full pack"
+assert_eq "$(ga level decide profile p1 | tail -1)" "rc=0" "at grant level on a profile"
+assert_eq "$(ga merge profile p1)" $'at: grant: a merge grant is per task or pack, never per profile\nrc=1' \
+  "a profile merge grant is refused with exit 1"
+assert_eq "$(ga show GAT-001)" $'grant GAT-001: merge allowed; level full (merge: pack px, level: pack px)\nrc=0' \
+  "a task inherits merge and level from its pack"
+ga revoke GAT-001 >/dev/null; ga level strict GAT-001 >/dev/null
+assert_eq "$(ga show GAT-001 | head -1)" "grant GAT-001: merge not granted; level strict (merge: GAT-001, level: GAT-001)" \
+  "the task's own file overrides the pack"
+assert_stdout_contains "$(ga show GAT-002)" "merge allowed; level full" "another task of the pack keeps the pack grant"
+assert_stdout_contains "$(ga show)" "grant pack px: merge allowed; level full (by owner, command: at grant level full pack px)" \
+  "at grant show lists the grants in force with the owner line"
+GA_RG="$(cd "$GA" && XDG_STATE_HOME="$GA_STATE" AGENTS_SUP_DIR="$GA_STATE/sup" AGENTS_RUN_GUARD_DIR="$WORKDIR/ga-guard" \
+  CLAUDE_CODE_SESSION_ID=sess-ga "$REPO/plugins/agents-core/bin/at" run-guard status 2>&1)"
+assert_stdout_contains "$GA_RG" "run-guard: grant GAT-001: merge revoked; level strict" "at run-guard status prints the grants in force"
+GA_SUP="$(cd "$GA" && XDG_STATE_HOME="$GA_STATE" AGENTS_SUP_DIR="$GA_STATE/sup" "$REPO/plugins/agents-core/bin/at" sup status --profile p1 2>&1)"
+assert_stdout_contains "$GA_SUP" "grant pack px: merge allowed" "at sup status prints the grants in force"
+mv "$GA/docs/tasks_manager/_todos/GAT-001-F_x.md" "$WORKDIR/"
+assert_stdout_lacks "$(ga show)" "grant GAT-001" "an archived task's grant is no longer in force"
+sed -i 's/"running"/"closed"/' "$GA_STATE/sup/p1/packs/px.json"
+assert_stdout_contains "$(ga show GAT-002)" "merge not granted; level unset" "a closed pack's grant ends"
+assert_eq "$(ga merge GAT-999 | tail -1)" "rc=1" "at grant on a task that is not open exits 1"
+assert_eq "$(ga merge | tail -1)" "rc=2" "at grant without a scope is a usage error"
+assert_eq "$(cd "$WORKDIR" && XDG_STATE_HOME="$GA_STATE" "$REPO/plugins/agents-core/bin/at" grant merge GAT-002 >/dev/null 2>&1; echo $?)" "1" \
+  "at grant outside a git checkout exits 1"
+# owner_only_match: whole items only
+OO='Owner only: production deploy; rotate the API keys, anything that loses data or evidence'
+oo() { ga check owner-only --reason "$1" --line "$OO" | tail -1; }
+assert_eq "$(oo 'Production  Deploy')" "rc=0" "owner-only: a whole item matches (case and spaces normalised)"
+assert_eq "$(oo 'rotate the API keys: staging first')" "rc=0" "owner-only: a whole item with details after a colon matches"
+assert_eq "$(oo 'deploy')" "rc=1" "owner-only: a substring of an item does not match"
+assert_eq "$(oo 'anything that loses data')" "rc=1" "owner-only: quoting the generic item does not match"
+assert_eq "$(oo 'data-loss: rm -rf build/')" "rc=0" "owner-only: data-loss: with the command matches the generic item"
+assert_eq "$(oo 'data-loss:')" "rc=1" "owner-only: data-loss: naming nothing does not match"
+assert_eq "$(ga check owner-only --reason 'data-loss: rm x' --line 'production deploy' | tail -1)" "rc=1" \
+  "owner-only: data-loss: needs the generic item on the line"
+assert_eq "$(ga check owner-only --reason 'push' --line '**Owner only:** merge, push' | tail -1)" "rc=0" \
+  "owner-only: a bold label still matches its items"
+# is_hub: fail closed
+hub() { (cd "$GA" && printf '%s\n' "${@:3}" | env -u AGENTS_SUPERVISOR $1 XDG_STATE_HOME="$GA_STATE" AGENTS_SUP_DIR="$GA_STATE/sup" \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$REPO/plugins/agents-core/bin/at" grant check hub --repo "$2" \
+  --state "$WORKDIR/ga-state.md" >/dev/null 2>&1; echo $?); }
+printf -- '---\ncode_repo: %s\n---\n' "$GA_CODE" > "$WORKDIR/ga-state.md"
+assert_eq "$(hub X=1 "$GA" docs/a.md .config/b.md)" "0" "is_hub: ledger repo, code elsewhere, docs-only PR -> hub"
+assert_eq "$(hub X=1 "$GA" docs/a.md src/main.py)" "1" "is_hub: the same repo with a PR that touches code -> not hub"
+assert_eq "$(hub AGENTS_SUPERVISOR=p1 "$GA" src/main.py)" "0" "is_hub: the active supervisor profile's hub -> hub"
+# the slug differs from the checkout's directory name (dash vs underscore): only .local/repos.map decides
+GA_MIX="$WORKDIR/grant_mixed"; mkdir -p "$GA_MIX/docs/tasks_manager"; git -C "$GA_MIX" init -q
+printf -- '---\ntask: GAT-002\n---\n| Repos | grant-mixed |\n' > "$WORKDIR/ga-state.md"
+assert_eq "$(hub X=1 "$GA_MIX" docs/a.md)" "1" "is_hub: a mixed repo whose slug is not mapped -> not hub"
+mkdir -p "$GA_MIX/.local"; printf '# map\ngrant-mixed: %s\n' "$GA_MIX" > "$GA_MIX/.local/repos.map"
+assert_eq "$(hub X=1 "$GA_MIX" docs/a.md)" "1" "is_hub: a mixed repo whose slug maps to itself -> not hub"
+printf '| Repos | grant-mixed, grant-code |\n' > "$WORKDIR/ga-state.md"
+assert_eq "$(hub X=1 "$GA_MIX" docs/a.md)" "1" "is_hub: an unmapped second slug is not code elsewhere"
+git -C "$GA_MIX" -c user.email=t@example.com -c user.name=t commit -q --allow-empty -m init
+git -C "$GA_MIX" worktree add -q "$WORKDIR/grant-mixed-wt" 2>/dev/null
+printf 'grant-mixed: %s\ngrant-code: %s\n' "$GA_MIX" "$WORKDIR/grant-mixed-wt" > "$GA_MIX/.local/repos.map"
+assert_eq "$(hub X=1 "$GA_MIX" docs/a.md)" "1" "is_hub: a worktree of the same repo mapped as the slug -> not hub"
+printf -- '---\ncode_repo: %s\n---\n' "$WORKDIR/grant-mixed-wt" > "$WORKDIR/ga-state.md"
+assert_eq "$(hub X=1 "$GA_MIX" docs/a.md)" "1" "is_hub: code_repo naming a worktree of the same repo -> not hub"
+printf '| Repos | grant-mixed, grant-code |\n' > "$WORKDIR/ga-state.md"
+printf 'grant-mixed: %s\ngrant-code: %s\n' "$GA_MIX" "$GA_CODE" > "$GA_MIX/.local/repos.map"
+assert_eq "$(hub X=1 "$GA_MIX" docs/a.md)" "0" "is_hub: a Repos slug mapped to another checkout counts as code elsewhere"
+assert_eq "$(hub X=1 "$GA_CODE" docs/a.md)" "1" "is_hub: a single repo without the ledger -> not hub"
+git -C "$GA_CODE" config agents.hubRepo true
+assert_eq "$(hub X=1 "$GA_CODE" src/main.py)" "1" "is_hub: a git config marker no longer counts"
+assert_eq "$(ga hub "$GA_CODE" | tail -1)" "rc=0" "at grant hub marks a checkout"
+assert_eq "$(hub X=1 "$GA_CODE" src/main.py)" "0" "is_hub: the owner's at grant hub marker -> hub"
+ga unhub "$GA_CODE" >/dev/null
+assert_eq "$(hub X=1 "$GA_CODE" src/main.py)" "1" "is_hub: at grant unhub removes the marker"
+assert_eq "$(ga check hub --repo "$GA" --state "$WORKDIR/missing.md" | tail -1)" "rc=1" "check hub: an unreadable state file fails closed"
+# sessions the supervisor starts carry AGENTS_NO_OWNER_INPUT=1
+assert_eq "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import sup_workers as w, sup_guard as g
+print(w.clean_env()["AGENTS_NO_OWNER_INPUT"], g.launcher_env({"PATH": "/usr/bin"})["AGENTS_NO_OWNER_INPUT"])' "$REPO/plugins/agents-core/lib")" \
+  "1 1" "supervisor workers and supervisor sessions get AGENTS_NO_OWNER_INPUT=1"
+
 # --- summary ----------------------------------------------------------------
 cd "$REPO" || exit 1
 echo "test-at: ${PASS_COUNT} passed, ${FAIL_COUNT} failed"

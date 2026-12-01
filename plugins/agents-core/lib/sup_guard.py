@@ -226,7 +226,8 @@ def launcher_env(base, deny_under=None):
     conf = [("core.fsmonitor", "false"), ("log.showSignature", "false"),
             ("gpg.program", "/bin/false"), ("core.hooksPath", "/dev/null")]
     env.update(GIT_CONFIG_COUNT=str(len(conf)), GIT_CONFIG_NOSYSTEM="1", PATH=_safe_path(base, deny_under),
-               AGENTS_SUP_ORIG_PATH=base.get("AGENTS_SUP_ORIG_PATH") or base.get("PATH", ""))
+               AGENTS_SUP_ORIG_PATH=base.get("AGENTS_SUP_ORIG_PATH") or base.get("PATH", ""),
+               AGENTS_NO_OWNER_INPUT="1")  # hooks/owner-grant.sh records no typed grant here: `! at grant` only
     for i, (k, v) in enumerate(conf):
         env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
     return env

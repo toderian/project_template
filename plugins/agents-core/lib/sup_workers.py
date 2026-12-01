@@ -57,7 +57,7 @@ before every `at` or `claude` subprocess. The helpers below never take it and ne
   limit_reset(path) -> (key, epoch)|None     the reset time when the transcript's last assistant message says the account
                                              hit its usage limit ("… hit your … limit · resets 2:30pm (UTC)")
   clean_env(**extra) -> dict                 os.environ without GIT_CONFIG_* and the chat token, PATH restored from
-                                             AGENTS_SUP_ORIG_PATH (the supervisor launcher saves it)
+                                             AGENTS_SUP_ORIG_PATH (the supervisor launcher saves it), AGENTS_NO_OWNER_INPUT=1
 
 The `claude` binary is $AGENTS_CLAUDE_BIN and `at` is $AGENTS_AT_BIN. Workers get AGENTS_SUPERVISOR and AGENTS_SUP_TASK, a bg
 session through `--settings` (bg_env_flags: a bg session never sees the launching env), a headless one through its env.
@@ -134,6 +134,7 @@ def clean_env(**extra) -> dict:
                                                             "AGENTS_SUP_ORIG_PATH")}
     if os.environ.get("AGENTS_SUP_ORIG_PATH"):
         env["PATH"] = os.environ["AGENTS_SUP_ORIG_PATH"]
+    env["AGENTS_NO_OWNER_INPUT"] = "1"  # hooks/owner-grant.sh records no typed grant in a session the owner never types in
     env.update(extra)
     return env
 

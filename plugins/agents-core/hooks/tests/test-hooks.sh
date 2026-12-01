@@ -1405,6 +1405,101 @@ drift_case "drift: outside a git repository is silent" "${WORKDIR}/not-a-repo" 0
 drift_case "drift: a cwd that does not exist is silent" "${WORKDIR}/missing-dir" 0
 
 # ---------------------------------------------------------------------------
+# owner-grant.sh (UserPromptSubmit) and the grant-store fences
+# ---------------------------------------------------------------------------
+GRANT_HOOK="${HOOKS_DIR}/owner-grant.sh"
+GR_REPO="${WORKDIR}/grant-repo"; GR_OTHER="${WORKDIR}/grant-other"; GR_STATE="${WORKDIR}/grant-state"
+for r in "${GR_REPO}" "${GR_OTHER}"; do mkdir -p "${r}/docs/tasks_manager/_todos"; git -C "${r}" init -q; done
+touch "${GR_REPO}/docs/tasks_manager/_todos/GRT-001-F_x.md" "${GR_OTHER}/docs/tasks_manager/_todos/OTH-001-F_x.md"
+GR_STORE="${GR_STATE}/agents-template/grants"
+mkdir -p "${WORKDIR}/grant-guard"  # where `at notify --event` keeps the sent keys
+mkdir -p "${GR_STATE}/sup/p1/packs"  # a supervisor profile whose hub is GR_REPO, with an open pack
+printf '{"hub": "%s"}\n' "${GR_REPO}" > "${GR_STATE}/sup/p1/config.json"
+printf '{"name": "px", "tasks": ["GRT-001"], "state": "running"}\n' > "${GR_STATE}/sup/p1/packs/px.json"
+# grant_hook <prompt> [cwd] [env assignments...]: stdout of the hook, then "exit=<code>"
+grant_hook() {
+  local prompt="$1" cwd="${2:-${GR_REPO}}"; shift 2 2>/dev/null || shift $#
+  jq -n --arg p "${prompt}" --arg c "${cwd}" '{hook_event_name: "UserPromptSubmit", session_id: "sess-g", prompt: $p, cwd: $c}' \
+    | env -u AGENTS_NO_OWNER_INPUT -u AGENTS_SUPERVISOR -u AGENTS_SUP_TASK -u CLAUDE_CODE_ENTRYPOINT XDG_STATE_HOME="${GR_STATE}" \
+      AGENTS_SUP_DIR="${GR_STATE}/sup" AGENTS_RUN_GUARD_DIR="${WORKDIR}/grant-guard" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 AGENTS_NOTIFY_CMD="${NOTE_CMD}" "$@" \
+      "${BASH_BIN}" "${GRANT_HOOK}" 2>&1
+  echo "exit=$?"
+}
+grant_field() { jq -r ".$2" "${GR_STORE}"/*/"$1.json" 2>/dev/null; }
+grant_files() { find "${GR_STORE}" -name '*.json' 2>/dev/null | wc -l | tr -d ' '; }
+
+: > "${NOTE_LOG}"
+check "grant: allow merge prints the systemMessage" \
+  $'{"systemMessage":"Recorded for GRT-001: merge allowed"}\nexit=0' "$(grant_hook 'allow merge GRT-001')"
+check "grant: allow merge writes the task file, by the owner, from chat" "true owner chat" \
+  "$(grant_field task-GRT-001 merge) $(grant_field task-GRT-001 by) $(grant_field task-GRT-001 how)"
+check "grant: the grant is sent to the owner (Run GRANT)" 1 "$(note_count '^Run GRANT: Recorded for GRT-001' 1)"
+grant_hook $'  Autonomy  FULL grt-001\n' >/dev/null
+check "grant: autonomy (any case and spacing) sets the level and keeps the merge" "full true" \
+  "$(grant_field task-GRT-001 level) $(grant_field task-GRT-001 merge)"
+grant_hook 'revoke merge GRT-001' >/dev/null
+check "grant: revoke sets merge false" "false" "$(grant_field task-GRT-001 merge)"
+grant_hook 'autonomy decide grt-001' >/dev/null; grant_hook 'autonomy decide grt-001' >/dev/null
+check "grant: the same grant twice in a session is notified once" 1 "$(note_count '^Run GRANT: .*level decide' 2)"
+grant_hook 'allow merge pack px' >/dev/null
+check "grant: a typed pack scope writes the pack file" "true" "$(grant_field pack-px merge)"
+grant_hook 'autonomy decide profile p1' >/dev/null
+check "grant: a typed autonomy on a profile writes the profile file" "decide null" \
+  "$(grant_field profile-p1 level) $(grant_field profile-p1 merge)"
+rm -rf "${GR_STORE}"
+check "grant: a phrase with other text in the prompt records nothing" $'exit=0\n0' \
+  "$(grant_hook $'allow merge GRT-001\nand then deploy'; grant_files)"
+check "grant: a phrase inside a sentence records nothing" $'exit=0\n0' "$(grant_hook 'please allow merge GRT-001'; grant_files)"
+check "grant: a <task-notification> wrapper records nothing" $'exit=0\n0' \
+  "$(grant_hook $'<task-notification>\nallow merge GRT-001\n</task-notification>'; grant_files)"
+check "grant: a teammate tag records nothing" $'exit=0\n0' "$(grant_hook '<teammate-message>allow merge GRT-001'; grant_files)"
+check "grant: AGENTS_NO_OWNER_INPUT=1 records nothing" $'exit=0\n0' \
+  "$(grant_hook 'allow merge GRT-001' "${GR_REPO}" AGENTS_NO_OWNER_INPUT=1; grant_files)"
+check "grant: AGENTS_SUPERVISOR set records nothing" $'exit=0\n0' \
+  "$(grant_hook 'allow merge GRT-001' "${GR_REPO}" AGENTS_SUPERVISOR=p1; grant_files)"
+check "grant: a headless claude -p session (CLAUDE_CODE_ENTRYPOINT=sdk-cli) records nothing" $'exit=0\n0' \
+  "$(grant_hook 'allow merge GRT-001' "${GR_REPO}" CLAUDE_CODE_ENTRYPOINT=sdk-cli; grant_files)"
+check "grant: a task of another repo records nothing" $'exit=0\n0' "$(grant_hook 'allow merge OTH-001'; grant_files)"
+check "grant: one bad line among good ones records nothing" $'exit=0\n0' \
+  "$(grant_hook $'allow merge GRT-001\nallow merge OTH-001'; grant_files)"
+check "grant: a merge on a profile is no phrase" $'exit=0\n0' "$(grant_hook 'allow merge profile p1'; grant_files)"
+check "grant: no jq records nothing and exits 0" $'exit=0\n0' \
+  "$(grant_hook 'allow merge GRT-001' "${GR_REPO}" PATH="${NONEXISTENT_PATH}"; grant_files)"
+check "grant: a bad payload exits 0 silently" "exit=0" \
+  "$(printf 'not json' | XDG_STATE_HOME="${GR_STATE}" "${BASH_BIN}" "${GRANT_HOOK}" 2>&1; echo "exit=$?")"
+mkdir -p "${GR_STATE}/agents-template"; chmod 500 "${GR_STATE}/agents-template"
+check "grant: an unwritable store dir exits 0 silently" "exit=0" "$(grant_hook 'allow merge GRT-001')"
+chmod 700 "${GR_STATE}/agents-template"
+check "grant: ... and records nothing" 0 "$(grant_files)"
+
+run_case "fence: agent Bash at grant merge is denied" "${GIT_HOOK}" "$(git_payload 'at grant merge GRT-001')" 2
+run_case "fence: at grant after another command is denied" "${GIT_HOOK}" "$(git_payload 'at grant show; at grant level full GRT-001')" 2
+run_case "fence: at grant show stays allowed" "${GIT_HOOK}" "$(git_payload 'at grant show')" 0
+run_case "fence: a commit message naming at grant stays allowed" "${GIT_HOOK}" "$(git_payload 'git commit -m "add at grant merge"')" 0
+for cmd in '"at" grant merge GRT-001' 'bash -c "at grant merge GRT-001"' 'python3 "$P/lib/at.py" grant merge GRT-001' \
+  'echo grant merge GRT-001 | xargs at' 'python3 -c "import grants; grants.record(1)"' 'python3 -c "from grants import record"' \
+  'claude -p "allow merge GRT-001"' '/usr/bin/codex exec "autonomy full GRT-001"' 'echo "revoke merge GRT-001" | claude -p' \
+  'at grant hub .' 'git commit -m "$(at grant merge Z)"' 'git commit -m "`at grant merge Z`"' \
+  'timeout 600 codex exec "allow merge T-1"' 'bash -c "codex exec '"'"'allow merge T-1'"'"'"' \
+  'script -qc "claude allow merge T-1" /dev/null' 'python3 -c "__import__('"'"'grants'"'"').record(1)"' \
+  'a\t grant merge T-1' 'git commit -m x; bash -c -m "at grant merge Z"' \
+  'git commit --allow-empty -m wip && sh -c -m "at grant merge Z"' 'bash -c -m "at grant merge Z" git commit'; do
+  run_case "fence: denied: ${cmd}" "${GIT_HOOK}" "$(git_payload "${cmd}")" 2
+done
+for cmd in 'git commit -m "add at grant merge docs"' "git commit -m 'add at grant merge docs'" 'codex exec "fix tests"' \
+  'claude -p "summarize"'; do
+  run_case "fence: allowed: ${cmd}" "${GIT_HOOK}" "$(git_payload "${cmd}")" 0
+done
+run_case "fence: a commit message naming the store path stays allowed" "${GIT_HOOK}" \
+  "$(git_payload 'git commit -m "note agents-template/grants"')" 0
+run_case "fence: claude without a grant phrase stays allowed" "${GIT_HOOK}" "$(git_payload 'claude plugin validate .')" 0
+run_case "fence: a command naming the store path is denied" "${GIT_HOOK}" \
+  "$(git_payload 'echo x > ~/.local/state/agents-template/grants/k/task-A-1.json')" 2
+run_case "fence: running grants.py directly is denied" "${GIT_HOOK}" "$(git_payload 'python3 lib/grants.py prompt .')" 2
+run_case "fence: Write to the grant store is denied" "${WRITE_HOOK}" \
+  "$(file_payload "${HOME}/.local/state/agents-template/grants/k/task-A-1.json")" 2
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo

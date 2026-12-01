@@ -21,6 +21,9 @@ SEGMENT_PATTERN="(^|/)(\\.env(\\..*)?|\\.envrc|[^/]+\\.env|(secrets?|credentials
 # committed non-secret scaffold — block it unconditionally.
 CREDS_PATTERN='(^|/)\.creds(/|$)'
 
+# The owner-grant store (lib/grants.py) is written only by the owner's paths, never by a tool call.
+GRANTS_PATTERN='(^|/)agents-template/grants(/|$)'
+
 # Whole-basename patterns for well-known private-key file shapes.
 BASENAME_PATTERN='^(id_(rsa|dsa|ecdsa|ed25519)(_sk)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx|.*\.agekey)$'
 
@@ -48,6 +51,11 @@ check_path() {
 
   if echo "${path}" | grep -qE "${CREDS_PATTERN}"; then
     echo "BLOCKED: refused to write to sensitive path '${shown}' (matched: ${CREDS_PATTERN}). ${PROTECTED_SUMMARY}" >&2
+    exit 2
+  fi
+
+  if echo "${path}" | grep -qE "${GRANTS_PATTERN}"; then
+    echo "BLOCKED: refused to write to the owner-grant store '${shown}'. Only the owner grants: '! at grant ...' or a typed grant phrase." >&2
     exit 2
   fi
 

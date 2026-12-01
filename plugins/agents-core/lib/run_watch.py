@@ -529,6 +529,7 @@ class Watcher:
         self.save()  # counted before it starts: a watcher killed now cannot hand out the same restart twice
         n, budget = self.rec["used"], f"{share(self.rec):.2f}"
         env = {k: v for k, v in os.environ.items() if k not in SESSION_ENV}
+        env["AGENTS_NO_OWNER_INPUT"] = "1"  # a resumed session is not the owner typing: hooks/owner-grant.sh records nothing
         self.proc = subprocess.Popen(  # an OSError here is logged by main as a failed tick; the restart stays counted
             [claude, "--resume", self.session, "-p", "--permission-mode", mode, "--max-budget-usd", budget,
              "--", RESUME_PROMPT], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

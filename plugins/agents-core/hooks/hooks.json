@@ -23,6 +23,10 @@
       { "matcher": "resume|compact", "hooks": [
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run-guard-remind.sh" } ] }
     ],
+    "UserPromptSubmit": [
+      { "hooks": [
+        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/owner-grant.sh" } ] }
+    ],
     "Stop": [
       { "hooks": [
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run-guard.sh" } ] }

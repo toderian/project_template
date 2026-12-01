@@ -1,0 +1,40 @@
+#!/bin/bash
+# UserPromptSubmit hook (Claude Code and Codex): records an owner grant typed as a whole prompt.
+#
+#   allow merge <TASK-ID|pack NAME>
+#   revoke merge <TASK-ID|pack NAME>
+#   autonomy <strict|decide|full> <TASK-ID|pack NAME|profile NAME>
+#
+# lib/grants.py (from_prompt) records only a prompt made of these phrases alone, one per line, with no `<` (no
+# notification or teammate wrapper), outside sessions started by the supervisor or the watchdog
+# (AGENTS_NO_OWNER_INPUT, AGENTS_SUPERVISOR, AGENTS_SUP_TASK) and headless `claude -p` sessions
+# (CLAUDE_CODE_ENTRYPOINT sdk-*), for scopes of the payload cwd's repo.
+# Each recorded grant is shown to the owner as a systemMessage and sent through `at notify` (title `Run GRANT: …`,
+# once per distinct set of recorded lines and session), so a forged one is seen at once. The authenticated path is
+# the owner's own `! at grant …`.
+#
+# Fails open: no jq, no python3, a bad payload or an unwritable store records nothing, prints nothing, exits 0.
+
+IFS= read -r -d '' INPUT || true  # read first: an unread payload breaks the writer's pipe
+command -v jq >/dev/null || exit 0
+command -v python3 >/dev/null || exit 0
+PROMPT=$(printf '%s' "${INPUT}" | jq -r '.prompt // ""' 2>/dev/null) || exit 0
+case "${PROMPT}" in *[Aa][Ll][Ll][Oo][Ww]*|*[Rr][Ee][Vv][Oo][Kk][Ee]*|*[Aa][Uu][Tt][Oo][Nn][Oo][Mm][Yy]*) ;; *) exit 0 ;; esac
+CWD=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""' 2>/dev/null) || exit 0
+[ -d "${CWD}" ] || exit 0
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || exit 0
+T=(); command -v timeout >/dev/null && T=(timeout 5)
+OUT=$(printf '%s' "${PROMPT}" | "${T[@]}" python3 "${HERE}/../lib/grants.py" prompt "${CWD}" 2>/dev/null) || exit 0
+[ -n "${OUT}" ] || exit 0
+jq -cn --arg m "${OUT}" '{systemMessage: $m}' 2>/dev/null || exit 0
+
+# The owner's notification, sent the way hooks/run-guard.sh's notify_owner does: detached, every fd redirected,
+# never waited on; the event key (a hash of the recorded lines) sends the same grant once per session.
+AT="${HERE}/../bin/at"
+[ -x "${AT}" ] || exit 0
+SESSION=$(printf '%s' "${INPUT}" | jq -r '.session_id // ""' 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+EVENT=(); [ -n "${SESSION}" ] && EVENT=(--event "grant-$(printf '%s' "${OUT}" | cksum | cut -d' ' -f1)" --session "${SESSION}")
+( cd "${CWD}" 2>/dev/null  # where `git config agents.notifyCommand` is read
+  printf 'grant: %s\nrepo: %s\n' "${OUT}" "${CWD}" | "${AT}" notify "$(printf 'Run GRANT: %s' "${OUT}" | tr '\n' ' ' | cut -c1-200)" \
+    "${EVENT[@]}" >/dev/null 2>&1 & ) >/dev/null 2>&1
+exit 0
