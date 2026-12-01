@@ -57,7 +57,7 @@ class Topics(unittest.TestCase):
         t = Path(self.tmp.name).resolve()
         (t / "claude").write_text(FAKE_CLAUDE); (t / "claude").chmod(0o755)
         os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_CLAUDE_BIN=str(t / "claude"), FAKE_DIR=str(t))
-        for k in ("CLAUDE_CODE_SESSION_ID", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK", "AGENTS_SUP_TOPIC",
+        for k in ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK", "AGENTS_SUP_TOPIC",
                   "AGENTS_SUPERVISOR", "AGENTS_SUP_ORIG_PATH"):
             os.environ.pop(k, None)
         self.t = t

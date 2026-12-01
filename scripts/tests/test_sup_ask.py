@@ -21,7 +21,7 @@ class Ask(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.old = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.old)))
         os.environ.update(AGENTS_SUP_DIR=self.tmp.name + "/sup", AGENTS_LEASE_DIR=self.tmp.name + "/lease", CLAUDE_PID=str(os.getpid()))
-        for k in ("AGENTS_SUPERVISOR", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK", "CLAUDE_CODE_SESSION_ID"):
+        for k in ("AGENTS_SUPERVISOR", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID"):
             os.environ.pop(k, None)
         st.set_worker(P, WS, task="TASK-1")
 

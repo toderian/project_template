@@ -22,7 +22,7 @@ SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/at-live.XXXXXX")" || { echo "FAIL: mktemp 
 [[ -n "${SCRATCH}" && -d "${SCRATCH}" ]] || { echo "FAIL: no scratch dir" >&2; exit 1; }
 export AGENTS_RUN_GUARD_DIR="${SCRATCH}/guard"
 # a session started here must not look like a child of the session that runs the suite
-unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_PID
+unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_PID CODEX_SESSION_ID CODEX_THREAD_ID
 
 LIVE_CHILD=""      # pid of the running claude session (its timeout wrapper)
 LIVE_LAST_SID=""   # the last session started, for the failure report

@@ -20,7 +20,7 @@ Not built here: the permission preflight of `ready` (plan D9).
 
 `land` refuses in a worker or topic session (AGENTS_SUP_TASK or AGENTS_SUP_TOPIC), emits `landed` when a profile is known (--profile or
 AGENTS_SUPERVISOR), and refuses a branch whose diff against the landing branch touches `.claude/` or `.mcp.json`
-unless `--allow-claude-files` is given, which only the owner may do (refused when CLAUDE_CODE_SESSION_ID is set).
+unless `--allow-claude-files` is given, which only the owner may do (refused inside an agent session).
 """
 from __future__ import annotations
 
@@ -292,8 +292,9 @@ def cmd_land(args) -> int:
     who = sup_state.helper_session()
     if who:
         raise Refuse(f"{who} session may not land")
-    if args.allow_claude_files and os.environ.get("CLAUDE_CODE_SESSION_ID"):
-        raise Refuse("--allow-claude-files is for the owner's shell, not a Claude session")
+    from lease import session_id
+    if args.allow_claude_files and (session_id() or os.environ.get("AT_TASK_ROLE")):
+        raise Refuse("--allow-claude-files is for the owner's shell, not an agent session")
     main, tid = main_worktree(args.repo), args.task_id
     branch, ref = f"task/{tid}", f"refs/archive/task/{tid}"
     if git(main, "rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode:

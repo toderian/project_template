@@ -1,0 +1,175 @@
+# Run guard in Codex
+
+Date: 2026-12-01. Owner: "we should adapt it to codex as well".
+
+## Why + scope
+
+In a RedMesh Codex session, `at run-guard arm` exited 3 with "this harness exposes no session id
+(CLAUDE_CODE_SESSION_ID)". Codex then reported that it decided to stop. The guard only works in Claude
+Code, so an execute-plan run in Codex can end its turn mid-run.
+
+Facts checked live on codex-cli 0.172.0 (2026-12-01, scratch `CODEX_HOME`, `codex exec`):
+
+- Shell commands get `CODEX_SESSION_ID`, equal to `CODEX_THREAD_ID`.
+- The Stop hook payload's `session_id` is that same id. Its keys are `cwd`, `hook_event_name`,
+  `last_assistant_message`, `model`, `permission_mode`, `session_id`, `stop_hook_active`,
+  `transcript_path` and `turn_id`. These are the keys `run-guard.sh` already reads.
+- A Stop hook that exits 2 with a reason on stderr makes Codex continue the turn. A test hook blocked
+  once, and the model then ran the command named in the reason.
+- `hooks.codex.json` already runs `run-guard.sh` on Stop and `context-guard.sh` on PreToolUse.
+- A Codex rollout records context as `event_msg` / `token_count` with
+  `info.last_token_usage.input_tokens`. `sup_digest.last_context` reads only the Claude transcript
+  format and returns None for a rollout, so the context guard fails open.
+
+The hook side therefore works already. The gap is in `at`: arming, and reading the context.
+
+**In:**
+1. One helper gives the harness session id: `CLAUDE_CODE_SESSION_ID`, else `CODEX_SESSION_ID`. It is used
+   by `at run-guard` (`arm`, `status`, `disarm`, `context`), `lease.py` (the lease owner's session) and
+   `sup.py:295` (refuse `--allow-claude-files` inside any agent session, a Codex one too).
+2. `at run-guard arm --watch` in a Codex session exits 2 with one line: the watchdog restarts only Claude
+   sessions; arm without `--watch`.
+3. `sup_digest.last_context` also reads a Codex rollout. Context = `last_token_usage.input_tokens` of
+   the last `token_count` event. The context budget and the `Run: HANDOFF` flow then work in Codex.
+4. Docs: `runtime-codex.md` §Hooks drops "exits 3 here" and describes the guard and the budget in
+   Codex. The execute-plan SKILL.md step 3.4 line about exit 3 stays (other harnesses), and CHANGELOG.
+
+**Out:**
+- A Codex watchdog restart (`codex exec resume`). It is a separate feature with its own trust and
+  permission questions. Item 2 makes the gap explicit.
+- The supervisor (`sup_ask`, `sup_workers`, `at sup`). Its workers are Claude sessions.
+- `peer.py`'s `--from` detection (it already needs `--from codex`, as documented).
+- Interactive Codex hook trust (`/hooks` after `at update`). Without trust the guard does not run in an
+  interactive session. That is documented, not changed.
+
+**Success:** in a live interactive or `exec` Codex session, `at run-guard arm <state.md>` exits 0. A turn
+that ends without a `Run:` line is sent back. A turn that ends on `Run: BLOCKED …` stops. `at run-guard
+status` shows the session. Past the budget, the context guard refuses `at task brief`.
+
+## Existing solutions
+
+- `run-guard.sh`, `run-open.sh` and `context-guard.sh` already take every input from the hook payload.
+  No change is needed there; the plan only adds tests with a Codex-shaped payload.
+- `at run-guard --session ID` exists. The helper only changes the default.
+- `task_report.marker_stop` and the `.status` format are harness-neutral.
+- No Codex docs page documents `CODEX_SESSION_ID`. The binary sets it, and the live probe shows it. Risk below.
+
+## Execution
+
+- **Peer implementer: Codex.** The owner asked for it: "could you update the plan to use codex
+  implmeenters, so we economize claude usage". The run's `state.md` gets `implementer: codex` and a
+  `Decision:` line quoting those words.
+- **Dispatch.** Each phase brief, and each fix round, goes through
+  `plugins/agents-core/bin/at peer run --from claude --role implementer --state <state.md> --phase N --brief <brief> --out <report>`.
+  Use the repo's `bin/at`, not the installed 1.20.0 one: only the repo copy passes
+  `--dangerously-bypass-hook-trust` (dd97fbd), so the guards run inside the writable Codex peer.
+  Never start `codex exec` by hand.
+- **Claude's side, kept small:**
+  - write the briefs;
+  - run the live checks (they start `codex exec` probes, which the peer must not do);
+  - run `run-all.sh`;
+  - review natively: one `reviewer` per phase, plus a `security-auditor` on phase 1 because it touches
+    `sup.py`'s refusal;
+  - commit;
+  - run the final unanchored review.
+- **Cap.** 4 counted peer runs per phase (`at peer run` exit 5). After that, rule on the open findings.
+  Do not implement natively unless the owner says so.
+- **Briefs** name the scope fence per phase:
+  - Phase 1: `lib/at.py`, `lib/lease.py`, `lib/sup.py`, the helper's home if new, `scripts/tests/test-at.sh`,
+    `scripts/tests/test_lease.py`, `plugins/agents-core/hooks/tests/test-hooks.sh`.
+  - Phase 2: `lib/sup_digest.py`, its test, a fixture, `test-hooks.sh`, `runtime-codex.md`, `CHANGELOG.md`.
+- **Who runs what.** The peer runs only the tests for the files it touched; the live check is Claude's.
+
+## Minimal path
+
+Two phases, in order.
+
+### Phase 1: arm and hold the turn in Codex
+
+Shape: one helper (≤ 10 lines) and 4 call sites switched to it; `--watch` refusal ≤ 5 lines; tests
+≤ 60 lines; no new file unless the helper needs a home that `lease.py` can import without pulling in `at.py`.
+
+- [x] Session helper: `CLAUDE_CODE_SESSION_ID`, else `CODEX_SESSION_ID`, else "". Use it in
+      `at.py` `cmd_run_guard`, `lease.py:70` and `lease.py:153`, and `sup.py:295`. The exit-3 message
+      names both variables.
+- [x] `arm --watch` with only `CODEX_SESSION_ID` set: exit 2, one line, no marker written.
+- [x] Tests:
+  - [x] `test-at.sh`: arm, status and disarm with only `CODEX_SESSION_ID` set.
+  - [x] `test-at.sh`: `--watch` is refused in Codex.
+  - [x] `test-at.sh`: the exit-3 message when neither variable is set.
+- [x] `test-hooks.sh`: `run-guard.sh` with a Codex-shaped payload (the keys above, including `turn_id`).
+      It must block a turn with no `Run:` line and pass `Run: BLOCKED x`.
+- [x] `test_lease.py`: the lease records the Codex session.
+- [x] Live check, scratch `CODEX_HOME`, hooks bypassed for the run:
+  - [x] `codex exec` is asked to arm a scratch `state.md` with one open row, then reply "done". The guard
+        must send it back at least once. It must stop once the reply ends on `Run: BLOCKED test`.
+  - [x] Record whether a Codex subagent's stop reaches `run-guard.sh` with the parent's `session_id`.
+        If it does, an armed guard could hold a subagent. Fix it in this phase, using the payload's
+        `hook_event_name` or a payload field that marks a subagent.
+
+Acceptance:
+- In a Codex session, `at run-guard arm` exits 0 and `status` shows the targets.
+- The live run is sent back at least once without a `Run:` line, and stops on `Run: BLOCKED`.
+- `arm --watch` in Codex exits 2 and writes no marker.
+- `at sup … --allow-claude-files` is refused inside a Codex session.
+
+### Phase 2: context budget from a Codex rollout, docs
+
+Shape: `sup_digest.py` +≤ 25 lines; one fixture rollout of ≤ 10 lines; docs ≤ 12 lines.
+
+- [ ] `last_context`: when a line is a Codex `event_msg` of type `token_count`, return
+      `info.last_token_usage.input_tokens`. Read backwards, as it does now. Claude parsing stays the same.
+- [ ] `test_sup_digest.py` (or the existing context tests): a Codex rollout fixture gives the last
+      `input_tokens`. A rollout with no `token_count` gives None.
+- [ ] `test-hooks.sh`: `context-guard.sh` with a Codex payload, a rollout past the budget and an armed
+      marker refuses `at task brief`.
+- [ ] `runtime-codex.md` §Hooks: the guard and the budget work in Codex once the hooks are trusted;
+      `--watch` is not supported; past the budget the run ends on `Run: HANDOFF` as in Claude.
+- [ ] CHANGELOG under Unreleased.
+
+Acceptance:
+- `at run-guard context --transcript <codex rollout>` exits 1 past the budget and 0 under it.
+- The docs no longer say the run guard exits 3 in Codex.
+
+Checks for both phases: `bash scripts/tests/run-all.sh`, plus the phase 1 live check.
+
+## Risks and unknowns
+
+- **`CODEX_SESSION_ID` is undocumented.** A later Codex may rename it. Then `arm` exits 3 with the
+  message naming both variables, which fails visibly, as today. The live check at release (phase 1) would
+  catch a rename only when run, so `test-codex-live.sh` gets one line: `codex exec` → `env` contains
+  `CODEX_SESSION_ID`. That line makes a model call; skip it if that test must stay call-free, and note it.
+- **Subagent stops** (phase 1 live check). Unknown until probed.
+- **Interactive hook trust.** In an interactive session that has not trusted the 1.20+ hooks, the guard
+  is off silently. `at doctor` cannot see Codex trust state. The docs say to run `/hooks` after `at update`.
+- **Codex autocompact** (300k in the owner's config) can reset context below the budget, so the
+  budget may never trip. That is harmless.
+
+## Critique history
+
+- 2026-12-01: drafted from live probes.
+- 2026-12-01: plan-critic (sonnet) PROCEED 3.4 with six fixes, all folded into the phase briefs
+  (`_runs/codex-run-guard/architecture-review.md`):
+  1. Inherited env: a Codex peer started from Claude sees the parent's `CLAUDE_CODE_SESSION_ID`.
+     `task_run.Harness` strips the other harness's session variables from `run_env`. Phase 1, with
+     `lib/task_run.py` added to its fence.
+  2. The helper `session_id()` lives in `lease.py` (stdlib only); `at.py` and `sup.py` import it lazily.
+  3. Phase 2 reuses `scripts/tests/fixtures/transcripts/codex-rollout.jsonl`. It flips
+     `test_sup_digest.py:220` (None → 240000) and `test-hooks.sh:~1237` (fail-open → note written), and
+     adds an `"info":null` line. Rollout `input_tokens` already include cached tokens.
+  4. Every test env-scrub list gets `CODEX_SESSION_ID` (`test_lease.py`, `test_sup_ask.py`,
+     `test_sup_topics.py`, `test_sup_watch.py`, `test_sup_tick.py`, `test-at.sh`). Phase 1.
+  5. Stale prose joins the fences: the `last_context` docstring and the `context-guard.sh` header
+     (phase 2), the `at.py` message (phase 1), and the "never `Run: HANDOFF`" clause in `runtime-codex.md`
+     (phase 2).
+  6. Risk: `at lease clear` is now refused inside a Codex session; `AGENTS_LEASE_OWNER=1` stays the
+     owner's escape.
+
+## Execution log
+
+- 2026-12-01, phase 1 (large mode, Codex peer implementer, base fb36fa7): `lease.session_id()`/`session_source()`;
+  run-guard, lease and `sup land` use them; `arm --watch` refused in Codex; `task_run.Harness` strips the
+  other harness's session env (`run_watch.SESSION_ENV` for a codex child); owner-only refusals also fire on
+  `AT_TASK_ROLE`. Peer runs: 2 of 4 (implement, fix 1). Reviews: reviewer FAIL (1 I) → fix 1 → re-review PASS;
+  security PASS (5 M: 4 fixed, 1 ruled). Live: Codex armed, was sent back on "done", stopped on `Run: BLOCKED`;
+  a subagent's end fires SubagentStop, not Stop. See docs/_plans/_runs/codex-run-guard/phase-1/.

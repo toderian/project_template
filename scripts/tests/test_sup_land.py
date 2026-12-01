@@ -24,7 +24,7 @@ class Base(unittest.TestCase):
         g(self.hub, "init", "-q", "-b", "main"); g(self.hub, "config", "user.name", "T"); g(self.hub, "config", "user.email", "t@example.invalid")
         write(self.hub / "README.md", "base\n"); write(self.hub / ".gitignore", "*.log\n__pycache__/\n")
         g(self.hub, "add", "-A"); g(self.hub, "commit", "-q", "-m", "base")
-        self.env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "AGENTS_SUP_TASK", "AGENTS_SUPERVISOR")}
+        self.env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "AT_TASK_ROLE", "AGENTS_SUP_TASK", "AGENTS_SUPERVISOR")}
         self.env.update(AGENTS_SUP_DIR=str(self.tmp / "state"), AGENTS_LEASE_DIR=str(self.tmp / "leases"))
 
     def sup(self, *a, cwd=None):

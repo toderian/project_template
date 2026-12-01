@@ -46,7 +46,7 @@ class Watch(unittest.TestCase):
         os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_LEASE_DIR=str(t / "leases"), FAKE_AT_DIR=str(self.fake),
                           FAKE_DIR=str(self.fake), FAKE_LIB=str(LIB), AGENTS_AT_BIN=str(self.fake / "at"),
                           AGENTS_CLAUDE_BIN=str(self.fake / "claude"), CLAUDE_CONFIG_DIR=str(t / "claude"))
-        for k in ("AGENTS_SUPERVISOR", "CLAUDE_CODE_SESSION_ID", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK", "AGENTS_SUP_ORIG_PATH"):
+        for k in ("AGENTS_SUPERVISOR", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK", "AGENTS_SUP_ORIG_PATH"):
             os.environ.pop(k, None)
         for name, body in (("at", FAKE_AT), ("claude", FAKE_CLAUDE)):
             (self.fake / name).write_text(body); (self.fake / name).chmod(0o755)
@@ -715,7 +715,7 @@ class Process(unittest.TestCase):
         t = Path(self.tmp.name)
         self.old = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.old)))
         os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_LEASE_DIR=str(t / "leases"))
-        for k in ("CLAUDE_CODE_SESSION_ID", "AGENTS_SUP_CHAT_TOKEN"):
+        for k in ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "AGENTS_SUP_CHAT_TOKEN"):
             os.environ.pop(k, None)
         self.addCleanup(lambda: sw.cmd_stop(self.args()))
 

@@ -51,7 +51,7 @@ class Sup(unittest.TestCase):
         self.old = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.old)))
         os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_LEASE_DIR=str(t / "lease"), AGENTS_CLAUDE_BIN=str(fake),
                           FAKE_LOG=str(self.log), AGENTS_SUP_TICK_TIMEOUT="20")
-        for k in ("AGENTS_SUPERVISOR", "FAKE_OUT", "FAKE_RC", "FAKE_SLEEP", "CLAUDE_CODE_SESSION_ID", "AGENTS_SUP_CHAT_TOKEN",
+        for k in ("AGENTS_SUPERVISOR", "FAKE_OUT", "FAKE_RC", "FAKE_SLEEP", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "AGENTS_SUP_CHAT_TOKEN",
                   "AGENTS_SUP_GUARD_TABLES", "AGENTS_SUP_TASK", "FAKE_HELP", "FAKE_CHILD", "FAKE_ACT", "FAKE_ERR"):
             os.environ.pop(k, None)
         spec = t / "p.json"

@@ -1506,7 +1506,8 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
              "| context --transcript F"
              "  [--session ID]")
     rest = list(args.rest)
-    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    from lease import session_id, session_source
+    session, source = session_id(), session_source()
     if "--session" in rest:
         i = rest.index("--session")
         if i + 1 >= len(rest):
@@ -1519,7 +1520,7 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
     if not run_watch.ID_RE.fullmatch(session or ""):
         if rest[0] == "status" and "--line" in rest:
             return 0  # the status line asks quietly
-        print("at: run-guard: this harness exposes no session id (CLAUDE_CODE_SESSION_ID), so no hook "
+        print("at: run-guard: this harness exposes no session id (CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID), so no hook "
               "can hold the turn open. Follow the `Run:` declaration rule by hand.", file=sys.stderr)
         return 3
     marker = run_guard_dir() / session
@@ -1569,6 +1570,8 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
     rest = [x for x in rest if x != "--watch"]
     if (caps and not want_watch) or len(rest) < 2:
         die(usage, code=2)
+    if want_watch and source == "codex":
+        die("run-guard: the watchdog restarts only Claude sessions; arm without --watch", code=2)
     if want_watch and not shutil.which("cksum"):  # the watcher's event keys need it; without it no tick works
         die("run-guard: no `cksum` on PATH, so the watcher cannot run; arm without --watch", code=2)
     if want_watch and run_watch.watcher_pid(marker) is None:  # the watcher would refuse at start: say why here

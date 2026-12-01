@@ -61,6 +61,8 @@ class Watch(unittest.TestCase):
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", AGENTS_RUN_GUARD_DIR=str(self.guard),
                         AGENTS_NOTIFY_CMD=str(self.tmp / "notify.sh"), CLAUDE_CODE_SESSION_ID="leak")
         self.env.pop("CLAUDE_PID", None)
+        self.env.pop("CODEX_SESSION_ID", None)
+        self.env.pop("CODEX_THREAD_ID", None)
 
     def tearDown(self):
         self.reset()

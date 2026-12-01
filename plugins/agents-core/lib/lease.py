@@ -24,6 +24,18 @@ from pathlib import Path
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
 
 
+def session_source() -> str:
+    if os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        return "claude"
+    if os.environ.get("CODEX_SESSION_ID"):
+        return "codex"
+    return ""
+
+
+def session_id() -> str:
+    return os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_SESSION_ID") or ""
+
+
 def lease_dir() -> Path:
     d = os.environ.get("AGENTS_LEASE_DIR")
     if d:
@@ -67,7 +79,7 @@ def me(own_pid: bool = False) -> dict:
     # that outlives the session, so such a lease ends by release or TTL (overdue), never by "holder gone".
     # `run` records its own pid: that lease lives exactly as long as the `at lease run` process.
     pid = os.getpid() if own_pid else int(os.environ.get("CLAUDE_PID") or 0) or os.getppid()
-    return {"session": os.environ.get("CLAUDE_CODE_SESSION_ID") or None, "pid": pid, "pid_start": start_time(pid)}
+    return {"session": session_id() or None, "pid": pid, "pid_start": start_time(pid)}
 
 
 def is_holder(rec: dict, own_pid: bool = False) -> bool:
@@ -150,7 +162,7 @@ def release(res: str, own_pid: bool = False) -> int:
 
 
 def clear(res: str, restored: bool) -> int:
-    if os.environ.get("CLAUDE_CODE_SESSION_ID") and os.environ.get("AGENTS_LEASE_OWNER") != "1":
+    if (session_id() or os.environ.get("AT_TASK_ROLE")) and os.environ.get("AGENTS_LEASE_OWNER") != "1":
         print("lease clear: refused inside a session; the owner runs it in their own shell", file=sys.stderr)
         return 3
     with locked() as d:

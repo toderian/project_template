@@ -104,7 +104,7 @@ class Workers(unittest.TestCase):
             (t / name).write_text(body); (t / name).chmod(0o755)
         os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_CLAUDE_BIN=str(t / "claude"), AGENTS_AT_BIN=str(t / "at"),
                           FAKE_DIR=str(t))
-        for k in ("FAKE_READY_RC", "FAKE_RESUME_RC", "CLAUDE_CODE_SESSION_ID", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK",
+        for k in ("FAKE_READY_RC", "FAKE_RESUME_RC", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK",
                   "AGENTS_SUP_ORIG_PATH"):
             os.environ.pop(k, None)
         self.t, self.fill = t, True

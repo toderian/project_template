@@ -1,4 +1,4 @@
-import os, re, subprocess, shutil, tempfile, unittest, pathlib
+import json, os, re, subprocess, shutil, tempfile, unittest, pathlib
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 AT = ROOT / "plugins/agents-core/bin/at"
 FAKE = ROOT / "scripts/tests/fixtures/fake-harness.py"
@@ -12,8 +12,8 @@ def repo():
     # The driver commits in a separate process, so identity must persist in the fixture.
     g("config", "user.name", "Task runner test"); g("config", "user.email", "task-runner@example.invalid")
     g("add", "-A"); g("commit", "-q", "-m", "base"); return tmp
-def run(tmp, *args, scenario="pass", harness="claude"):
-    env = dict(os.environ, AT_TASKS_ROOT=str(ROOT / "plugins/agents-tasks"), FAKE_SCENARIO=scenario, FAKE_CALLS=str(tmp.parent / (tmp.name + ".calls")))
+def run(tmp, *args, scenario="pass", harness="claude", parent_env=None):
+    env = dict(os.environ, AT_TASKS_ROOT=str(ROOT / "plugins/agents-tasks"), FAKE_SCENARIO=scenario, FAKE_CALLS=str(tmp.parent / (tmp.name + ".calls")), **(parent_env or {}))
     return subprocess.run([str(AT), "task", "run", "TST-003", "--harness", harness, "--driver-cmd", str(FAKE), *args],
                           cwd=str(tmp), capture_output=True, text=True, env=env)
 def log(tmp): return subprocess.run(["git", "-C", str(tmp), "log", "--oneline"], capture_output=True, text=True).stdout
@@ -56,6 +56,23 @@ class TaskRun(unittest.TestCase):
         tmp = repo(); p = run(tmp, "--phase", "1", scenario="fail-once", harness="codex"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         calls = (tmp.parent / (tmp.name + ".calls")).read_text()
         self.assertIn("implementer||1|codex|resume=False", calls); self.assertNotIn("resume=True", calls); self.assertIn("reviewer|quality|1|codex|resume=False|ro=True", calls)
+    def test_child_harness_does_not_inherit_the_other_harness_session(self):
+        claude_session_env = {"CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_PID", "CLAUDECODE",
+                              "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_NOTES_DIR",
+                              "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH", "CLAUDE_EFFORT"}
+        for harness, forbidden in (("codex", claude_session_env),
+                                   ("claude", {"CODEX_SESSION_ID", "CODEX_THREAD_ID"})):
+            tmp = repo(); env_log = tmp.parent / (tmp.name + ".env")
+            p = run(tmp, "--phase", "1", harness=harness, parent_env={
+                **{k: "parent-claude" for k in claude_session_env},
+                "CODEX_SESSION_ID": "parent-codex", "CODEX_THREAD_ID": "parent-codex",
+                "FAKE_ENV_LOG": str(env_log)})
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            seen = [set(json.loads(line)) for line in env_log.read_text().splitlines()]
+            self.assertTrue(seen)
+            self.assertTrue(all(not (keys & forbidden) for keys in seen), seen)
+            if harness == "claude":
+                self.assertTrue(all(claude_session_env <= keys for keys in seen), seen)
     def test_effort_flags_reach_every_dispatch_and_the_execution_log(self):
         for harness in ("claude", "codex"):
             tmp = repo(); p = run(tmp, "--phase", "1", "--effort", "medium", "--strong-effort", "high", "--strong-model", "big", harness=harness)

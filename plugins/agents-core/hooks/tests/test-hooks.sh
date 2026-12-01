@@ -22,6 +22,7 @@
 # Run from any cwd: bash plugins/agents-core/hooks/tests/test-hooks.sh
 
 set -uo pipefail
+unset AT_PEER_DEPTH
 
 HOOKS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BASH_BIN="$(command -v bash)"
@@ -31,6 +32,14 @@ trap 'rm -rf "${WORKDIR}"' EXIT
 
 PASS_COUNT=0
 FAIL_COUNT=0
+
+assert_eq() {
+  if [[ "$1" == "$2" ]]; then
+    echo "PASS: $3"; PASS_COUNT=$((PASS_COUNT + 1))
+  else
+    echo "FAIL: $3 (got '$1', want '$2')"; FAIL_COUNT=$((FAIL_COUNT + 1))
+  fi
+}
 
 # git_payload <command>
 # Builds a {"tool_input":{"command":...}} JSON payload via jq so shell
@@ -916,6 +925,14 @@ guard_payload() {
 
 run_case "guard: a phase summary with open rows is sent back" "${GUARD_HOOK}" \
   "$(guard_payload sess-armed 'Phase 1 is committed. Next in the chain is phase 2.')" 2
+codex_guard_payload() {
+  jq -n --arg s "$1" --arg m "$2" --arg c "${GUARD_REPO}" \
+    '{cwd: $c, hook_event_name: "Stop", last_assistant_message: $m, model: "gpt-6-sol", permission_mode: "default", session_id: $s, stop_hook_active: false, transcript_path: "/t/rollout.jsonl", turn_id: "turn-1"}'
+}
+run_case "guard: Codex Stop without Run declaration is sent back" "${GUARD_HOOK}" \
+  "$(codex_guard_payload sess-armed 'Finished for now.')" 2
+run_case "guard: Codex Stop with BLOCKED declaration passes" "${GUARD_HOOK}" \
+  "$(codex_guard_payload sess-armed 'Run: BLOCKED x')" 0
 run_case "guard: Run: WAITING with a named job is allowed" "${GUARD_HOOK}" \
   "$(guard_payload sess-armed $'Dispatched.\n\nRun: WAITING implementer a12f for phase 2')" 0
 run_case "guard: Run: BLOCKED with a decision is allowed" "${GUARD_HOOK}" \

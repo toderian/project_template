@@ -215,6 +215,13 @@ class Harness:
         system = card_body(self.core_root, role)
         run_env = dict(os.environ, AT_TASK_ROLE=role, **(env or {}))
         if self.name == "claude":
+            other_session_env = ("CODEX_SESSION_ID", "CODEX_THREAD_ID")
+        else:
+            from run_watch import SESSION_ENV
+            other_session_env = SESSION_ENV
+        for key in other_session_env:
+            run_env.pop(key, None)
+        if self.name == "claude":
             # The prompt sits right after -p: --allowedTools/--disallowedTools are variadic and would
             # swallow a trailing positional as another tool name.
             cmd = [self.driver_cmd or "claude", "-p", prompt, "--output-format", "json",

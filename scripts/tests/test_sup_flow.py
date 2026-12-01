@@ -85,7 +85,7 @@ class Flow(unittest.TestCase):
         for name, body in (("claude", FAKE_CLAUDE), ("at", f'#!/bin/sh\nexec "{sys.executable}" "{LIB / "at.py"}" "$@"\n')):
             (self.tmp / name).write_text(body); (self.tmp / name).chmod(stat.S_IRWXU)
         (self.tmp / "profile.json").write_text(json.dumps({"repos": [], "resources": [], "cap": 2, "land": "auto", "operators": []}))
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("AGENTS_", "CLAUDE_CODE_", "FAKE_"))}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("AGENTS_", "CLAUDE_CODE_", "CODEX_", "FAKE_")) and k != "AT_TASK_ROLE"}
         self.env.update(AGENTS_SUP_DIR=str(self.tmp / "sup"), AGENTS_LEASE_DIR=str(self.tmp / "leases"), AGENTS_CLAUDE_BIN=str(self.tmp / "claude"),
                         AGENTS_AT_BIN=str(self.tmp / "at"), FAKE_DIR=str(self.tmp))
         os.environ.update(AGENTS_SUP_DIR=self.env["AGENTS_SUP_DIR"], AGENTS_LEASE_DIR=self.env["AGENTS_LEASE_DIR"])

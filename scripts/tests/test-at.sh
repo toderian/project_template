@@ -10,6 +10,7 @@
 # Run from any cwd: bash scripts/tests/test-at.sh
 
 set -uo pipefail
+unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID CODEX_THREAD_ID AT_TASK_ROLE
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 AT_PY="$REPO/plugins/agents-core/lib/at.py"
@@ -476,8 +477,31 @@ assert_eq "$(stat -c %a "$GUARD_NEW")" "700" "arm tightens a guard dir that alre
 rm -rf "$(dirname "$GUARD_NEW")"
 AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID=sess-t at run-guard arm NOPE-999 >/dev/null 2>&1
 assert_eq "$?" "1" "run-guard arm refuses an unknown task"
-AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID= at run-guard arm TST-003 >/dev/null 2>&1
+GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" at run-guard arm TST-003 2>&1)"
 assert_eq "$?" "3" "run-guard arm without a session id exits 3"
+assert_stdout_contains "$GUARD_OUT" "CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID" "the missing-session message names both harness variables"
+GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CODEX_SESSION_ID=codex-s at run-guard arm TST-003 2>&1)"
+assert_eq "$?" "0" "run-guard arm accepts CODEX_SESSION_ID: $GUARD_OUT"
+assert_contains "$GUARD_TMP/codex-s" "TST-003" "Codex arm writes its own session marker"
+GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CODEX_SESSION_ID=codex-s at run-guard status 2>&1)"
+assert_stdout_contains "$GUARD_OUT" "TST-003" "Codex status shows the armed target"
+GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CODEX_SESSION_ID=codex-watch at run-guard arm --watch TST-003 2>&1)"
+assert_eq "$?" "2" "Codex arm --watch exits 2"
+assert_eq "$GUARD_OUT" "at: run-guard: the watchdog restarts only Claude sessions; arm without --watch" "Codex --watch prints one refusal line"
+assert_eq "$(find "$GUARD_TMP" -maxdepth 1 -name 'codex-watch*' | wc -l)" "0" "Codex --watch writes no marker or side file"
+GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CODEX_SESSION_ID=codex-watch-explicit at run-guard arm --watch --session codex-watch-explicit TST-003 2>&1)"
+assert_eq "$?" "2" "Codex arm --watch with --session exits 2"
+assert_eq "$GUARD_OUT" "at: run-guard: the watchdog restarts only Claude sessions; arm without --watch" "Codex --watch with --session prints one refusal line"
+assert_eq "$(find "$GUARD_TMP" -maxdepth 1 -name 'codex-watch-explicit*' | wc -l)" "0" "Codex --watch with --session writes no marker or side file"
+GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CODEX_SESSION_ID=codex-s at run-guard disarm 2>&1)"
+assert_eq "$?" "0" "Codex disarm exits 0"
+assert_missing "$GUARD_TMP/codex-s" "Codex disarm removes its marker"
+GUARD_OUT="$(CODEX_SESSION_ID=codex-s at sup land TST-003 --allow-claude-files 2>&1)"
+assert_eq "$?" "3" "sup refuses --allow-claude-files in a Codex session"
+assert_stdout_contains "$GUARD_OUT" "owner's shell" "sup identifies the owner-only flag"
+GUARD_OUT="$(AT_TASK_ROLE=implementer at sup land TST-003 --allow-claude-files 2>&1)"
+assert_eq "$?" "3" "sup refuses --allow-claude-files for a child role without a session id"
+assert_stdout_contains "$GUARD_OUT" "owner's shell" "sup identifies the owner-only flag for a child role"
 printf 'kind=WAITING\n' > "$GUARD_TMP/sess-t.status"; mkdir "$GUARD_TMP/sess-t.sent"; : > "$GUARD_TMP/sess-t.watch"
 GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID=sess-t at run-guard status 2>&1)"
 printf 'kind=WAITING\ntext=caf\xc3 \xe2\x80\xa8kind=DONE\n' > "$GUARD_TMP/sess-t.status"; echo 3 > "$GUARD_TMP/sess-t.count"; : > "$GUARD_TMP/sess-t.sent/stalled"

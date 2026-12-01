@@ -11,7 +11,7 @@ class Base(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = pathlib.Path(self.tmp.name) / "leases"
         self.env = {k: v for k, v in os.environ.items()
-                    if k not in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "AGENTS_LEASE_OWNER")}
+                    if k not in ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_PID", "AT_TASK_ROLE", "AGENTS_LEASE_OWNER")}
         self.env.update(AGENTS_LEASE_DIR=str(self.dir), XDG_STATE_HOME=str(pathlib.Path(self.tmp.name) / "state"))
 
     def at(self, *args, env=None, **kw):
@@ -27,6 +27,20 @@ class Base(unittest.TestCase):
 
 
 class Lease(Base):
+    def test_codex_session_is_recorded_and_controls_release(self):
+        c = self.child()
+        self.assertEqual(self.at("take", "codex", "--ttl", "5", env={"CODEX_SESSION_ID": "codex-s1", "CLAUDE_PID": str(c.pid)}).returncode, 0)
+        self.assertEqual(json.loads((self.dir / "codex.json").read_text())["session"], "codex-s1")
+        self.assertEqual(self.at("release", "codex", env={"CODEX_SESSION_ID": "codex-s2"}).returncode, 3)
+        self.assertEqual(self.at("release", "codex", env={"CODEX_SESSION_ID": "codex-s1"}).returncode, 0)
+
+    def test_codex_session_cannot_clear_without_owner_override(self):
+        self.assertEqual(self.at("clear", "unused", "--restored", env={"CODEX_SESSION_ID": "codex-s1"}).returncode, 3)
+        self.assertEqual(self.at("clear", "unused", "--restored", env={"CODEX_SESSION_ID": "codex-s1", "AGENTS_LEASE_OWNER": "1"}).returncode, 0)
+
+    def test_child_role_cannot_clear_without_session_id(self):
+        self.assertEqual(self.at("clear", "unused", "--restored", env={"AT_TASK_ROLE": "implementer"}).returncode, 3)
+
     def test_race_one_winner(self):
         procs = [subprocess.Popen([AT, "lease", "take", "disk", "--ttl", "5"], env={**self.env, "CLAUDE_PID": str(self.child().pid)},
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) for i in range(2)]

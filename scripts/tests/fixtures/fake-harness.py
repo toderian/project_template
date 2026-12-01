@@ -17,6 +17,9 @@ also write "phase <N>" to that file (two lanes then conflict).
 Implementers write src/phase<N>.py (cwd is the repo). Calls are appended to FAKE_CALLS.
 """
 import json, os, sys, pathlib
+if os.environ.get("FAKE_ENV_LOG"):
+    with open(os.environ["FAKE_ENV_LOG"], "a") as fh:
+        fh.write(json.dumps(sorted(k for k in os.environ if k.startswith(("CLAUDE_", "CODEX_")) or k == "CLAUDECODE")) + "\n")
 role = os.environ.get("AT_TASK_ROLE", "?"); stage = os.environ.get("AT_TASK_STAGE", ""); phase = os.environ.get("AT_TASK_PHASE", "0")
 scenario = os.environ.get("FAKE_SCENARIO", "pass")
 argv = sys.argv[1:]
