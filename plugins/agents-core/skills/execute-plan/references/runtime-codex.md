@@ -51,9 +51,10 @@ block, so a missing block after that means re-dispatch fresh.
 Once the hooks are trusted, the run guard and context budget work in Codex. Arm without `--watch`,
 which is not supported in Codex. Past the context budget, finish the phase and end the run on
 `Run: HANDOFF` as in Claude.
-Codex compacts via `model_auto_compact_token_limit` in `~/.codex/config.toml` (not written by `at init`).
-The run guard reads only repo `.claude/settings*.json` for the budget off rule; in a Codex-only
-checkout, set `autoCompactWindow` in one of those files or set `agents.contextBudget` explicitly.
+The budget rule is the same as in Claude and reads the repo's `.claude/settings*.json`.
+In a seeded checkout, `autoCompactWindow` is set, so there is no budget stop; Codex compacts on its own
+at `model_auto_compact_token_limit` in `~/.codex/config.toml` (not written by `at init`).
+Set `git config agents.contextBudget <n>` for the `Run: HANDOFF` stop.
 
 ## Peer check
 

@@ -4,8 +4,8 @@
 # here, keyed by session id like hooks/run-guard.sh:
 #
 #   post  after a command that ran `git commit`, an armed, unsupervised session past `git config agents.contextBudget`
-#         (`at run-guard context` decides; default 150000 without autoCompactWindow, 0 = off) gets <guard dir>/<session>.ctx (the context) and the
-#         note below as additionalContext. The note comes again after every later commit while .ctx exists.
+#         (`at run-guard context` decides; default 150000 without a positive integer autoCompactWindow, 0 = off) gets
+#         <guard dir>/<session>.ctx (the context) and the note below as additionalContext. Later commits recheck the budget.
 #   pre   while .ctx exists, opening a phase rechecks context: under budget clears .ctx; over budget refuses
 #         `at task brief` or a Write, Edit or apply_patch of `_runs/*/phase-*/brief.md` (exit 2).
 #
@@ -65,6 +65,7 @@ fi
 printf '%s\n' "${CMD}" | grep -qE "${WORD}git[[:space:]]([^;&|]*[[:space:]])?commit([[:space:]]|\$)" || exit 0
 N=$(context); rc=$?
 [ "${rc}" -eq 125 ] && exit 0
+if [ "${rc}" -eq 0 ]; then rm -f "${MARKER}.ctx" && exit 0; fi
 if [ "${rc}" -eq 1 ] && printf '%s' "${N}" | grep -qxE '[0-9]{1,9}'; then
   printf '%s\n' "${N}" > "${MARKER}.ctx" 2>/dev/null || exit 0  # no .ctx, no refusal and no HANDOFF: say nothing
 elif [ -f "${MARKER}.ctx" ]; then

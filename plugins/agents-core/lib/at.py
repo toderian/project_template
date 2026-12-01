@@ -1482,7 +1482,7 @@ def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
     """`at run-guard context --transcript F` (hooks/context-guard.sh): exit 1 with the context on stdout only when the
     session is armed (a marker that is not DONE), not supervised (the supervisor has its own budget) and its context
     is past `git config agents.contextBudget` (default CONTEXT_BUDGET, 0 = off). Without an explicit budget,
-    a repo autoCompactWindow disables the budget; 0 otherwise, including an unknown context."""
+    a positive integer repo autoCompactWindow disables the budget; 0 otherwise, including an unknown context."""
     if len(rest) != 2 or rest[0] != "--transcript":
         die(usage, code=2)
     import task_report  # lib/task_report.py, next to this file
@@ -1500,7 +1500,7 @@ def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
                     settings = json.loads((Path(root.stdout.strip()) / ".claude" / name).read_text())
                 except (OSError, ValueError):
                     continue
-                if isinstance(settings, dict) and "autoCompactWindow" in settings:
+                if isinstance(settings, dict) and type(settings.get("autoCompactWindow")) is int and settings["autoCompactWindow"] > 0:
                     budget = 0
                     break
     import sup_digest  # lib/sup_digest.py, next to this file: the transcript tail reader

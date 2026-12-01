@@ -1274,7 +1274,11 @@ check "context: under AGENTS_SUPERVISOR there is no note" "rc=0" "$(AGENTS_SUPER
 CTX_TEXT='context 200010 past the budget: start no new phase; finish this one, write `Note: handoff:` in state.md, commit, end the turn on `Run: HANDOFF` (or run `/compact`, then re-read state.md and continue).'
 check "context: over the budget a commit gets the note" "${CTX_TEXT}" "$(ctx_note "${WORKDIR}/ctx-big.jsonl" 'git add -A && git -C . commit -q -m "phase 2"')"
 check "context: and .ctx holds the context" "200010" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" 2>/dev/null)"
-check "context: the note repeats after a later commit while .ctx exists" "${CTX_TEXT}" "$(ctx_note "${WORKDIR}/ctx-small.jsonl" 'git commit -m y')"
+check "context: the note repeats after a later over-budget commit while .ctx exists" "${CTX_TEXT}" "$(ctx_note "${WORKDIR}/ctx-big.jsonl" 'git commit -m y')"
+check "context: under budget post clears a stale .ctx without a note" "rc=0" \
+  "$(ctx_hook post "${WORKDIR}/ctx-small.jsonl" 'git commit -m y')"
+check "context: under budget post removes .ctx" "no" "$([ -f "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" ] && echo yes || echo no)"
+check "context: over budget post restores .ctx" "${CTX_TEXT}" "$(ctx_note "${WORKDIR}/ctx-big.jsonl" 'git commit -m y')"
 check "context: then at task brief is refused with the same text" "${CTX_TEXT} rc=2" \
   "$(ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'at task brief GRD-001 --phase 3' | tr '\n' ' ' | sed 's/ $//')"
 check "context: over budget pre refreshes .ctx" "200010" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx")"

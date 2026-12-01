@@ -18,7 +18,7 @@ updated: 2026-12-01T11:30:00
 |---|---|---|---|---|---|---|---|---|
 | 1 | committed | 1 | PASS | PASS | PASS | 0 | 15dc278 | codex peer |
 | 2 | committed | 1 | PASS | PASS | - | 0 | d35ed09 | codex peer |
-| 3 | committed | 1 | PASS | PASS | - | 0 | (this commit) | codex peer |
+| 3 | committed | 1 | PASS | PASS | - | 0 | 1e31879 | codex peer |
 | 4 | pending | 0 | - | - | - | - | - | - |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
@@ -48,3 +48,7 @@ Phase 3: peer codex DONE (run 1 of 4), report phase-3/report.md
 Phase 3: review PASS (0 C/I, 2 M); run-all ok
 Ruling: phase 3 M1 (a non-numeric agents.contextBudget keeps the 150k default even with autoCompactWindow) — accepted — an explicit value is the owner's choice; rare malformed config — cost if wrong: a HANDOFF stop where compaction would do
 Ruling: phase 3 M2 (context-guard.sh over +12 net) — accepted — the post lookup moved into the shared context() — cost if wrong: none
+Final review: PASS with concerns (0 C, 2 I, 2 M), final-review.md; fix wave 1 → codex peer (final-findings-1.md: I1 docs, I2 positive-int window, M3 post clears .ctx)
+Ruling: final M4 (linked worktree does not see the main checkout's untracked settings.local.json) — accepted — rare; the committed settings.json is seen — cost if wrong: a 150k handoff stop in that worktree
+Ruling: final note (no test-codex-live.sh line for CODEX_SESSION_ID in exec env) — accepted — the plan made it optional; phase 1 live check covered arm in a real Codex session — cost if wrong: none for this release
+Final fix wave 1: codex DONE (final-report-fix-1.md); orchestrator checked the diff against final-findings-1.md: I1, I2, M3 addressed; run-all runs in the commit gate
