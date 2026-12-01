@@ -8,7 +8,7 @@ base_rev: 629226f
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 7
+current_phase: done
 updated: 2026-12-01T06:58:09
 ---
 # Run ledger — owner-grants-and-merge
@@ -21,7 +21,7 @@ updated: 2026-12-01T06:58:09
 | 4 | committed | 1 | PASS | PASS | PASS | 14 | 1fd8904 | - |
 | 5 | committed | 1 | PASS | PASS | PASS | 3 | 0ad8c45 | - |
 | 6 | committed | 1 | PASS | PASS | n/a | 4 | 26178d4 | - |
-| 7 | implementing | 1 | - | - | - | - | - | - |
+| 7 | committed | 1 | n/a | n/a | n/a | 0 | 31737c2 | - |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
 Note: row order is the plan's §Order (1-7, serial); phase 7 (release) pushes only on the owner's yes
@@ -66,3 +66,4 @@ Ruling: final fix #5: the hub warning also counts top-level README/AGENTS/.gitig
 Ruling: final re-review [C] (the narrowed variable rule let `G=gh; A=pr; B=merge; $G $A $B 1`, `c="gh pr mer"; $c"ge" 1` and `a=g; b=h; $a$b …` through) — fixed by orchestrator: a merge word anywhere in the command, or a command variable assigned at a segment start, makes it a hit; the four forms pinned as deny tests; test-hooks 667/0 — cost if wrong: another variable-built form passes, same-uid residual.
 Ruling: final re-review [M] graphql `query=@-` (stdin or heredoc) passes, as `-F query=@file` does — accepted residual, named with the @file ruling — cost if wrong: an agent pipes the mutation in; the gh pr merge ask rule and the push gate still apply outside armed runs.
 Note: final review closed: final-review-1 PASS, final-review-2 FAIL fixed in 7ec6512, final re-review FAIL [C] fixed by orchestrator in d210723. Phase 7: CHANGELOG 1.20.0 written; release.sh tags locally; push awaits the owner.
+Note: closeout: v1.20.0 tagged locally at 31737c2; git push && git push --tags awaits the owner's explicit yes (protected push: git -c agents.allowProtectedPush=master push origin master).
