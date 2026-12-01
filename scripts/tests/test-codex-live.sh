@@ -42,6 +42,9 @@ if version(actual) < version("0.147.0"):
 if expected and version(actual) != version(expected):
     raise SystemExit(f"FAIL: expected Codex {expected}, found {actual}")
 PYVERSION
+# task_run.Harness passes it to every headless codex exec; a Codex without it fails every peer run
+"$CODEX_BIN" exec --help | grep -q -- --dangerously-bypass-hook-trust || \
+  fail "codex exec has no --dangerously-bypass-hook-trust"
 
 WORKDIR="$(mktemp -d "$ROOT/.codex-live.XXXXXX")"
 trap 'rm -rf "${WORKDIR}"' EXIT
