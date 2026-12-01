@@ -187,7 +187,11 @@ def set_hub(path, on: bool, line: str) -> str:
         if not ident:
             raise GrantError(f"{root} has no origin remote to read the hub's host/owner/name from")
         _write_all(key, {store_root() / key / "hub.json": {"hub": True, "repo": ident}}, "command", line)
-        return f"Recorded for {root}: this repo ({ident}) is the hub"
+        code = [f for f in (_git(root, "ls-files") or "").splitlines() if not f.startswith(("docs/", ".config/"))]
+        warn = (f"\nWarning: this repo also tracks {len(code)} file(s) outside docs/ and .config/ (for example "
+                f"{', '.join(code[:3])}): every PR of {ident} now merges without a merge grant. If it holds code, "
+                f"run `at grant unhub {root}`.") if code else ""
+        return f"Recorded for {root}: this repo ({ident}) is the hub{warn}"
     (store_root() / key / "hub.json").unlink(missing_ok=True)
     return f"Recorded for {root}: not marked as the hub"
 

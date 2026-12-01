@@ -293,7 +293,8 @@ unattended_owner_only() {
 }
 # the default line of agents-core:unattended-run, for a strict task whose file names none
 DEFAULT_OWNER_ONLY="Owner only: code-repo merge (unless granted), release, deploy, anything that loses data or evidence"
-# strict_scan: STRICT=1 when an armed task has an `### Unattended run` section or a grant record; OWNER_ONLY holds
+# strict_scan: STRICT=1 when an armed task has an `### Unattended run` section, a merge grant in force or a level record
+# (`at grant show <ID>`: `merge allowed` or `level <name>`; a revoked merge is no grant); OWNER_ONLY holds
 # their `Owner only:` lines. A state target's plan is its frontmatter `task_file:`, relative to its checkout. Once.
 STRICT="" OWNER_ONLY="" SCANNED=""
 strict_scan() {
@@ -305,7 +306,7 @@ strict_scan() {
     if [ "${kind}" = task ]; then
       file=$(compgen -G "${a}/docs/tasks_manager/_todos/${b}-*.md" | head -1)
       printf '%s' "${b}" | grep -qE '^[A-Z][A-Z0-9]*-[0-9]+$' \
-        && at_bounded "${a}" grant show "${b}" | grep -qE '\((merge|level): ' && granted=1
+        && at_bounded "${a}" grant show "${b}" | grep -qE '^grant [^:]*: merge allowed;|; level (strict|decide|full)( |$)' && granted=1
     else
       file=$(read_capped "${a}" | awk 'NR == 1 && !/^---/ { exit } NR > 1 && /^---/ { exit }
                   /^task_file:/ { sub(/^task_file:[[:space:]]*/, ""); sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, ""); print; exit }')
@@ -358,22 +359,27 @@ owner_only_stop() {
   return 1
 }
 
-# Typed BLOCKED reasons: SEND_BACK=merge (any run, D7) or strict (a strict run, not an owner-only item). A leading
-# merge word is a merge even as an owner-only item; a PR url is one only when no owner-only item matched.
+# Typed BLOCKED reasons: SEND_BACK=merge (any run, D7) or strict (a strict run, not an owner-only item). The order is
+# sup_ask.escalation_refused's: the default line's `code-repo merge` item is always a merge; then an owner-only item
+# (the `data-loss:` item or a whole item of the task's `Owner only:` line) lets the stop through; only then is a
+# leading merge word or a PR url a merge. So `Owner only: merge to the release branch` holds that stop.
 SEND_BACK=""
 if [ -n "${DECLARED}" ]; then
   # the kind is the keyword right after `Run:`, not any word of the line
   DECL_TEXT=$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED)[*_`]*[[:space:]:-]+//')
   DECL_KIND=$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED).*/\1/')
   if [ "${DECL_KIND}" = BLOCKED ]; then
-    MERGE_WORD='^[*_`]*(owner(-only)?[*_`]*:[[:space:]]*)?(code-repo[[:space:]]+)?merge'
-    if printf '%s' "${DECL_TEXT}" | grep -qiE "${MERGE_WORD}([^a-z]|\$)" \
-      && ! printf '%s' "${DECL_TEXT}" | grep -qiE "${MERGE_WORD}[[:space:]-]+conflict"; then
+    LEAD='^[*_`]*(owner(-only)?[*_`]*:[[:space:]]*)?'
+    MERGE_WORD="${LEAD}(code-repo[[:space:]]+)?merge"
+    if printf '%s' "${DECL_TEXT}" | grep -qiE "${LEAD}code-repo[[:space:]]+merge([^a-z]|\$)"; then
       SEND_BACK=merge
     else
       scan_run
       if [ -n "${STRICT}" ] && owner_only_stop "${DECL_TEXT}"; then
         :
+      elif printf '%s' "${DECL_TEXT}" | grep -qiE "${MERGE_WORD}([^a-z]|\$)" \
+        && ! printf '%s' "${DECL_TEXT}" | grep -qiE "${MERGE_WORD}[[:space:]-]+conflict"; then
+        SEND_BACK=merge
       elif printf '%s' "${DECL_TEXT}" | grep -qiE 'https?://[^[:space:]]+/(pull|merge_requests)/[0-9]'; then
         SEND_BACK=merge
       elif [ -n "${STRICT}" ]; then

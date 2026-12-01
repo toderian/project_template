@@ -45,7 +45,8 @@ merge call.
   (`! at grant hub <path>` records its host/owner/name), or a PR of a ledger repo whose code lives
   elsewhere that touches only `docs/` or `.config/` and at least one file under `docs/tasks_manager/`;
   anything else is a code PR. A fork PR never merges. A refused hub PR is fixed and retried, never
-  handed to the owner.
+  handed to the owner. Mark only a repo that holds no code: every PR of a marked repo merges without
+  a grant, and `at grant hub` warns when the repo tracks files outside `docs/` and `.config/`.
 - **Code-repo PRs:** a merge needs the owner's merge grant for the task or its pack (`allow merge
   <ID>` typed alone, or `! at grant merge <ID>`), and `at pr merge` then checks the repo, the `PR:`
   line, green CI, the review stamp and a passed verify.

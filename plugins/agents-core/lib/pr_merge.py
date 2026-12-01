@@ -111,9 +111,12 @@ class Run:
         return any(x.split()[:1] == [url] for x in self.lines("Merged:"))
 
     def pending(self) -> dict[str, str]:
-        """url -> last pending line, for every `Merge pending:` PR parse_pending keeps."""
+        """url -> last pending line, for every `Merge pending:` PR parse_pending keeps, and every unmerged PR url whose
+        branch is `-` (gh pr view failed before the branch was known; parse_pending leaves those out of stack hints)."""
         ok = parse_pending(self.state.read_text(errors="replace"))
-        return {x.split()[0]: x for x in self.lines("Merge pending:") if x.split() and x.split()[0] in ok}
+        merged = {w[0] for x in self.lines("Merged:") if (w := x.split())}
+        return {w[0]: x for x in self.lines("Merge pending:") if (w := x.split()) and (
+            w[0] in ok or (len(w) >= 2 and w[1] == "-" and URL.match(w[0]) and w[0] not in merged))}
 
     def listed(self, url: str) -> bool:
         return url in [x.split()[0] for x in self.lines("PR:") if x.split()]
@@ -192,17 +195,34 @@ def check_gates(pr: dict, hub: bool) -> list[str]:
 
 
 def verified(run: Run, pr: dict) -> str | None:
-    """None when verify passed, else the gate that failed."""
+    """None when verify passed after the PR head commit, else the gate that failed."""
+    try:
+        head = dt.datetime.fromisoformat(str(pr["commits"][-1]["committedDate"]).replace("Z", "+00:00"))
+        if head.tzinfo is None:
+            raise ValueError
+    except (IndexError, KeyError, TypeError, ValueError):
+        head = None
     if run.task_file:
         log = re.split(r"(?m)^(?=###\s.*-\s*Verification\b)", run.task_text)
         if len(log) < 2:
             return "verify: no `### … - Verification` entry in the task's execution log"
         m = re.search(r"(?m)^\W*Verdict\W*:\W*([A-Z_]+)", re.split(r"(?m)^#{1,3}\s", log[-1][3:], maxsplit=1)[0])
-        return None if m and m.group(1) == "PASS" else f"verify: latest Verification verdict is {m.group(1) if m else 'missing'}"
+        if not (m and m.group(1) == "PASS"):
+            return f"verify: latest Verification verdict is {m.group(1) if m else 'missing'}"
+        # `### <timestamp> - Verification` (task-ledger: 2026-04-15T14:30:00, local time when it has no offset); a date
+        # alone is no time
+        when = re.match(r"###\s+(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)\s", log[-1])
+        try:
+            at = dt.datetime.fromisoformat(when.group(1).replace("Z", "+00:00"))
+        except (AttributeError, ValueError):
+            return "verify: the latest Verification entry has no `<date>T<time>` in its heading to compare with the PR head"
+        at = at if at.tzinfo else at.astimezone()
+        if head is None:
+            return "verify: no head commit date to compare the Verification entry with"
+        return None if at > head else "verify: the latest Verification PASS is older than the PR head commit"
     try:
-        head = dt.datetime.fromisoformat(str(pr["commits"][-1]["committedDate"]).replace("Z", "+00:00"))
         at = dt.datetime.fromisoformat(run.lines("Verified: PASS")[-1].split()[0].replace("Z", "+00:00"))
-        if at.tzinfo is None or head.tzinfo is None:
+        if at.tzinfo is None or head is None:
             raise ValueError
     except (IndexError, KeyError, TypeError, ValueError):
         return "verify: no readable `Verified: PASS <ISO time>` line in state.md, or no head commit date"
@@ -256,7 +276,19 @@ def cmd_merge(url: str, run: Run, wait_max: float) -> int:
     try:
         return merge_gated(url, run, wait_max, seen)
     except Fail as e:
+        if seen["hub"] is None:
+            seen["hub"] = kind_before_view(run, url)
         return refuse(run, url, seen, [str(e)])
+
+
+def kind_before_view(run: Run, url: str) -> bool | None:
+    """The PR's kind when gh pr view gave no answer, from its url alone: a repo the owner marked is hub; the ledger
+    checkout's own repo stays unknown (a docs-only PR there may be a hub PR); any other repo is a code PR."""
+    ident = grants.repo_identity(url) or ""
+    if grants.hub_marked(ident):
+        return True
+    ledger = grants.repo_identity(peer._git_out(run.ledger, "remote", "get-url", "origin") or "")
+    return None if not ledger or ledger == ident else False
 
 
 def merge_gated(url: str, run: Run, wait_max: float, seen: dict) -> int:
@@ -265,14 +297,22 @@ def merge_gated(url: str, run: Run, wait_max: float, seen: dict) -> int:
     if pr["state"] == "MERGED":
         return record_merged(run, url, pr)
     c = checkout_for(run, url)
-    files = [f.get("path", "") for f in pr.get("files") or [] if isinstance(f, dict)]
-    complete = isinstance(pr.get("changedFiles"), int) and pr["changedFiles"] == len(files)  # gh lists 100 at most
-    seen["hub"] = hub = grants.is_hub(c, files if complete else [], run.text, grants.repo_identity(url) or "")
+
+    def kind(pr: dict) -> bool:
+        """Hub or code, decided from this view of the PR (its files at its current head)."""
+        files = [f.get("path", "") for f in pr.get("files") or [] if isinstance(f, dict)]
+        complete = isinstance(pr.get("changedFiles"), int) and pr["changedFiles"] == len(files)  # gh lists 100 at most
+        return grants.is_hub(c, files if complete else [], run.text, grants.repo_identity(url) or "")
+    seen["hub"] = hub = kind(pr)
     poll, deadline = float(os.environ.get("AT_PR_POLL_SECONDS") or 20), time.monotonic() + wait_max
     while hub and (pr.get("mergeable") == "UNKNOWN" or any(g.startswith("checks pending") for g in check_gates(pr, hub))) \
             and time.monotonic() < deadline:  # a hub PR right after its push: wait for GitHub, then decide
         time.sleep(poll)
         pr = view(url)
+        # decided again at the head that will merge (--match-head-commit): a push during the wait that leaves the hub
+        # rules (a file outside docs/ or .config/) makes it a code PR, with every code gate
+        seen["branch"], seen["hub"] = pr["headRefName"], kind(pr)
+        hub = seen["hub"]
     gates = [] if pr["state"] == "OPEN" else [f"PR is {pr['state'].lower()}"]
     gates += ["fork PR (head in another repo)"] if pr.get("isCrossRepository") is not False else []
     if pr.get("mergeable") != "MERGEABLE":
@@ -328,8 +368,9 @@ def after_merge(run: Run, url: str, pr: dict, hub: bool, scope: str, c: Path | N
 
 
 def refuse(run: Run, url: str, seen: dict, gates: list[str]) -> int:
-    """A code PR waits for the owner (`Merge pending:`, one notice per PR). A hub refusal, or one before the PR's kind
-    is known, is never the owner's (D6): no line, no notice; the closeout fixes and retries, then parks it with a note."""
+    """A code PR waits for the owner (`Merge pending:`, one notice per PR), also when gh pr view failed and its url
+    names a code repo (kind_before_view; branch `-`). A hub refusal, or one whose kind stays unknown, is never the
+    owner's (D6): no line, no notice; the closeout fixes and retries, then parks it with a note."""
     gate = "".join(ch if ch.isprintable() else " " for ch in "; ".join(gates))[:400]  # one state.md line
     if seen["hub"] is not False:
         print(f"refused {url} ({'hub' if seen['hub'] else 'kind unknown'}): {gate}\n"
@@ -341,7 +382,8 @@ def refuse(run: Run, url: str, seen: dict, gates: list[str]) -> int:
     run.notify(f"Merge waits for you: {url}", f"merge-{key(url)}", f"task: {run.task}\nbranch: {seen['branch']}\ngate: {gate}\n")
     print(f"refused {url} (code): {gate}\n"
           f"Not a stop: `Merge pending:` is in state.md and the owner is notified. Work that needs this PR goes on from "
-          f"its branch: at pr stack {url} --branch <next> --task {run.task}, and its PR uses {seen['branch']} as base.")
+          f"its branch: at pr stack {url} --branch <next> --task {run.task}, and its PR uses "
+          f"{seen['branch'] if seen['branch'] != '-' else 'the PR branch'} as base.")
     return 3
 
 

@@ -382,7 +382,9 @@ done < <(printf '%s\n' "$GRANT_TEXT" | tr ';&|' '\n')
 
 # Raw merges: in an armed run or a supervised session (AGENTS_SUPERVISOR), a run merges through `at pr merge`, which
 # holds the gates, so these are refused: `gh pr merge`; `gh api` with a merge path (`…/pulls/N/merge`, `…/merges`), a
-# merge mutation, or a `$(`/backtick that could build one; a `${`/`$name` next to `gh`, `pr merge` or `/merg`; `gh alias set` and `gh auth token` (a renamed merge, or a
+# merge mutation, a `$(`/backtick that could build one, or a graphql `query=` field holding a `$` or a backtick; a
+# `${`/`$name` next to `pr merge` or `/merg`, or as the command word of a segment that holds a merge word (its own
+# message); `gh alias set` and `gh auth token` (a renamed merge, or a
 # token for curl); and inline python/node/perl code naming `gh … pr … merge` or `/merge`. Built words are refused by
 # shape, not by spelling: a `gh pr` whose subcommand word holds a `$` or a backtick, and any `gh api` call with
 # method PUT (the REST merge) or a `$`/backtick in its path argument. An unarmed session is
@@ -427,27 +429,63 @@ while IFS= read -r segment; do
   fi
 done < <(printf '%s\n' "$GRANT_TEXT_BT" | tr ';&|' '\n')
 # A command built from a shell variable (`g=gh; $g pr merge 1`, `…/merg${x}e`): a `${` or `$name` in a command that
-# also holds `pr merge`, `/merg`, `merge` in a `gh api` segment, or a variable as the first word of a segment. A bare
-# `gh` with a variable argument (`gh pr view "$url"`) is not a hit. The gated `at pr merge <url>` is left out first.
+# also holds `pr merge`, `/merg` or `merge` in a `gh api` segment. A bare `gh` with a variable argument
+# (`gh pr view "$url"`) is not a hit. The gated `at pr merge <url>` is left out first.
 VAR_TEXT=$(printf '%s\n' "$GRANT_TEXT" | sed -E 's#(^|[[:space:](/])at(\.py)?[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)#\1at-pr-merge #g')  # its <url> stays an argument
-has "$VAR_TEXT" '\$(\{|[A-Za-z0-9_])' \
-  && has "$VAR_TEXT" "pr[[:space:]]+merge|/merg|${GH}api.*merg|^[[:space:](]*\\\$(\\{|[A-Za-z0-9_])" && MERGE_HIT=1
+has "$VAR_TEXT" '\$(\{|[A-Za-z0-9_])' && has "$VAR_TEXT" "pr[[:space:]]+merge|/merg|${GH}api.*merg" && MERGE_HIT=1
+# A segment whose command word is a variable (`$g pr merge 1`, `"$GH" api …/merge`) runs a program the text cannot
+# name: a hit only when that segment also holds a merge word as a whole word (merge, pr, api, graphql, gh), so
+# `"$VIRTUAL_ENV/bin/python" -m pytest` or a path holding `owner-grants-and-merge` passes.
+VAR_CMD_HIT=""
+while IFS= read -r segment; do
+  has "$segment" '^[[:space:]({]*\$(\{|[A-Za-z0-9_])' \
+    && has "$segment" '(^|[^A-Za-z0-9_.-])(merge|pr|api|graphql|gh)([^A-Za-z0-9_.-]|$)' && VAR_CMD_HIT=1
+done <<< "$VAR_TEXT"
+# `gh api graphql` with a `query=` field built by the shell (a `$` or backtick in its value, or in the field's key):
+# the mutation's name could come from a variable. Fields are read from the command with its quoting (python3 shlex);
+# text shlex cannot split counts as built.
+if has "$GRANT_TEXT" "${GH}api([[:space:]]|\$)" && has "$GRANT_TEXT" 'graphql'; then
+  python3 - "$NO_HEREDOC" <<'PY' 2>/dev/null || MERGE_HIT=1
+import shlex, sys
+try:
+    lex = shlex.shlex(sys.argv[1], posix=True, punctuation_chars=";&|()<>")
+    lex.whitespace_split = True
+    words = list(lex)
+except ValueError:
+    sys.exit(1)
+for i, w in enumerate(words):
+    field = None
+    if w in ("-f", "-F", "--field", "--raw-field") and i + 1 < len(words):
+        field = words[i + 1]
+    elif w.startswith(("--field=", "--raw-field=")):
+        field = w.split("=", 1)[1]
+    elif w[:2] in ("-f", "-F") and len(w) > 2:
+        field = w[2:]
+    if field is None:
+        continue
+    k, _, v = field.partition("=")
+    if any(c in k for c in "$`") or (k == "query" and any(c in v for c in "$`")):
+        sys.exit(1)
+PY
+fi
 has "$GRANT_TEXT" "$INLINE_CODE" && has "$GRANT_TEXT" 'gh[^A-Za-z0-9]+pr[^A-Za-z0-9]+merge|/merge' && MERGE_HIT=1
-if [ -n "$MERGE_HIT" ] && { [ -n "${AGENTS_SUPERVISOR:-}" ] || run_armed; }; then
-  echo "BLOCKED: '$COMMAND': a run merges a PR only through 'at pr merge <PR-URL> --task <ID>' (hub PRs merge; a code PR needs the owner's merge grant, green CI, a review stamp and a passed verify, else it waits as 'Merge pending:' and the work stacks on it)." >&2
+if { [ -n "$MERGE_HIT" ] || [ -n "$VAR_CMD_HIT" ]; } && { [ -n "${AGENTS_SUPERVISOR:-}" ] || run_armed; }; then
+  [ -n "$MERGE_HIT" ] || echo "BLOCKED: '$COMMAND': a command run from a variable next to a merge word (merge, pr, api, graphql, gh). Name the program literally; a run merges a PR only through 'at pr merge <PR-URL> --task <ID>'." >&2
+  [ -z "$MERGE_HIT" ] || echo "BLOCKED: '$COMMAND': a run merges a PR only through 'at pr merge <PR-URL> --task <ID>' (hub PRs merge; a code PR needs the owner's merge grant, green CI, a review stamp and a passed verify, else it waits as 'Merge pending:' and the work stacks on it)." >&2
   exit 2
 fi
 
 # The stack lease trusts origin/HEAD (the default branch) and agents.protectedBranches, so an armed run may not change
-# them: `git remote set-head` other than `--auto`/`-a` (which asks the remote), and any `git config` write to the key
+# them: `git remote set-head` other than exactly `git remote set-head <name> --auto|-a` (which asks the remote; any
+# other or extra argument, such as `--auto --no-auto <b>`, is refused), and any `git config` write to the key
 # (any scope; git keys are case-insensitive), a remove/rename of the `agents` section, or `--edit`. A read
 # (`git config [--scope] [--get|get] agents.protectedBranches`) stays allowed. Direct edits of .git files are the
 # accepted same-uid residual.
 TRUST_HIT=""
 while IFS= read -r segment; do
   if has "$segment" "${GIT_COMMAND_PREFIX}remote[[:space:]]+set-head([[:space:]]|\$)" \
-    && ! has "$segment" 'set-head([[:space:]]+[^[:space:]]+)*[[:space:]]+(--auto|-a)([[:space:]]|$)'; then
-    TRUST_HIT="git remote set-head (only --auto)"
+    && ! has "$segment" "^[[:space:]]*${GIT_COMMAND_PREFIX}remote[[:space:]]+set-head[[:space:]]+[A-Za-z0-9._][A-Za-z0-9._-]*[[:space:]]+(--auto|-a)[[:space:]]*\$"; then
+    TRUST_HIT="git remote set-head other than exactly 'git remote set-head <name> --auto'"
   fi
   has "$segment" "${GIT_COMMAND_PREFIX}config([[:space:]]|\$)" || continue
   if printf '%s\n' "$segment" | grep -qiE '(^|[[:space:]])(--)?(remove|rename)-section([[:space:]]+|=)agents([[:space:]]|$)|(^|[[:space:]])(--edit|-e|edit)([[:space:]]|$)' \

@@ -169,6 +169,14 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.argv(), []); self.assertEqual(self.lines(self.notes), ["Run idle: TST-001"])
         self.assertIn("--until passed", self.log())
 
+    def test_a_notify_command_that_delivers_then_fails_is_tried_at_most_3_times(self):
+        (self.tmp / "notify.sh").write_text('#!/bin/sh\necho "$1" >> "%s"\nexit 1\n' % self.notes)
+        self.marker(self.live().pid)
+        p = self.watch("--idle", "0", "--until", "+2")  # about 20 ticks, each one idle
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.lines(self.notes), ["Run idle: TST-001"] * 3)
+        self.assertIn("notify idle: failed 3 times; marked sent, not tried again", self.log())
+
     def test_blocked_is_not_resumed_and_shares_the_hooks_key(self):
         self.marker(self.dead_pid(), "kind=BLOCKED\ntext=pick a name\nkind=DONE\nmode=acceptEdits\n")
         self.assertEqual(self.watch().returncode, 0); self.assertEqual(self.argv(), [])

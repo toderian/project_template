@@ -2325,6 +2325,16 @@ assert_eq "$(HUB_PR=https://ghe.example.com/acme/grant-code/pull/3 hub X=1 "$GA_
   "is_hub: the same owner/name on another host -> not hub"
 assert_eq "$(hub X=1 "$GA_CODE" src/main.py)" "1" "is_hub: a PR of another repo, whatever checkout it is checked in -> not hub"
 ga unhub "$GA_CODE" >/dev/null
+# marking a repo that also tracks code records the mark, with a warning that its PRs merge without a grant
+GA_BOTH="$WORKDIR/grant-both"; mkdir -p "$GA_BOTH/src" "$GA_BOTH/docs"; git -C "$GA_BOTH" init -q
+git -C "$GA_BOTH" remote add origin https://github.com/acme/grant-both.git
+: > "$GA_BOTH/src/x.py"; : > "$GA_BOTH/docs/a.md"; git -C "$GA_BOTH" add src/x.py docs/a.md
+GA_OUT="$(ga hub "$GA_BOTH")"
+assert_stdout_contains "$GA_OUT" "this repo (github.com/acme/grant-both) is the hub" "at grant hub on a repo with code still records the mark"
+assert_stdout_contains "$GA_OUT" "Warning: this repo also tracks 1 file(s) outside docs/ and .config/ (for example src/x.py)" \
+  "at grant hub warns when the repo tracks files outside docs/ and .config/"
+assert_stdout_contains "$GA_OUT" "rc=0" "at grant hub: ... and exits 0"
+ga unhub "$GA_BOTH" >/dev/null
 assert_eq "$(HUB_PR=https://github.com/acme/grant-code/pull/3 hub X=1 "$GA_CODE" src/main.py)" "1" "is_hub: at grant unhub removes the marker"
 assert_eq "$(ga check hub --repo "$GA" --state "$WORKDIR/missing.md" | tail -1)" "rc=1" "check hub: an unreadable state file fails closed"
 # sessions the supervisor starts carry AGENTS_NO_OWNER_INPUT=1
@@ -2345,7 +2355,7 @@ prg switch -q -c main; echo a > "$PRC/a.txt"; prg add a.txt; prg commit -qm base
 git -C "$PRC" remote set-head origin main  # a clone of an empty bare repo has no origin/HEAD; the lease push needs it
 prg switch -q -c feat; echo b > "$PRC/b.txt"; prg add b.txt; prg commit -qm feat; prg push -q origin feat
 FEAT_SHA="$(git -C "$PRC" rev-parse feat)"; prg switch -q main
-printf '# PRT-001\n\n## Execution log\n\n### 2026-12-01 - Verification\n\nVerdict: PASS\n' > "$PRH/docs/tasks_manager/_todos/PRT-001-F_x.md"
+printf '# PRT-001\n\n## Execution log\n\n### 2026-12-01T12:00:00Z - Verification\n\nVerdict: PASS\n' > "$PRH/docs/tasks_manager/_todos/PRT-001-F_x.md"
 touch "$PRH/docs/tasks_manager/_todos/PRT-002-F_y.md"
 PR_STATE="$PRH/docs/tasks_manager/_runs/PRT-001/state.md"; PR_STATE2="$PRH/docs/tasks_manager/_runs/PRT-002/state.md"
 CODE=https://github.com/acme/code/pull; HUB=https://github.com/acme/hub/pull
@@ -2432,6 +2442,17 @@ pr_owner unhub "$PRH" >/dev/null
 prj 4 url="\"$HUB/4\""
 assert_stdout_contains "$(pr_at merge "$HUB/4" --task PRT-002)" "(code): " "pr merge: a mixed ledger and code repo with no marker is a code PR"
 assert_stdout_contains "$(pr_at merge "$HUB/4" --task PRT-002)" "no merge grant for PRT-002" "pr merge: ... refused without a grant"
+# hub rule 2 (no marker): a docs-only PR of the ledger whose code lives elsewhere merges as hub ...
+printf 'PR: %s/31\nPR: %s/32\n' "$HUB" "$HUB" >> "$PR_STATE"
+prj 32 url="\"$HUB/32\"" files='[{"path":"docs/tasks_manager/x.md"}]'
+assert_stdout_contains "$(pr_at merge "$HUB/32" --task PRT-001)" "merged $HUB/32 (hub)" "pr merge: a docs-only ledger PR with the code elsewhere merges as hub"
+# ... but a push during the checks wait that adds a code file is decided again at the new head: a code PR
+prj 31 url="\"$HUB/31\"" files='[{"path":"docs/tasks_manager/x.md"}]' statusCheckRollup='[{"name":"ci","status":"IN_PROGRESS","conclusion":""}]'
+prj 31.next url="\"$HUB/31\"" files='[{"path":"src/x.py"}]' headRefOid="\"$(printf '%040d' 31)\""
+PR_OUT="$(pr_at merge "$HUB/31" --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "refused $HUB/31 (code): " "pr merge: a hub PR whose new head adds a file outside docs/ during the wait is a code PR"
+assert_stdout_contains "$PR_OUT" "no merge grant for PRT-001" "pr merge: ... and meets the code gates"
+assert_eq "$(grep -c "pr merge $HUB/31 " "$PR_GH/calls.log")" "0" "pr merge: ... and is never merged"
 # a code PR without a grant: refused, Merge pending:, one notification for any number of refusals
 : > "$PR_LOG"
 prj 7; PR_OUT="$(pr_at merge "$CODE/7" --task PRT-001)"
@@ -2504,11 +2525,18 @@ assert_contains "$PR_STATE" "Note: merge notice failed for $CODE/21" "pr merge: 
 prj 27; PR_NOTE= pr_at merge "$CODE/27" --task PRT-001 >/dev/null
 assert_contains "$PR_STATE" "Merged: $CODE/27 " "pr merge: merges with no notify command configured"
 assert_stdout_lacks "$(cat "$PR_STATE")" "Note: merge notice failed for $CODE/27" "pr merge: no notify command configured is no failed notice"
-# gh pr view failing before the PR's kind is known: refused, but nothing for the owner (no line, no notice)
+# gh pr view failing before the PR's kind is known: a url of a code repo still waits for the owner (line, one notice)
 : > "$PR_LOG"; PR_OUT="$(pr_at merge "$CODE/30" --task PRT-001)"
-assert_stdout_contains "$PR_OUT" "refused $CODE/30 (kind unknown)" "pr merge: a gh failure before the kind is known is refused"
+assert_stdout_contains "$PR_OUT" "refused $CODE/30 (code): gh pr view failed" "pr merge: a gh failure on a code repo's PR is a code refusal"
 assert_stdout_contains "$PR_OUT" "rc=3" "pr merge: ... exits 3"
-assert_stdout_lacks "$(cat "$PR_STATE")" "Merge pending: $CODE/30" "pr merge: ... writes no Merge pending:"
+assert_contains "$PR_STATE" "Merge pending: $CODE/30 - gh pr view failed" "pr merge: ... writes Merge pending: with branch -"
+pr_at merge "$CODE/30" --task PRT-001 >/dev/null
+assert_eq "$(grep -c "^Merge waits for you: $CODE/30" "$PR_LOG")" "1" "pr merge: ... notifies once, keyed by the url"
+assert_eq "$(grep -c "^Merge pending: $CODE/30 " "$PR_STATE")" "1" "pr merge: ... and writes the line once"
+# the ledger checkout's own repo may hold a docs-only hub PR: its kind stays unknown, nothing for the owner
+: > "$PR_LOG"; PR_OUT="$(pr_at merge "$HUB/33" --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "refused $HUB/33 (kind unknown)" "pr merge: a gh failure on the ledger repo's PR stays kind unknown"
+assert_stdout_lacks "$(cat "$PR_STATE")" "Merge pending: $HUB/33" "pr merge: ... writes no Merge pending:"
 assert_eq "$(grep -c . "$PR_LOG")" "0" "pr merge: ... sends no notice"
 gate() { # gate <n> <expected gate text> <desc> [key=<json>]...
   prj "$1" "${@:4}"; local out; out="$(pr_at merge "$CODE/$1" --task PRT-001)"
@@ -2534,6 +2562,10 @@ assert_stdout_contains "$(pr_at merge "$CODE/25" --task PRT-001)" "merged $CODE/
 git -C "$PRC" config agents.peerRequired false
 sed -i 's/^Verdict: PASS/Verdict: GAPS/' "$PRH/docs/tasks_manager/_todos/PRT-001-F_x.md"
 gate 14 "verify: latest Verification verdict is GAPS" "pr merge: verify GAPS is refused"
+printf '# PRT-001\n\n### 2026-12-01T09:00:00Z - Verification\n\nVerdict: PASS\n' > "$PRH/docs/tasks_manager/_todos/PRT-001-F_x.md"
+gate 14 "verify: the latest Verification PASS is older than the PR head commit" "pr merge: a task-file PASS older than the head commit is refused"
+printf '# PRT-001\n\n### 2026-12-02 - Verification\n\nVerdict: PASS\n' > "$PRH/docs/tasks_manager/_todos/PRT-001-F_x.md"
+gate 14 "has no \`<date>T<time>\` in its heading" "pr merge: a Verification entry with a date and no time does not count"
 printf '# PRT-001\n' > "$PRH/docs/tasks_manager/_todos/PRT-001-F_x.md"
 gate 14 "verify: no \`### … - Verification\` entry" "pr merge: a missing verify is refused"
 # a plan without the ledger: Verified: PASS must be readable and newer than the head commit

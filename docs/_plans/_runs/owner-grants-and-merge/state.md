@@ -8,7 +8,7 @@ base_rev: 629226f
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 6
+current_phase: 7
 updated: 2026-12-01T06:58:09
 ---
 # Run ledger — owner-grants-and-merge
@@ -20,7 +20,7 @@ updated: 2026-12-01T06:58:09
 | 3 | committed | 1 | PASS | PASS | PASS* | 15 | d787b56 | - |
 | 4 | committed | 1 | PASS | PASS | PASS | 14 | 1fd8904 | - |
 | 5 | committed | 1 | PASS | PASS | PASS | 3 | 0ad8c45 | - |
-| 6 | committing | 1 | PASS | PASS | n/a | 4 | - | - |
+| 6 | committed | 1 | PASS | PASS | n/a | 4 | 26178d4 | - |
 | 7 | pending | 0 | - | - | - | - | - | - |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
@@ -57,3 +57,9 @@ Phase 6: BASE 0ad8c45
 Decision: phase 6: a supervised worker's permission prompt also notifies the owner (the tick cannot answer a permission prompt); plan step 2's "not as a direct notification" is overridden because the phase goal is notifying the owner.
 Decision: phase 6: the once-only prompt key includes the task/session and a 10-minute bucket, so a later prompt with the same generic message notifies again.
 Ruling: phase 6 re-review-1 minor (any writer failure, incl. timeout, takes the plain fallback notice): accepted, the owner still hears once.
+Note: fence false positive seen twice (orchestrator commands with a { } group or git show plus git diff writing under the run dir whose name holds 'merge'); same carried item.
+Note: final review peer unavailable (codex workspace out of credits, at peer exit 3); agents.peerRequired unset, so a reviewer with the anchored brief replaces it -> final-review-1.md.
+Note: final review: final-review-1 PASS (3I/3M), final-review-2 FAIL (1C/3I/2M); one fix wave per final-findings.md (10 items incl. the 3 carried).
+Ruling: final-1 #6 (owner_only_match tested at three layers) — accepted as-is — cost if wrong: redundant test lines.
+Ruling: final fix #9: any $ in a graphql query= value is denied in an armed run, including GraphQL variables in a single-quoted query — accepted; -F query=@file stays open — cost if wrong: an agent writes the query to a file.
+Ruling: final fix #5: the hub warning also counts top-level README/AGENTS/.gitignore — accepted; the example paths let the owner judge — cost if wrong: a noisy warning once per mark.

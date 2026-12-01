@@ -1151,6 +1151,18 @@ check "typed: strict run, a data-loss: reason naming the path is let through" "e
   "$(typed_hook sess-strict 'Run: BLOCKED owner-only: data-loss: drops the prod volume' | tail -1)"
 check "typed: strict run, WAITING is unchanged" "exit=0" "$(typed_hook sess-strict 'Run: WAITING implementer a12f' | tail -1)"
 check "typed: a grant record alone makes the run strict" "exit=2" "$(typed_hook sess-granted 'Run: BLOCKED owner: give the rulings' | tail -1)"
+# a revoked merge (merge false) is no grant: not strict, the stop goes through as today
+: > "${STR_TODOS}/STR-009-F_revoked.md"; printf 'task\t%s\tSTR-009\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-revoked"
+XDG_STATE_HOME="${STR_STATE}" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import grants
+grants.record(sys.argv[2], [("task", "STR-009", False, None)], "command", "test")' "${HOOKS_DIR}/../lib" "${STR_REPO}" >/dev/null
+check "typed: after a revoked merge, BLOCKED owner: x stops as today" "exit=0" "$(typed_hook sess-revoked 'Run: BLOCKED owner: x' | tail -1)"
+# an Owner only: item that starts with "merge" is matched before the merge word (sup_ask.escalation_refused's order)
+printf '# STR-010\n\n### Unattended run\n\nOwner only: merge to the release branch, release\n\n## Phases\n' > "${STR_TODOS}/STR-010-F_mergeitem.md"
+printf 'task\t%s\tSTR-010\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-mergeitem"
+check "typed: an Owner only: item starting with merge lets that stop through" "exit=0" \
+  "$(typed_hook sess-mergeitem 'Run: BLOCKED owner-only: merge to the release branch' | tail -1)"
+check "typed: ... a merge word that is no item of the line is still a merge" "exit=2 1" \
+  "$(typed_hook sess-mergeitem 'Run: BLOCKED merge: https://github.com/a/code/pull/7' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'at pr stack <url>' <<< "$o")"; })"
 check "typed: a plan's state.md target reads Owner only: from its task_file" "exit=2 exit=0" \
   "$(typed_hook sess-plan 'Run: BLOCKED owner: x' | tail -1) $(typed_hook sess-plan 'Run: BLOCKED owner-only: release' | tail -1)"
 check "typed: no section and no grant: BLOCKED owner: <text> stops as today" "exit=0" \
@@ -1682,6 +1694,34 @@ for cmd in 'gh pr view "$url"' 'gh pr create --base "$b"' 'gh run view $id'; do
   merge_case "merge fence: a gh command with a variable argument stays allowed: ${cmd}" sess-armed "${cmd}" 0
 done
 merge_case "merge fence: armed run denies: a variable in command position" sess-armed 'g=gh; ${g} api -X PUT "$p"' 2
+# a variable as the command word is a hit only next to a merge word (merge, pr, api, graphql, gh), with its own message
+for cmd in '$X pr merge 7' '"$GH" api repos/o/r/pulls/1/merge' '{ $G graphql -f x=1; }' 'cd x && ${G} api repos/o/r/pulls'; do
+  merge_case "merge fence: armed run denies a variable command next to a merge word: ${cmd}" sess-armed "${cmd}" 2
+done
+check "merge fence: the variable-command denial names its rule" 1 \
+  "$(jq -n --arg c '$G api repos/o/r/pulls' '{session_id: "sess-armed", tool_input: {command: $c}}' \
+    | env -u AGENTS_SUPERVISOR AGENTS_RUN_GUARD_DIR="${MG_GUARD}" "${BASH_BIN}" "${GIT_HOOK}" 2>&1 | grep -c 'a command run from a variable next to a merge word')"
+# orchestrator packaging commands once denied by that rule (a path holding `merge`, a { } group, $R as an argument)
+ORCH_A=$(cat <<'CMD'
+R=docs/_plans/_runs/owner-grants-and-merge/phase-3; F="a b"; git diff 0e8d7d8 -- $F > $R/diff.patch; { echo "# size"; git diff --numstat 0e8d7d8 -- $F | awk '{print $3}'; for f in $F; do echo "- $f: $(git show 0e8d7d8:$f | wc -l) -> $(wc -l < $f)"; done; } > $R/size.md; sed -i 's/^| 3 | implementing |/| 3 | reviewing |/' docs/_plans/_runs/owner-grants-and-merge/state.md
+CMD
+)
+ORCH_B=$(cat <<'CMD'
+R=docs/_plans/_runs/owner-grants-and-merge; { echo "# Run size"; git diff --numstat 629226f..HEAD -- plugins scripts | awk '{print $3}'; } > $R/size.md
+CMD
+)
+for cmd in "${ORCH_A}" "${ORCH_B}" 'cd x && "$VIRTUAL_ENV/bin/python" -m pytest' "grep -n 'a\\|b' f; \${AT} x" \
+  "grep -n 'GA_CODE=\\|\"\\\$GA_CODE\"' t.sh | head" '$X docs/_plans/_runs/owner-grants-and-merge/x'; do
+  merge_case "merge fence: stays allowed in an armed run (variable command, no merge word): ${cmd:0:60}" sess-armed "${cmd}" 0
+done
+# a graphql query= field built by the shell could name the merge mutation from a variable
+for cmd in 'gh api graphql -f query="mutation{${m}PullRequest(input:{pullRequestId:1}){clientMutationId}}"' 'gh api graphql -F "query=$Q"' \
+  'gh api graphql --raw-field=query="$Q"' 'gh api graphql -fquery="`cat q`"' 'gh api graphql -f "q$x=mutation { a }"'; do
+  merge_case "merge fence: armed run denies a built graphql query: ${cmd}" sess-armed "${cmd}" 2
+done
+for cmd in 'gh api graphql -F query=@q.graphql -f owner=$O' "gh api graphql -f query='{ viewer { login } }'"; do
+  merge_case "merge fence: stays allowed in an armed run: ${cmd}" sess-armed "${cmd}" 0
+done
 
 # Built words refused by shape: a variable or backtick in the gh pr subcommand slot, gh api with PUT or a built path
 for cmd in 'x=merge; gh pr $x 1' 'x=merge; gh pr "$x" 1' 'gh pr m${x}erge 1' 'gh pr `echo merge` 1' 'gh pr -R o/r merge 1' \
@@ -1735,10 +1775,12 @@ lease_case "stack lease: a checkout with no origin/HEAD is denied" sess-stack "$
 for cmd in 'git remote set-head origin work' 'git remote set-head origin -d' 'git config agents.protectedBranches none' \
   'git config --global Agents.ProtectedBranches x' 'git config --unset agents.protectedBranches' \
   'git config set agents.protectedBranches get' 'git -C /x config --local --add agents.protectedBranches y' \
-  'git config --remove-section agents' 'git config --edit'; do
+  'git config --remove-section agents' 'git config --edit' 'git remote set-head origin --auto --no-auto main' \
+  'git remote set-head origin -a main' 'git remote set-head --auto origin'; do
   lease_case "trust inputs: armed run denies: ${cmd}" sess-armed "${cmd}" 2
 done
-for cmd in 'git remote set-head origin --auto' 'git remote set-head origin -a' 'git config --get agents.protectedBranches' \
+for cmd in 'git remote set-head origin --auto' 'git remote set-head origin -a' 'git -C /x remote set-head origin --auto' \
+  'cd x && git remote set-head origin -a' 'git config --get agents.protectedBranches' \
   'git config agents.protectedBranches' 'git config --local --get agents.protectedBranches' 'git config user.name x'; do
   lease_case "trust inputs: stays allowed in an armed run: ${cmd}" sess-armed "${cmd}" 0
 done

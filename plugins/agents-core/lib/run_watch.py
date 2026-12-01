@@ -50,6 +50,7 @@ ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # session and task ids: never
 SAFE_MODES = ("default", "acceptEdits", "plan")
 ROW_RE = re.compile(r"^\|\s*[0-9]+[a-z]?\s*\|([^|\n]*)\|")
 LOG_CAP = 64 * 1024
+NOTIFY_TRIES = 3  # a once-only notice whose `at notify` keeps failing is tried this often, then marked sent
 DEFAULTS = {"interval": 600.0, "max_resumes": 4, "budget_usd": 4.0, "until": None, "idle": 90.0,
             "pause": 60.0, "allow_bypass": False}
 RECORD_CAPS = ("max_resumes", "budget_usd", "allow_bypass")  # the caps a record keeps across watchers
@@ -352,6 +353,8 @@ class Watcher:
         self.rec, self.proc, self.pause_until, self.cwd = {}, None, None, None
         self.supervised, self.waited, self.said_dead = bool(os.environ.get("AGENTS_SUPERVISOR")), None, False
         self.floor = time.time()  # idle counts from the later of this and the last target change
+        # simplicity: failed sends are counted per watcher, not in the record; revisit when a watcher restarts often
+        self.failed: dict[str, int] = {}
 
     def log(self, message: str) -> None:
         path = side(self.marker, ".watch.log")
@@ -395,17 +398,24 @@ class Watcher:
             side(self.marker, ".watch").unlink(missing_ok=True)
 
     def send(self, event: str, title: str, reason: str, ids: str, shared: bool = False, once: bool = True) -> None:
-        """Notify once per record; `once=False` (the events that end a watcher) every time. Only the hook's
-        shared events (finished, blocked) pass `--event`."""
+        """Notify once per record (a failed send is tried again on later ticks, NOTIFY_TRIES times in all); `once=False`
+        (the events that end a watcher) every time. Only the hook's shared events (finished, blocked) pass `--event`."""
         if once and event in self.rec["sent"]:
             return
         # `at notify` runs in OUR cwd: it reads the notify command's git config there, and the marker's cwd is
         # session-written (missing, or a repository with its own notify command)
         extra = ["--event", event, "--session", self.session] if shared else []
-        if self.at(f"notify {event} ({title})", ["notify", _ascii(title, 200), *extra],
-                   f"tasks: {ids}\nreason: {_ascii(reason, 300)}\n") == 0 and once:
-            self.rec["sent"].append(event)
-            self.save()
+        rc = self.at(f"notify {event} ({title})", ["notify", _ascii(title, 200), *extra],
+                     f"tasks: {ids}\nreason: {_ascii(reason, 300)}\n")
+        if not once:
+            return
+        if rc != 0:  # a command that delivered and then failed must not repeat the notice on every tick
+            self.failed[event] = self.failed.get(event, 0) + 1
+            if self.failed[event] < NOTIFY_TRIES:
+                return
+            self.log(f"notify {event}: failed {NOTIFY_TRIES} times; marked sent, not tried again")
+        self.rec["sent"].append(event)
+        self.save()
 
     def at(self, what: str, args: list[str], stdin: str = "", cwd: str | None = None) -> int | None:
         """Run `at <args>` (notify, task report) in `cwd` (default: ours); log what it really returned. It may
