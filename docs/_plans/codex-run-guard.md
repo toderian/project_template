@@ -150,24 +150,24 @@ docs note is enough.
 
 Shape: `at.py` +≤ 20 lines; `context-guard.sh` +≤ 12 lines; tests ≤ 60 lines; docs ≤ 15 lines.
 
-- [ ] `_run_guard_context`: when `git config agents.contextBudget` is unset and the session repo's
+- [x] `_run_guard_context`: when `git config agents.contextBudget` is unset and the session repo's
       `.claude/settings.local.json` or `.claude/settings.json` sets `autoCompactWindow` (any value), the
       budget is 0 (off). An explicit `agents.contextBudget` wins. Without a window, the 150k default stays.
-- [ ] `context-guard.sh pre`: while `.ctx` exists and the command opens a brief, run `at run-guard context`
+- [x] `context-guard.sh pre`: while `.ctx` exists and the command opens a brief, run `at run-guard context`
       (same timeout as `post`). Exit 0 (under budget or unknown) removes `.ctx` and allows the brief.
       Exit 1 refuses as today and rewrites `.ctx`.
-- [ ] Tests:
-  - [ ] `test-at.sh`: budget off with `autoCompactWindow` set and no `contextBudget`; on with an explicit
+- [x] Tests:
+  - [x] `test-at.sh`: budget off with `autoCompactWindow` set and no `contextBudget`; on with an explicit
         `contextBudget`.
-  - [ ] `test-hooks.sh`: `pre` allows the brief and deletes `.ctx` when the transcript is under budget;
+  - [x] `test-hooks.sh`: `pre` allows the brief and deletes `.ctx` when the transcript is under budget;
         refuses when over.
-- [ ] Docs:
-  - [ ] execute-plan SKILL.md step 5 "Context budget": compaction is the default where `autoCompactWindow`
+- [x] Docs:
+  - [x] execute-plan SKILL.md step 5 "Context budget": compaction is the default where `autoCompactWindow`
         is set; HANDOFF is the fallback for an explicit budget; after a compaction, re-read `state.md`
         before the next row.
-  - [ ] `context-guard.sh` note text: offer `/compact` as an alternative to a fresh session.
-  - [ ] README §autoCompactWindow, and `runtime-codex.md` (the Codex key).
-  - [ ] CHANGELOG under Unreleased.
+  - [x] `context-guard.sh` note text: offer `/compact` as an alternative to a fresh session.
+  - [x] README §autoCompactWindow, and `runtime-codex.md` (the Codex key).
+  - [x] CHANGELOG under Unreleased.
 
 Acceptance:
 - In a seeded checkout with no `agents.contextBudget`, an armed run past 150k never gets the handoff note.
@@ -241,3 +241,6 @@ Acceptance: tag `v1.21.0` exists, `at version` reports 1.21.0, and both caches a
 - 2026-12-01, phase 2 (base 69ffeb5, codex peer run 1 of 4): `last_context` reads a Codex rollout's last
   `token_count`; the hook test flips to note written and brief refused; runtime-codex.md no longer says exit 3.
   Review PASS (2 M ruled); run-all ok.
+- 2026-12-01, phase 3 (base d35ed09, codex peer run 1 of 4): budget off when the repo sets `autoCompactWindow`
+  and no `agents.contextBudget`; `pre` re-checks and clears `.ctx`; note offers `/compact`; docs. Review PASS
+  (2 M ruled); run-all ok.

@@ -133,6 +133,7 @@ checkout without touching the committed file, put a number in `.claude/settings.
 example `{"autoCompactWindow": 1000000}`); `"auto"` there does not override the project value.
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<tokens>` in the shell and `/autocompact` in a session also win.
 `at init` adds the key only when the repo has none.
+With this key and no `agents.contextBudget`, the run guard has no context budget; set `git config agents.contextBudget <n>` to get the handoff stop.
 
 It also sets `"env": {"GIT_EDITOR": "true"}`: an agent's shell has no terminal, so a git command
 that opens an editor would hang. With it, `git commit` without `-m` aborts at once, `--amend`,

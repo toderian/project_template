@@ -17,8 +17,8 @@ updated: 2026-12-01T11:30:00
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
 | 1 | committed | 1 | PASS | PASS | PASS | 0 | 15dc278 | codex peer |
-| 2 | committed | 1 | PASS | PASS | - | 0 | (this commit) | codex peer |
-| 3 | pending | 0 | - | - | - | - | - | - |
+| 2 | committed | 1 | PASS | PASS | - | 0 | d35ed09 | codex peer |
+| 3 | committed | 1 | PASS | PASS | - | 0 | (this commit) | codex peer |
 | 4 | pending | 0 | - | - | - | - | - | - |
 
 Note: plan without the task ledger; run directory written by hand per references/run-state.md
@@ -43,3 +43,8 @@ Phase 2: peer codex DONE (run 1 of 4), report phase-2/report.md
 Phase 2: review PASS (0 C/I, 2 M); run-all ok
 Ruling: phase 2 M1 (no Codex-shaped rollout without token_count in tests) — accepted — none.jsonl covers a file with no usable entry, and the null-info case covers the Codex shape — cost if wrong: none, both paths return None
 Ruling: phase 2 M2 (size note said +27 net) — fixed in size.md (+22 net, within shape)
+Phase 3: BASE d35ed09
+Phase 3: peer codex DONE (run 1 of 4), report phase-3/report.md
+Phase 3: review PASS (0 C/I, 2 M); run-all ok
+Ruling: phase 3 M1 (a non-numeric agents.contextBudget keeps the 150k default even with autoCompactWindow) — accepted — an explicit value is the owner's choice; rare malformed config — cost if wrong: a HANDOFF stop where compaction would do
+Ruling: phase 3 M2 (context-guard.sh over +12 net) — accepted — the post lookup moved into the shared context() — cost if wrong: none

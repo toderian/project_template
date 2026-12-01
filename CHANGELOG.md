@@ -6,6 +6,7 @@ Notable changes to agents-template. All four plugins share the version of the re
 
 ### Fixed
 
+- The run guard defers to repo autocompaction unless a context budget is explicit, and clears a stale context stop after compaction.
 - The context budget now reads Codex rollout token counts; the run guard docs no longer say it exits 3 in Codex.
 - **Headless Codex runs its hooks after an update.** Codex trusts each hook against a hash of the plugin's
   contents, so every `at update` left the agents-core hooks untrusted; a headless `codex exec` cannot show the

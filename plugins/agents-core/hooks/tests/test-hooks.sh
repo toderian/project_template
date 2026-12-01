@@ -1261,7 +1261,7 @@ printf 'task\t%s\tGRD-001\nmeta\tcwd\t%s\n' "${GUARD_REPO}" "${WORKDIR}" > "${AG
 rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}".*
 unset AGENTS_SUPERVISOR
 check "context: under the budget a commit gets no note" "rc=0" "$(ctx_hook post "${WORKDIR}/ctx-small.jsonl" 'git commit -m x')"
-CODEX_TEXT='context 240000 past the budget: start no new phase; finish this one, write `Note: handoff:` in state.md, commit, end the turn on `Run: HANDOFF`.'
+CODEX_TEXT='context 240000 past the budget: start no new phase; finish this one, write `Note: handoff:` in state.md, commit, end the turn on `Run: HANDOFF` (or run `/compact`, then re-read state.md and continue).'
 check "context: a Codex rollout past the budget gives the note" "${CODEX_TEXT}" \
   "$(ctx_note "${CODEX_ROLLOUT}" 'git commit -m x')"
 check "context: the Codex rollout writes .ctx" "240000" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" 2>/dev/null)"
@@ -1271,12 +1271,19 @@ rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
 check "context: a missing transcript fails open" "rc=0" "$(ctx_hook post "${WORKDIR}/nope.jsonl" 'git commit -m x')"
 check "context: over the budget a command that is not a commit gets no note" "rc=0" "$(ctx_hook post "${WORKDIR}/ctx-big.jsonl" 'git status')"
 check "context: under AGENTS_SUPERVISOR there is no note" "rc=0" "$(AGENTS_SUPERVISOR=p1 ctx_hook post "${WORKDIR}/ctx-big.jsonl" 'git commit -m x')"
-CTX_TEXT='context 200010 past the budget: start no new phase; finish this one, write `Note: handoff:` in state.md, commit, end the turn on `Run: HANDOFF`.'
+CTX_TEXT='context 200010 past the budget: start no new phase; finish this one, write `Note: handoff:` in state.md, commit, end the turn on `Run: HANDOFF` (or run `/compact`, then re-read state.md and continue).'
 check "context: over the budget a commit gets the note" "${CTX_TEXT}" "$(ctx_note "${WORKDIR}/ctx-big.jsonl" 'git add -A && git -C . commit -q -m "phase 2"')"
 check "context: and .ctx holds the context" "200010" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" 2>/dev/null)"
 check "context: the note repeats after a later commit while .ctx exists" "${CTX_TEXT}" "$(ctx_note "${WORKDIR}/ctx-small.jsonl" 'git commit -m y')"
 check "context: then at task brief is refused with the same text" "${CTX_TEXT} rc=2" \
   "$(ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'at task brief GRD-001 --phase 3' | tr '\n' ' ' | sed 's/ $//')"
+check "context: over budget pre refreshes .ctx" "200010" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx")"
+echo 123 > "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
+check "context: over budget pre rewrites stale .ctx" "${CTX_TEXT} rc=2" \
+  "$(ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'at task brief GRD-001 --phase 3' | tr '\n' ' ' | sed 's/ $//')"
+check "context: refreshed .ctx holds current count" "200010" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx")"
+check "context: missing transcript with .ctx refuses using old count" "${CTX_TEXT} rc=2" \
+  "$(ctx_hook pre "${WORKDIR}/nope.jsonl" 'at task brief GRD-001 --phase 3' | tr '\n' ' ' | sed 's/ $//')"
 check "context: a command that is not a brief passes" "rc=0" "$(ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'python3 -m pytest')"
 check "context: under AGENTS_SUPERVISOR a brief is not refused" "rc=0" \
   "$(AGENTS_SUPERVISOR=p1 ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'at task brief GRD-001 --phase 3')"
@@ -1288,6 +1295,10 @@ check "context: a Write of a phase brief is refused while .ctx exists" "rc=2" "$
 check "context: an apply_patch adding a phase brief is refused while .ctx exists" "rc=2" \
   "$(ctx_write '' $'*** Begin Patch\n*** Add File: docs/tasks_manager/_runs/GRD-001/phase-3/brief.md\n+x\n*** End Patch')"
 check "context: a Write of another file passes" "rc=0" "$(ctx_write "${GUARD_REPO}/docs/brief.md")"
+check "context: under budget pre allows a brief" "rc=0" \
+  "$(ctx_hook pre "${WORKDIR}/ctx-small.jsonl" 'at task brief GRD-001 --phase 3')"
+check "context: under budget pre deletes .ctx" "no" "$([ -f "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" ] && echo yes || echo no)"
+echo 200010 > "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
 mv "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" "${WORKDIR}/ctx.saved"
 check "context: without .ctx a Write of a phase brief passes" "rc=0" "$(ctx_write "${BRIEF}")"
 # the hook found by a relative path still reaches `at` after it moves to the payload's cwd

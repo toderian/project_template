@@ -1481,7 +1481,8 @@ CONTEXT_BUDGET = 150000  # tokens; the supervisor's own default is sup_watch.CON
 def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
     """`at run-guard context --transcript F` (hooks/context-guard.sh): exit 1 with the context on stdout only when the
     session is armed (a marker that is not DONE), not supervised (the supervisor has its own budget) and its context
-    is past `git config agents.contextBudget` (default CONTEXT_BUDGET, 0 = off); 0 otherwise, an unknown context too."""
+    is past `git config agents.contextBudget` (default CONTEXT_BUDGET, 0 = off). Without an explicit budget,
+    a repo autoCompactWindow disables the budget; 0 otherwise, including an unknown context."""
     if len(rest) != 2 or rest[0] != "--transcript":
         die(usage, code=2)
     import task_report  # lib/task_report.py, next to this file
@@ -1491,6 +1492,17 @@ def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
     done = _run_capture(["git", "config", "agents.contextBudget"])
     value = done.stdout.strip() if done and done.returncode == 0 else ""
     budget = int(value) if re.fullmatch(r"-?[0-9]+", value) else CONTEXT_BUDGET
+    if not value:
+        root = _run_capture(["git", "rev-parse", "--show-toplevel"])
+        if root and root.returncode == 0:
+            for name in ("settings.local.json", "settings.json"):
+                try:
+                    settings = json.loads((Path(root.stdout.strip()) / ".claude" / name).read_text())
+                except (OSError, ValueError):
+                    continue
+                if isinstance(settings, dict) and "autoCompactWindow" in settings:
+                    budget = 0
+                    break
     import sup_digest  # lib/sup_digest.py, next to this file: the transcript tail reader
     ctx = sup_digest.last_context(rest[1]) if budget > 0 else None
     if ctx is None or ctx <= budget:
