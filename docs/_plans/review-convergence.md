@@ -167,3 +167,39 @@ An independent review of the expanded roadmap identified two sequencing issues i
 
 - Implemented local template changes for phases 1–7. Runner, policy, permissions and supervisor changes share a gate decision and dispatch evidence. The plan run ledger records review findings, remediation and repository verification. [Run ledger](_runs/review-convergence/state.md)
 - Implemented phase 8 opt-in pilot tooling. Harmless downstream trials and their sample sizes are recorded with the migration instructions. Publishing and downstream adoption remain separate maintainer actions. [Downstream pilot](../meta/review-convergence-pilot.md) · [Migration instructions](../migration.md)
+
+## Proposed follow-up — Codex integration and task continuity
+
+Status: planned after the eight completed phases. Open a separate run ledger when implementation starts. Use template 1.23.1 as the comparison point. In the RedMesh Hub `graybox-fixes` VS Code thread, which loaded 1.19.5, two workers had finished by 15:44 UTC. Their results waited until the owner asked for status at 18:59. An earlier interruption followed an explicit credit limit. Measure these events separately.
+
+**Acceptance for an active session.** Give the coordinator two independent, harmless tasks. Ask for status between dispatch and worker completion, then send no more messages. Both results must be consumed, checked against their respective acceptance criteria, and closed out within the pilot time limit. A second owner prompt to advance either task fails the run. Repeat with the guard unavailable. If one task genuinely needs the owner, the other must still finish.
+
+### A. Verify what each Codex client actually loads
+
+Start with `at doctor`, `at run-guard status`, the generated project roles and the existing CLI smoke test. Compare an interactive CLI, headless `codex exec` and the VS Code extension separately. Record the client and active plugin versions, trusted project config and hook status where observable, which roles and sandboxes can actually be selected, and whether the client can dispatch, wait for a child and resume. Distinguish installed files from behavior observed inside a running session. Show “unknown” for anything the client does not expose. [CLI smoke test](../../scripts/tests/test-codex-live.sh) · [Codex runtime guide](../../plugins/agents-core/skills/execute-plan/references/runtime-codex.md)
+
+Have a worker probe which identity an armed parent and its Stop hook share, including after resume and with two sessions in the same checkout. Exercise delegated arming end to end. An authorized execution worker must arm the intended coordinator, the child's own stop must leave the parent running, and another session's marker must remain untouched. The template currently recognizes `CODEX_SESSION_ID`. Add an identity source only after observing the match on that client. For a stale plugin, missing role, untrusted hook or unavailable guard, report the affected feature and a specific recovery step. Preserve downstream-owned config through setup and update. Reuse existing diagnostics where they already answer the question. [Session resolver](../../plugins/agents-core/lib/lease.py) · [Run guard source](../../plugins/agents-core/hooks/run-guard.sh)
+
+### B. Keep every accepted task moving
+
+While the turn is open, answer status as a progress update. For each task give the latest verified result, active worker or next authorized action, and concrete blocker if any. Collect completed workers, release their slots where supported, and advance available work before ending the turn. Keep waiting in-turn if workers are the only outstanding dependency. An out-of-turn wait requires a demonstrated mechanism that wakes this coordinator on this client. The current guard accepts an unsupervised `Run: WAITING` declaration. Check the subsequent parent action in the pilot even when the guard arms successfully. Preserve the guard's bounded fail-open behavior and record when it fires.
+
+Use the existing run state, guard and dispatch records to reconcile simultaneous completions, duplicate or late notifications, compaction, and a re-opened session. A returned result or consumed review round must be counted once. Honor an explicit owner pause or stop. On a hard interruption such as credit exhaustion, resume from the last durable checkpoint when execution is available again. Record whether the client resumed automatically or required a new session. Codex currently rejects `arm --watch`; a process restart or new supervisor backend needs its own demonstrated support. [Execution lifecycle](../../plugins/agents-core/skills/execute-plan/SKILL.md) · [Prior run-guard tests](codex-run-guard.md)
+
+### C. Make worker selection predictable across downstream repos
+
+Apply the seven-role table in the runtime guide to native and scripted dispatch. Exercise discovery with a read-only researcher, design uncertainty with a plan critic, implementation with a writable implementer, tests and authorized bookkeeping with an execution worker, and acceptance with an independent reviewer. Select the security auditor or isolated spec validator when the checkout's policy requires that perspective. Verify actual permissions and parent/child attribution, including temporary validation programs. Record effective role, model and effort where observable.
+
+Test a missing role selector, rejected model, full worker slots and a missing required peer. Prefer a supported role and owner-permitted model that preserve the assignment's permissions and independence. At the slot limit, collect existing results before retrying. If isolation or a required provider is unavailable, keep the affected gate open, record how to resume, and advance other tasks. Compare a strict hub and a solo plan-based checkout using their existing policy and run-state conventions. [Dispatch and policy baseline](../meta/review-convergence-pilot.md)
+
+### D. Verify the integration on the surface being claimed
+
+| Check | Evidence needed |
+|---|---|
+| Deterministic fixtures in CI | Status during execution, simultaneous and duplicate completions, an unavailable guard, a blocked sibling, explicit stop and restart from a checkpoint. Assert the next action, worker attribution, final state and absence of duplicate dispatches. |
+| Opt-in interactive CLI and VS Code pilots | Run the two-task acceptance scenario on each surface with and without a working guard. Record dispatch, owner status request, child completion, parent collection, next action and closeout times. Declare the observation deadline before dispatch. Report owner nudges, completion-to-collection time and outcome per run. |
+| Headless CLI | Extend the existing scripted pilot to verify role loading, required checks and unchanged replay. Report interactive status handling and IDE wake behavior from their own runs. |
+
+Use disposable checkouts of RedMesh Hub and a solo repo, and retain only sanitized event evidence. Mark any surface without a live run **unverified**. Ship an integration change only for a demonstrated gap. Prefer extending the existing runtime guide, diagnostics, hook or regression fixture over introducing a separate Codex scheduler.
+
+Independent plan critique: PROCEED, 4.6/5. The review identified two cases now covered by the pilot: an execution worker arming the coordinator's guard, and a guard that accepts a waiting declaration without waking the parent.
