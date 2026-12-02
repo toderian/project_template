@@ -54,6 +54,10 @@ class Inputs:
         except FileNotFoundError:
             return None
 
+    def confirm_task_file(self, todo, task):
+        names = self.names(todo.parent)
+        require(names and [name for name in names if name.startswith(task + "-") and name.endswith(".md")] == [todo.name])
+
     def pointer(self, path):
         with self.directory(path.parent) as parent:
             info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
@@ -115,7 +119,7 @@ def unique(pairs):
     return result
 
 
-def git(root, *args):
+def git(root, *args, env=None):
     # Commit messages and local Git metadata can exceed the handoff's file budget.
     def limit_memory():
         soft, hard = resource.getrlimit(resource.RLIMIT_AS)
@@ -124,7 +128,7 @@ def git(root, *args):
 
     return subprocess.check_output(
         ["git", "--no-optional-locks", "-C", root, *args], stderr=subprocess.DEVNULL, timeout=5, preexec_fn=limit_memory,
-        env={**os.environ, "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1",
+        env={**(os.environ if env is None else env), "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1",
              "GIT_NO_REPLACE_OBJECTS": "1"}).decode().rstrip("\n")
 
 
@@ -273,20 +277,25 @@ def final_review(inputs, run, history, base, task_lines):
                          reports=sorted(reports))
 
 
-def checkpoint(root, task):
+def checkout_revision(root, *, env=None):
+    require(Path(git(root, "rev-parse", "--show-toplevel", env=env)) == root)
+    history = git(root, "rev-list", "--first-parent", "--max-count=64", "HEAD", env=env).splitlines()
+    require(history and all(re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", oid) for oid in history))
+    ref = git(root, "symbolic-ref", "HEAD", env=env)
+    require(ref.startswith("refs/heads/"))
+    branch = ref.removeprefix("refs/heads/")
+    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", branch))
+    return history, branch
+
+
+def checkpoint(root, task, *, inputs=None, revision_info=None):
     import task_lanes
     from task_report import clean
     from task_brief import mdtables, parse_task, state_front, STATUSES, VERDICTS
 
-    require(Path(git(root, "rev-parse", "--show-toplevel")) == root)
-    history = git(root, "rev-list", "--first-parent", "--max-count=64", "HEAD").splitlines()
-    require(history and all(re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", oid) for oid in history))
+    history, branch = revision_info or checkout_revision(root)
     head = history[0]
-    ref = git(root, "symbolic-ref", "HEAD")
-    require(ref.startswith("refs/heads/"))
-    branch = ref.removeprefix("refs/heads/")
-    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", branch))
-    inputs = Inputs(root)
+    inputs = inputs or Inputs(root)
     run = TM / "_runs" / task
     path = run / "state.md"
     raw = inputs.read(path)
@@ -297,8 +306,7 @@ def checkpoint(root, task):
     require(front["task"] == task and todo.parent == TM / "_todos" and todo.as_posix() == front["task_file"]
             and re.fullmatch(task + "-" + PART + r"\.md", todo.name)
             and Path(front.get("code_repo") or ".") in (Path("."), root) and front["branch"] == branch)
-    names = inputs.names(todo.parent)
-    require(names and [name for name in names if name.startswith(task + "-") and name.endswith(".md")] == [todo.name])
+    inputs.confirm_task_file(todo, task)
     base = revision(history, front["base_rev"])
     for key in ("code_policy_rev", "hub_policy_rev"):
         if key in front:

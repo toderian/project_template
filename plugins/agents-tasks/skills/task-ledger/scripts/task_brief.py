@@ -539,6 +539,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_state.add_argument("--runtime", choices=RUNTIMES, default="inline", help="dispatch runtime (init)")
     p_state.add_argument("--force", action="store_true", help="overwrite an existing state.md (init)")
     p_state.set_defaults(func=cmd_run_state)
+    from maintenance_check import cmd_wait
+    waiter = sub.add_parser("wait-check", help="observe one committed scripted translation or documentation check result")
+    waiter.add_argument("task_file", help="repository-relative task file at the pinned base")
+    waiter.add_argument("--phase", required=True, type=int)
+    waiter.add_argument("--gate", required=True, help="recorded phase gate ID")
+    waiter.add_argument("--base", required=True, help="full base commit of that gate")
+    waiter.add_argument("--timeout", type=int, default=0, help="seconds to wait (0..3600, default 0)")
+    waiter.set_defaults(func=cmd_wait)
     return parser
 
 

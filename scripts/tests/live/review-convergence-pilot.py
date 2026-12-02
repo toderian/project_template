@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 LIB = ROOT / "plugins/agents-core/lib"
 sys.path.insert(0, str(LIB))
 import review_policy
+from study_spend import StudySpend
 import review_trace
 import checkout_readiness
 
@@ -176,6 +177,11 @@ def native_review(repo, caller):
 
 
 def replay(args):
+    if args.spend_ceiling_usd is not None:
+        budget = StudySpend(args.solo / ".review-pilot-spend", args.spend_ceiling_usd)
+        if args.execute or args.native:
+            # Neither route establishes a billing bound for its complete set of provider calls.
+            budget.reserve("review-pilot", upper_bound_usd=None)
     with tempfile.TemporaryDirectory(prefix="review-convergence-") as tmp:
         root = Path(tmp)
         hub, code, solo = (root / name for name in ("hub", "code", "solo"))
@@ -226,6 +232,8 @@ if __name__ == "__main__":
     ap.add_argument("--code-slug", default="redmesh-navigator", help="code repo slug in the hub registry")
     ap.add_argument("--execute", action="store_true", help="run bounded live workers, verify and locally land the strict task, standalone plan and scripted-task replay")
     ap.add_argument("--native", action="store_true", help="also spend one parent and one reviewer call per provider")
+    ap.add_argument("--spend-ceiling-usd", metavar="USD",
+                    help="enforce a local study ceiling, including zero; paid routes require a verified cost bound")
     args = ap.parse_args()
     try:
         print(json.dumps(replay(args), indent=2))

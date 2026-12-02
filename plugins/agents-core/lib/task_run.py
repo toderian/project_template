@@ -1062,6 +1062,10 @@ class Runner:
                  f"**Outcome:** see `{self.runs_rel}/phase-{n}/` for the brief, report and reviews.")
         gate.update(status="accepted", decision=decision, checks=self.args.check, criteria=self.criteria_digest(),
                     policy=initial_policy["fingerprint"], reviewed_tree=self.reviewed_tree)
+        record_checks = (self.args.check and not self.lane and not self.args.no_commit
+                         and self.task.meta.get("Maintenance scope") in ("translation", "documentation"))
+        if record_checks:
+            gate["check_proof"] = "staged-tree-v1"
         task_objective.write_json(checkpoint_path, gate)
         if self.lane:
             self.lane_entry = entry
@@ -1084,6 +1088,12 @@ class Runner:
         msg = (f"feat: {self.task.taskid} phase {n} — {title}\n\nWhat changed:\n- phase {n} of {self.task.title}\n\n"
                f"Why:\n- {self.task_rel}\n\nChecks:\n- {', '.join(self.args.check) or 'none configured'}: pass\n"
                f"- reviews: {summary}\n- size: {size}\n" + (f"\n{decision}\n" if decision else ""))
+        if record_checks:
+            # The staged tree includes the accepted gate's exact command array and reviewed tree.
+            # A commit hook that changes the index invalidates this observation.
+            staged = self.git("write-tree")
+            if staged.returncode == 0:
+                msg += f"\nMaintenance-check-tree-v1: {staged.stdout.strip()}\n"
         proc = self.git("commit", "-q", "-m", msg)
         if proc.returncode != 0:
             raise RunError(f"commit failed: {proc.stderr.strip()[-400:]}")

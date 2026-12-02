@@ -34,4 +34,17 @@ python3 scripts/tests/live/review-convergence-pilot.py \
   --solo /path/to/project_r1_infra --solo-rev ac865e8a
 ```
 
+Pass `--spend-ceiling-usd 0` for the deterministic replay. With this optional ceiling,
+the script checks paid switches before opening a source repository. Both `--native` and
+`--execute` currently lack a verified upper bound for all their provider calls, so either
+switch stops even with a positive ceiling. The option applies only to this study.
+Its dollar amounts accept up to nine fractional digits. Extra precision is rejected.
+
+The local guard records outstanding holds and terminal charges separately. The study owns
+one private ledger directory per run. A trusted adapter must supply a verified upper bound
+before claiming an invocation, then verify its terminal charge before settling it. A failed
+or interrupted invocation keeps its hold across restarts. Replaying a terminal charge is
+idempotent. Positive reservations have only been exercised with offline fixture adapters.
+Actual provider billing and other launch paths remain outside this guard.
+
 Before enabling a downstream policy, compare `at review-policy` output for the code worktree and both caller identities to the owner's mandatory gates. Commit accepted requirements. Enable each peer in the intended checkout. Revert the optional policy commit to roll back the added requirements and retain the evidence files. On real tasks retain task ID, scope revision, dispatch counts, missing perspectives, finding dispositions, elapsed time, cost coverage and escaped defects. Inspect any serious escape before widening adoption. Separate provider spend and summed agent activity from elapsed time.

@@ -11,6 +11,10 @@ def run(tmp, *args):
     return subprocess.run(["python3", str(SCRIPT), "--root", str(tmp), *args], capture_output=True, text=True)
 STATE = "docs/tasks_manager/_runs/TST-003/state.md"
 class Brief(unittest.TestCase):
+    def test_local_maintenance_handoff(self):
+        replay = pathlib.Path(__file__).with_name("replay_maintenance_handoff.py")
+        subprocess.run(["python3", str(replay)], check=True)
+
     def test_local_maintenance_restore(self):
         replay = pathlib.Path(__file__).with_name("replay_maintenance_restore.py")
         subprocess.run(["python3", str(replay)], check=True)

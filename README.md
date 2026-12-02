@@ -82,6 +82,7 @@ at init --with-tasks          # write the seed: AGENTS.md, CLAUDE.md, .claude/se
 at doctor                     # check the repo against the contract
 at doctor --all               # check both runtimes when both CLIs are installed
 at task brief AUTH-001 --phase 2      # one phase of a task as a self-contained implementer brief
+at task wait-check docs/tasks_manager/_todos/LOC-001-F_save.md --phase 1 --gate "$gate_id" --base "$base_sha" --timeout 220
 at task run-state init AUTH-001       # open the resume map for agents-core:execute-plan
 at task run AUTH-001 --check "make test"   # drive the whole execute-plan loop from a shell
 at task report AUTH-001               # morning report of a run: commits, decisions, parked questions (docs/tasks_manager/_reports/)
@@ -95,6 +96,19 @@ at notify "title" < body.txt         # run your notify command (git config agent
 at peer enable codex          # opt in, this checkout only: large reviews also ask the other agent CLI
 at addon enable browser       # opt in, this repo: UI skills plus a browser the agent can look through
 ```
+
+`at task wait-check` observes a historical scripted phase in one local task with a committed
+`Maintenance scope` of `translation` or `documentation`. Supply the ID from that phase's
+`gate.json` and its full base commit. The result counts checks that passed during the scripted
+phase and identifies their reviewed revision (`checked_tree`). It also names the gate blob, phase
+commit and final staged tree (`phase_tree`), which includes subsequent bookkeeping changes.
+The driver records the staged tree in a commit trailer to bind the exact check list and gate to that
+commit. Verification checks local Git consistency. It supplies neither a signature nor authorization
+to advance a run. Older commits support one unambiguous `grep -qx WORD FILE` with a literal
+relative path and identical regular file in both trees. Other legacy checks remain unknown. The first observer records the result under the user's
+XDG state directory. Linked worktrees of the same repository share the receipt for that task,
+phase, base and gate. A positive timeout polls locally every 55 seconds while evidence is missing,
+unrelated or unverifiable. The command exits 1 if the deadline expires. The default timeout is zero.
 
 Notifications: when an unattended run stops for you (`BLOCKED`), gives up, ends on an empty last
 message (`EMPTY`), or finishes, the run guard runs your own command (`git config agents.notifyCommand
@@ -132,6 +146,25 @@ short; `plugins/agents-core/skills/execute-plan/references/run-state.md` has the
   It leaves the final gate open. Matching revisions have unknown current validity, and a superseded
   revision is stale. Whole-checkout dirtiness stays unknown. Revision checks cover the most recent
   64 first-parent commits. Missing or unsafe required inputs and oversized records fail closed.
+- `at task handoff --task DOC-001 /absolute/checkout` records a host-local observation for an eligible
+  maintenance task. Repeat `--task` for up to six named checkout/task pairs. A source-checked read
+  compares Git revision and branch, bounded checkpoint bytes, directory membership and evidence pointers.
+  It rebuilds the projection for a changed task and returns its observation time. An optional
+  `--wake-record DOC-001 copy 3` reads that task's third headless wake result in supervisor profile
+  `copy`. It reports that session's historical outcome only when its ID matches a recorded phase worker.
+  A copied checkout can carry the same worker ID. Present checkout ownership stays unknown.
+  A phase's Agent cell records its assignee. Owner holds and remaining actions link to state lines.
+  Accepted gate counts describe checks recorded by the driver. Current lease, checkout-wide dirtiness
+  and current authority over the work stay unknown. `--as-recorded` reads existing snapshots by
+  their original checkout path, task and optional wake selector. It preserves observation times
+  and works offline without checking Git or checkpoint sources or creating storage.
+  Observations live under `$XDG_STATE_HOME/agents-template/handoff-observations` (default
+  `~/.local/state/agents-template/handoff-observations`). Before publication, the entire selection
+  must resolve to Git checkout roots. Storage must lie outside each checkout, its Git common directory
+  and the main checkout containing a shared `.git` directory. When a root is unverifiable,
+  verified peers can reuse matching observations, but a refresh requires a new invocation with
+  verifiable roots. Each unavailable task gets a row and
+  makes the command exit nonzero. Existing status, reports and task execution keep their defaults.
 - `at task run` honours `After:` lines: a phase that fails is set aside and only its dependants are
   parked; the rest run. `--at-review-cap park|continue` says what happens at the review cap (default
   `park`; `continue` only in an unattended task and never with a critical finding), and exit code 4 means the run finished with parked rows. `--lanes N` (1-3) runs phases whose

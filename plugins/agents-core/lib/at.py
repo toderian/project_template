@@ -1518,6 +1518,11 @@ def cmd_task(args: argparse.Namespace) -> int:
     if args.rest[0] == "status":
         import task_report  # lib/task_report.py, next to this file
         return task_report.status_main(list(args.rest[1:]), repo_root(), run_guard_dir())
+    if args.rest[0] == "handoff":
+        scripts = tasks_root() / "skills" / "task-ledger" / "scripts"
+        sys.path.insert(0, str(scripts))
+        import maintenance_handoff
+        return maintenance_handoff.main(list(args.rest[1:]))
     return _run_tasks_script("task_brief.py", list(args.rest))
 
 
@@ -2032,7 +2037,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_reserve.add_argument("rest", nargs=argparse.REMAINDER)
     p_reserve.set_defaults(func=cmd_reserve)
 
-    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | restore <TASK_ID> | run-state init|check <TASK_ID> | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...]")
+    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | wait-check <TASK_FILE> | restore <TASK_ID> | handoff --task ID PATH | run-state init|check <TASK_ID> | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...]")
     p_task.add_argument("rest", nargs=argparse.REMAINDER)
     p_task.set_defaults(func=cmd_task)
 

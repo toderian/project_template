@@ -1,0 +1,3 @@
+# Enforce an opted-in study spend ceiling before launch
+
+Limit the change to the review-convergence study CLI and its local spend ledger. Exercise race, restart, uncertain completion and overruns using fictional translation study charges. A nonnegative explicit ceiling must refuse any paid study route with an unbounded total before cloning or launching. Zero must permit a credential-free shadow replay. Preserve the existing invocation surface when no study ceiling is selected. Positive fixture amounts have no spending authority. Production dispatch decisions and the worker cap are outside this phase.

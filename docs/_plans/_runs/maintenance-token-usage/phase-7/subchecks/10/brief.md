@@ -1,0 +1,3 @@
+# Reuse six scoped local maintenance handoff receipts
+
+The public handoff query accepts explicitly selected translation or documentation checkouts. Reuse unchanged local receipts, refresh only the affected task on a revision or evidence change, and preserve task-specific holds, owners and observations through restart. Confine receipt storage outside every selected checkout and its Git common directory before any receipt or directory write. Limit reads to the selected, bounded evidence. Historical wake observations establish a matching session only. A copy does not establish checkout ownership. Provide synthetic positive, refusal, replay and privacy cases with no live session, provider or controller action.
