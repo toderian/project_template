@@ -180,6 +180,7 @@ class Sup(unittest.TestCase):
         self.assertEqual(argv[argv.index("--agent") + 1], "rm-supervisor")
         self.assertEqual(argv[argv.index("--settings") + 1], str(self.conf / "settings.json"))
         self.assertIn("bypassPermissions", argv); self.assertEqual(Path(c["cwd"]).resolve(), self.conf.resolve())  # not the hub
+        self.assertNotIn(tk.MAINTENANCE_RULES, argv[-1])  # the default strict tick keeps its prompt
         self.assertNotIn("--setting-sources", argv)  # this claude does not list it
         unhandled = argv[-1].split("Unhandled events")[1].split("Rules for this tick")[0]
         self.assertIn('"resource": "lab"', unhandled); self.assertNotIn("started", unhandled); self.assertIn("TICK done:", argv[-1])
@@ -187,6 +188,49 @@ class Sup(unittest.TestCase):
         self.assertIn("AGENTS_SUP_ORIG_PATH", c["env"])
         row = json.loads((st.profile_dir("rm") / "ticks.jsonl").read_text().splitlines()[-1])
         self.assertEqual((row["ok"], row["cost"], row["events"]), (True, 0.02, 1))
+
+    def test_decide_maintenance_prompt_and_scripted_question_routes(self):
+        import grants, sup_ask
+        os.environ["XDG_STATE_HOME"] = str(Path(self.tmp.name) / "state")
+        subprocess.run(["git", "-C", str(self.hub), "init", "-q"], check=True)
+        self.assertEqual(self.init(), 0)
+        todos = self.hub / "docs/tasks_manager/_todos"
+        todos.mkdir(parents=True)
+        (todos / "DOC-1-F_links.md").write_text("# Fix links in the translated guide\n\nKeep published links working.\n")
+        (todos / "DOC-2-F_locale.md").write_text("# Maintain translated guides\n\n### Unattended run\n\n"
+                                                 "- **Owner only:** drop a supported locale\n")
+        st.write_json(st.profile_dir("rm") / "packs/guides.json",
+                      {"name": "guides", "tasks": ["DOC-1", "DOC-2"], "state": "running"})
+        grants.record(self.hub, [("pack", "guides", None, "decide")], "command", "autonomy decide pack guides")
+        link = st.queue_add("rm", "DOC-1", "Owner confirmation for the alias? The report omitted the link check.")
+        locale = st.queue_add("rm", "DOC-2", "Only the removal of the supported locale remains.", blocking=False)
+        st.emit("rm", "ask", "DOC-1", q=link)
+        st.emit("rm", "ask", "DOC-2", q=locale)
+        self.result("TICK done: 0 handled, 0 left for the owner")
+        self.assertEqual(self.run_cmd("tick", "--profile", "rm"), 3)  # the fake model took no action
+        prompt = self.calls()[0]["argv"][-1]
+        self.assertEqual(prompt.count(tk.MAINTENANCE_RULES), 1)
+        self.assertIn(f'"task": "DOC-1", "q": "{link}", "level": "decide"', prompt)
+
+        # Feed the expected choices through the real command handlers, including a tick after restart.
+        decision = "Decision: keep the alias for published links and collect the missing link check (level decide)"
+        reason = "drop a supported locale: all remaining options remove the Danish guide"
+        self.assertEqual(sup_ask.main(["escalate", "worker requests confirmation", "--q", link, "--profile", "rm"]), 3)
+        self.assertEqual(sup_ask.main(["answer", link, decision, "--profile", "rm"]), 0)
+        self.assertEqual(sup_ask.main(["escalate", reason, "--q", locale, "--profile", "rm"]), 0)
+        self.assertEqual(self.run_cmd("tick", "--profile", "rm"), 0)
+        self.assertEqual([entry["text"] for entry in st.inbox("rm", "DOC-1")], [decision])
+        self.assertEqual([(q["id"], q["for_owner"], q["note"]) for q in st.queue("rm")], [(locale, True, reason)])
+
+        # A task override governs its next question even with a sibling's elevated lease request in the same tick.
+        grants.record(self.hub, [("task", "DOC-1", None, "strict")], "command", "autonomy strict DOC-1")
+        next_link = st.queue_add("rm", "DOC-1", "Which link text should we publish?")
+        st.emit("rm", "ask", "DOC-1", q=next_link)
+        st.emit("rm", "need", "DOC-2", resource="full-suite")
+        self.assertEqual(self.run_cmd("tick", "--profile", "rm"), 3)
+        prompt = self.calls()[-1]["argv"][-1]
+        self.assertIn(f'"task": "DOC-1", "q": "{next_link}"}}', prompt)
+        self.assertNotIn(tk.MAINTENANCE_RULES, prompt)
 
     def test_the_agents_json_is_built_from_the_three_agent_files_and_the_tick_fails_with_the_stderr_tail(self):
         self.init(); a = json.loads(tk._agents_json("rm"))
@@ -327,6 +371,7 @@ class Sup(unittest.TestCase):
         self.assertEqual(out["env"]["AGENTS_SUPERVISOR"], "rm"); self.assertTrue(out["env"]["AGENTS_SUP_GUARD_TABLES"].endswith("conf/tables.json"))
         self.assertEqual(out["cwd"], str(self.conf))
         a = out["argv"]; self.assertEqual(a[a.index("--agent") + 1], "rm-supervisor"); self.assertIn("--settings", a)
+        self.assertEqual(a[-1].count(tk.MAINTENANCE_RULES), 1)
         f = st.root() / "_tokens" / tok
         self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
         rec = json.loads(f.read_text()); self.assertGreater(rec["expires"], 0)

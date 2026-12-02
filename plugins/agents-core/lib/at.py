@@ -1561,6 +1561,12 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
             die(usage, code=2)
         session = rest[i + 1]
         del rest[i:i + 2]
+    if len(rest) > 1 and rest[0] == "disarm":
+        disarm_usage = "usage: at run-guard disarm [--session ID]"
+        if len(rest) == 2 and rest[1] in ("-h", "--help"):
+            print(disarm_usage)
+            return 0
+        die(disarm_usage, code=2)
     if rest and rest[0] == "plan-receipt":
         expect_commit = "--expect-commit" in rest
         if expect_commit:

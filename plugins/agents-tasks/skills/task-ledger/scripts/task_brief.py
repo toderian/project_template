@@ -17,6 +17,7 @@ Exit codes: 0 ok, 1 errors, 2 usage.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -252,8 +253,91 @@ def state_front(path: Path) -> dict[str, str]:
     return {k.strip(): v.strip() for k, sep, v in (ln.partition(":") for ln in lines[1:lines.index("---", 1)]) if sep}
 
 
+def qualified_checkouts(root: Path, code: Path, task: Task, slugs: set[str]) -> dict[str, Path]:
+    """Resolve named task repositories using the local worktree map."""
+    import review_policy
+    import sup_workers
+    import task_report
+
+    try:
+        _, mapping = sup_workers._repos(root)
+    except sup_workers.Refused as exc:
+        raise ValueError(str(exc)) from exc
+    checkouts = {}
+    for slug in slugs & sup_workers._task_repos(root, task.taskid, task.meta):
+        if slug in mapping:
+            checkouts[slug] = task_report.mapped_worktree(root, code, mapping[slug])
+        elif (root / ".git").exists() and slug == review_policy.repo_label(root):
+            checkouts[slug] = root
+    return checkouts
+
+
+def is_ancestor(checkout, earlier, later):
+    result = subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", earlier, later],
+                            capture_output=True, text=True)
+    if result.returncode not in (0, 1):
+        raise ValueError(f"{checkout}: {result.stderr.strip()}")
+    return result.returncode == 0
+
+
+def final_review_errors(path, task, root, front, ledger, code, phases, checkouts):
+    """Check each phase at its recorded commit and each checkout's final evidence at its live inputs."""
+    import review_policy
+
+    primary_rev = front.get("code_policy_rev") or front.get("base_rev")
+    hub_rev = front.get("hub_policy_rev") or ("HEAD" if front.get("code_repo") else primary_rev)
+    hub_rev = hub_rev if hub_rev not in ("unknown", "", None) else "HEAD"
+    if checkouts:
+        import task_report
+
+        paths = {checkout: slug for slug, checkout in checkouts.items() if checkout in phases}
+        paths.setdefault(code, code.name)
+        receipts = [json.loads(p.read_text()) for p in (path.parent / "review-evidence").glob("*.json")]
+        if not all(isinstance(rec, dict) for rec in receipts):
+            raise ValueError("invalid review evidence: expected an object per receipt")
+        try:
+            targets = task_report.review_bases(root, task.taskid, front, ledger, paths, receipts)
+        except task_report.ReportError as exc:
+            raise ValueError(str(exc)) from exc
+    else:
+        targets = {code.name: (code, primary_rev)}
+
+    errors = []
+    for label, (checkout, base) in targets.items():
+        code_rev = base if base not in ("unknown", "", None) else "HEAD"
+        previous = code_rev
+        commits = phases.get(checkout, [])
+        if checkouts and commits:
+            last_n, last_sha = commits[-1]
+            if not is_ancestor(checkout, last_sha, "HEAD"):
+                errors.append(f"{label} HEAD does not contain phase {last_n} commit {last_sha}")
+                continue
+        for n, commit in commits:
+            if checkouts and not is_ancestor(checkout, previous, commit):
+                errors.append(f"{label} phase {n} commit {commit} does not descend from {previous}")
+                break
+            touched = review_policy.changed_paths(checkout, previous, commit)
+            decision = review_policy.resolve(checkout, root, code_rev=code_rev, hub_rev=hub_rev,
+                                             gate="phase", caller=front.get("runtime"), paths=touched)
+            missing = review_policy.missing(decision, path.parent / f"phase-{n}", task.path,
+                                            heads={str(checkout): commit})
+            if missing:
+                errors.append(f"phase {n} lacks current evidence for {', '.join(missing)}")
+            previous = commit
+        touched = review_policy.changed_paths(checkout, code_rev)
+        for gate in ("final", "closeout"):
+            decision = review_policy.resolve(checkout, root, code_rev=code_rev, hub_rev=hub_rev,
+                                             gate=gate, caller=front.get("runtime"), paths=touched)
+            obligations = review_policy.missing(decision, path.parent, task.path)
+            if obligations:
+                errors.append(f"{label} {gate} lacks current passing evidence for {', '.join(obligations)}; "
+                              "use at review-policy --record after the independent review")
+            errors.extend(item for item in decision["blockers"] if "changed after" in item)
+    return errors
+
+
 def check_state(path: Path, task: Task, root: Path, final: bool = False) -> tuple[list[str], list[str]]:
-    """`final=True` (the run is at its end) also demands final-review-peer.md when the code checkout requires a peer."""
+    """Validate phase references and, at the end of the run, their required review evidence."""
     errors: list[str] = []
     warnings: list[str] = []
     lines = read_lines(path)
@@ -298,11 +382,22 @@ def check_state(path: Path, task: Task, root: Path, final: bool = False) -> tupl
     if len(rows) != len(task.phases):
         errors.append(f"{rel}: {len(rows)} phase row(s) but the task has {len(task.phases)} phase(s)")
     code_repo = front.get("code_repo") or ""
-    code = code_checkout(front, root)
+    code = code_checkout(front, root).resolve()
     code_ok = code.is_dir() and (code / ".git").exists()
     if code_repo and not code_ok and not final:
         warnings.append(f"{rel}: code_repo {code_repo!r} is not a git checkout; phase commits not verified")
     commit_root = code if code_repo and code_ok else root  # phase commits live in the code checkout
+    qualified = {c[7].partition("@")[0] for c in rows if len(c) >= 9 and "@" in c[7]}
+    if qualified or final:
+        lib = str(os.environ.get("AT_CORE_LIB", Path(__file__).resolve().parents[4] / "agents-core" / "lib"))
+        if lib not in sys.path:
+            sys.path.insert(0, lib)
+    try:
+        checkouts = qualified_checkouts(root, code, task, qualified) if qualified else {}
+    except (ImportError, OSError, ValueError) as exc:
+        errors.append(f"{rel}: cannot resolve qualified phase commits: {exc}")
+        checkouts = {}
+    phases: dict[Path, list[tuple[str, str]]] = {}
     for cells in rows:
         n = cells[0]
         if len(cells) < 9:
@@ -315,52 +410,35 @@ def check_state(path: Path, task: Task, root: Path, final: bool = False) -> tupl
             if cell not in VERDICTS:
                 errors.append(f"{rel}: phase {n} {label} cell {cell!r} must be one of {', '.join(VERDICTS)}")
         if commit not in ("—", "-", ""):
-            found = git_has_commit(commit_root, commit)
-            if found is None:
-                warnings.append(f"{rel}: phase {n} commit {commit} not verified ({commit_root} is not a git repository)")
-            elif not found:
-                errors.append(f"{rel}: phase {n} commit {commit} does not exist in {'the code checkout ' + str(commit_root) if commit_root != root else 'this repository'}")
+            slug, sep, sha = commit.partition("@")
+            checkout = checkouts.get(slug) if sep else commit_root
+            sha = sha if sep else commit
+            if checkout is None:
+                errors.append(f"{rel}: phase {n} commit {commit} not verified: "
+                              f"declare {slug!r} in Repos and map its checkout in .local/repos.map")
+            elif sep and not re.fullmatch(r"[a-fA-F0-9]{4,64}", sha):
+                errors.append(f"{rel}: phase {n} commit {commit} must contain a hexadecimal SHA")
+            else:
+                found = git_has_commit(checkout, sha)
+                if found is None:
+                    (errors if sep else warnings).append(
+                        f"{rel}: phase {n} commit {commit} not verified ({checkout} is not a git repository)")
+                elif not found:
+                    location = "this repository" if checkout == root else f"the code checkout {checkout}"
+                    errors.append(f"{rel}: phase {n} commit {commit} does not exist in {location}")
+                elif status == "committed":
+                    phases.setdefault(checkout, []).append((n, sha))
         if status == "committed" and commit in ("—", "-", ""):
             errors.append(f"{rel}: phase {n} is committed but has no commit SHA")
     if final and any(c[1] == "committed" for c in rows if len(c) >= 9):
         if not code_ok:  # fail closed: an unreadable code checkout must not skip the peer requirement
             errors.append(f"{rel}: code_repo {code_repo!r} is not a git checkout, so the peer requirement cannot be checked")
         else:
-            lib = Path(os.environ.get("AT_CORE_LIB", Path(__file__).resolve().parents[4] / "agents-core" / "lib"))
-            sys.path.insert(0, str(lib))
             try:
-                import review_policy
-            except ImportError:
-                errors.append(f"{rel}: agents-core review resolver unavailable; run through at task run-state check")
-            else:
-                try:
-                    code_rev = front.get("code_policy_rev") or front.get("base_rev")
-                    hub_rev = front.get("hub_policy_rev") or ("HEAD" if code_repo else code_rev)
-                    code_rev = code_rev if code_rev not in ("unknown", "", None) else "HEAD"
-                    hub_rev = hub_rev if hub_rev not in ("unknown", "", None) else "HEAD"
-                    previous = code_rev
-                    for row in rows:
-                        if len(row) < 9 or row[1] != "committed" or not git_has_commit(code, row[7]):
-                            continue
-                        touched = review_policy.changed_paths(code, previous, row[7])
-                        decision = review_policy.resolve(code, root, code_rev=code_rev, hub_rev=hub_rev,
-                                                         gate="phase", caller=front.get("runtime"), paths=touched)
-                        missing = review_policy.missing(decision, path.parent / f"phase-{row[0]}", task.path,
-                                                        heads={str(code.resolve()): row[7]})
-                        if missing:
-                            errors.append(f"{rel}: phase {row[0]} lacks current evidence for {', '.join(missing)}")
-                        previous = row[7]
-                    touched = review_policy.changed_paths(code, code_rev)
-                    for gate in ("final", "closeout"):
-                        decision = review_policy.resolve(code, root, code_rev=code_rev, hub_rev=hub_rev,
-                                                         gate=gate, caller=front.get("runtime"), paths=touched)
-                        obligations = review_policy.missing(decision, path.parent, task.path)
-                        if obligations:
-                            errors.append(f"{rel}: {gate} lacks current passing evidence for {', '.join(obligations)}; "
-                                          "use at review-policy --record after the independent review")
-                        errors.extend(f"{rel}: {item}" for item in decision["blockers"] if "changed after" in item)
-                except (OSError, ValueError) as exc:
-                    errors.append(f"{rel}: cannot validate review evidence: {exc}")
+                errors.extend(f"{rel}: {item}" for item in final_review_errors(
+                    path, task, root, front, ledger, code, phases, checkouts))
+            except (ImportError, OSError, ValueError) as exc:
+                errors.append(f"{rel}: cannot validate review evidence: {exc}")
     for line in ledger:
         if not line.startswith(LEDGER_PREFIXES) or (line.startswith("Phase ") and not re.match(r"^Phase \d+:", line)):
             errors.append(f"{rel}: ledger line must start with `Phase N:`, `Ruling:`, `Decision:`, `Interface:`, `Note:` "

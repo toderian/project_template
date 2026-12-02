@@ -324,21 +324,24 @@ def _context_of(usage: dict) -> int:
 
 
 def _codex_context_of(line: str) -> int | None:
-    if '"token_count"' not in line or '"event_msg"' not in line:
+    if '"token_usage_record"' not in line and '"token_count"' not in line:
         return None
     try:
         rec = json.loads(line)
-        if not isinstance(rec, dict):
-            return None
-        payload = rec.get("payload")
-        if rec.get("type") != "event_msg" or not isinstance(payload, dict) or payload.get("type") != "token_count":
-            return None
+    except ValueError:
+        return None
+    if not isinstance(rec, dict) or not isinstance(rec.get("payload"), dict):
+        return None
+    payload = rec["payload"]
+    if rec.get("type") == "token_usage_record":
+        usage = payload.get("usage")
+    elif rec.get("type") == "event_msg" and payload.get("type") == "token_count":
         info = payload.get("info")
         usage = info.get("last_token_usage") if isinstance(info, dict) else None
-        value = usage.get("input_tokens") if isinstance(usage, dict) else None
-        return value if type(value) is int else None
-    except (ValueError, TypeError):
+    else:
         return None
+    value = usage.get("input_tokens") if isinstance(usage, dict) else None
+    return value if type(value) is int and value >= 0 else None
 
 
 def _transcript_usage(path: Path, seen: dict) -> list[tuple[str, dict, bool]]:
@@ -364,8 +367,8 @@ def _transcript_usage(path: Path, seen: dict) -> list[tuple[str, dict, bool]]:
 
 
 def last_context(transcript, block: int = 256 * 1024) -> int | None:
-    """Current context from the last main-thread Claude usage (input + cache write + cache read) or Codex token_count
-    event (last_token_usage.input_tokens, including cached tokens). Read backwards in `block`-sized pieces;
+    """Current context from the last main-thread Claude usage (input + cache write + cache read) or Codex per-response input
+    (token_usage_record or token_count, including cached tokens). Read backwards in `block`-sized pieces;
     None when unreadable or no usable entry exists. Used by `at run-guard context`."""
     try:
         with open(transcript, "rb") as fh:

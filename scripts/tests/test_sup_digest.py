@@ -222,6 +222,32 @@ class Status(Base):
         no_usage.write_text(json.dumps({"type": "event_msg", "payload": {"type": "token_count", "info": None}}) + "\n")
         self.assertIsNone(dg.last_context(no_usage))
 
+    def test_last_context_uses_newest_valid_codex_request_input(self):
+        path = self.hub / "rollout.jsonl"
+        legacy = {"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "last_token_usage": {"input_tokens": 40}, "total_token_usage": {"input_tokens": 500}}}}
+        response = {"type": "token_usage_record", "payload": {
+            "usage": {"input_tokens": 32, "cached_input_tokens": 28, "output_tokens": 4},
+            "turn_token_usage": {"input_tokens": 72}, "thread_token_usage": {"input_tokens": 532}}}
+
+        def write(*events):
+            path.write_text("".join(json.dumps(event) + "\n" for event in events))
+
+        write(response)
+        self.assertEqual(dg.last_context(path), 32)
+        write(legacy, response)
+        self.assertEqual(dg.last_context(path), 32)
+        write(response, legacy)
+        self.assertEqual(dg.last_context(path), 40)
+        for usage in (None, {}, {"input_tokens": True}, {"input_tokens": -1}, {"input_tokens": "32"}):
+            with self.subTest(usage=usage):
+                invalid = {"type": "token_usage_record", "payload": {
+                    "usage": usage, "thread_token_usage": {"input_tokens": 532}}}
+                write(invalid)
+                self.assertIsNone(dg.last_context(path))
+                write(legacy, invalid)
+                self.assertEqual(dg.last_context(path), 40)
+
     def test_no_profile_is_a_usage_error(self):
         code, _, err = self.cli("status", "--hub", str(self.hub))
         self.assertEqual(code, 2); self.assertTrue(err.startswith("at: sup: "))

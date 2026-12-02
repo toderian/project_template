@@ -117,6 +117,151 @@ class RunState(unittest.TestCase):
         self.assertEqual(run(tmp, "run-state", "check", "TST-003").returncode, 0)  # mid-run: warning only
         c = run(tmp, "run-state", "check", "TST-003", "--final")
         self.assertEqual(c.returncode, 1); self.assertIn("not a git checkout", c.stderr)
+class QualifiedRunState(unittest.TestCase):
+    def setUp(self):
+        self.hub = fresh(git=True)
+        self.addCleanup(shutil.rmtree, self.hub)
+        self.first = self.hub / "first-worktree"
+        self.second = self.hub / "second-worktree"
+        self.task = next((self.hub / "docs/tasks_manager/_todos").glob("TST-003*"))
+        self.task.write_text(self.task.read_text().replace("demo-service", "edge, navigator, unused"))
+        self.map = self.hub / ".local/repos.map"
+        self.map.parent.mkdir()
+        self.map.write_text(f"edge: {self.first}\nnavigator: {self.second}\n")
+        (self.hub / ".gitignore").write_text(".local/\n*-worktree/\n")
+        for code in (self.first, self.second):
+            code.mkdir()
+            self.git(code, "init", "-q")
+            self.git(code, "config", "user.name", "test")
+            self.git(code, "config", "user.email", "test@local")
+            self.git(code, "commit", "-qm", code.name, "--allow-empty")
+        (self.first / ".agents").mkdir()
+        (self.first / ".agents/review-policy.json").write_text(
+            '{"version":1,"sensitive":[{"path":"critical","gates":{"phase":{"perspectives":["quality"]}}},'
+            '{"path":"final-critical","gates":{"final":{"perspectives":["quality"]}}}]}')
+        self.git(self.first, "add", ".agents")
+        self.git(self.first, "commit", "-qm", "edge policy")
+        self.edge_base = self.git(self.first, "rev-parse", "HEAD")
+        p = run(self.hub, "run-state", "init", "TST-003", "--code-repo", str(self.second), "--runtime", "claude")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.state = self.hub / STATE
+        self.edge = self.commit(self.first, "critical")
+        self.navigator = self.commit(self.second, "navigator")
+        state = self.state.read_text() + f"Note: Code base edge {self.edge_base}\n"
+        for n, commit in enumerate((f"edge@{self.edge}", f"navigator@{self.navigator}"), 1):
+            row = f"| {n} | pending | 0 | — | — | — | 0 | — | — |"
+            state = state.replace(row, f"| {n} | committed | 1 | PASS | PASS | n/a | 0 | {commit} | — |")
+        self.state.write_text(state)
+
+    @staticmethod
+    def git(code, *args):
+        return subprocess.run(["git", "-C", str(code), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, code, name):
+        (code / name).write_text(name)
+        self.git(code, "add", name)
+        self.git(code, "commit", "-qm", name)
+        return self.git(code, "rev-parse", "--short", "HEAD")
+
+    def check(self, *args):
+        return run(self.hub, "run-state", "check", "TST-003", *args)
+
+    def test_wrong_repository_and_missing_checkouts(self):
+        self.assertEqual(self.check().returncode, 0)
+        valid = self.state.read_text()
+        self.state.write_text(valid.replace("edge@" + self.edge, "edge@" + self.navigator))
+        for args in ((), ("--final",)):
+            result = self.check(*args)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"phase 1 commit edge@{self.navigator} does not exist", result.stderr)
+        self.state.write_text(valid)
+        self.map.write_text(f"navigator: {self.second}\n")
+        for args in ((), ("--final",)):
+            result = self.check(*args)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"phase 1 commit edge@{self.edge} not verified", result.stderr)
+            self.assertIn(".local/repos.map", result.stderr)
+        self.map.write_text(f"edge: {self.first}-missing\nnavigator: {self.second}\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{self.first}-missing is not a git repository", result.stderr)
+
+    def test_stale_diverged_and_misordered_phase_history_blocks_final(self):
+        self.git(self.first, "checkout", "-q", "--detach", self.edge_base)
+        tip = self.commit(self.first, "final-critical")
+        original = self.state.read_text().replace("edge@" + self.edge, "edge@" + tip)
+        self.state.write_text(original)
+        self.assertIn("edge final lacks current passing evidence for quality", self.check("--final").stderr)
+        for ref in (self.edge_base, self.edge):
+            self.git(self.first, "checkout", "-q", "--detach", ref)
+            result = self.check("--final")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(f"edge HEAD does not contain phase 1 commit {tip}", result.stderr)
+        self.git(self.first, "checkout", "-q", "--detach", tip)
+        later = self.commit(self.first, "later")
+        self.state.write_text(original.replace("edge@" + tip, "edge@" + later).replace(
+            "| 3 | pending | 0 | — | — | — | 0 | — | — |",
+            f"| 3 | committed | 1 | PASS | PASS | n/a | 0 | edge@{tip} | — |"))
+        result = self.check("--final")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"edge phase 3 commit {tip} does not descend from {later}", result.stderr)
+
+    def test_linked_code_checkout_supplies_final_inputs_for_its_mapped_repository(self):
+        # The map identifies the Git repository; the run explicitly identifies its active worktree.
+        linked = self.hub / "linked-worktree"
+        self.git(self.second, "worktree", "add", "-q", "--detach", str(linked), self.navigator)
+        self.git(self.second, "checkout", "-q", "--detach", self.navigator + "^")
+        state = self.state.read_text().replace(f"code_repo: {self.second}", f"code_repo: {linked}")
+        state = state.replace(f"1 | committed | 1 | PASS | PASS | n/a | 0 | edge@{self.edge}",
+                              "1 | pending | 0 | — | — | — | 0 | —")
+        self.state.write_text(state)
+        result = self.check("--final")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        # A clone of the same history has its own Git directory and cannot stand in for the mapped checkout.
+        clone = self.hub / "clone-worktree"
+        self.git(self.hub, "clone", "-q", str(self.second), str(clone))
+        self.git(clone, "checkout", "-q", "--detach", self.navigator)
+        self.state.write_text(state.replace(f"code_repo: {linked}", f"code_repo: {clone}")
+                              + f"Note: Code base navigator {self.git(self.second, 'rev-parse', 'HEAD')}\n")
+        result = self.check("--final")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"navigator HEAD does not contain phase 2 commit {self.navigator}", result.stderr)
+
+    def test_phase_and_final_reviews_follow_each_checkout(self):
+        import sys
+        sys.path.insert(0, str(SCRIPT.resolve().parents[4] / "agents-core/lib"))
+        import review_policy
+
+        self.git(self.first, "config", "agents.peerRequired", "true")
+        result = self.check("--final")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("phase 1 lacks current evidence for quality", result.stderr)
+        self.assertIn("edge final lacks current passing evidence for provider:peer", result.stderr)
+        self.assertIn("edge closeout lacks current passing evidence for provider:peer", result.stderr)
+
+        phase_dir = self.state.parent / "phase-1"
+        phase_dir.mkdir()
+        phase = review_policy.resolve(self.first, self.hub, code_rev=self.edge_base, caller="claude", gate="phase")
+        report = phase_dir / "quality.md"
+        report.write_text("## Status: DONE\n## Verdict: PASS\n")
+        review_policy.record(phase, phase_dir, "quality", "claude", report, self.task)
+
+        # A second edge phase follows a navigator commit. Only the first edge phase touched "critical".
+        tip = self.commit(self.first, "readme")
+        self.state.write_text(self.state.read_text().replace(
+            "| 3 | pending | 0 | — | — | — | 0 | — | — |",
+            f"| 3 | committed | 1 | PASS | PASS | n/a | 0 | edge@{tip} | — |"))
+        report = self.state.parent / "peer.md"
+        report.write_text("Peer: codex (model test), role reviewer\n## Status: DONE\n## Verdict: PASS\n")
+        final = review_policy.resolve(self.first, self.hub, code_rev=self.edge_base, caller="claude",
+                                      paths=review_policy.changed_paths(self.first, self.edge_base))
+        review_policy.record(final, self.state.parent, "quality", "codex", report, self.task)
+        result = self.check("--final")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (self.first / "readme").write_text("late edit")
+        self.assertIn("edge final lacks current passing evidence for provider:peer", self.check("--final").stderr)
+
 class CodeCheckout(unittest.TestCase):
     def test_code_repo_relative_absolute_and_unset(self):
         import sys; sys.path.insert(0, str(SCRIPT.parent)); import task_brief

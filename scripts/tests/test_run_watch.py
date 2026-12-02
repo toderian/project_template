@@ -371,6 +371,29 @@ class Watch(unittest.TestCase):
                 return False
         self.assertEqual(len([w for w in watchers if run_watch.is_watcher(w, "s1") and ours(w)]), 1, watchers)
 
+    def test_disarm_help_and_invalid_arguments_preserve_the_guard_and_live_watcher(self):
+        env = dict(self.env, CLAUDE_CODE_SESSION_ID="s1", CLAUDE_PID=str(self.live().pid))
+
+        def guard(*args):
+            return subprocess.run([str(AT), "run-guard", *args], cwd=self.repo, env=env,
+                                  capture_output=True, text=True, timeout=10)
+
+        armed = guard("arm", "--watch", "TST-001")
+        self.assertEqual(armed.returncode, 0, armed.stderr)
+        marker = self.guard / "s1"
+        contents = marker.read_bytes()
+        pid = int((self.guard / "s1.watch").read_text())
+        for arg, code in (("--help", 0), ("--typo", 2)):
+            with self.subTest(arg=arg):
+                result = guard("disarm", arg)
+                self.assertEqual(result.returncode, code)
+                self.assertIn("usage: at run-guard disarm", result.stdout if code == 0 else result.stderr)
+                self.assertEqual(marker.read_bytes(), contents)
+                self.assertEqual(run_watch.watcher_pid(marker), pid)
+        self.assertEqual(guard("disarm").returncode, 0)
+        self.assertFalse(marker.exists())
+        self.assertFalse(run_watch.is_watcher(pid, "s1"))
+
     def test_disarm_never_signals_a_pid_that_is_not_the_watcher(self):
         other = self.live(); self.marker(other.pid); (self.guard / "s1.watch").write_text(f"{other.pid}\n")
         subprocess.run([str(AT), "run-guard", "disarm", "--session", "s1"], env=self.env, capture_output=True, timeout=10)

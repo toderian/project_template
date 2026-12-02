@@ -82,6 +82,18 @@ def commit_of(row: list[str]) -> str:
     return row[7] if len(row) > 7 else ""
 
 
+def mapped_worktree(hub, primary, mapped):
+    """Use the run's explicit worktree when the local map points at the same Git repository."""
+    import review_policy
+    checkout = Path(mapped).resolve()
+    if (checkout / ".git").exists():
+        common = review_policy.common_dir(checkout)
+        for candidate in (primary, hub):
+            if (candidate / ".git").exists() and review_policy.common_dir(candidate) == common:
+                return candidate
+    return checkout
+
+
 def review_targets(repo, taskid, st, records):
     """Resolve this task's declared checkouts via its worktree map and their pinned start commits."""
     import review_policy
@@ -103,11 +115,7 @@ def review_targets(repo, taskid, st, records):
                     continue
                 raise ReportError(f"{taskid}: missing checkout mapping for {slug} in .local/repos.map")
             continue
-        checkout = Path(mapping[slug]).resolve()
-        # A map can point at the hub's primary checkout. Its evidence belongs to
-        # the task worktree that contains this run.
-        if (checkout / ".git").exists() and review_policy.common_dir(checkout) == review_policy.common_dir(repo):
-            checkout = repo
+        checkout = mapped_worktree(repo, primary, mapping[slug])
         paths[checkout] = slug
     if primary != repo or not paths:
         paths.setdefault(primary, primary.name)
@@ -115,7 +123,15 @@ def review_targets(repo, taskid, st, records):
         if any(not p.startswith(("docs/tasks_manager/", "docs/areas/"))
                for p in review_policy.changed_paths(repo, hub_rev)):
             paths[repo] = "."
-    notes = dict(re.findall(r"^Note: Code base (\S+) ([a-f0-9]{7,64})$", "\n".join(st.ledger), re.M))
+    return review_bases(repo, taskid, st.front, st.ledger, paths, records)
+
+
+def review_bases(repo, taskid, front, ledger, paths, records):
+    """Pinned starting revision per checkout, using the run ledger or its review receipts."""
+    import review_policy
+    primary = (repo / front.get("code_repo", ".")).resolve()
+    hub_rev = front.get("hub_policy_rev") or front.get("base_rev")
+    notes = dict(re.findall(r"^Note: Code base (\S+) ([a-f0-9]{7,64})$", "\n".join(ledger), re.M))
     targets = {}
     for checkout, slug in paths.items():
         if not (checkout / ".git").exists():
@@ -125,7 +141,7 @@ def review_targets(repo, taskid, st, records):
             raise ReportError(f"{taskid}: ambiguous repository name {label}; give the code repositories distinct checkout names")
         base = notes.get(slug) or notes.get(label)
         if not base and primary == checkout:
-            base = st.front.get("code_policy_rev") or st.front.get("base_rev")
+            base = front.get("code_policy_rev") or front.get("base_rev")
         if not base and checkout == repo:
             base = hub_rev
         if not base:
