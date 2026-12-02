@@ -18,6 +18,42 @@ def run(tmp, *args, scenario="pass", harness="claude", parent_env=None):
                           cwd=str(tmp), capture_output=True, text=True, env=env)
 def log(tmp): return subprocess.run(["git", "-C", str(tmp), "log", "--oneline"], capture_output=True, text=True).stdout
 class TaskRun(unittest.TestCase):
+    def test_claude_links_only_matching_provider_result_even_on_failed_exit(self):
+        import sys
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
+        import task_run
+        from task_run_evidence import dispatch
+
+        sid = "0199aaaa-0000-7000-8000-000000000001"
+        result = {"type": "result", "session_id": sid, "result": "checked"}
+        cases = [(result, 0, None, True), ([result], 1, None, True),
+                 (result, 0, sid, True), (result, 0, "another-session", False),
+                 ({**result, "type": "assistant"}, 0, None, False),
+                 ({**result, "session_id": "../file"}, 0, None, False),
+                 ({"type": "result", "result": json.dumps(result)}, 0, None, False)]
+        with tempfile.TemporaryDirectory() as root:
+            checkout = pathlib.Path(root).resolve()
+            harness = task_run.Harness("claude", checkout, ROOT / "plugins/agents-core", None, None, None,
+                                       checkout / "driver.log", 30, None)
+            for n, (out, code, session, linked) in enumerate(cases):
+                with self.subTest(case=n), patch.object(harness, "_sh", return_value=subprocess.CompletedProcess(
+                        [], code, json.dumps(out), "")):
+                    directory = checkout / str(n)
+                    invoke = lambda: harness.run("reviewer", "check translation", writable=False, session=session)
+                    def record():
+                        dispatch(directory, n, invoke, role="reviewer", provider="claude", stage="final", phase=0,
+                                 session=session, metadata=harness.dispatch_metadata)
+                    if code:
+                        with self.assertRaises(task_run.DispatchError):
+                            record()
+                    else:
+                        record()
+                    event = json.loads(next(directory.glob("*.json")).read_text())
+                    self.assertEqual(event.get("claude_session_id"), sid if linked else None)
+                    self.assertEqual(event.get("dispatch_cwd"), str(checkout) if linked else None)
+                    self.assertEqual(event.get("requested_session"), session if linked else None)
+
     def test_runs_all_phases_commits_each_and_records_state(self):
         tmp = repo(); p = run(tmp); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         commits = log(tmp).splitlines()

@@ -1020,10 +1020,41 @@ def cmd_doctor_drift() -> int:
     return 0
 
 
+def doctor_task_usage(repo: Path, taskid: str) -> int:
+    import task_report
+
+    if not task_report.ID_RE.fullmatch(taskid):
+        print(f"at doctor: invalid task ID {taskid!r}", file=sys.stderr)
+        return 2
+    run = repo / task_report.TASKS / "_runs" / taskid
+    state = run / "state.md"
+    try:
+        st = task_report.task_state(state, taskid)
+        if st is None:
+            task, archived, _ = task_report.find_task(repo, taskid)
+            if task is None:
+                raise task_report.ReportError(f"{taskid}: no task file or run state")
+            status = "archived task" if archived else "task has no run state"
+            print(f"{taskid}: dispatch usage unknown ({status}, no live receipts).")
+            return 0
+        lines = task_report.activity(run, with_usage=True, repo=repo, state=st)
+    except (OSError, ValueError, IndexError, task_report.ReportError) as exc:
+        print(f"at doctor: {exc}", file=sys.stderr)
+        return 2
+    for line in lines:
+        print(task_report.printable(line))
+    return 0
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     if getattr(args, "drift", False):
+        if getattr(args, "usage", None) is not None:
+            print("at doctor: select either --drift or --usage", file=sys.stderr)
+            return 2
         return cmd_doctor_drift()
     repo = repo_root()
+    if getattr(args, "usage", None) is not None:
+        return doctor_task_usage(repo, args.usage)
     findings = _repo_doctor_findings(repo)
     stale = installed_behind(Path.home())
     if stale:
@@ -1935,6 +1966,8 @@ def build_parser() -> argparse.ArgumentParser:
                                 help="also require Codex runtime readiness")
     doctor_harness.add_argument("--all", dest="all_harnesses", action="store_true",
                                 help="require both Claude and Codex runtime readiness")
+    doctor_harness.add_argument("--usage", metavar="TASK-ID",
+                                help="show receipt-linked routing and usage for one task without writing a report")
     p_doctor.add_argument("--drift", action="store_true",
                           help="print one line if the repo is behind the plugin seed, else nothing; "
                                "always exits 0 (used by the session-start hook)")

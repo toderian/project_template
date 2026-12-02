@@ -100,6 +100,7 @@ class Report(unittest.TestCase):
         self.ok("--usage", "TST-001")
         report = self.rep()
         self.assertIn("responses 2, input 140 (cached subset 130), cache writes 6, output 8", report)
+        self.assertIn("Observed request input tokens (Codex, implementer): p50 70, p95 70", report)
         self.assertIn("1/2 recorded dispatches with identified responses", report)
         self.assertIn("incomplete for 1 implementer", report)
         self.assertIn("Provider-reported cost: unknown", report)
@@ -149,6 +150,91 @@ class Report(unittest.TestCase):
         log(meta, payload(usage={"input_tokens": 0, "cached_input_tokens": True, "output_tokens": -1}))
         self.ok("TST-001", "--usage")
         self.assertIn("responses 1, input 0 (cached subset unknown), cache writes unknown, output unknown", self.rep())
+
+    def test_claude_root_usage_requires_matching_checkout_session_and_dispatch_window(self):
+        import re
+        sid = "0199aaaa-0000-7000-8000-000000000001"
+        checkout = str(self.repo.resolve())
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "claude")
+        base = pathlib.Path(self.env["CLAUDE_CONFIG_DIR"]) / "projects" / re.sub(r"[^A-Za-z0-9]", "-", checkout)
+        base.mkdir(parents=True)
+        path = base / f"{sid}.jsonl"
+        event = {"id": "review", "provider": "claude", "role": "reviewer", "status": "completed", "context": "fresh",
+                 "session": sid, "claude_session_id": sid, "dispatch_cwd": checkout,
+                 "started": "2026-01-05T00:00:01Z", "finished": "2026-01-05T00:00:03Z"}
+        def receipt(name, **changes):
+            self.put(f"_runs/TST-001/final/dispatches/{name}.json", json.dumps({**event, **changes}))
+        def record(key, **overrides):
+            return {"type": "assistant", "sessionId": sid, "cwd": checkout, "isSidechain": False,
+                    "timestamp": "2026-01-05T00:00:02Z", "requestId": "r-" + key,
+                    "message": {"id": "m-" + key, "role": "assistant", "model": "claude-test",
+                                "content": "private text", "usage": {"input_tokens": 0, "output_tokens": 2,
+                                "cache_read_input_tokens": 8, "cache_creation_input_tokens": 3}}, **overrides}
+        def log(*rows):
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        def report():
+            self.ok("TST-001", "--usage")
+            return self.rep()
+        receipt("fresh")
+        first = record("1")
+        log(first, first, record("foreign", sessionId="another"), record("side", isSidechain=True),
+            record("earlier", timestamp="2026-01-05T00:00:00Z"), record("later", timestamp="2026-01-05T00:02:00Z"),
+            record("other-repo", cwd="/other"), record("error", isApiErrorMessage=True), record("bad", requestId=None))
+        expected = "responses 1, uncached input 0, cache reads 8, cache writes 3, output 2"
+        result = report()
+        self.assertIn(expected, result)
+        self.assertIn("Observed request input tokens (Claude, reviewer): p50 11, p95 11", result)
+        self.assertIn("Claude usage incomplete for 1 reviewer", result)
+        self.assertNotIn("private text", result)
+        self.assertNotIn(sid, result)
+        def snapshot(output, reason):
+            msg = {**first["message"], "stop_reason": reason, "usage": {**first["message"]["usage"], "output_tokens": output}}
+            return {**first, "message": msg}
+        provisional, final = snapshot(1, None), snapshot(37, "end_turn")
+        for status in ("failed", "completed"):
+            receipt("fresh", status=status)
+            for block, output in ((provisional, "unknown"), (final, "37"), (first, "2")):
+                with self.subTest(status=status, output=output):
+                    log(block)
+                    self.assertIn(f"responses 1, uncached input 0, cache reads 8, cache writes 3, output {output};",
+                                  report())
+        for rows in ((provisional, final), (final, provisional)):
+            log(*rows)
+            self.assertIn("cache writes 3, output 37", report())
+        log(provisional, final, snapshot(38, "end_turn"))
+        self.assertIn("cache writes 3, output unknown", report())
+        boundary = {"type": "system", "subtype": "compact_boundary", "sessionId": sid, "cwd": checkout,
+                    "isSidechain": False, "timestamp": event["started"], "uuid": "boundary",
+                    "compactMetadata": {"trigger": "auto", "preTokens": 91, "postTokens": 8}}
+        log(boundary, {**first, "uuid": "child", "parentUuid": "boundary"})
+        self.assertIn("boundary-reported context 91 tokens before, 8 tokens after; next request input 11 tokens",
+                      report())
+        for fields in ({"started": "invalid"}, {"context": "unknown"}, {"claude_session_id": None},
+                       {"claude_session_id": "../file"}, {"dispatch_cwd": "/other"}, {"session": "returned-elsewhere"},
+                       {"context": "resumed", "requested_session": None}):
+            with self.subTest(fields=fields):
+                receipt("fresh", **fields)
+                self.assertIn("responses unknown, uncached input unknown", report())
+        # A genuine resume may count new IDs. Replayed records from before it, even restamped, stay unowned.
+        receipt("fresh", context="resumed", requested_session=sid)
+        log(record("replay", timestamp="2026-01-05T00:00:00Z"), record("replay"), first)
+        self.assertIn(expected, report())
+        receipt("fresh")
+        altered = {**first["message"], "usage": {**first["message"]["usage"], "input_tokens": True}}
+        log(first, {**first, "message": altered})
+        result = report()
+        self.assertIn("responses 1, uncached input unknown, cache reads 8, cache writes 3, output 2", result)
+        self.assertIn("0/1 identified responses with measured input", result)
+        log(first, record("other", requestId=first["requestId"]))
+        self.assertIn("responses unknown, uncached input unknown", report())
+        log(first)
+        receipt("second", id="repair", role="implementer")
+        self.assertEqual(report().count("responses unknown, uncached input unknown"), 2)
+        receipt("second", id="repair", role="implementer", claude_session_id=None)
+        outside = self.tmp / "outside.jsonl"
+        path.rename(outside)
+        path.symlink_to(outside)
+        self.assertEqual(report().count("responses unknown, uncached input unknown"), 2)
 
     def test_usage_withholds_unattributed_and_conflicting_receipts(self):
         def write(name, data):

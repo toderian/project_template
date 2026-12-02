@@ -118,9 +118,9 @@ CODEX_CYBER = "daybreak_blue"
 class State:
     """In-memory copy of `_runs/<ID>/state.md`; `save()` rewrites the whole file."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, text: str | None = None) -> None:
         self.path = path
-        lines = path.read_text(encoding="utf-8").split("\n")
+        lines = (path.read_text(encoding="utf-8") if text is None else text).split("\n")
         end = lines.index("---", 1)
         self.front: dict[str, str] = {}
         for line in lines[1:end]:
@@ -305,14 +305,24 @@ class Harness:
                 cmd += ["--resume", session]
             proc = self._sh(role, cmd, env=run_env, stdin=subprocess.DEVNULL)  # -p waits 3 s on an open stdin
             self._log(role, cmd, proc)
-            if proc.returncode != 0:
-                raise DispatchError(f"{role}: claude exited {proc.returncode}: {self._failure_reason(proc.stderr)}")
             try:
                 data = json.loads(proc.stdout)
             except json.JSONDecodeError:
-                return proc.stdout, None
+                data = None
+            unique_result = True
             if isinstance(data, list):
-                data = next((d for d in reversed(data) if d.get("type") == "result"), data[-1] if data else {})
+                results = [d for d in data if isinstance(d, dict) and d.get("type") == "result"]
+                unique_result = len(results) == 1
+                data = results[-1] if results else (data[-1] if data else {})
+            if unique_result and isinstance(data, dict) and data.get("type") == "result":
+                from task_usage import THREAD
+                observed = data.get("session_id")
+                if isinstance(observed, str) and THREAD.fullmatch(observed) and (not session or session == observed):
+                    self._last.usage.update(claude_session_id=observed, dispatch_cwd=str(self.repo.resolve()))
+            if proc.returncode != 0:
+                raise DispatchError(f"{role}: claude exited {proc.returncode}: {self._failure_reason(proc.stderr)}")
+            if not isinstance(data, dict):
+                return proc.stdout, None
             models = data.get("modelUsage")
             if isinstance(models, dict) and len(models) == 1:
                 self._last.usage["effective_model"] = next(iter(models))

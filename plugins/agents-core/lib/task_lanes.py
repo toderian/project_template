@@ -90,12 +90,11 @@ def planned_waves(r, state: State, todo: list[int]) -> list[str]:
     return out
 
 
-def lane_names(r, n: int) -> tuple[Path, str]:
+def lane_names(repo: Path, tid: str, n: int) -> tuple[Path, str]:
     """Worktree beside the repository and branch, from the validated task id and the phase number only."""
-    tid = r.task.taskid
     if not re.fullmatch(r"[A-Z][A-Z0-9]*-\d+", tid):
         raise RunError(f"{tid!r} is not a task id")
-    return r.repo.parent / f"{r.repo.name}-lane-{tid}-p{n}", f"at-lane/{tid}-p{n}"
+    return repo.parent / f"{repo.name}-lane-{tid}-p{n}", f"at-lane/{tid}-p{n}"
 
 
 # ---- recovery at the start of every run -------------------------------------------------------
@@ -136,11 +135,11 @@ def leftovers(r, state: State, todo: list[int]) -> set[int]:
     trees = {os.path.realpath(l[9:]) for l in r.git("worktree", "list", "--porcelain").stdout.splitlines() if l.startswith("worktree ")}
     refs = r.git("for-each-ref", "--format=%(refname)", f"refs/heads/at-lane/{tid}-p*").stdout
     nums = {int(x) for x in re.findall(rf"^refs/heads/at-lane/{re.escape(tid)}-p(\d+)$", refs, re.M)}
-    nums = {n for n in range(1, len(state.rows) + 1) if n in nums or os.path.realpath(lane_names(r, n)[0]) in trees}
+    nums = {n for n in range(1, len(state.rows) + 1) if n in nums or os.path.realpath(lane_names(r.repo, r.task.taskid, n)[0]) in trees}
     line = set(r.git("rev-list", "--first-parent", "HEAD").stdout.split()) if nums else set()
     held = set()
     for n in sorted(nums):
-        path, branch = lane_names(r, n)
+        path, branch = lane_names(r.repo, r.task.taskid, n)
         registered = os.path.realpath(path) in trees
         tip = r.git("rev-parse", "-q", "--verify", f"refs/heads/{branch}").stdout.strip()
         merged = state.row(n)[1] == "committed" and r.git("merge-base", "--is-ancestor", tip, "HEAD").returncode == 0
@@ -253,7 +252,7 @@ def run_wave(r, state: State, wave: list[int]) -> bool:
     log_at = {}  # phase -> size of the lane's driver.log as checked out (the committed copy)
     lanes = []  # (n, path, branch, lane runner, lane state, notes already in its state)
     for n in wave:
-        path, branch = lane_names(r, n)
+        path, branch = lane_names(r.repo, r.task.taskid, n)
         proc = r.git("worktree", "add", "-q", "-b", branch, str(path), base)
         if proc.returncode != 0:
             r.park(state, n, f"its lane could not be created at {path}: {last_line(proc)}")

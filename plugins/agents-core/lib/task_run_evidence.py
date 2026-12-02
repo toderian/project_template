@@ -35,8 +35,11 @@ def dispatch(directory, identity, invoke, *, role, provider, stage, phase, sessi
     write_json(path, event)
     def observations():
         reported = (metadata() or {}) if metadata else {}
-        if reported.get("codex_thread_id") and reported.get("dispatch_cwd"):
-            event.update(codex_thread_id=reported["codex_thread_id"], dispatch_cwd=reported["dispatch_cwd"])
+        link = {"codex": "codex_thread_id", "claude": "claude_session_id"}.get(provider)
+        if link and reported.get(link) and reported.get("dispatch_cwd"):
+            event.update({link: reported[link], "dispatch_cwd": reported["dispatch_cwd"]})
+            if provider == "claude" and session:
+                event["requested_session"] = session
         return reported
 
     start = time.monotonic()

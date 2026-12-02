@@ -85,6 +85,7 @@ at task brief AUTH-001 --phase 2      # one phase of a task as a self-contained 
 at task run-state init AUTH-001       # open the resume map for agents-core:execute-plan
 at task run AUTH-001 --check "make test"   # drive the whole execute-plan loop from a shell
 at task report AUTH-001               # morning report of a run: commits, decisions, parked questions (docs/tasks_manager/_reports/)
+at doctor --usage AUTH-001            # inspect routing and usage for one task without writing a report
 at task status                        # one line per open run: committed/total, current row, last note, last stop
 at run-guard status                   # what this session must finish before its turn may end (disarm: at run-guard disarm)
 at run-guard arm --watch --budget-usd 4 AUTH-001   # plus a watchdog that restarts the session if its process dies
@@ -113,11 +114,12 @@ short; `plugins/agents-core/skills/execute-plan/references/run-state.md` has the
   only for a task marked `Watch: on`, within recorded caps (`--max-resumes`, `--budget-usd`; bypass
   mode only with `--allow-bypass`). Those caps and the restarts used live in one record per run;
   `--until` and `--idle` (when to report a silent run) belong to one watcher and are not recorded.
-- `at task report <TASK-ID>` writes the morning report to `docs/tasks_manager/_reports/`: phases,
-  commits, `Decision:` / `Ruling:` lines, and what needs you first. Add `--usage` to include measured
-  Codex responses and tokens by role from receipt-linked local rollouts. Coverage counts dispatches
-  with identifiable responses. Missing receipts or usage records leave usage unknown. This option streams
-  each matched rollout through its full length, so read time depends on file size.
+- `at task report <TASK-ID>` writes the morning report to `docs/tasks_manager/_reports/`, with phases,
+  commits, decisions, rulings and open questions. Add `--usage` to see requested and observed routing,
+  response counts, token totals and p50/p95 input by role. `at doctor --usage <TASK-ID>` prints the
+  run's metrics without writing a file. Both commands read local Claude and Codex session records
+  linked to scripted dispatch receipts. Coverage counts dispatches with identifiable responses.
+  Missing receipts or measurements leave usage unknown. Each usage query scans the linked transcripts again.
 - `at task run` honours `After:` lines: a phase that fails is set aside and only its dependants are
   parked; the rest run. `--at-review-cap park|continue` says what happens at the review cap (default
   `park`; `continue` only in an unattended task and never with a critical finding), and exit code 4 means the run finished with parked rows. `--lanes N` (1-3) runs phases whose

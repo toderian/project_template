@@ -97,6 +97,18 @@ Start with recorded usage plus a configurable per-run budget. Meter by provider 
 
 **Acceptance.** A slow check and repeated status queries cause zero additional model calls. A changed failure reaches the worker once. Two parallel lanes competing for the last admission cannot both spend it. Restart reuses receipts and reservations. A final-review quota outage parks only the final gate.
 
+#### Session capacity for admitted translation and documentation tasks
+
+Keep the hub worker cap at three for the initial pilot. Two independent tasks may use two top-level Codex sessions concurrently within that cap. Count each task session once across all submitting chats and enforce its child limit separately. Test this with two distinct session IDs and isolated checkouts. The installed CLI supports separate `codex exec` processes, and the task driver already launches them. The supervisor still needs to track their ownership and resume the correct session.
+
+Defer any increase until provider selection holds on launch and resume, fresh workers receive a bounded brief, and routine status checks and waits run locally. Revisit the cap only if a measured maintenance run shows independent, eligible work waiting specifically for a session slot. Record that queue time alongside total usage per accepted task.
+
+Extend the existing profile worker registry to account for each task's owner and each provider session's child slots. Record the observed scope of a limit and whether it includes the coordinator. Keep an unknown provider limit visible. A parent slot, a child slot, a worktree, a test lease and a provider budget constrain different resources. Check each before dispatch.
+
+Reuse a session for a compatible follow-up on the same task and role. Start a fresh task session from its checkpoint for independent ready work when profile capacity and budget permit. Give an independent reviewer a fresh evidence brief. A provider capacity refusal leaves the work queued until capacity changes. Park an owner-blocked task after its workers finish and persist its wake condition. Reclaim its execution capacity only after confirming the old worker has stopped. Re-read the current queue decision before resuming so a stale checkpoint cannot re-open an answered question.
+
+Verify with two translation tasks and one documentation task competing for two profile slots, using a fake provider with a separate child limit. Close chat, block one task on its owner, and make a child finish during restart. The independent task should start once, the review should get its own brief, and the blocked task should resume once on its answer. Assert one writable owner per task, no fallback provider and zero model calls during unchanged waits. Compare elapsed time and total input per accepted task against serial execution before increasing the real cap.
+
 ### 3. Prove savings, then change defaults
 
 After the baseline, develop the three lanes in parallel. Land the validator fix before relying on its receipts, then prioritize empty waits and duplicate handoff checks. Remeasure with task-scoped workers before promoting a smaller compaction window. Use the same translation and accessibility fixtures, including one seeded defect that the independent reviewer must catch. Pin the task, starting revision, model/effort per provider, tools, review requirements and output checks. Compare legacy, routing only, earlier compaction only, deterministic bookkeeping only, and the combined path. Use offline replays and fake CLIs first. For live comparison, run matched short and long cases with a preset spend ceiling, record cache warmth, and stop if the ceiling is reached. Publish the sample size and dispersion; an inconclusive trial leaves defaults in pilot.

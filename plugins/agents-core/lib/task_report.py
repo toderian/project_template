@@ -6,7 +6,7 @@ a section "Commits since REV" (`REV..HEAD`, first-parent, leaving out commits th
 `_reports/`), which depends on HEAD by request. <date> is the commit date of `base_rev` (for an archived
 task without a run directory: the `Base: <rev>` line of its completion summary, else `--since`; with
 neither, exit 2). No clock, no absolute paths, git config neutralised: a rerun is byte-identical.
-With `--usage`, the result also depends on locally available Codex response records linked to dispatch receipts.
+With `--usage`, the result also depends on locally available provider response records linked to dispatch receipts.
 Exit 0 on success, 2 on usage, input or filesystem errors. Imported by lib/at.py.
 
 `at task status [<ID>...]` (status_main) prints one line per open run, with no model call: every state.md
@@ -25,8 +25,8 @@ from __future__ import annotations
 import os
 import json
 import hashlib
+import math
 from collections import Counter
-from datetime import datetime
 import re
 import stat
 import subprocess
@@ -34,7 +34,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+from task_report_inputs import activity_inputs, task_state
 from task_run import State
+from task_usage import THREAD, timestamp
 
 TASKS = "docs/tasks_manager"
 REPORTS = f"{TASKS}/_reports"
@@ -237,60 +239,117 @@ def live_commits(repo, taskid, st, targets=None):
     return ordered
 
 
-def activity(run, with_usage=False):
+def dispatch_checkout(repo, state, stage, event):
+    """Match the launch path against this run, including a recorded, since-removed parallel lane."""
+    from task_lanes import lane_names
+
+    cwd = event.get("dispatch_cwd")
+    phase = event.get("phase")
+    if phase is not None:
+        if type(phase) is not int or stage != (f"phase-{phase}" if phase else "final"):
+            return None
+        if phase and str(phase) not in {row[0] for row in state.rows}:
+            return None
+    elif stage != "final" and stage not in {f"phase-{row[0]}" for row in state.rows}:
+        return None
+    if cwd == str(repo):
+        return repo, None
+    if not phase:
+        return None
+    lane, branch = lane_names(repo, state.front["task"], phase)
+    prefix = f"Note: lane phase {phase}:"
+    notes = {line for line in state.ledger if line.startswith(prefix)}
+    if (cwd != str(lane) or lane.is_symlink()
+            or notes != {f"{prefix} worktree {lane}, branch {branch}"}):
+        return None
+    if lane.exists():
+        try:
+            if (not (lane / ".git").is_file() or (lane / ".git").is_symlink()
+                    or git(lane, "rev-parse", "--path-format=absolute", "--git-common-dir") !=
+                    git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+                    or git(lane, "symbolic-ref", "--short", "HEAD").strip() != branch
+                    or git(lane, "rev-parse", "--show-toplevel").strip() != str(lane)):
+                return None
+        except ReportError:
+            return None
+    return lane, branch
+
+
+def activity(run, with_usage=False, repo=None, state=None):
     """Portable figures derived from unique reservations; report bodies and provider prompts stay private."""
     events = {}
     missing_ids, conflicts = 0, set()
-    for entry in sorted(run.glob("*/dispatches/*.json")):
-        data = json.loads(entry.read_text())
+    checkouts = {}
+    dispositions = Counter()
+    for kind, stage, name, data in activity_inputs(run):
+        if kind == "disposition":
+            for ruling in data:
+                dispositions[ruling["status"]] += 1
+            continue
         key = data.get("id") if isinstance(data, dict) else None
         if with_usage:
             if not isinstance(key, str) or not key.strip():
                 missing_ids += 1
                 continue
+            for field in ("role", "provider", "status", "requested_model", "requested_effort",
+                          "effective_model", "effective_effort", "context"):
+                if data.get(field) is not None and not isinstance(data[field], str):
+                    raise ReportError(f"invalid {field} in dispatch receipt {name}")
+            checkout = dispatch_checkout(repo, state, stage, data)
             if key in events:
-                if json.dumps(data, sort_keys=True) != json.dumps(events[key], sort_keys=True):
+                if checkouts[key] != checkout or json.dumps(data, sort_keys=True) != json.dumps(events[key], sort_keys=True):
                     conflicts.add(key)
                 continue
+            checkouts[key] = checkout
         if key:
             events[key] = data
 
     usage = []
     coverage_unknown = bool(missing_ids or conflicts)
     if with_usage:
-        from task_usage import codex_usage
+        from task_usage import claude_usage, codex_usage
         for key in conflicts:
             del events[key]
         if coverage_unknown:
             usage.append(f"Dispatch coverage unknown: {missing_ids} receipt file(s) without a usable dispatch ID, "
                          f"{len(conflicts)} dispatch ID(s) with conflicting receipts. Their role, tokens and cost are unattributed.")
-        usage.extend(codex_usage(events.values(), coverage_unknown))
+        usage.extend(codex_usage(events.values(), coverage_unknown, checkouts))
+        usage.extend(claude_usage(events.values(), coverage_unknown, checkouts))
+        usage.append("Codex compaction measurements unknown (no verified boundary).")
+        usage.append("Coverage includes receipt-linked scripted dispatches. Native sessions, child sessions and shared "
+                     "coordinator overhead have unknown usage.")
+        if not any(event.get("gate") == "final" and event.get("role") in ("reviewer", "security-auditor", "spec-validator")
+                   for event in events.values()):
+            usage.append("Final review usage unknown (no verified final review receipt).")
     if not events:
         if with_usage:
             usage.append("Provider-reported cost: unknown (no verifiable dispatch receipts).")
         return usage
-    starts, ends, roles, statuses, dispositions = [], [], Counter(), Counter(), Counter()
+    starts, ends, roles, statuses = [], [], Counter(), Counter()
     seconds, timed, costs = Counter(), Counter(), []
     routing = Counter()
     for data in events.values():
-        role = data.get("role", "unknown")
+        role = data.get("role") or "unknown"
         roles[role] += 1
-        statuses[data.get("status", "unknown")] += 1
+        statuses[data.get("status") or "unknown"] += 1
         duration = data.get("elapsed_seconds")
-        if isinstance(duration, (int, float)):
+        if type(duration) in (int, float) and duration >= 0 and math.isfinite(duration):
             seconds[role] += duration
             timed[role] += 1
-        if data.get("started"):
-            starts.append(datetime.fromisoformat(data["started"]))
-        if data.get("finished"):
-            ends.append(datetime.fromisoformat(data["finished"]))
-        if isinstance(data.get("cost_usd"), (int, float)):
-            costs.append(data["cost_usd"])
-        routing[(role, data.get("provider"), data.get("requested_model"), data.get("requested_effort"),
-                 data.get("effective_model"), data.get("effective_effort"), data.get("context"))] += 1
-    for entry in sorted(run.glob("phase-*/disposition-*.json")):
-        for ruling in json.loads(entry.read_text()):
-            dispositions[ruling["status"]] += 1
+        start, end = (timestamp(data.get(key)) for key in ("started", "finished"))
+        if start is not None and end is not None and start <= end:
+            starts.append(start)
+            ends.append(end)
+        price = data.get("cost_usd")
+        if type(price) in (int, float) and price >= 0 and math.isfinite(price):
+            costs.append(price)
+        provider = data.get("provider")
+        link = {"codex": "codex_thread_id", "claude": "claude_session_id"}.get(provider)
+        session = data.get(link)
+        observed = provider if link and isinstance(session, str) and THREAD.fullmatch(session) else None
+        routing[(role, provider, data.get("requested_model"), data.get("requested_effort"),
+                 data.get("effective_model"), data.get("effective_effort"), data.get("context"),
+                 observed if with_usage else None)] += 1
     pairs = lambda counts: ", ".join(f"{key}={value}" for key, value in sorted(counts.items()))
     elapsed = (f"{(max(ends) - min(starts)).total_seconds():.1f}s"
                if len(starts) == len(ends) == len(events) else "unknown")
@@ -302,11 +361,14 @@ def activity(run, with_usage=False):
     cost = f"${sum(costs):.4f}" if costs else "unknown"
     if coverage_unknown:
         lines.append(f"Provider-reported cost: total unknown; verified subtotal {cost} across {len(costs)} priced dispatch(es).")
+    elif with_usage and 0 < len(costs) < len(events):
+        lines.append(f"Provider-reported cost: total unknown; verified subtotal {cost}; coverage {len(costs)}/{len(events)} dispatches.")
     else:
         lines.append(f"Provider-reported cost: {cost}; coverage {len(costs)}/{len(events)} dispatches.")
     for route, count in sorted(routing.items(), key=lambda item: str(item[0])):
-        role, provider, req_model, req_effort, model, effort, context = [str(x or "unknown") for x in route]
-        lines.append(f"Routing: {role} on {provider}: {count} {context}, requested {req_model}/{req_effort}, "
+        role, provider, req_model, req_effort, model, effort, context, observed = [str(x or "unknown") for x in route]
+        selection = f"requested provider {provider}, observed provider {observed}" if with_usage else f"on {provider}"
+        lines.append(f"Routing: {role} {selection}: {count} {context}, requested {req_model}/{req_effort}, "
                      f"effective {model}/{effort}.")
     if dispositions:
         lines.append(f"Review findings: {pairs(dispositions)} (observations across repair waves).")
@@ -395,21 +457,19 @@ def archive_evidence(repo, taskid):
 
 def build(repo: Path, taskid: str, since_arg: str | None, with_usage: bool = False) -> tuple[str, str]:
     """Return (file name, content) for one task."""
-    path, archived, both = find_task(repo, taskid)
     sp = repo / TASKS / "_runs" / taskid / "state.md"
-    if path is None and not sp.is_file():
+    try:
+        st = task_state(sp, taskid)
+    except (ValueError, IndexError) as exc:
+        raise ReportError(f"{taskid}: unreadable run state ({exc})") from None
+    path, archived, both = find_task(repo, taskid)
+    if path is None and st is None:
         raise ReportError(f"{taskid}: no task file and no run state")
-    if not sp.is_file() and not archived:
+    if st is None and not archived:
         raise ReportError(f"{taskid}: no run state and the task is not archived")
     text = path.read_text(encoding="utf-8", errors="replace") if path else ""
     m = re.search(r"^## Completion summary[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
     summary = [clean(x) for x in m.group(1).split("\n")] if m else []
-    st = None
-    if sp.is_file():
-        try:
-            st = State(sp)
-        except (ValueError, IndexError) as exc:
-            raise ReportError(f"{taskid}: unreadable run state ({exc})") from None
     rows = st.rows if st else []
     if any(len(r) < 8 for r in rows):
         raise ReportError(f"{taskid}: unreadable run state (a phase row has fewer than 8 cells)")
@@ -482,11 +542,12 @@ def build(repo: Path, taskid: str, since_arg: str | None, with_usage: bool = Fal
     if reviews:
         out += ["", "## Archived review evidence", "", *[f"- {line}" for line in reviews]]
     if st:
-        metrics = activity(sp.parent, with_usage)
+        metrics = activity(sp.parent, with_usage, repo, st)
     else:
         metrics = [line.removeprefix("Run metric: ") for line in summary if line.startswith("Run metric: ")]
         if with_usage:
             metrics.append("Codex usage unknown (no live dispatch receipts).")
+            metrics.append("Claude usage unknown (no live dispatch receipts).")
             if not any(line.startswith("Provider-reported cost:") for line in metrics):
                 metrics.append("Provider-reported cost: unknown (no archived cost metric).")
     limits = budget(repo, taskid)

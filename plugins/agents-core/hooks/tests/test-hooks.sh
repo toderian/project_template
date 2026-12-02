@@ -1445,8 +1445,9 @@ check "typed: a pending merge without the Awaiting merge: line keeps the task op
 # supervised sessions (AGENTS_SUPERVISOR set): the stop is also an event, and `WAITING supervisor: <id>` parks the
 # session, but only as the last line, with an open request of a registered worker, and when the event was written
 SUP_DIR="${WORKDIR}/sup"; SUP_EVENTS="${SUP_DIR}/p1/events.jsonl"; SS=sess-sup-01
-sup_hook() { guard_payload "$SS" "$1" | AGENTS_SUPERVISOR="${SUPV-p1}" AGENTS_SUP_DIR="${SUP_DIR}" AGENTS_SUP_TASK=GRD-001 \
-  AGENTS_NOTIFY_CMD="${NOTE_CMD}" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "${BASH_BIN}" "${GUARD_HOOK}" >/dev/null 2>&1; echo $?; }
+sup_hook_command() { AGENTS_SUPERVISOR="${SUPV-p1}" AGENTS_SUP_DIR="${SUP_DIR}" AGENTS_SUP_TASK=GRD-001 \
+  AGENTS_NOTIFY_CMD="${NOTE_CMD}" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" "${BASH_BIN}" "${GUARD_HOOK}" >/dev/null 2>&1; }
+sup_hook() { guard_payload "$SS" "$1" | sup_hook_command; echo $?; }
 sup_py() { AGENTS_SUP_DIR="${SUP_DIR}" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import sup_state as s; import lease; exec(sys.argv[2])' "${HOOKS_DIR}/../lib" "$1"; }
 sup_kinds() { jq -r '.kind + ":" + (.status // "")' "${SUP_EVENTS}" 2>/dev/null | tr '\n' ' '; }
 sup_row_state() { jq -r '.[0] | .state + " " + (.waiting_for // "-")' "${SUP_DIR}/p1/workers.json"; }
@@ -1520,14 +1521,18 @@ check "guard: a Run: WAITING supervisor that could not park is an ordinary WAITI
   "$(sup_hook 'Run: WAITING supervisor: Q1') $(status_of "${SS}" kind) $(status_of "${SS}" text)"
 chmod 700 "${SUP_DIR}/p1"
 sup_fresh
-( sup_py "
-import fcntl, time
-with open(str(s.profile_dir('p1') / 'lock'), 'a+') as fh:
-    fcntl.flock(fh, fcntl.LOCK_EX); time.sleep(7)" ) & HOLDER=$!
-sleep 0.7; T0=$(date +%s)
-check "guard: a held profile lock does not park the stop" "2 [] running -" "$(sup_hook 'WAITING supervisor: Q1') [$(sup_kinds)] $(sup_row_state)"
-check "guard: the wait for a held lock is bounded" 1 "$([ $(( $(date +%s) - T0 )) -le 6 ] && echo 1 || echo 0)"
-wait "${HOLDER}"
+# Hold the lock until the invocation returns, independent of the test scheduler.
+guard_payload "${SS}" 'WAITING supervisor: Q1' > "${WORKDIR}/held-lock.json"
+exec 9>>"${SUP_DIR}/p1/lock"
+python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' || exit 1
+T0=$(date +%s)
+lock_result=0
+sup_hook_command timeout -k 1 9 < "${WORKDIR}/held-lock.json" 9>&- || lock_result=$?
+lock_elapsed=$(( $(date +%s) - T0 ))
+exec 9>&-
+case "${lock_result}" in 124|137) lock_result="hook exceeded its 9s fixture deadline";; esac
+check "guard: a held profile lock does not park the stop" "2 [] running -" "${lock_result} [$(sup_kinds)] $(sup_row_state)"
+check "guard: the wait for a held lock is bounded" 1 "$([ "${lock_elapsed}" -le 6 ] && echo 1 || echo 0)"
 # no `timeout` on PATH (stock macOS): the event is still written, bounded inside python
 NOTIMEOUT="${WORKDIR}/no-timeout-bin"; rm -rf "${NOTIMEOUT}"; mkdir -p "${NOTIMEOUT}"
 for f in /usr/bin/* /bin/*; do [ "${f##*/}" = timeout ] || ln -sf "${f}" "${NOTIMEOUT}/${f##*/}" 2>/dev/null; done
