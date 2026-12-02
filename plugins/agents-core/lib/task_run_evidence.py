@@ -33,15 +33,22 @@ def dispatch(directory, identity, invoke, *, role, provider, stage, phase, sessi
              "effective_model": None, "effective_effort": None, "context": "resumed" if session else "fresh",
              "status": "reserved", "started": stamp()}
     write_json(path, event)
+    def observations():
+        reported = (metadata() or {}) if metadata else {}
+        if reported.get("codex_thread_id") and reported.get("dispatch_cwd"):
+            event.update(codex_thread_id=reported["codex_thread_id"], dispatch_cwd=reported["dispatch_cwd"])
+        return reported
+
     start = time.monotonic()
     try:
         reply, new_session = invoke()
     except Exception as exc:
+        observations()
         event.update(status="failed", error=str(exc), elapsed_seconds=time.monotonic() - start, finished=stamp())
         write_json(path, event)
         raise
     if metadata:
-        reported = metadata() or {}
+        reported = observations()
         for field in ("effective_model", "effective_effort", "cost_usd"):
             event[field] = reported.get(field)
     event.update(status="completed", reply=reply, session=new_session, elapsed_seconds=time.monotonic() - start, finished=stamp())

@@ -52,6 +52,20 @@ class TaskRun(unittest.TestCase):
         self.assertIn("Note: Phase 1 fix 1: code net +51 (phase1.py +51)", s); self.assertIn("Note: Phase 1 fix 3: code net +51", s)
         self.assertTrue((tmp / "docs/tasks_manager/_runs/TST-003/phase-1/size-fix-3.md").exists())
         self.assertTrue(all("|size" in c for c in calls if c.startswith("reviewer|quality")), calls)
+    def test_codex_success_and_failure_preserve_provider_thread_in_dispatch_receipt(self):
+        thread = "0199aaaa-0000-7000-8000-000000000001"
+        for scenario, status in (("pass", "completed"), ("codex-failed", "failed")):
+            with self.subTest(scenario=scenario):
+                tmp = repo()
+                self.addCleanup(shutil.rmtree, tmp, True)
+                p = run(tmp, "--phase", "1", scenario=scenario, harness="codex", parent_env={"FAKE_CODEX_THREAD": thread})
+                self.assertEqual(p.returncode == 0, status == "completed", p.stdout + p.stderr)
+                receipts = [json.loads(path.read_text()) for path in (tmp / STATE).parent.glob("phase-1/dispatches/*.json")]
+                impl = next(receipt for receipt in receipts if receipt["role"] == "implementer")
+                self.assertEqual((impl["codex_thread_id"], impl["status"]), (thread, status))
+                self.assertEqual(impl["dispatch_cwd"], str(tmp.resolve()))
+                self.assertFalse(any("codex_thread_id" in row for row in receipts if row["role"] != "implementer"))
+
     def test_codex_harness_uses_fresh_dispatch_and_read_only_reviews(self):
         tmp = repo(); p = run(tmp, "--phase", "1", scenario="fail-once", harness="codex"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         calls = (tmp.parent / (tmp.name + ".calls")).read_text()

@@ -29,6 +29,10 @@ if argv[-2:] == ["sandbox", "status"]:
     print('{"enabled":true,"strictMode":true}'); sys.exit(0)
 
 codex = argv[:1] == ["exec"]
+if codex and role == "implementer" and os.environ.get("FAKE_CODEX_THREAD"):
+    print(f"OpenAI Codex v0.173.0\n--------\nsession id: {os.environ['FAKE_CODEX_THREAD']}\n--------", file=sys.stderr)
+    if scenario == "codex-failed":
+        sys.exit(1)
 def claude_prompt(argv):
     # Parse like the real CLI: options with values consume exactly one argument each
     # (tool lists are comma-joined, so a space-separated list here would be a driver bug);

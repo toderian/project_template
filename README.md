@@ -114,7 +114,10 @@ short; `plugins/agents-core/skills/execute-plan/references/run-state.md` has the
   mode only with `--allow-bypass`). Those caps and the restarts used live in one record per run;
   `--until` and `--idle` (when to report a silent run) belong to one watcher and are not recorded.
 - `at task report <TASK-ID>` writes the morning report to `docs/tasks_manager/_reports/`: phases,
-  commits, `Decision:` / `Ruling:` lines, and what needs you first.
+  commits, `Decision:` / `Ruling:` lines, and what needs you first. Add `--usage` to include measured
+  Codex responses and tokens by role from receipt-linked local rollouts. Coverage counts dispatches
+  with identifiable responses. Missing receipts or usage records leave usage unknown. This option streams
+  each matched rollout through its full length, so read time depends on file size.
 - `at task run` honours `After:` lines: a phase that fails is set aside and only its dependants are
   parked; the rest run. `--at-review-cap park|continue` says what happens at the review cap (default
   `park`; `continue` only in an unattended task and never with a critical finding), and exit code 4 means the run finished with parked rows. `--lanes N` (1-3) runs phases whose

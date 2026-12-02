@@ -330,7 +330,8 @@ class Harness:
         out_file = self.log.parent / f"last-message-{role}-{uuid.uuid4().hex[:8]}.txt"  # parallel reviewers share a role
         # Retain the owner's persisted hook trust. The filesystem sandbox and denied escalation
         # apply independently of hook availability. Workers have no reason to launch other agents.
-        cmd = [self.driver_cmd or "codex", "exec", "-C", str(self.repo),
+        dispatch_cwd = str(self.repo.resolve())
+        cmd = [self.driver_cmd or "codex", "exec", "-C", dispatch_cwd,
                "--sandbox", "workspace-write" if writable else "read-only", "-c", 'approval_policy="never"',
                "--ignore-rules", "--disable", "apps", "--disable", "multi_agent", "--disable", "multi_agent_v2",
                "-c", "sandbox_workspace_write.writable_roots=[]", *self._codex_tools(run_env), "-o", str(out_file), "-m", model or CODEX_MODEL]
@@ -339,10 +340,16 @@ class Harness:
         cmd += ["--cyber-access-program", CODEX_CYBER, "-"]
         proc = self._sh(role, cmd, input=system + "\n\n---\n\n" + prompt, env=run_env)
         self._log(role, cmd, proc)
+        # Only the delimited startup banner identifies the provider thread. A response
+        # can repeat the same labels in its text. Preserve the link even on a failed exit.
+        preamble, _, rest = proc.stderr.partition("\n--------\n")
+        header, closed, _ = rest.partition("\n--------\n")
+        if closed and re.search(r"^OpenAI Codex v[\w.-]+\s*\Z", preamble, re.M):
+            thread = re.search(r"^session id: ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$", header, re.M)
+            if thread:
+                self._last.usage.update(codex_thread_id=thread[1], dispatch_cwd=dispatch_cwd)
         if proc.returncode != 0:
             raise DispatchError(f"{role}: codex exited {proc.returncode}: {self._failure_reason(proc.stderr)}")
-        # The startup banner names resolved settings. A missing banner leaves them unknown.
-        header = proc.stderr.partition("--------")[2].partition("--------")[0]
         for label, field in (("model", "effective_model"), ("reasoning effort", "effective_effort")):
             match = re.search(rf"^{label}: ([\w.-]+)$", header, re.M)
             if match:

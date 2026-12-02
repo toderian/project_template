@@ -1,4 +1,4 @@
-import os, shutil, subprocess, tempfile, unittest, pathlib
+import json, os, shutil, subprocess, tempfile, unittest, pathlib
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 AT = ROOT / "plugins/agents-core/bin/at"
 TM = "docs/tasks_manager"
@@ -62,6 +62,186 @@ class Report(unittest.TestCase):
         self.ok("TST-001"); self.assertEqual(before, self.reports())
         self.g("add", "-A"); self.g("commit", "-qm", "chore: report with state")   # report + state.md in one commit
         self.ok("TST-001"); self.assertEqual(before, self.reports())
+    def test_opt_in_codex_usage_counts_only_identified_owned_responses_in_dispatch_window(self):
+        thread = "0199aaaa-0000-7000-8000-000000000001"
+        time = "2026-01-05T00:00:02Z"
+        home = self.tmp / "codex"
+        self.env["CODEX_HOME"] = str(home)
+        day = home / "sessions/2026/01/05"
+        day.mkdir(parents=True)
+        path = day / f"rollout-synthetic-{thread}.jsonl"
+        meta = {"type": "session_meta", "payload": {"id": thread, "source": "exec", "thread_source": "user",
+                                                    "cwd": str(self.repo)}}
+        record = {"type": "token_usage_record", "timestamp": time, "payload": {
+            "thread_id": thread, "response_id": "one",
+            "usage": {"input_tokens": 70, "cached_input_tokens": 65, "cache_write_input_tokens": 3, "output_tokens": 4},
+            "thread_token_usage": {"input_tokens": 900}, "turn_token_usage": {"input_tokens": 800}}}
+        def log(*records):
+            path.write_text("".join(json.dumps(r) + "\n" for r in records))
+        def payload(**fields):
+            return {**record, "payload": {**record["payload"], **fields}}
+        def receipt(name, **fields):
+            data = {"id": name, "provider": "codex", "role": "implementer", "context": "fresh",
+                    "dispatch_cwd": str(self.repo.resolve()),
+                    "started": "2026-01-05T00:00:00Z", "finished": "2026-01-05T00:00:04Z", **fields}
+            self.put(f"_runs/TST-001/phase-1/dispatches/{name}.json", json.dumps(data))
+        legacy = {"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "last_token_usage": {"input_tokens": 70}, "total_token_usage": {"input_tokens": 1000}}}}
+        log(meta, record, record, legacy, payload(response_id="two"), payload(thread_id="parent"),
+            {**payload(response_id="resumed"), "timestamp": "2026-01-05T01:00:00Z"},
+            {"type": "response_item", "payload": {"text": "PRIVATE BODY"}}, payload(response_id=None))
+        self.ok("TST-001", "--usage")
+        self.assertIn("Codex usage unknown (no recorded Codex dispatches)", self.rep())
+        receipt("first", codex_thread_id=thread, status="completed")
+        receipt("duplicate", id="first", codex_thread_id=thread, status="completed")
+        receipt("failed", status="failed")
+        self.ok("TST-001")
+        self.assertNotIn("Observed Codex usage", self.rep())
+        self.ok("--usage", "TST-001")
+        report = self.rep()
+        self.assertIn("responses 2, input 140 (cached subset 130), cache writes 6, output 8", report)
+        self.assertIn("1/2 recorded dispatches with identified responses", report)
+        self.assertIn("incomplete for 1 implementer", report)
+        self.assertIn("Provider-reported cost: unknown", report)
+        self.assertNotIn("PRIVATE BODY", report)
+        self.assertNotIn(thread, report)
+        # Reused links must never charge a response to two overlapping reservations.
+        receipt("overlap", codex_thread_id=thread, role="reviewer", status="failed")
+        self.ok("TST-001", "--usage")
+        self.assertEqual(self.rep().count("responses unknown, input unknown"), 2)
+        log(meta, legacy)
+        self.ok("TST-001", "--usage")
+        self.assertEqual(self.rep().count("responses unknown, input unknown"), 2)
+        # A local link must identify a regular rollout under the expected directory.
+        outside = self.tmp / "elsewhere.jsonl"
+        log(meta, record)
+        path.rename(outside)
+        path.symlink_to(outside)
+        receipt("overlap", status="failed")
+        self.ok("TST-001", "--usage")
+        self.assertIn("0/3 recorded dispatches with identified responses", self.rep())
+        path.unlink()
+        log({"type": "session_meta", "payload": {"id": "different-thread"}}, record)
+        self.ok("TST-001", "--usage")
+        self.assertIn("0/3 recorded dispatches with identified responses", self.rep())
+        for fields in ({"source": "cli"}, {"source": None}, {"thread_source": "subagent"}, {"thread_source": None},
+                       {"parent_thread_id": "parent"}, {"forked_from_id": "parent"},
+                       {"cwd": str(self.tmp / "different-repo")}, {"cwd": None}):
+            with self.subTest(session_meta=fields):
+                log({**meta, "payload": {**meta["payload"], **fields}}, record)
+                self.ok("TST-001", "--usage")
+                self.assertIn("0/3 recorded dispatches with identified responses", self.rep())
+        log(meta, record)
+        for fields in ({"session": thread}, {"codex_thread_id": thread, "dispatch_cwd": None}):
+            with self.subTest(receipt=fields):
+                receipt("first", status="completed", **fields)
+                receipt("duplicate", id="first", status="completed", **fields)
+                self.ok("TST-001", "--usage")
+                self.assertIn("0/3 recorded dispatches with identified responses", self.rep())
+        receipt("first", codex_thread_id=thread, status="completed")
+        receipt("duplicate", id="first", codex_thread_id=thread, status="completed")
+        later = "2026-01-05T01:00:00Z"
+        log(meta, record, {**payload(response_id=None), "timestamp": later},
+            {**record, "payload": {}, "timestamp": later})
+        self.ok("TST-001", "--usage")
+        self.assertIn("responses 1, input 70 (cached subset 65)", self.rep())
+        self.assertNotIn("Codex usage incomplete", self.rep())
+        log(meta, payload(usage={"input_tokens": 0, "cached_input_tokens": True, "output_tokens": -1}))
+        self.ok("TST-001", "--usage")
+        self.assertIn("responses 1, input 0 (cached subset unknown), cache writes unknown, output unknown", self.rep())
+
+    def test_usage_withholds_unattributed_and_conflicting_receipts(self):
+        def write(name, data):
+            self.put(f"_runs/TST-001/phase-1/dispatches/{name}.json", json.dumps(data))
+        verified = {"id": "ok", "role": "implementer", "provider": "codex", "cost_usd": 1.5, "status": "completed"}
+        failed = {"role": "reviewer", "provider": "codex", "cost_usd": 20, "status": "failed"}
+        conflict = {**failed, "id": "ambiguous"}
+        other = {**conflict, "role": "coordinator", "cost_usd": 50}
+        write("verified", verified)
+        write("copy", verified)
+        write("missing-id", failed)
+        write("a", conflict)
+        write("b", other)
+        self.ok("TST-001", "--usage")
+        report = self.rep()
+        self.assertIn("1 receipt file(s) without a usable dispatch ID, 1 dispatch ID(s) with conflicting receipts", report)
+        self.assertIn("Verified dispatches: 1 (completed=1)", report)
+        self.assertIn("Provider-reported cost: total unknown; verified subtotal $1.5000", report)
+        self.assertIn("0 verified dispatch(es) with identified responses; total coverage unknown", report)
+        self.assertNotIn("Routing: reviewer", report)
+        self.assertNotIn("Routing: coordinator", report)
+        self.assertNotIn("Observed Codex usage (reviewer)", report)
+        self.assertNotIn("Observed Codex usage (coordinator)", report)
+        write("a", other)
+        write("b", conflict)
+        self.ok("TST-001", "--usage")
+        self.assertEqual(self.rep(), report)
+        # When only ambiguous evidence remains, the report must still describe the coverage gap.
+        for name in ("verified", "copy"):
+            (self.repo / TM / "_runs/TST-001/phase-1/dispatches" / f"{name}.json").unlink()
+        self.ok("TST-001", "--usage")
+        self.assertIn("Codex usage unknown (no verifiable Codex dispatch receipts)", self.rep())
+        self.assertIn("Dispatch coverage unknown", self.rep())
+        self.assertIn("Provider-reported cost: unknown", self.rep())
+
+    def test_qualified_phase_commits_survive_report_and_archive_without_task_subjects(self):
+        def git(code, *args):
+            return subprocess.check_output(["git", "-C", str(code), "-c", "user.name=t", "-c", "user.email=t@t",
+                                            *args], env=self.env, text=True).strip()
+
+        def archive():
+            return subprocess.run([str(AT), "task", "archive-evidence", "TST-001"], cwd=self.repo,
+                                  env=self.env, capture_output=True, text=True)
+
+        first, second = self.tmp / "one", self.tmp / "two"
+        base = self.g("rev-parse", "HEAD").stdout.strip()
+        git(self.repo, "clone", "-q", str(self.repo), str(first))
+        git(first, "commit", "-qm", "shared change", "--allow-empty")
+        shared = git(first, "rev-parse", "--short", "HEAD")
+        git(self.repo, "clone", "-q", str(first), str(second))
+        git(second, "commit", "-qm", "second only", "--allow-empty")
+        specific = git(second, "rev-parse", "--short", "HEAD")
+        (self.repo / ".local").mkdir()
+        (self.repo / ".local/repos.map").write_text(f"alpha: {first}\nbeta: {second}\n")
+        path = self.repo / TM / "_todos/TST-001-F_a.md"
+        path.write_text(path.read_text().replace("| Status |", "| Repos | alpha, beta |\n| Status |")
+                        + "\n## Completion summary\nDone.\n")
+        notes = f"Note: Code base alpha {base}\nNote: Code base beta {base}"
+        refs = [f"beta@{shared}", f"alpha@{shared}", f"beta@{specific}"]
+        self.state("TST-001", [row(n, "committed", ref) for n, ref in enumerate(refs, 1)], notes, base)
+        report = self.repo / self.ok("TST-001").stdout.strip()
+        lines = [line for line in report.read_text().split("## Commits\n", 1)[1].splitlines() if line.startswith("- ")]
+        self.assertEqual(lines[:3], [f"- {refs[0]} shared change", f"- {refs[1]} shared change",
+                                     f"- {refs[2]} second only"])
+        archived = archive()
+        self.assertEqual(archived.returncode, 0, archived.stderr)
+        self.assertEqual([line for line in path.read_text().splitlines() if line.startswith("Commit: ")],
+                         ["Commit: " + ref.replace("@", " ") for ref in refs])
+
+        # Morning reporting needs only the checkouts named by the rows. Closeout checks all declared repos.
+        complete = path.read_text()
+        path.write_text(complete.replace("| Repos | alpha, beta |", "| Repos | alpha, beta, unused |"))
+        mixed = [*refs, self.sha1]
+        self.state("TST-001", [row(n, "committed", ref) for n, ref in enumerate(mixed, 1)], notes, base)
+        self.ok("TST-001")
+        commits = report.read_text().split("## Commits\n", 1)[1]
+        for ref in mixed:
+            self.assertIn(f"- {ref} ", commits)
+        refused = archive()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("unused", refused.stderr)
+        self.state("TST-001", [row(1, "committed", "unused@" + shared)], notes, base)
+        self.assertIn("unused", self.bad("TST-001").stderr)
+        path.write_text(complete)
+
+        for wrong in (f"alpha@{specific}", f"unlisted@{shared}"):
+            self.state("TST-001", [row(1, "committed", wrong)], notes, base)
+            before = path.read_text()
+            self.assertIn(wrong.split("@")[0], self.bad("TST-001").stderr)
+            rejected = archive()
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn(wrong.split("@")[0], rejected.stderr)
+            self.assertEqual(path.read_text(), before)
     def test_since_positive_leaves_out_reports_only_commits(self):
         self.ok("TST-001"); self.g("add", "-A"); self.g("commit", "-qm", "chore: only the report")
         self.commit("feat: later work"); head = self.g("rev-parse", "HEAD").stdout[:12]

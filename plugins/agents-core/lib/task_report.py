@@ -1,4 +1,4 @@
-"""`at task report <TASK-ID>... [--since REV]` -- the morning report of a run, one file per task.
+"""`at task report <TASK-ID>... [--since REV] [--usage]` -- the morning report of a run, one file per task.
 
 Writes docs/tasks_manager/_reports/<date>-<TASK-ID>.md, a function of the run's ledger, not of HEAD:
 "Commits" lists the commits recorded in the phase rows of state.md, in row order; `--since REV` adds
@@ -6,6 +6,7 @@ a section "Commits since REV" (`REV..HEAD`, first-parent, leaving out commits th
 `_reports/`), which depends on HEAD by request. <date> is the commit date of `base_rev` (for an archived
 task without a run directory: the `Base: <rev>` line of its completion summary, else `--since`; with
 neither, exit 2). No clock, no absolute paths, git config neutralised: a rerun is byte-identical.
+With `--usage`, the result also depends on locally available Codex response records linked to dispatch receipts.
 Exit 0 on success, 2 on usage, input or filesystem errors. Imported by lib/at.py.
 
 `at task status [<ID>...]` (status_main) prints one line per open run, with no model call: every state.md
@@ -40,7 +41,7 @@ REPORTS = f"{TASKS}/_reports"
 ID_RE = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
 HEX_RE = re.compile(r"[0-9a-f]{4,40}")
 KEPT = re.compile(r"(Decision|Ruling):|Note: (parked|blocked)")
-USAGE = "usage: at task report <TASK-ID>... [--since <rev>]"
+USAGE = "usage: at task report <TASK-ID>... [--since <rev>] [--usage]"
 PLANS_RUNS = "docs/_plans/_runs"
 MARKER_SIDE = re.compile(r"\.(status|count|watch|sent|arm)(\.|$)")  # side files next to a run-guard marker
 # user config must not change the output
@@ -155,6 +156,10 @@ def review_bases(repo, taskid, front, ledger, paths, records):
 
 def live_commits(repo, taskid, st, targets=None):
     """Attribute phase references to their actual repo and retain intervening task fix commits."""
+    rows = [commit_of(r).strip("`") for r in st.rows]
+    qualified = {ref.partition("@")[0] for ref in rows if "@" in ref}
+    if qualified:
+        import review_policy
     if targets is None:
         receipts = [json.loads(p.read_text()) for p in (st.path.parent / "review-evidence").glob("*.json")]
         try:
@@ -162,13 +167,38 @@ def live_commits(repo, taskid, st, targets=None):
         except ReportError:
             # Historical display can retain a SHA even if the code checkout is no longer present.
             code = (repo / st.front.get("code_repo", ".")).resolve()
-            targets = {code.name if code != repo.resolve() else ".": (code, st.front.get("base_rev"))}
-    rows = [commit_of(r).strip("`").lower() for r in st.rows]
+            label = code.name if code != repo.resolve() else "."
+            if qualified and (code / ".git").exists():
+                label = review_policy.repo_label(code, repo)
+            targets = {label: (code, st.front.get("base_rev"))}
+    qualified_repos = {}
+    if qualified:
+        import sup_workers
+        try:
+            declared = sup_workers._task_repos(repo, taskid)
+            _, mapping = sup_workers._repos(repo)
+        except sup_workers.Refused as exc:
+            raise ReportError(str(exc)) from exc
+        for slug in qualified:
+            checkout = mapping.get(slug)
+            if not checkout and slug == review_policy.repo_label(repo):
+                checkout = repo
+            if slug not in declared or not checkout or not (Path(checkout) / ".git").exists():
+                raise ReportError(f"{taskid}: cannot verify phase commit in {slug!r}; check Repos and .local/repos.map")
+            qualified_repos[slug] = (review_policy.repo_label(checkout, repo), Path(checkout))
     shas = {name: [] for name in targets}
     ordered = []
-    for sha in dict.fromkeys(sha for sha in rows if HEX_RE.fullmatch(sha)):
-        name = next(iter(targets))
-        if len(targets) > 1:
+    for ref in dict.fromkeys(rows):
+        slug, sep, sha = ref.partition("@")
+        sha = (sha if sep else ref).lower()
+        if sep:
+            if not re.fullmatch(r"[a-f0-9]{4,64}", sha):
+                raise ReportError(f"{taskid}: malformed phase commit {ref!r}")
+            name, checkout = qualified_repos[slug]
+            resolve(checkout, sha, f"{taskid} phase commit {ref}")
+        elif not HEX_RE.fullmatch(sha):
+            continue
+        elif len(targets) > 1:
             matches = []
             for label, (checkout, base) in targets.items():
                 try:
@@ -180,8 +210,13 @@ def live_commits(repo, taskid, st, targets=None):
             if len(matches) != 1:
                 raise ReportError(f"{taskid}: phase commit {sha} is missing or ambiguous across {', '.join(targets)}")
             name = matches[0]
-        shas[name].append(sha)
-        ordered.append((name, sha, targets[name][0]))
+        else:
+            name = next(iter(targets))
+        if not sep:
+            checkout = targets[name][0]
+        if sha not in shas.setdefault(name, []):
+            shas[name].append(sha)
+            ordered.append((slug if sep else name, sha, checkout))
     for label, (checkout, base) in targets.items():
         if not (checkout / ".git").exists():
             continue
@@ -202,15 +237,38 @@ def live_commits(repo, taskid, st, targets=None):
     return ordered
 
 
-def activity(run):
+def activity(run, with_usage=False):
     """Portable figures derived from unique reservations; report bodies and provider prompts stay private."""
     events = {}
+    missing_ids, conflicts = 0, set()
     for entry in sorted(run.glob("*/dispatches/*.json")):
         data = json.loads(entry.read_text())
-        if data.get("id"):
-            events[data["id"]] = data
+        key = data.get("id") if isinstance(data, dict) else None
+        if with_usage:
+            if not isinstance(key, str) or not key.strip():
+                missing_ids += 1
+                continue
+            if key in events:
+                if json.dumps(data, sort_keys=True) != json.dumps(events[key], sort_keys=True):
+                    conflicts.add(key)
+                continue
+        if key:
+            events[key] = data
+
+    usage = []
+    coverage_unknown = bool(missing_ids or conflicts)
+    if with_usage:
+        from task_usage import codex_usage
+        for key in conflicts:
+            del events[key]
+        if coverage_unknown:
+            usage.append(f"Dispatch coverage unknown: {missing_ids} receipt file(s) without a usable dispatch ID, "
+                         f"{len(conflicts)} dispatch ID(s) with conflicting receipts. Their role, tokens and cost are unattributed.")
+        usage.extend(codex_usage(events.values(), coverage_unknown))
     if not events:
-        return []
+        if with_usage:
+            usage.append("Provider-reported cost: unknown (no verifiable dispatch receipts).")
+        return usage
     starts, ends, roles, statuses, dispositions = [], [], Counter(), Counter(), Counter()
     seconds, timed, costs = Counter(), Counter(), []
     routing = Counter()
@@ -236,18 +294,23 @@ def activity(run):
     pairs = lambda counts: ", ".join(f"{key}={value}" for key, value in sorted(counts.items()))
     elapsed = (f"{(max(ends) - min(starts)).total_seconds():.1f}s"
                if len(starts) == len(ends) == len(events) else "unknown")
-    lines = [f"Dispatches: {len(events)} ({pairs(statuses)}); elapsed between first start and last finish: {elapsed}."]
-    lines += [f"Agent time: {role}: {seconds[role]:.1f}s over {timed[role]}/{count} measured dispatches."
-              for role, count in sorted(roles.items())]
+    label = "Verified dispatches" if coverage_unknown else "Dispatches"
+    lines = [f"{label}: {len(events)} ({pairs(statuses)}); elapsed between first start and last finish: {elapsed}."]
+    for role, count in sorted(roles.items()):
+        timed_count = f"{timed[role]} verified" if coverage_unknown else f"{timed[role]}/{count}"
+        lines.append(f"Agent time: {role}: {seconds[role]:.1f}s over {timed_count} measured dispatches.")
     cost = f"${sum(costs):.4f}" if costs else "unknown"
-    lines.append(f"Provider-reported cost: {cost}; coverage {len(costs)}/{len(events)} dispatches.")
+    if coverage_unknown:
+        lines.append(f"Provider-reported cost: total unknown; verified subtotal {cost} across {len(costs)} priced dispatch(es).")
+    else:
+        lines.append(f"Provider-reported cost: {cost}; coverage {len(costs)}/{len(events)} dispatches.")
     for route, count in sorted(routing.items(), key=lambda item: str(item[0])):
         role, provider, req_model, req_effort, model, effort, context = [str(x or "unknown") for x in route]
         lines.append(f"Routing: {role} on {provider}: {count} {context}, requested {req_model}/{req_effort}, "
                      f"effective {model}/{effort}.")
     if dispositions:
         lines.append(f"Review findings: {pairs(dispositions)} (observations across repair waves).")
-    return lines
+    return lines + usage
 
 
 def budget(repo, taskid):
@@ -330,7 +393,7 @@ def archive_evidence(repo, taskid):
     Path(handle.name).replace(path)
 
 
-def build(repo: Path, taskid: str, since_arg: str | None) -> tuple[str, str]:
+def build(repo: Path, taskid: str, since_arg: str | None, with_usage: bool = False) -> tuple[str, str]:
     """Return (file name, content) for one task."""
     path, archived, both = find_task(repo, taskid)
     sp = repo / TASKS / "_runs" / taskid / "state.md"
@@ -418,7 +481,14 @@ def build(repo: Path, taskid: str, since_arg: str | None) -> tuple[str, str]:
     reviews = [line for line in summary if line.startswith(("Review:", "Archive evidence:"))]
     if reviews:
         out += ["", "## Archived review evidence", "", *[f"- {line}" for line in reviews]]
-    metrics = activity(sp.parent) if st else [line.removeprefix("Run metric: ") for line in summary if line.startswith("Run metric: ")]
+    if st:
+        metrics = activity(sp.parent, with_usage)
+    else:
+        metrics = [line.removeprefix("Run metric: ") for line in summary if line.startswith("Run metric: ")]
+        if with_usage:
+            metrics.append("Codex usage unknown (no live dispatch receipts).")
+            if not any(line.startswith("Provider-reported cost:") for line in metrics):
+                metrics.append("Provider-reported cost: unknown (no archived cost metric).")
     limits = budget(repo, taskid)
     if metrics or limits:
         out += ["", "## Run activity", "", *[f"- {line}" for line in metrics]]
@@ -467,9 +537,13 @@ def write(repo: Path, name: str, content: str) -> None:
 
 def main(argv: list[str], repo: Path) -> int:
     ids, since, i = [], None, 0
+    with_usage = False
     while i < len(argv):
         if argv[i] == "--since" and i + 1 < len(argv):
             since, i = argv[i + 1], i + 2
+        elif argv[i] == "--usage":
+            with_usage = True
+            i += 1
         elif argv[i].startswith("-"):
             print(USAGE, file=sys.stderr)
             return 2
@@ -481,7 +555,7 @@ def main(argv: list[str], repo: Path) -> int:
         print(f"ERROR: bad task id {bad[0]!r}\n{USAGE}" if bad else USAGE, file=sys.stderr)
         return 2
     try:
-        files = [build(repo, t, since) for t in dict.fromkeys(ids)]
+        files = [build(repo, t, since, with_usage) for t in dict.fromkeys(ids)]
         for name, _ in files:
             target_dir(repo, name)
         for name, content in files:
