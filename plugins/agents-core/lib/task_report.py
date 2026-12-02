@@ -275,7 +275,7 @@ def dispatch_checkout(repo, state, stage, event):
     return lane, branch
 
 
-def activity(run, with_usage=False, repo=None, state=None):
+def collect_activity(run, with_usage, repo, state):
     """Portable figures derived from unique reservations; report bodies and provider prompts stay private."""
     events = {}
     missing_ids, conflicts = 0, set()
@@ -304,26 +304,41 @@ def activity(run, with_usage=False, repo=None, state=None):
         if key:
             events[key] = data
 
+    for key in conflicts:
+        del events[key]
+    return events, checkouts, dispositions, missing_ids, conflicts
+
+
+def activity(run, with_usage=False, repo=None, state=None, group=None):
+    if with_usage:
+        from task_native_usage import UsageGroup
+        task = state.front["task"]
+        if group is None:
+            group = UsageGroup(repo, [task])
+        inputs = group.activity[task]
+    else:
+        inputs = collect_activity(run, False, repo, state)
+    events, checkouts, dispositions, missing_ids, conflicts = inputs
     usage = []
     coverage_unknown = bool(missing_ids or conflicts)
     if with_usage:
-        from task_usage import claude_usage, codex_usage
-        for key in conflicts:
-            del events[key]
+        from task_usage import claude_usage
         if coverage_unknown:
             usage.append(f"Dispatch coverage unknown: {missing_ids} receipt file(s) without a usable dispatch ID, "
                          f"{len(conflicts)} dispatch ID(s) with conflicting receipts. Their role, tokens and cost are unattributed.")
-        usage.extend(codex_usage(events.values(), coverage_unknown, checkouts))
+        usage.extend(group.codex_lines(task, events.values(), coverage_unknown))
         usage.extend(claude_usage(events.values(), coverage_unknown, checkouts))
         usage.append("Codex compaction measurements unknown (no verified boundary).")
-        usage.append("Coverage includes receipt-linked scripted dispatches. Native sessions, child sessions and shared "
-                     "coordinator overhead have unknown usage.")
+        native = group.native_lines(task)
+        usage.extend(native or ["Native child and shared coordinator usage unknown (no verified native receipts)."])
         if not any(event.get("gate") == "final" and event.get("role") in ("reviewer", "security-auditor", "spec-validator")
                    for event in events.values()):
-            usage.append("Final review usage unknown (no verified final review receipt).")
+            usage.append("Scripted final review usage unknown (no verified scripted final review receipt)."
+                         if native else "Final review usage unknown (no verified final review receipt).")
     if not events:
         if with_usage:
-            usage.append("Provider-reported cost: unknown (no verifiable dispatch receipts).")
+            usage.append("Provider-reported cost: unknown (no verifiable scripted dispatch receipts)."
+                         if native else "Provider-reported cost: unknown (no verifiable dispatch receipts).")
         return usage
     starts, ends, roles, statuses = [], [], Counter(), Counter()
     seconds, timed, costs = Counter(), Counter(), []
@@ -455,7 +470,7 @@ def archive_evidence(repo, taskid):
     Path(handle.name).replace(path)
 
 
-def build(repo: Path, taskid: str, since_arg: str | None, with_usage: bool = False) -> tuple[str, str]:
+def build(repo: Path, taskid: str, since_arg: str | None, with_usage: bool = False, group=None) -> tuple[str, str]:
     """Return (file name, content) for one task."""
     sp = repo / TASKS / "_runs" / taskid / "state.md"
     try:
@@ -542,7 +557,7 @@ def build(repo: Path, taskid: str, since_arg: str | None, with_usage: bool = Fal
     if reviews:
         out += ["", "## Archived review evidence", "", *[f"- {line}" for line in reviews]]
     if st:
-        metrics = activity(sp.parent, with_usage, repo, st)
+        metrics = activity(sp.parent, with_usage, repo, st, group)
     else:
         metrics = [line.removeprefix("Run metric: ") for line in summary if line.startswith("Run metric: ")]
         if with_usage:
@@ -616,7 +631,11 @@ def main(argv: list[str], repo: Path) -> int:
         print(f"ERROR: bad task id {bad[0]!r}\n{USAGE}" if bad else USAGE, file=sys.stderr)
         return 2
     try:
-        files = [build(repo, t, since, with_usage) for t in dict.fromkeys(ids)]
+        group = None
+        if with_usage:
+            from task_native_usage import UsageGroup
+            group = UsageGroup(repo, ids)
+        files = [build(repo, t, since, with_usage, group) for t in dict.fromkeys(ids)]
         for name, _ in files:
             target_dir(repo, name)
         for name, content in files:

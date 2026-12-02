@@ -53,69 +53,6 @@ def rollout(home, thread, start):
     return None
 
 
-def responses(home, launch, event):
-    """Read only records inside the linked dispatch window. Old snapshots have no response ID."""
-    if launch is None:
-        return {}, False
-    checkout, branch = launch
-    thread = event.get("codex_thread_id")
-    start, end = (timestamp(event.get(key)) for key in ("started", "finished"))
-    if (event.get("context") != "fresh" or not isinstance(thread, str) or not THREAD.fullmatch(thread)
-            or event.get("dispatch_cwd") != str(checkout)
-            or start is None or end is None or start > end):
-        return {}, False
-    result, unidentified = {}, False
-    try:
-        path = rollout(home, thread, start)
-        if path is None:
-            return {}, False
-        with path.open("rb") as stream:
-            meta = json.loads(next(stream, b""))
-            if (not isinstance(meta, dict) or meta.get("type") != "session_meta"
-                    or not isinstance(meta.get("payload"), dict)):
-                return {}, False
-            session = meta["payload"]
-            cwd = session.get("cwd")
-            git_info = session.get("git")
-            if branch and isinstance(git_info, dict) and git_info.get("branch") not in (None, branch):
-                return {}, False
-            if (session.get("id") != thread or session.get("source") != "exec"
-                    or session.get("thread_source") != "user" or session.get("parent_thread_id") is not None
-                    or session.get("forked_from_id") is not None or not isinstance(cwd, str)
-                    or cwd != str(checkout)):
-                return {}, False
-            for line in stream:
-                if b'"token_usage_record"' not in line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    unidentified = True
-                    continue
-                if not isinstance(record, dict) or record.get("type") != "token_usage_record":
-                    continue
-                when = timestamp(record.get("timestamp"))
-                if when is not None and not start <= when <= end:
-                    continue  # later resume or earlier dispatch
-                payload = record.get("payload")
-                if not isinstance(payload, dict) or not payload.get("thread_id"):
-                    unidentified = True
-                    continue
-                if payload["thread_id"] != thread:
-                    continue  # copied parent history
-                key = payload.get("response_id")
-                if when is None or not isinstance(key, str) or not key.strip():
-                    unidentified = True
-                    continue
-                values = token_fields(payload.get("usage"), FIELDS)
-                if values[0] is not None and values[1] is not None and values[1] > values[0]:
-                    values[1] = None
-                add_response(result, key, values)
-    except (OSError, ValueError, OverflowError, RuntimeError):
-        return {}, False
-    return result, unidentified
-
-
 def claude_counts(snapshots):
     """Fixed input fields must agree. Streamed output may grow up to the terminal count."""
     finals = [counts for state, counts in snapshots if state == "terminal"]
@@ -273,11 +210,6 @@ def provider_usage(events, coverage_unknown, provider, read, compactions=None):
                         if coverage_unknown else f"{identified}/{len(final_reviews)} recorded dispatches with identified responses")
             lines.append(f"{provider} final review ({role}): {coverage}.")
     return lines
-
-
-def codex_usage(events, coverage_unknown, checkouts):
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    return provider_usage(events, coverage_unknown, "Codex", lambda event: responses(home, checkouts[event["id"]], event))
 
 
 def claude_usage(events, coverage_unknown, checkouts):

@@ -85,3 +85,41 @@ On clients where the execution worker inherits the coordinator's `CODEX_SESSION_
 before relying on its Stop hook. If the identity is missing or ambiguous, report the limitation
 and keep waiting in the open turn. On explicit owner pause or stop, checkpoint outstanding
 workers and have the authorized execution worker disarm the guard. Re-arm on owner resume.
+
+## Optional native usage evidence
+
+For a documentation or translation run in one checkout, give an already authorized native
+assignment a unique usage name. The execution worker can get that name with the command below.
+Use the printed value as the native launcher's structured `task_name`. Increment the attempt
+for each fresh assignment with the same task, gate and role. Keep the requested role separate
+from the role recorded by the provider.
+
+```bash
+at task native-usage name LOC-001 --gate phase-1 --role implementer --attempt 1
+```
+
+After the result returns, record its link. Use the actual root coordinator UUID and the date
+of that root's rollout. The launcher's displayed nickname or agent path can be sufficient for
+its own wait operation. The receipt command derives the child's provider UUID from the
+coordinator's named call and successful start, then checks the child's own session metadata.
+An available child UUID can also be checked with `--child UUID`. A nickname cannot supply a
+missing UUID or replace absent provider evidence.
+
+```bash
+at task native-usage record LOC-001 --gate phase-1 --role implementer --attempt 1 \
+    --parent "$coordinator_uuid" --parent-date "$rollout_date"
+at doctor --usage LOC-001
+at task report --usage LOC-001
+at task native-usage shared LOC-001 LOC-002
+```
+
+Recording writes an immutable metadata receipt under the task run's `native-usage/`. It requires
+a matching typed launch, completion, parent/child IDs, agent path and checkout. Receipts store
+a digest of the launch call ID. Reports recheck those links against local provider records.
+A conflicting child delivery makes the initial assignment's usage unknown.
+
+Pass related task IDs together to `at task report --usage` and `at task native-usage shared`.
+Both commands reconcile identified responses across the named tasks. The shared command reports
+remaining coordinator responses after subtracting verified scripted allocations for that group.
+These responses can include other chat. Allocations outside the named tasks are unknown.
+Provider charges, unrecorded assignments and incomplete lineage remain unknown.

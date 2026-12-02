@@ -1,0 +1,7 @@
+# Native Codex maintenance usage evidence
+
+A local reporting slice for translation and documentation. Record a task, role, gate and attempt against an observed native child, typed launch and delivery evidence in its owning parent session, the checkout, and its dispatch interval. Attribute independently identifiable responses once. Withhold conflicting, incomplete or missing links. Report any shared coordinator response at most once across enrolled tasks. Keep prompts and free-form call arguments or identifiers out of archived evidence. Run collection only on explicit request. Existing task execution, native worker permissions and session limits remain governed by their existing contracts.
+
+Use public task report and doctor on disposable fixtures, including an independently verified child, failed receipt, replay, identity collision, foreign evidence, missing fields and shared parent usage. The scope includes the local evidence CLI, reporting projection, two guidance entries and registered tests. Live jobs and matched paid comparisons require separate authority.
+
+Prerequisite: reviewed phase 4 attribution and input helpers. Preintegration checkout is /tmp/native-usage-s8DXKcH9. Source patch was applied offline to phase 4 repair tree 1ee0a51e88927df27876122a0739a448ff4e8f79. The combined source tree is 3614fdbdf48baede793924d815f62ec62f71db0d. Phase 5 executable files stay isolated until phase 4 commits.

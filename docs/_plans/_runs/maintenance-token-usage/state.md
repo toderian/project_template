@@ -3,13 +3,13 @@ task: maintenance-token-usage
 task_file: docs/_plans/maintenance-token-usage.md
 runtime: codex
 mode: large
-mode_reason: Four recorded phases. Phase 4 reads session metadata and local transcript paths.
+mode_reason: Phase 5 verifies local native session evidence.
 base_rev: 825f1d120081a3651afd208701a11a5479068f7a
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 4
-updated: 2026-12-02T21:35:51Z
+current_phase: 5
+updated: 2026-12-02T22:35:48Z
 ---
 # Run ledger — maintenance-token-usage
 
@@ -18,7 +18,8 @@ updated: 2026-12-02T21:35:51Z
 | 1 | committed | 2 | PASS | PASS | — | 0 | 2b7a454 | — |
 | 2 | committed | 1 | PASS | PASS | — | 0 | 2b7a454 | — |
 | 3 | committed | 3 | PASS | PASS | — | 0 | 0eeabd4 | — |
-| 4 | reviewing | 3 | PASS | PASS | PASS | 0 | — | — |
+| 4 | committed | 3 | PASS | PASS | PASS | 0 | 655ab83 | — |
+| 5 | reviewing | 3 | PASS | — | PASS | 0 | — | — |
 
 Phase 1: BASE 825f1d1. Verify guard help and invalid flags preserve the watcher, qualified phase commits resolve in their named checkout, and Codex response usage supplies the latest valid context sample.
 Phase 1: New regression tests against 825f1d1 reproduced destructive disarm help, a successful exit on a typo, and unknown context for a response with 32 input tokens. After integration, all 47 run-watch tests and all 24 supervisor digest tests passed.
@@ -51,3 +52,8 @@ Phase 4: First re-review passed quality and security. Specification review found
 Phase 4: Wave 2 finished. Final specification review passed via task report and doctor. Quality and security passed on wave 1; the terminal-output-only repair kept their reviewed source boundary. Full repository gate runs before the phase commit.
 Decision: The owner selected "Keep the pilot at $0 for now". Continue offline template fixtures and checks. Paid benchmarks and downstream adoption remain held.
 Phase 4: The serial commit gate exposed a race in the pre-existing lock test. An eight-second scheduling gap reproduced it at d27aeee. Independent quality review passed the test-only repair in review-lock-fixture.md. Keep the six-second production foreground limit and run the complete gate.
+Phase 4: Committed 655ab83 on master after the installed full gate passed, including 747 hook, 670 CLI and 33 release fixture checks. Seven optional downstream migration fixtures were unavailable.
+Phase 5: Independent review found five native attribution and privacy defects. Wave 1 resolved all five. Wave 2 closed a further privacy finding on header validation before rollout body reads. Reviewed source tree df8be24ca371a468a467ec5d5fc045eba56c9337. See phase-5/re-review-2-security.md.
+Phase 5: Integrated seven verified source files onto 655ab83. Review used local synthetic evidence. Shared coordinator attribution outside the enrolled local evidence and matched paid usage remain unverified.
+Phase 5: All 46 native, translation and scripted-report tests passed on the integrated checkout. Build validation and the clean-diff check passed. The seven source blobs match the reviewed tree.
+Phase 5: The default parallel gate reproduced an unchanged watcher-fixture timing failure. Independent review passed the bounded test-runner change in phase-5/review-test-runner.md. Run all standard pre-commit checks with AT_TEST_JOBS=4.

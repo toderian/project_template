@@ -19,6 +19,8 @@ fi
 # The steps below do not share state (each works in its own temporary directory), so they run side
 # by side: the suite takes as long as its slowest step, not the sum. Output is printed per step, in
 # this order, when all have ended. AT_TEST_SERIAL=1 runs them one after another.
+# Set AT_TEST_JOBS=1..16 to run independent Python suites in bounded batches. Other steps run
+# alone so a competing test process cannot consume their fixture deadlines. Serial mode wins.
 # test_task_run.py is the slowest file and is listed per test class; the check below fails the suite
 # when a class is added there and not here.
 RUN_CLASSES="$(grep -oE '^class [A-Za-z0-9_]+' scripts/tests/test_task_run.py | cut -d' ' -f2 | sort | tr '\n' ' ')"
@@ -56,6 +58,7 @@ STEPS=(
   "python3 scripts/tests/test_sup_flow.py"
   "python3 scripts/tests/test_task_size.py"
   "python3 scripts/tests/test_task_report.py"
+  "python3 scripts/tests/test_native_usage.py"
   "python3 scripts/tests/test_translation_usage.py"
   "python3 scripts/tests/test_task_usage_distribution.py"
   "python3 scripts/tests/test_task_usage_compaction.py"
@@ -67,23 +70,51 @@ STEPS=(
 STEP_LOGS="$(mktemp -d)"
 trap 'rm -rf "$STEP_LOGS"' EXIT
 STEP_PIDS=()
+FAILED_STEPS=0
+finish_batch() {
+  local i rc
+  for i in "${!STEP_PIDS[@]}"; do
+    rc=0; wait "${STEP_PIDS[$i]}" || rc=$?
+    cat "$STEP_LOGS/$i.log"
+    if [[ "$rc" != 0 ]]; then
+      echo "run-all: FAILED (exit $rc): ${STEPS[$i]}" >&2
+      FAILED_STEPS=$((FAILED_STEPS + 1))
+    fi
+  done
+  STEP_PIDS=()
+}
+
+can_share_batch() {
+  [[ "$1" == "python3 scripts/tests/"* ]] || return 1
+  case "${1#python3 scripts/tests/}" in
+    test_sync_todo_ledgers.py|test_task_brief.py|test_review_policy.py|test_review_trace.py|\
+    test_sup_land.py|test_sup_ask.py|test_sup_digest.py|test_sup_topics.py|\
+    test_task_size.py|test_task_report.py|test_native_usage.py|test_task_usage_distribution.py|\
+    test_task_usage_compaction.py|test_design_tree.py|test_explore.py) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+if [[ -z "${AT_TEST_SERIAL:-}" && ${AT_TEST_JOBS+x} && ! "${AT_TEST_JOBS:-}" =~ ^([1-9]|1[0-6])$ ]]; then
+  echo "run-all: AT_TEST_JOBS must be an integer from 1 to 16" >&2
+  exit 2
+fi
 for i in "${!STEPS[@]}"; do
   if [[ -n "${AT_TEST_SERIAL:-}" ]]; then
     bash -c "${STEPS[$i]}"
+    continue
+  fi
+  if [[ -n "${AT_TEST_JOBS:-}" ]] && ! can_share_batch "${STEPS[$i]}"; then
+    finish_batch
+    limit=1
   else
-    bash -c "${STEPS[$i]}" >"$STEP_LOGS/$i.log" 2>&1 &
-    STEP_PIDS[$i]=$!
+    limit=${AT_TEST_JOBS:-${#STEPS[@]}}
   fi
+  bash -c "${STEPS[$i]}" >"$STEP_LOGS/$i.log" 2>&1 &
+  STEP_PIDS[$i]=$!
+  if (( ${#STEP_PIDS[@]} >= limit )); then finish_batch; fi
 done
-FAILED_STEPS=0
-for i in "${!STEP_PIDS[@]}"; do
-  rc=0; wait "${STEP_PIDS[$i]}" || rc=$?
-  cat "$STEP_LOGS/$i.log"
-  if [[ "$rc" != 0 ]]; then
-    echo "run-all: FAILED (exit $rc): ${STEPS[$i]}" >&2
-    FAILED_STEPS=$((FAILED_STEPS + 1))
-  fi
-done
+finish_batch
 [[ "$FAILED_STEPS" == 0 ]]
 # The full release test cuts releases of a copy of this tree and checks the rollback paths. It runs
 # when a file it covers differs from HEAD, and at every real release (release.sh sets

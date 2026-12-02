@@ -1490,6 +1490,9 @@ def cmd_lease(args: argparse.Namespace) -> int:
 def cmd_task(args: argparse.Namespace) -> int:
     if not args.rest:
         die("usage: at task brief <TASK_ID> --phase N | at task run-state init|check <TASK_ID> | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final | at task status [<ID>...]", code=2)
+    if args.rest[0] == "native-usage":
+        import task_native_usage
+        return task_native_usage.main(args.rest[1:], repo_root())
     if args.rest[0] == "objective":
         import task_objective
         return task_objective.main(args.rest[1:], repo_root())
