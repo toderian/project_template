@@ -54,6 +54,43 @@
         "native/phase-5-findings-1-3614fdb",
         "native/phase-5-findings-2-5b8e319"
       ]
+    },
+    "phase-6": {
+      "limit": 3,
+      "native": {
+        "phase-6-findings-1-0732f329": {
+          "key": "phase-6-findings-1-0732f329",
+          "policy": "a6e442d497d36e77274482a6680004174e6d2e425134cccd5beede3e65bec1de",
+          "report": "docs/_plans/_runs/maintenance-token-usage/phase-6/report-fix-1.md",
+          "sha256": "94930d5bb1c78dc3b3caa0d12a87cdae28558d71c2b0692f0a08544af7c9ae56",
+          "status": "DONE",
+          "task": "maintenance-token-usage",
+          "wave": 1
+        },
+        "phase-6-findings-2-56979650": {
+          "key": "phase-6-findings-2-56979650",
+          "policy": "a6e442d497d36e77274482a6680004174e6d2e425134cccd5beede3e65bec1de",
+          "report": "docs/_plans/_runs/maintenance-token-usage/phase-6/report-fix-2.md",
+          "sha256": "c970e082c8a42f7173805be1c8226ad7f2990542030302e3e5cd2b1fb26aeab3",
+          "status": "DONE",
+          "task": "maintenance-token-usage",
+          "wave": 2
+        },
+        "phase-6-findings-3-da4ecdbf": {
+          "key": "phase-6-findings-3-da4ecdbf",
+          "policy": "a6e442d497d36e77274482a6680004174e6d2e425134cccd5beede3e65bec1de",
+          "report": "docs/_plans/_runs/maintenance-token-usage/phase-6/report-fix-3.md",
+          "sha256": "3456b6b30ce0cf6b16376fb4207061ad7e8f0730c6f4bd4d06e16d5090e7785d",
+          "status": "DONE",
+          "task": "maintenance-token-usage",
+          "wave": 3
+        }
+      },
+      "waves": [
+        "native/phase-6-findings-1-0732f329",
+        "native/phase-6-findings-2-56979650",
+        "native/phase-6-findings-3-da4ecdbf"
+      ]
     }
   },
   "history": []

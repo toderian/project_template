@@ -406,10 +406,18 @@ class Watch(unittest.TestCase):
         self.assertIn(f"sup start-worker TASK-2 --headless --profile {P}", self.argv())  # the config key is passed on
 
     def test_an_untrusted_added_folder_switches_to_headless_too(self):
-        self.pack("TASK-1"); (self.fake / "hold").write_text("4")
+        self.pack("TASK-1")
+        # This launch returns before the detached fake writes its log. Wait for its last fixture write before cleanup.
+        with (self.fake / "claude").open("a") as script:
+            script.write('\nif a[:1] == ["-p"]:\n    sys.stdout.flush()\n    open(d + "/headless-finished", "w").close()\n')
         (self.fake / "bg.fail").write_text("Added folder not trusted: /hub/shared (part of the repository at /hub). Leave out its --add-dir")
         self.assertEqual(sw.step(P, None, tick=False), ["started TASK-1"])
         self.assertEqual(st.worker_for(P, task="TASK-1")["mode"], "headless")
+        finished = self.fake / "headless-finished"
+        deadline = time.monotonic() + 10
+        while not finished.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(finished.exists(), "headless fixture process did not finish its writes")
 
     def test_a_claude_start_failure_is_retried_after_5_then_15_minutes_and_a_task_file_edit_retries_at_once(self):
         self.pack("TASK-1"); (self.fake / "bg.fail").write_text("no network")

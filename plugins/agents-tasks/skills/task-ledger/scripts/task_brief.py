@@ -67,19 +67,19 @@ def now_iso() -> str:
 
 
 def strip_trailing_blank(lines: list[str]) -> list[str]:
-    out = list(lines)
-    while out and not out[-1].strip():
-        out.pop()
-    while out and not out[0].strip():
-        out.pop(0)
-    return out
+    start, end = 0, len(lines)
+    while start < end and not lines[start].strip():
+        start += 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    return lines[start:end]
 
 
-def parse_task(taskid: str, path: Path) -> Task:
+def parse_task(taskid: str, path: Path, *, lines=None) -> Task:
     task = Task(taskid=taskid, path=path)
     section: str | None = None
     phase: Phase | None = None
-    for line in read_lines(path):
+    for line in (read_lines(path) if lines is None else lines):
         if line.startswith("|") and task.title == "":
             cells = mdtables.split_table_row(line)
             if len(cells) >= 2 and cells[0] and not mdtables.is_separator(cells):
@@ -245,9 +245,10 @@ def code_checkout(front: dict, root: Path) -> Path:
     return code if code.is_absolute() else root / code
 
 
-def state_front(path: Path) -> dict[str, str]:
+def state_front(path: Path, *, lines=None) -> dict[str, str]:
     """A run state's frontmatter as a dict; {} when the file is missing or has none."""
-    lines = read_lines(path) if path.is_file() else []
+    if lines is None:
+        lines = read_lines(path) if path.is_file() else []
     if not lines or lines[0].strip() != "---" or "---" not in lines[1:]:
         return {}
     return {k.strip(): v.strip() for k, sep, v in (ln.partition(":") for ln in lines[1:lines.index("---", 1)]) if sep}
@@ -503,6 +504,11 @@ def cmd_run_state(args: argparse.Namespace, root: Path) -> int:
     return 0
 
 
+def cmd_restore(args: argparse.Namespace, root: Path) -> int:
+    import maintenance_restore
+    return maintenance_restore.cmd_restore(args, root)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="at task", description=__doc__.split("\n\n")[0])
     parser.add_argument("--root", default=".", help="repository root (default: current directory)")
@@ -514,6 +520,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_brief.add_argument("--out", help="output path, or - for stdout (default: _runs/<ID>/phase-N/brief.md)")
     p_brief.add_argument("--force", action="store_true", help="overwrite an existing brief")
     p_brief.set_defaults(func=cmd_brief)
+
+    p_restore = sub.add_parser("restore", help="read one local maintenance checkpoint (8 KiB maximum)")
+    p_restore.add_argument("task_id")
+    p_restore.set_defaults(func=cmd_restore)
 
     p_state = sub.add_parser("run-state", help="init | check the _runs/<ID>/state.md resume map")
     p_state.add_argument("action", choices=("init", "check"))

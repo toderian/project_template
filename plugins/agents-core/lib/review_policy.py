@@ -212,8 +212,11 @@ def coverage(decision, criterion, *, heads=None):
 
 
 def passed(report):
+    return passed_text(report.read_text(encoding="utf-8"))
+
+
+def passed_text(text):
     import task_run
-    text = report.read_text(encoding="utf-8")
     found = set(task_run.findings(text))
     header = task_run.findings_header(text)
     statuses = re.findall(r"^\s*(?:#+\s*)?Status:\s*(.*?)\s*$", text, re.M)

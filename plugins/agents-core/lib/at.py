@@ -1489,7 +1489,7 @@ def cmd_lease(args: argparse.Namespace) -> int:
 
 def cmd_task(args: argparse.Namespace) -> int:
     if not args.rest:
-        die("usage: at task brief <TASK_ID> --phase N | at task run-state init|check <TASK_ID> | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final | at task status [<ID>...]", code=2)
+        die("usage: at task brief <TASK_ID> --phase N | at task restore <TASK_ID> | at task run-state init|check <TASK_ID> | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final | at task status [<ID>...]", code=2)
     if args.rest[0] == "native-usage":
         import task_native_usage
         return task_native_usage.main(args.rest[1:], repo_root())
@@ -2032,7 +2032,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_reserve.add_argument("rest", nargs=argparse.REMAINDER)
     p_reserve.set_defaults(func=cmd_reserve)
 
-    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | run-state init|check <TASK_ID> | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...]")
+    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | restore <TASK_ID> | run-state init|check <TASK_ID> | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...]")
     p_task.add_argument("rest", nargs=argparse.REMAINDER)
     p_task.set_defaults(func=cmd_task)
 

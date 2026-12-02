@@ -120,6 +120,18 @@ short; `plugins/agents-core/skills/execute-plan/references/run-state.md` has the
   run's metrics without writing a file. Both commands read local Claude and Codex session records
   linked to scripted dispatch receipts. Coverage counts dispatches with identifiable responses.
   Missing receipts or measurements leave usage unknown. Each usage query scans the linked transcripts again.
+- `at task restore <TASK-ID>` explicitly queries a local translation or documentation checkpoint.
+  To opt a single-checkout task into this query, set its optional metadata row `Maintenance scope`
+  to exactly `translation` or `documentation`. This declaration describes the entire task.
+  The command writes up to 8192 bytes of JSON to stdout. Lines refer to the reported task file or
+  run-state file. Read the indicated lines for the owner, remaining action, original restrictions,
+  criteria and rulings. Spec references support `self` and Markdown under `docs/resources/` or
+  `docs/specs/`, including a unique simple heading anchor. They identify cited material.
+  `null` means evidence was unavailable. Empty lists describe only the named local record.
+  Restore checks the recorded final revision, report hashes and the task's completion entry for a pass.
+  It leaves the final gate open. Matching revisions have unknown current validity, and a superseded
+  revision is stale. Whole-checkout dirtiness stays unknown. Revision checks cover the most recent
+  64 first-parent commits. Missing or unsafe required inputs and oversized records fail closed.
 - `at task run` honours `After:` lines: a phase that fails is set aside and only its dependants are
   parked; the rest run. `--at-review-cap park|continue` says what happens at the review cap (default
   `park`; `continue` only in an unattended task and never with a critical finding), and exit code 4 means the run finished with parked rows. `--lanes N` (1-3) runs phases whose
