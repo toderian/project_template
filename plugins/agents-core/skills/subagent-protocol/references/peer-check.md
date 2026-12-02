@@ -13,35 +13,40 @@ Only when `at peer status` exits 0 (the checkout opted in and the other CLI is i
   run, critique of a large or high-risk plan;
 - or when the user asks for a second opinion, a cross-check or "ask the other model".
 
-Use the effective downstream policy for each gate. A phase with a named provider needs that provider. Evaluate existing evidence before dispatch and preserve the push gate’s remaining allowance.
+Use the effective downstream policy for each gate. A provider named for one assignment applies
+to that assignment. If it is unavailable, obtain the owner's ruling before substituting another.
+Evaluate existing evidence before dispatch and preserve the push gate’s remaining allowance.
 
 ## How
 
-1. Write the brief the native role gets to a file, unchanged. It must be self-contained: the peer
-   sees no chat history. Name the packaged diff file and reviewed range or the plan file. The execution worker prepares it for peers with file-only tools.
-2. Start the peer as a job the harness tracks, then go on with the native dispatch:
+In a direct task run the coordinator dispatches the execution worker for the peer steps below.
+For a standalone second opinion, the caller can run the same command under its own grant.
+
+1. Give the execution worker the same self-contained brief as the native reviewer. It saves the
+   brief and packages the diff and reviewed range or names the plan file for the peer.
+2. The execution worker launches the peer from the code checkout while the coordinator dispatches
+   independent native review:
 
    ```bash
    at peer run --from <claude|codex> --role <reviewer|plan-critic|security-auditor> \
      --brief <brief file> --out <reply file> [--model <model>] [--effort <level>] [--rerun]
    ```
 
-   Claude Code: run it with the Bash tool's `run_in_background`; its exit arrives as a notice. Codex:
-   run it in the foreground. Never detach it with `&`, `( … &)`, `nohup`, `setsid` or `disown`: no
-   notice comes back, and the session idles until something else wakes it (the dangerous-bash hook
-   blocks these forms). Never poll the reply file in a sleep loop. With nothing else to do, end the
-   turn; the notice wakes you.
+   The worker keeps the peer process attached or tracks it with its harness until it exits. A
+   notice delivered to the worker does not wake the coordinator. Keep coordinating runnable
+   work and collect the worker's terminal result. With only this worker left, wait in-turn
+   unless the client demonstrates a wake that reaches the requesting session.
 
    `--from` is the CLI you run in. Claude Code is detected without it; Codex is not.
    `--model` and `--effort` are yours to choose per call, by the same rule as any dispatch
    (strongest model and high effort for architecture and final review, less for a narrow
    question). Both use the peer CLI's own names; without them the checkout's defaults apply, then
    the CLI's own.
-3. When it returns, read the one summary line, then the saved reply:
+3. The worker returns the summary line and saved reply path:
    `peer codex (reviewer): FAIL, 3 finding(s), 1 critical -> <reply file>`.
    Findings count as `[C]`/`[I]`/`[M]` or `[P1]`/`[P2]`/`[P3]` (critical/important/minor) numbered lines.
    When the reply's `## Findings: N (...)` header disagrees with the lines parsed, the line shows the
-   header count and `, count mismatch`: read the saved reply, do not trust the parse.
+   header count and `, count mismatch`. Have the worker reconcile the saved reply before adjudicating.
 
 Claude readers receive only file-inspection tools and strict MCP configuration. Codex readers
 receive a read-only sandbox with approval escalation disabled. Hook trust remains under the
@@ -103,9 +108,10 @@ Record the outcome where the gate records its own, one line:
 
 ## Peer implementer (owner's request only)
 
-The other CLI can also *implement* a run's phases while this session supervises: it writes the
-brief, reviews natively, and makes every commit. Only the owner starts it, in their own words for
-one run ("let Codex implement, you supervise"; from Codex: "let Claude implement"). Never propose or
+The other CLI can also *implement* a run's phases. The coordinator briefs the implementer and
+dispatches independent review. The execution worker prepares the checkout and makes the authorized
+commits. Only the owner starts it, in their own words for one run ("let Codex implement, you
+supervise"; from Codex: "let Claude implement"). Never propose or
 choose it yourself, and never carry it to another run.
 
 - Record the request in the run's `state.md`: frontmatter `implementer: <codex|claude>` and a

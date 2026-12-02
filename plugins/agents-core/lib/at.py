@@ -1548,9 +1548,9 @@ def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
 
 def cmd_run_guard(args: argparse.Namespace) -> int:
     """Arm, show or drop the Stop-hook marker of this session (hooks/run-guard.sh reads it)."""
-    usage = ("usage: at run-guard arm [--watch [--allow-bypass] [--budget-usd N] [--max-resumes N] [--interval S] "
+    usage = ("usage: at run-guard arm [--coordinator] [--watch [--allow-bypass] [--budget-usd N] [--max-resumes N] [--interval S] "
              "[--until HH:MM] [--idle MIN] [--pause S]] <TASK_ID|path/to/state.md>... | status [--line] | disarm | watch [caps] "
-             "| context --transcript F"
+             "| context --transcript F | plan-receipt [--expect-commit] <state.md>"
              "  [--session ID]")
     rest = list(args.rest)
     from lease import session_id, session_source
@@ -1561,6 +1561,18 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
             die(usage, code=2)
         session = rest[i + 1]
         del rest[i:i + 2]
+    if rest and rest[0] == "plan-receipt":
+        expect_commit = "--expect-commit" in rest
+        if expect_commit:
+            rest.remove("--expect-commit")
+        if len(rest) != 2:
+            die(usage, code=2)
+        from plan_receipt import receipt
+        try:
+            print(receipt(Path(rest[1]), expect_commit))
+        except (OSError, ValueError) as err:
+            die(f"run-guard: {err}", code=2)
+        return 0
     if not rest or rest[0] not in ("arm", "status", "disarm", "watch", "context"):
         die(usage, code=2)
     import run_watch  # lib/run_watch.py, next to this file: the watchdog
@@ -1618,7 +1630,10 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
         return 0
     caps, rest = run_watch.parse_caps(rest, partial=True)  # a bad cap is a usage error before anything is written
     want_watch = "--watch" in rest
-    rest = [x for x in rest if x != "--watch"]
+    last_stop = task_report.marker_stop(marker)
+    coordinator = "--coordinator" in rest or (
+        "meta\tcoordinator\ton" in lines and not (last_stop and last_stop[1] == "DONE"))
+    rest = [x for x in rest if x not in ("--watch", "--coordinator")]
     if (caps and not want_watch) or len(rest) < 2:
         die(usage, code=2)
     if want_watch and source == "codex":
@@ -1661,6 +1676,8 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
     pid = run_watch.to_pid(os.environ.get("CLAUDE_PID", ""))
     meta = [f"meta\tpid\t{pid}"] if pid else []
     meta += [f"meta\tcwd\t{Path.cwd()}", f"meta\tarmed\t{now}"]
+    if coordinator:
+        meta.append("meta\tcoordinator\ton")
     meta += ([x for x in lines if x.startswith("meta\twatch\t")][:1] if keep else
              [f"meta\twatch\ton {' '.join(run_watch.flags_of(caps))}".rstrip()] if want_watch else [])
     lines = [x for x in lines if not x.startswith("meta\t")] + meta

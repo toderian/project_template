@@ -923,6 +923,93 @@ guard_payload() {
   jq -n --arg s "$1" --arg m "$2" --arg c "${3-}" '{hook_event_name: "Stop", session_id: $s, last_assistant_message: $m, cwd: $c}'
 }
 
+# Direct Claude sessions opt in separately from a manual or supervisor guard.
+CL_STATE="${WORKDIR}/claude-plan.md"
+CL_HOOK="${HOOKS_DIR}/coordinator-tools.sh"
+CL_AT="${HOOKS_DIR}/../bin/at"
+printf '| 1 | committed |\n| 2 | pending |\n' > "${CL_STATE}"
+cl_guard() { CLAUDE_CODE_SESSION_ID=direct "${CL_AT}" run-guard "$@" >/dev/null; }
+cl_tool() { jq -nc --arg t "$1" --arg s "${2:-direct}" '{session_id:$s,tool_name:$t,tool_input:{}}'; }
+cl_stop() { guard_payload direct "$1" | jq --argjson tasks "$2" '. + {background_tasks:$tasks,session_crons:[]}'; }
+check "coordinator: worker arms parent guard" 0 "$(cl_guard arm --coordinator "${CL_STATE}"; echo $?)"
+check "coordinator: a re-arm retains active coordinator mode" 0 "$(cl_guard arm "${CL_STATE}"; grep -qx $'meta\tcoordinator\ton' "${AGENTS_RUN_GUARD_DIR}/direct"; echo $?)"
+check "coordinator: registered once for all native Claude tool names" 1 \
+  "$(jq '[.hooks.PreToolUse[] | select(.matcher == "*") | .hooks[] | select(.command | endswith("/hooks/coordinator-tools.sh"))] | length' "${HOOKS_DIR}/hooks.json")"
+check "coordinator: Codex keeps its separate actor contract" 1 "$(grep -q coordinator-tools.sh "${HOOKS_DIR}/hooks.codex.json"; echo $?)"
+for tool in Bash PowerShell Read Write NotebookEdit mcp__example__write; do
+  run_case "coordinator: parent must delegate ${tool}" "${CL_HOOK}" "$(cl_tool "${tool}")" 2
+done
+for tool in Agent SendMessage AskUserQuestion; do
+  run_case "coordinator: parent can use ${tool}" "${CL_HOOK}" "$(cl_tool "${tool}")" 0
+done
+run_case "coordinator: a fresh session can load its initial execution skill" "${CL_HOOK}" \
+  "$(cl_tool Skill fresh | jq '.tool_input.skill="agents-core:execute-plan"')" 0
+run_case "coordinator: an armed session can resume through its exact execution router" "${CL_HOOK}" \
+  "$(cl_tool Skill | jq '.tool_input={skill:"agents-core:execute-plan",args:"resume RUN-002"}')" 0
+run_case "coordinator: a loaded skill cannot execute commands for the armed parent" "${CL_HOOK}" \
+  "$(cl_tool Skill | jq '.tool_input={skill:"local:export",args:"write fixture"}')" 2
+run_case "coordinator: another skill runs only in the delegated worker" "${CL_HOOK}" \
+  "$(cl_tool Skill | jq '.agent_id="child-a" | .tool_input.skill="local:export"')" 0
+run_case "coordinator: parent can consult installed runtime guide" "${CL_HOOK}" \
+  "$(cl_tool Read | jq --arg p "${HOOKS_DIR}/../skills/execute-plan/references/runtime-claude.md" '.tool_input.file_path=$p')" 0
+run_case "coordinator: native child can edit in the same session" "${CL_HOOK}" \
+  "$(cl_tool Bash | jq '. + {agent_id:"child-a",agent_type:"agents-core:implementer"}')" 0
+run_case "coordinator: role name or nested arguments cannot impersonate a child" "${CL_HOOK}" \
+  "$(cl_tool Bash | jq '.agent_type="agents-core:implementer" | .tool_input={agent_id:"child-a",command:"git commit"}')" 2
+run_case "coordinator: unrelated session can work in the same checkout" "${CL_HOOK}" "$(cl_tool Edit unrelated)" 0
+run_case "coordinator: a manually armed session keeps its tools" "${CL_HOOK}" "$(cl_tool Bash sess-armed)" 0
+cl_live='[{"id":"worker-123","type":"subagent","status":"running"}]'
+run_case "coordinator: pending phase after summary requires continuation" "${GUARD_HOOK}" "$(cl_stop 'Phase one finished.' '[]')" 2
+run_case "coordinator: empty handoff with no live worker cannot strand the next phase" "${GUARD_HOOK}" "$(cl_stop '' '[]')" 2
+run_case "coordinator: native handoff can await an in-flight child without parent text" "${GUARD_HOOK}" "$(cl_stop '' "${cl_live}")" 0
+run_case "coordinator: named running worker can wake the parent" "${GUARD_HOOK}" "$(cl_stop 'Run: WAITING worker-123 final review' "${cl_live}")" 0
+run_case "coordinator: unrelated background work cannot justify a wait" "${GUARD_HOOK}" "$(cl_stop 'Run: WAITING worker-other' "${cl_live}")" 2
+run_case "coordinator: completed worker with no other wake requires follow-through" "${GUARD_HOOK}" "$(cl_stop 'Run: WAITING worker-123' '[]')" 2
+run_case "coordinator: absent registry leaves an unsupported wait in-turn" "${GUARD_HOOK}" "$(guard_payload direct 'Run: WAITING worker-123')" 2
+run_case "coordinator: registered session timer can wake the parent" "${GUARD_HOOK}" \
+  "$(cl_stop 'Run: WAITING cron-123' '[]' | jq '.session_crons=[{id:"cron-123",recurring:false}]')" 0
+printf '| 1 | blocked |\n| 2 | implementing |\n' > "${CL_STATE}"
+run_case "coordinator: postponing one phase cannot park an active sibling" "${GUARD_HOOK}" "$(cl_stop 'Run: BLOCKED owner decision for phase one' '[]')" 2
+cl_guard disarm
+run_case "coordinator: disarm restores the session tools" "${CL_HOOK}" "$(cl_tool Bash)" 0
+cl_guard arm --coordinator "${CL_STATE}"
+printf '| 1 | committed |\n| 2 | committed |\n' > "${CL_STATE}"
+run_case "coordinator: committed phases alone cannot skip final review" "${GUARD_HOOK}" "$(cl_stop 'Phase two done.' '[]')" 2
+run_case "coordinator: checkout writes still belong to workers before final review" "${CL_HOOK}" "$(cl_tool Bash)" 2
+check "coordinator: receipt refuses malformed or incomplete run state" 2 "$("${CL_AT}" run-guard plan-receipt "${CL_STATE}" >/dev/null 2>&1; echo $?)"
+printf 'Run two harmless phases.\n' > "${WORKDIR}/source-plan.md"
+cat > "${CL_STATE}" <<'EOF'
+---
+task: fixture
+task_file: source-plan.md
+runtime: claude
+base_rev: fixture
+branch: main
+work_mode: default-branch
+autonomy: L1
+current_phase: 2
+updated: 2026-12-01
+---
+| Phase | Status |
+|---|---|
+| 1 | committed |
+| 2 | committed |
+EOF
+"${CL_AT}" run-guard plan-receipt "${CL_STATE}" >> "${CL_STATE}"
+cl_guard arm --coordinator "${CL_STATE}"
+printf 'Change the approved plan.\n' >> "${WORKDIR}/source-plan.md"
+run_case "coordinator: receipt for a different version of the plan is stale" "${GUARD_HOOK}" "$(cl_stop 'Done.' '[]')" 2
+"${CL_AT}" run-guard plan-receipt "${CL_STATE}" >> "${CL_STATE}"
+printf 'Note: changed evidence\n' >> "${CL_STATE}"
+run_case "coordinator: changing the evidence invalidates its receipt" "${GUARD_HOOK}" "$(cl_stop 'Done.' '[]')" 2
+"${CL_AT}" run-guard plan-receipt "${CL_STATE}" >> "${CL_STATE}"
+cl_guard arm "${CL_STATE}"
+run_case "coordinator: a committed row cannot close before the active child finishes" "${GUARD_HOOK}" "$(cl_stop 'Done.' "${cl_live}")" 2
+run_case "coordinator: verified local-only plan can finish after rearm" "${GUARD_HOOK}" "$(cl_stop 'Done.' '[]')" 0
+run_case "coordinator: a subsequent unrelated request can use the tools" "${CL_HOOK}" "$(cl_tool Bash)" 0
+cl_guard arm "${CL_STATE}"
+run_case "coordinator: manual arm after DONE keeps ordinary tool access" "${CL_HOOK}" "$(cl_tool Bash)" 0
+
 run_case "guard: a phase summary with open rows is sent back" "${GUARD_HOOK}" \
   "$(guard_payload sess-armed 'Phase 1 is committed. Next in the chain is phase 2.')" 2
 codex_guard_payload() {

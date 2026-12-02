@@ -105,7 +105,8 @@ the phase including fix rounds.
 
 ## Run guard
 
-`at run-guard arm <TASK-ID|state.md>...` writes a marker for this session outside the repo
+`at run-guard arm --coordinator <TASK-ID|state.md>...` lets the execution worker arm the requesting
+session for direct task execution. A plain `arm` keeps the ordinary run guard. Both write a marker outside the repo
 (`~/.local/state/agents-template/run-guard/<session id>`): the targets, plus `meta` lines (`pid`,
 `cwd`, `armed`). While a guarded task is still in `_todos/`, or a guarded `state.md` has a row that is
 not `committed`, the plugin's Stop hook (`run-guard.sh`) ends a turn only on a `Run: WAITING …` or
@@ -234,7 +235,9 @@ with the run directory at `docs/_plans/_runs/<slug>/` and write the files by han
 - `state.md`: the format above, `task_file` pointing at the plan.
 - Phase numbering follows the plan's `## Phase N:` / `#### Phase N:` headings in order.
 
-`at ledger check` does not know this directory; remove it by hand when the plan is done.
+For a coordinator-armed standalone plan, the execution worker appends the output of `at run-guard plan-receipt <state.md>` after final review and acceptance, as its last ledger write. This dated receipt binds the plan and ledger contents. An unchanged resume retains the receipt. Changed inputs require fresh closeout. Add `--expect-commit` when the owner requires the final ledger in Git. That receipt stays open until the ledger bytes and index match HEAD. Omit the option for an authorized local-only ledger. The command records the worker's result and does not run the checks. Plain manually armed state files retain the phase-row check.
+
+`at ledger check` does not know this directory. Retain the plan and its final state for resume and verification.
 
 ## Scripted driver
 

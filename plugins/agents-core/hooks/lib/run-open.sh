@@ -36,7 +36,8 @@ awaiting_merge_only() {
 
 # run_guard_open <marker>: one "  - <target>: <what is open>" line per open target; nothing when finished.
 run_guard_open() {
-  local KIND A B ROW STATE TASK_FILE
+  local KIND A B ROW STATE TASK_FILE coordinator=0
+  grep -Fxq $'meta\tcoordinator\ton' "$1" && coordinator=1
   while IFS=$'\t' read -r KIND A B || [ -n "${KIND}" ]; do  # `|| [ -n ]`: a last line without a newline
     A=${A%$'\r'}; B=${B%$'\r'}  # a CRLF marker
     case "${KIND}" in
@@ -59,7 +60,11 @@ run_guard_open() {
       state)
         if [ -f "${A}" ]; then
           ROW=$(first_open_row "${A}")
-          [ -n "${ROW}" ] && echo "  - ${A}: phase ${ROW}"
+          if [ -n "${ROW}" ]; then
+            echo "  - ${A}: phase ${ROW}"
+          elif [ "${coordinator}" = 1 ] && ! python3 "$(dirname "${BASH_SOURCE[0]}")/../../lib/plan_receipt.py" "${A}"; then
+            echo "  - ${A}: final review and closeout require a current plan receipt; the execution worker records it after validation"
+          fi
         else
           echo "  - ${A}: the state file is missing; find it or disarm with: at run-guard disarm"
         fi ;;

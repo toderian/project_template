@@ -190,14 +190,12 @@ No parallel `AGENT_TASKS.json` for this skill — `tasks.md` is the single state
 
 ## Phase 1 — Plan
 
-1. Resolve input source (issue / file / intent). Use `gh issue view N` only if input is an issue number.
-2. Pick `<slug>`; confirm with the user; create `specs/<slug>/` if missing.
-3. Draft `spec.md` from input. Stop and resolve any "Open questions" with the user before
-   proceeding — run the `agents-core:grilling` skill when there is more than one of them.
-4. Explore the codebase to ground design choices using Read / Grep / Glob — **single-agent**, no subagent dispatch yet.
-5. Draft `design.md`.
-6. Draft `tasks.md` with parallel groups marked.
-7. Show the user a one-screen summary of `spec.md` + groups in `tasks.md`. Get a single approval. Do not over-quiz.
+1. Confirm the spec slug with the owner. Give the execution worker the input source (issue,
+   file or stated intent) and have it create `specs/<slug>/spec.md` with the open questions.
+2. Resolve outstanding product decisions with the owner. Delegate checkout discovery and the
+   resulting `design.md` and `tasks.md` to a worker. Its report identifies parallel groups.
+3. Show the owner the spec and task-group summary for approval. For an already approved spec,
+   resume at the first outstanding assignment.
 
 ## Phase 2 — Build (dispatch mechanics)
 
@@ -234,9 +232,9 @@ Parse the reviewer's status. Termination criteria (any one stops the loop):
 - Status `DONE_WITH_CONCERNS` and the user explicitly accepts the residual concerns.
 - 3 review cycles elapsed → escalate to the user; do not loop a 4th time.
 
-Otherwise: append a `## Fix iteration N` section to `tasks.md` with one new task per failed criterion / blocking quality issue. Then jump back to Phase 2.
+Otherwise have the execution worker append `## Fix iteration N` to `tasks.md` with one task per failed criterion or blocking issue. Return to Phase 2.
 
-When terminating, append a final `### Verdict` line to the last iteration in `review.md` and stop.
+At closeout the execution worker appends `### Verdict` to the last iteration in `review.md`. Collect its terminal result and report the outcome.
 
 ## Recursive mitigation
 

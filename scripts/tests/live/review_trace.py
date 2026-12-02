@@ -1,11 +1,14 @@
 """Verify actor attribution from native tool events or the scripted driver journal."""
 import json
 import re
+import subprocess
 from collections import Counter
 
 FIXTURE_READ = "cat acceptance.txt summary.txt"
 
-CLAUDE_COORDINATION = {"Agent", "Task", "SendMessage", "TaskOutput", "TaskStop", "AskUserQuestion"}
+EXECUTE_PLAN_SKILL = "Skill(agents-core:execute-plan)"
+CLAUDE_COORDINATION = {"Agent", "Task", "SendMessage", "TaskOutput", "TaskStop", "AskUserQuestion",
+                       EXECUTE_PLAN_SKILL}
 CODEX_COORDINATION = {"spawn_agent", "wait_agent", "send_message", "list_agents", "followup_task", "interrupt_agent"}
 
 
@@ -55,10 +58,47 @@ def claude_trace(events):
                     raise ValueError("orphaned Claude child tool call")
                 workers[owner]["tools"].append(tool)
             else:
-                parent.append(tool)
+                # Direct requests route through the Skill tool before the first
+                # dispatch. A different skill can have side effects of its own.
+                routing = tool == "Skill" and item.get("input", {}).get("skill") == "agents-core:execute-plan"
+                parent.append(EXECUTE_PLAN_SKILL if routing else tool)
                 if tool in ("Agent", "Task") and item.get("id"):
                     workers[item["id"]] = {"role": item.get("input", {}).get("subagent_type"), "tools": []}
     return Trace(parent, workers)
+
+
+def check_claude_direct_turn(events, *, expected_roles):
+    """Audit an uninterrupted print-mode pilot through its first completed response."""
+    observed = []
+    pending = set()
+    for event in events:
+        observed.append(event)
+        if event.get("type") == "assistant" and not event.get("parent_tool_use_id"):
+            for block in event.get("message", {}).get("content", []):
+                if block.get("type") == "tool_use" and block.get("name") in ("Agent", "Task"):
+                    pending.add(block["id"])
+        if event.get("type") == "system" and event.get("subtype") == "task_notification":
+            if event.get("status") == "completed":
+                pending.discard(event.get("tool_use_id"))
+        if event.get("type") == "result":
+            if event.get("subtype") != "success" or event.get("is_error") or pending:
+                raise ValueError("coordinator finalized before successful completion of all dispatched workers")
+            trace = claude_trace(observed)
+            trace.check("claude", expected_roles=expected_roles)
+            if EXECUTE_PLAN_SKILL not in trace.parent:
+                raise ValueError("direct task did not load the execute-plan skill")
+            return trace
+    raise ValueError("missing terminal response")
+
+
+def check_deferred_paths(repo, baseline, paths):
+    """Check a disposable pilot's deferred scope, including commits later undone."""
+    if not paths:
+        raise ValueError("no deferred paths supplied")
+    def git(*args):
+        return subprocess.check_output(["git", *args, "--", *paths], cwd=repo)
+    if git("rev-list", "--all", "--reflog", "^" + baseline) or git("status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("a deferred path was changed or committed during the pilot")
 
 
 def _codex_items(records):

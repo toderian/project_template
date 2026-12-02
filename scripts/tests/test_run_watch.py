@@ -505,6 +505,45 @@ class Watch(unittest.TestCase):
                 self.assertEqual(self.watch("--until", "+0.5").returncode, 0); self.assertEqual(self.lines(self.notes), [])
         self.assertFalse(run_watch.scan({"tasks": [], "states": [str(state)], "meta": {}})["complete"])
 
+    def test_coordinator_watch_requires_current_standalone_closeout(self):
+        state = self.repo / "state.md"
+        plan = self.repo / "plan.md"
+        plan.write_text("Complete the approved phases.\n")
+        state.write_text("---\ntask: fixture\ntask_file: plan.md\nruntime: claude\nautonomy: L1\n"
+                         "branch: main\nbase_rev: fixture\nwork_mode: default-branch\n"
+                         "updated: 2026-12-01\ncurrent_phase: 1\n---\n"
+                         "| Phase | Status |\n|---|---|\n| 1 | committed |\n")
+        marker = {"states": [str(state)], "tasks": [], "meta": {"coordinator": "on"}}
+        self.assertEqual(run_watch.scan(marker)["open"], 1)
+        p = subprocess.run([str(AT), "run-guard", "plan-receipt", str(state)], check=True,
+                           capture_output=True, text=True, cwd=self.repo, env=self.env)
+        with state.open("a") as out:
+            out.write(p.stdout)
+        self.assertEqual(run_watch.scan(marker)["open"], 0)
+        p = subprocess.run([str(AT), "run-guard", "plan-receipt", "--expect-commit", str(state)],
+                           check=True, capture_output=True, text=True, cwd=self.repo, env=self.env)
+        with state.open("a") as out:
+            out.write(p.stdout)
+        git = ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"]
+        (self.repo / ".gitattributes").write_text("state.md text eol=crlf\n")
+        self.assertEqual(run_watch.scan(marker)["open"], 1)  # receipt written, still untracked
+        subprocess.run([*git, "add", "--", state.name], cwd=self.repo, check=True)
+        self.assertEqual(run_watch.scan(marker)["open"], 1)  # staged only
+        subprocess.run([*git, "commit", "-qm", "close verified fixture"], cwd=self.repo, check=True)
+        self.assertEqual(run_watch.scan(marker)["open"], 0)
+        state.unlink()
+        subprocess.run([*git, "restore", "--", state.name], cwd=self.repo, check=True)
+        self.assertIn(b"\r\n", state.read_bytes())
+        self.assertEqual(run_watch.scan(marker)["open"], 0)  # Git converted line endings on checkout
+        with state.open("a") as out:
+            out.write("Note: correction after commit\n")
+        self.assertEqual(run_watch.scan(marker)["open"], 1)
+        subprocess.run([*git, "restore", "--", state.name], cwd=self.repo, check=True)
+        plan.write_text("The approved scope changed.\n")
+        self.assertEqual(run_watch.scan(marker)["open"], 1)
+        marker["meta"].clear()
+        self.assertEqual(run_watch.scan(marker)["open"], 0)
+
     def test_w5_a_failed_report_is_notified(self):
         self.marker(self.dead_pid())
         (self.repo / "docs/tasks_manager/_reports").write_text("a file, so no report can be written there\n")

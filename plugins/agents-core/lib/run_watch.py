@@ -45,6 +45,7 @@ from datetime import datetime
 from pathlib import Path
 
 from task_run import _pid_alive  # lib/task_run.py, next to this file
+from plan_receipt import confirmed as plan_closeout_confirmed
 
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # session and task ids: never an option-like `-x`
 SAFE_MODES = ("default", "acceptEdits", "plan")
@@ -197,7 +198,9 @@ def scan(marker: dict) -> dict:
         found["paths"].append(state)
         try:
             rows = [m for m in map(ROW_RE.match, _lines(state, strict=True)) if m]
-            found["open"] += any(m[1].strip() != "committed" for m in rows)
+            open_phase = any(m[1].strip() != "committed" for m in rows)
+            found["open"] += open_phase or (marker["meta"].get("coordinator") == "on"
+                                            and not plan_closeout_confirmed(state))
             found["complete"] &= bool(rows)  # a truncated or empty state file is unknown, never "finished"
         except FileNotFoundError:
             found["missing"] += 1

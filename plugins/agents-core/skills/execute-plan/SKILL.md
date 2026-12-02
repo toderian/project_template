@@ -1,6 +1,6 @@
 ---
 name: execute-plan
-description: "Execute an approved task or plan through scoped implementation workers, independent reviewers and verified phase commits. Use when the user asks to execute a task, requests plan implementation, or supplies an approved plan or task file."
+description: "Coordinate workers to execute an agreed task or approved plan, including single-phase tasks. Use when the user asks to implement a task ID, execute a task or plan file, or start or resume work already agreed in the conversation."
 argument-hint: "Which task file, plan file, or approved plan should I execute?"
 metadata:
   source: playbooks/skills/engineering/execute-plan.md
@@ -29,10 +29,11 @@ worker and never also dispatches those stages. Workers report actions with their
 checkout, gate, evidence paths and outstanding conditions. A missing worker returns one blocker
 and the last checkpoint. The parent never runs repository tools as a fallback.
 
-Use this skill when the user points to `docs/tasks_manager/_todos/<TASK>.md`, `docs/_plans/<slug>.md`,
-or a pasted plan they want implemented now. It is an execution skill: a rough idea, PRD, or
-unapproved proposal goes through the planning or task skills first, and a pasted plan is accepted
-only once it has explicit phases, acceptance criteria, and checks.
+Resolve “execute this task”, “implement <TASK-ID>” and “go ahead” from the owner's request and
+the agreed work in context. The first dispatch goes to an execution worker to locate the task,
+resolve the checkout and prepare or reconcile the checkpoint. A request to explain or plan a
+task ends with the requested answer or plan. A pasted implementation plan needs explicit phases,
+acceptance criteria and checks.
 
 Invoking this skill is consent to create commits for completed phases. Do not ask again before each
 normal phase commit, but do protect unrelated local work. Downstream repos may squash the phase
@@ -62,8 +63,9 @@ A run is finished when every row is `committed` and closeout is done, or when ev
 workers in the open turn. Match results to their gates and have the execution worker checkpoint
 the evidence. A worker can send a progress message with an artifact while it is still running.
 Before final closeout, collect its terminal result and verify every assigned action is closed.
-Advance each runnable task.
-If one task needs the owner, continue its independent siblings. Honor an explicit pause or stop.
+At each phase handoff dispatch the next authorized worker before ending the turn. If the owner
+defers one item, park that item and its dependants and continue independent work. Reverting an
+existing change or undoing a commit needs authority for that action. Honor an explicit run-wide stop.
 
 - Step 3 arms the run guard. From then on a turn may end mid-run only when the last message carries,
   on a line of its own, `Run: WAITING <the background job or subagent that will report back>` or
@@ -224,19 +226,22 @@ permits it.
    by hand from [references/run-state.md](references/run-state.md). Only when the owner asked, in
    their words, for the other CLI to implement this run, add `implementer: <codex|claude>` and a
    `Decision:` line quoting them (`agents-core:subagent-protocol` references/peer-check.md
-   §"Peer implementer"); never on your own judgement.
-4. Arm the run guard, on a resumed run too: `at run-guard arm <TASK-ID>` with every task of an
-   authorized chain (`at run-guard arm TASK-280 TASK-282 TASK-276`), or the path of `state.md` for a plan
-   without the task ledger. Confirm the marker belongs to the requesting session when a worker
-   arms on its behalf. If the identity or hook is unavailable, record that and use the in-turn
+   §"Peer implementer"). For a provider request limited to one assignment, keep its scope in
+   that brief. If an adapter requires a run-wide grant that the owner has not given, report
+   that mismatch and ask before widening the grant or substituting a provider.
+4. Have the first execution worker arm the coordinator on start or resume:
+   `at run-guard arm --coordinator <TASK-ID|state.md>...`. Include every task in the authorized
+   chain, or the run-state path for a plan without a task ledger. Confirm the marker belongs
+   to the requesting session. If the identity or hook is unavailable, record that and use the in-turn
    wait above. The guard ends itself when the tasks are archived; `at run-guard disarm` is the owner's.
    When the task's `### Unattended run` section says `Watch: on`, arm with the watchdog instead:
-   `at run-guard arm --watch --budget-usd <its watch budget> --max-resumes <its restarts> <TASK-ID>`,
+   `at run-guard arm --coordinator --watch --budget-usd <its watch budget> --max-resumes <its restarts> <TASK-ID>`,
    plus `--allow-bypass` only when that section has an `allow bypass` line. A detached watcher then
    restarts this session headless if its process dies ([references/run-state.md](references/run-state.md)).
    A re-arm (a resumed run) keeps a running watcher with its caps; a new watcher continues the restart
    count, and its caps can only lower the recorded ones. To change the caps of a live watcher,
-   `at run-guard disarm`, then `arm --watch`, which starts a new count. `arm --watch` prints the restarts left.
+   have the execution worker disarm at the owner's request, then re-arm with the same coordinator
+   and watch flags. This starts a new count and prints the restarts left.
 5. Heartbeat, for a task marked `unattended` and only where the harness has a scheduler (a recurring
    wakeup in an interactive session): schedule one, every 30 minutes unless the task says otherwise,
    with the prompt `run guard check: if the job you are waiting for is still
@@ -350,8 +355,9 @@ phase, write the `Note: handoff:` line, commit, and end the turn on
    `state.md` through the execution worker. A remaining required failure stays blocking. A finding whose acceptance loses data or evidence
    needs the owner's ruling in chat (`agents-core:subagent-protocol` §"Fix loop"), not yours. If every path forward is a guess, row → `blocked`,
    preserve the failing input, worktree and smallest decision needed. Escalating mode retains the consumed allowance.
-9. **Verify and record.** The execution worker runs required phase checks and the suite once,
-   records actual output, and reruns the checks affected by later repairs. The implementer returns
+9. **Verify and record.** After a repair, run the failing case first. The execution worker then
+   runs required phase checks and the required suite, records revision and output, and shares the
+   evidence with reviewers. Rerun affected checks after later repairs and keep the commit gate. The implementer returns
    any long-running check to the execution worker. Before a batch of
    jobs over ~5 minutes each, list each job and the resource it holds, run those that share none
    concurrently up to each resource's limit, write `Schedule: <steps, wall time each, total>` to
@@ -363,8 +369,8 @@ phase, write the `Note: handoff:` line, commit, and end the turn on
    (what changed, verdicts, rulings, the `Total:`/`Flagged:` lines of `size.md`,
    `see docs/tasks_manager/_runs/<TASK-ID>/phase-N/`). Add any interface later phases depend on as an
    `Interface:` line. Run `at ledger sync`.
-10. **Commit** with explicit pathspecs — the scope fence, the task/plan file and
-    `docs/tasks_manager/_runs/<TASK-ID>/` — never `git add -A`:
+10. **Commit.** The execution worker stages the scoped files, task or plan, and run directory
+    with explicit pathspecs and creates the authorized phase commit.
 
     ```text
     <type>: <phase outcome>
@@ -384,8 +390,8 @@ phase, write the `Note: handoff:` line, commit, and end the turn on
     `<type>` is `feat`, `fix`, `chore`, `docs`, `test` or `refactor`. Failing commit hooks are fixed
     and the checks rerun; never commit a phase with failing required tests, unmet criteria, an
     unruled open finding, or a task file that does not reflect it.
-11. **Close the row.** SHA, `committed`, bump `current_phase`, `updated`; then `at ledger check` and
-    `at task run-state check <TASK-ID>`.
+11. **Close the row.** The execution worker records the SHA, `committed`, `current_phase` and
+    `updated`, then runs `at ledger check` and `at task run-state check <TASK-ID>`.
 
 ### 6. Final validation
 
@@ -460,8 +466,7 @@ a hub PR. List the code PRs still `Merge pending:` (`at pr status`) in the close
 notification ("N merges wait for you: <urls>"). While one is pending, write `Awaiting merge: <url> …` in
 the task's Execution log and keep the task in `_todos/` as `in_progress`; the run guard then ends the run.
 
-For a standalone plan without a task ledger, record its completed acceptance evidence (with a
-`Verified: PASS <ISO time>` line in `state.md` once verify passes) and commit the final plan update. Downstream repos may then use `agents-core:squash-workspace-commits` for
+For a standalone plan the closeout worker checks the run-state format and records final review and acceptance evidence. As its last ledger write, append the output of `at run-guard plan-receipt [--expect-commit] <state.md>` to that file. Use `--expect-commit` when the grant calls for a ledger commit. Check the final diff, make the authorized commit and verify its scope before declaring closeout. Report unresolved changes if the grant precludes a required commit. Keep an authorized local-only ledger local. Downstream repos may then use `agents-core:squash-workspace-commits` for
 optional history cleanup. Phase commits remain the review and recovery boundary during execution;
 never squash early or remove run evidence before closeout consumes it.
 

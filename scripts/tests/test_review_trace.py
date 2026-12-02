@@ -2,7 +2,9 @@
 from pathlib import Path
 import json
 import itertools
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).parent / "live"))
@@ -57,6 +59,64 @@ def codex(stages, parent_io=False):
 
 
 class ActorTrace(unittest.TestCase):
+    def test_deferral_keeps_existing_work_even_if_an_unauthorized_commit_was_undone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Pilot", "-c", "user.email=pilot@example.invalid",
+                                                *args], cwd=repo, text=True).strip()
+            git("init", "-q")
+            deferred = repo / "deferred.txt"
+            deferred.write_text("already landed\n")
+            git("add", "deferred.txt")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            (repo / "approved.txt").write_text("finish sibling\n")
+            git("add", "approved.txt")
+            git("commit", "-qm", "finish authorized sibling")
+            authorized = git("rev-parse", "HEAD")
+            review_trace.check_deferred_paths(repo, base, [deferred.name])
+            deferred.unlink()
+            with self.assertRaisesRegex(ValueError, "deferred path"):
+                review_trace.check_deferred_paths(repo, base, [deferred.name])
+            git("commit", "-qam", "unauthorized rollback")
+            git("reset", "--hard", authorized)  # disposable fixture now has a clean working tree
+            with self.assertRaisesRegex(ValueError, "deferred path"):
+                review_trace.check_deferred_paths(repo, base, [deferred.name])
+
+    def test_direct_claude_turn_routes_then_collects_every_worker_before_finalizing(self):
+        def action(name, identity, inputs, worker=None):
+            return {"type": "assistant", "parent_tool_use_id": worker, "message": {"content": [
+                {"type": "tool_use", "name": name, "id": identity, "input": inputs}]}}
+
+        def done(worker):
+            return {"type": "system", "subtype": "task_notification", "status": "completed", "tool_use_id": worker}
+
+        def check(events):
+            return review_trace.check_claude_direct_turn(events, expected_roles=["agents-core:implementer",
+                                                                                "agents-core:reviewer"])
+
+        route = action("Skill", "s", {"skill": "agents-core:execute-plan"})
+        build = [action("Agent", "a", {"subagent_type": "agents-core:implementer"}),
+                 action("Edit", "c1", {}, "a")]
+        review = [action("Agent", "b", {"subagent_type": "agents-core:reviewer"}),
+                  action("Read", "c2", {}, "b")]
+        final = {"type": "result", "subtype": "success"}
+        end = [done("a"), done("b"), final]
+        check([route, *build, *review, *end])
+        for illegal in (action("Bash", "p", {"command": "git commit -am cleanup"}),
+                        action("Bash", "p", {"command": "printf old > deferred.txt"}),
+                        action("Skill", "p", {"skill": "arbitrary-writable-skill"})):
+            with self.assertRaisesRegex(ValueError, "requesting thread used"):
+                check([route, *build, *review, illegal, *end])
+        for missing in ([route, *build, *review, done("b"), final, done("a")],
+                        [route, *build, *review, done("a"), done("a"), final],
+                        [route, *build, *review, *end[:-1]]):
+            with self.assertRaisesRegex(ValueError, "terminal response|finalized before"):
+                check(missing)
+        with self.assertRaisesRegex(ValueError, "did not load"):
+            check([*build, *review, *end])
+
     def test_native_boundaries_accept_workers_and_reject_parent_io_on_each_path(self):
         for runtime, read_trace in (("claude", claude), ("codex", codex)):
             for scenario, stages in SCENARIOS.items():

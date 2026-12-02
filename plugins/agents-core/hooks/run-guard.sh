@@ -71,6 +71,10 @@ if run_guard_done "${MARKER}"; then
   exit 0
 fi
 COUNT_FILE="${MARKER}.count"
+CLAUDE_COORDINATOR=""
+if [ -z "${1:-}" ] && [ -z "${AGENTS_SUPERVISOR:-}" ] && grep -Fxq $'meta\tcoordinator\ton' "${MARKER}"; then
+  CLAUDE_COORDINATOR=1
+fi
 
 # write_status <kind> <text>: the one place .status is written (temp file + mv, so a reader never
 # sees half a file). text is printable ASCII on one line of at most 300 characters (so no cut splits a
@@ -229,6 +233,12 @@ pending_merges() {
 ascii_lines() { LC_ALL=C tr -cd '\012\040-\176'; }
 
 OPEN=$(run_guard_open "${MARKER}")
+if [ -z "${OPEN}" ] && [ -n "${CLAUDE_COORDINATOR}" ] && jq -e '
+  any(.background_tasks[]?; .type == "subagent" and (.status == "running" or .status == "pending"))
+  ' <<< "${INPUT}" >/dev/null; then
+  # A closeout worker can commit the final row before delivering its result.
+  OPEN="  - Collect the outstanding Claude worker result before closing this run."
+fi
 
 if [ -z "${OPEN}" ]; then
   rm -f "${COUNT_FILE}"
@@ -391,6 +401,16 @@ if [ -n "${DECLARED}" ]; then
   DECL_KIND=$(printf '%s' "${DECLARED}" | sed -E 's/^[^R]*Run:[*_`]*[[:space:]]*(WAITING|BLOCKED).*/\1/')
   if [ "${DECL_KIND}" = WAITING ] && [ -n "${CODEX_IN_TURN}" ]; then
     SEND_BACK=wait
+  elif [ "${DECL_KIND}" = WAITING ] && [ -n "${CLAUDE_COORDINATOR}" ]; then
+    # Claude's Stop payload lists live tasks and scheduled wakeups when the
+    # registry is available. An arbitrary description or an unrelated cron
+    # does not establish that the named worker will wake this session.
+    wake_id=${DECL_TEXT%%[[:space:]]*}
+    if ! jq -e --arg id "${wake_id}" '
+      any(.background_tasks[]?; .id == $id and (.status == "running" or .status == "pending")) or
+      any(.session_crons[]?; .id == $id)' <<< "${INPUT}" >/dev/null; then
+      SEND_BACK=no_wake
+    fi
   elif [ "${DECL_KIND}" = BLOCKED ]; then
     LEAD='^[*_`]*(owner(-only)?[*_`]*:[[:space:]]*)?'
     MERGE_WORD="${LEAD}(code-repo[[:space:]]+)?merge"
@@ -409,13 +429,16 @@ if [ -n "${DECLARED}" ]; then
         SEND_BACK=strict
       fi
     fi
-    if [ -n "${CODEX_IN_TURN}" ] && [ -z "${SEND_BACK}" ] && has_active_phase; then
+    if [ -n "${CODEX_IN_TURN}${CLAUDE_COORDINATOR}" ] && [ -z "${SEND_BACK}" ] && has_active_phase; then
       SEND_BACK=active
     fi
   fi
 fi
 
-if [ -z "${MESSAGE}" ]; then
+if [ -z "${MESSAGE}" ] && { [ -z "${CLAUDE_COORDINATOR}" ] || jq -e '
+  any(.background_tasks[]?; .status == "running" or .status == "pending") or
+  any(.session_crons[]?; (.id | type) == "string" and (.id | length) > 0)
+  ' <<< "${INPUT}" >/dev/null; }; then
   rm -f "${COUNT_FILE}"
   write_status EMPTY "the last message was empty"
   echo '{}'
@@ -478,6 +501,9 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
   echo "Open:"
   printf '%s\n' "${OPEN}"
   case "${SEND_BACK}" in
+    no_wake)
+      echo "Claude did not report this WAITING id as an in-flight task or scheduled wakeup."
+      echo "Collect completed workers and dispatch the next authorized phase. Wait in-turn when the registry is unavailable." ;;
     active)
       echo "A guarded phase is still recorded as implementing, reviewing or fixing. Reconcile its worker."
       echo "Continue active work. If the owner decision blocks it too, have the execution worker checkpoint that phase as blocked." ;;

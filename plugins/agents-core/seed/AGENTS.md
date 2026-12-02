@@ -7,6 +7,12 @@ This file is yours (downstream-owned). Shared skills, hooks and subagents come f
 
 ## Operating loop
 
+**Direct task execution.** When the owner asks to execute, implement or resume an agreed task
+(by ID, file, plan or conversational reference), use `agents-core:execute-plan` before inspecting
+the checkout. The requesting thread coordinates from first dispatch through closeout, including
+one-line changes. Workers own repository reads, edits, commands, tests and authorized commits.
+Answer questions about a task directly and treat a request to plan it as planning.
+
 Run every task through these passes, and loop again whenever a pass finds a real problem. A change
 you can describe in one sentence skips Frame and Critique — never Test.
 
@@ -38,17 +44,15 @@ you can describe in one sentence skips Frame and Critique — never Test.
   change gets none.
 - **Context discipline** — load only what the current step needs; write large command output to a file
   and keep head/tail in context; pass references and conclusions, not transcripts.
-- **Wait in the shell, not in a turn** — a job longer than a few minutes (a lab run, a full suite, a
-  build) runs as a background command that exits on its end or failure line, and the session ends
-  its turn until that one notification arrives. Never wait with a foreground `until …; sleep` or a
-  short-timeout poll repeated turn after turn: each poll re-reads the whole context, so a few hours
-  of polling at 200k costs millions of tokens and does no work. A resource another session may also use
+- **Wait for long jobs** — the worker runs a long suite or build as one background job. Use a
+  completion notification that wakes the coordinator, or wait in the open turn if the client
+  cannot demonstrate that wake. A resource another session may also use
   is taken with `at lease run <resource> --ttl <minutes> -- <command>`, never arranged by messages.
 - **Ratchet failures into rules** — turn a repeated mistake into a durable control (hook, test, skill
   step) at the narrowest layer that catches it, and prune rules that became redundant.
 - **Simplicity first** — no feature, option, abstraction, or error handling the request did not ask
   for. Never cut validation at a trust boundary, error handling that prevents data loss, security, or
-  accessibility. For an execute-task request the entry thread coordinates only. Delegate repository inspection, edits, commands, tests and fixes. An execution worker owns records, authorized commits and closeout, including on small and resumed tasks. If a required worker is unavailable, report the affected gate and checkpoint. Direct answers to questions need no worker.
+  accessibility.
 
 ## Autonomy and git
 

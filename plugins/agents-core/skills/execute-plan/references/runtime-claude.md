@@ -6,9 +6,10 @@ Use this reference when you can dispatch the plugin's named subagents (`executio
 ## Dispatch
 
 - Start a subagent with the named card as its type and the prompt from `references/briefs.md`. Select the identifier exposed by the launcher (for example, `subagent_type: agents-core:reviewer`). Start an independent reviewer with the criteria, snapshot and evidence paths. Check the actual loaded card. Readers have no shell or file edit tools. The execution worker packages the diff, reports and any requested check output. A reviewer returns its report.
-- Run every agent whose reply is a report (implementer, reviewers) in the **background**, so its
-  output file can always be saved with the `jq` line in §"Failure handling". Wait for the
-  implementer's completion notice (`Run: WAITING implementer`) — you need its status before packaging the diff.
+- Launch report-producing workers in the **background** and collect their terminal results.
+  When authorized work is runnable, dispatch it in this turn. To wait out of turn in a
+  coordinator run, use `Run: WAITING <live task ID> <job>` only for a running background task
+  or scheduled wake that will return control to this session. With no verified wake, wait in-turn.
 - Run the phase reviewers **in parallel in one turn** (sized to the phase per SKILL.md step 5.6:
   one `Stage: both` reviewer for a small phase; otherwise two, plus security when applicable),
   each read-only; each reply is the report, which the stop hook saves to its `Report:` path. Do the same
@@ -58,7 +59,7 @@ authorized isolated adapter, including the Codex public executable adapter descr
 - A reply without a `## Status:` block is not a report. The plugin's `SubagentStop` hook
   (`require-subagent-status.sh`) already sends a role subagent back once for it; if the reply still
   lacks the block, re-dispatch fresh rather than nudging by id again.
-- The same hook saves the reply to the prompt's `Report:` path. When that file is missing, save a
+- The same hook saves the reply to the prompt's `Report:` path. When that file is missing, have the execution worker save a
   background agent's reply from its output file after the completion notice (a running agent's file holds
   an interim text): the last assistant text, byte for byte, never retyped:
   `jq -js '[.[] | select(.type=="assistant") | .message.content[]? | select(.type=="text") | .text] | last // empty' <output_file> > <path>`

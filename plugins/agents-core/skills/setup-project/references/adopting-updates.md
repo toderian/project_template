@@ -64,6 +64,11 @@ Merge the missing rows into the repo's table:
 
 Done when `at doctor` reports *"AGENTS.md routing table matches the plugin seed"*.
 
+For direct task execution, also compare the seed's **Operating loop** with the repo's instructions.
+Doctor compares routing row keys. An existing row can pass while nearby prose still tells the
+parent to implement small tasks or end its turn between phases. Reconcile those directions with
+the owner's routing policy and preserve the repo's other instructions.
+
 Watch the size: `at doctor` warns past 200 lines, and adding rows can cross it. If it does, say so —
 trimming a downstream's own content is the user's call, not yours.
 

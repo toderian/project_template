@@ -73,6 +73,12 @@ def render_codex_hooks(claude_hooks: dict) -> dict:
     text = text.replace("${CLAUDE_PLUGIN_ROOT}", "${PLUGIN_ROOT}").replace("MultiEdit|", "")
     hooks = json.loads(text)
     hooks["hooks"] = {k: v for k, v in hooks.get("hooks", {}).items() if k in CODEX_HOOK_EVENTS}
+    # Claude supplies per-call agent_id; Codex workers may share their parent's
+    # session_id and do not have this actor contract.
+    for group in hooks["hooks"].get("PreToolUse", []):
+        group["hooks"] = [hook for hook in group["hooks"] if hook.get("command") != '"${PLUGIN_ROOT}"/hooks/coordinator-tools.sh']
+    if "PreToolUse" in hooks["hooks"]:
+        hooks["hooks"]["PreToolUse"] = [group for group in hooks["hooks"]["PreToolUse"] if group["hooks"]]
     for group in hooks["hooks"].get("Stop", []):
         for hook in group.get("hooks", []):
             if hook.get("command") == '"${PLUGIN_ROOT}"/hooks/run-guard.sh':
