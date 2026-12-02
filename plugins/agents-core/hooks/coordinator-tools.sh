@@ -14,6 +14,9 @@ tool=$(jq -r '.tool_name // ""' <<< "${input}")
 case "${tool}" in
   Agent|Task|SendMessage|AskUserQuestion|ToolSearch|TaskCreate|TaskList|TaskGet|TaskUpdate|TaskOutput|TaskStop|TodoWrite|TeamCreate|TeamDelete|CronCreate|CronDelete|CronList|ScheduleWakeup|Sleep)
     exit 0 ;;
+  Monitor)
+    echo "Monitor runs a shell command. Wait for the worker's completion notification or use TaskOutput for its tracked task. Delegate any repository check to a scoped worker." >&2
+    exit 2 ;;
   Skill)
     # On resume the coordinator can reload this router, which reads its args as
     # task text. Other skills may run commands while loading.

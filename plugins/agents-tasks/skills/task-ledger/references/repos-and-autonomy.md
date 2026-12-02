@@ -53,10 +53,11 @@ Work mode meaning:
 
 - `default-branch`: work and commit directly on `Default branch`; ask if the checkout is elsewhere.
 - `same-branch`: stay on the current branch and do not create or switch branches.
-- `task-branch`: use an explicitly named task branch; ask before creating or switching if none is
-  specified.
+- `task-branch`: use the specified branch or derive its name automatically under the repo naming
+  convention and the fallback in `agents-core:git-discipline`.
 - `read-only`: inspect only; do not edit or commit.
-- `ask`: ask the user before edits or branch changes.
+- `ask`: resolve where work belongs before edits or branch changes. Ask when the checkout or base
+  choice is still open. Once resolved, choose the task branch name automatically.
 
 Template-inherited downstream repos should normally use `default-branch` or `same-branch`. Do not use
 branching for those repos unless the user explicitly asks or the host/CI policy requires it.

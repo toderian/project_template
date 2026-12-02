@@ -68,7 +68,7 @@ defers one item, park that item and its dependants and continue independent work
 existing change or undoing a commit needs authority for that action. Honor an explicit run-wide stop.
 
 - Step 3 arms the run guard. From then on a turn may end mid-run only when the last message carries,
-  on a line of its own, `Run: WAITING <the background job or subagent that will report back>` or
+  on a line of its own, `Run: WAITING <live task or timer ID> <optional description>` or
   `Run: BLOCKED <what only the owner can decide>`; a Stop hook sends anything else back to the first
   open row. An out-of-turn `WAITING` requires a running job **and a verified way to wake this
   coordinator on this client**. Without that mechanism, use the native wait in the open turn,
@@ -91,6 +91,9 @@ existing change or undoing a commit needs authority for that action. Honor an ex
 ## Process
 
 ### 0. Pick the rung
+
+When starting or revising a multi-part plan, check prerequisites, shared writes and exclusive resources.
+If independent work was listed in sequence, record its `Files:` scopes and `After:` or child `Blocked by` dependencies. Select the parallel rung unless serial execution was requested.
 
 | Rung | When | What runs |
 |---|---|---|
@@ -194,10 +197,11 @@ Single repo, on its default branch, no `Repos` row: record `work_mode: default-b
    `agents-core:git-discipline` skill (references/autonomy-levels.md).
 
 Branch behavior by `Work mode`: `default-branch` commits on the configured default branch (ask if
-the checkout is elsewhere); `same-branch` stays put; `task-branch` uses the branch the user, task,
-issue or repo `AGENTS.md` names (ask if none); `read-only` stops before writes; `ask` asks. Without
-a registry, stay on the current branch if it is the default one and ask otherwise. Never create a
-branch merely because this skill will commit.
+the checkout is elsewhere); `same-branch` stays put; `task-branch` resolves the name automatically
+under the branch policy above; `read-only` stops before writes. In `ask` mode, resolve only an
+outstanding choice of checkout or base. Record the selected name and proceed when naming is the
+only decision. Without a registry, stay on the current branch if it is the default one and ask
+otherwise. Never create a branch merely because this skill will commit.
 
 Autonomy: `L0` is read-only (stop before edits); `L1` allows local edits, checks and commits; `L2`
 adds push and CI repair on the allowed branch; `L3` adds draft PRs. No level authorizes deploy,
@@ -244,8 +248,8 @@ permits it.
    and watch flags. This starts a new count and prints the restarts left.
 5. Heartbeat, for a task marked `unattended` and only where the harness has a scheduler (a recurring
    wakeup in an interactive session): schedule one, every 30 minutes unless the task says otherwise,
-   with the prompt `run guard check: if the job you are waiting for is still
-   running, reply Run: WAITING <job>; if it died or nothing is running, resume from state.md`. It
+   with the prompt `run guard check: collect finished results and resume from state.md if work can
+   advance or the job died. If only a live job remains, use Run: WAITING followed by its exact registered ID, or wait in-turn if unavailable.` It
    catches a job that never reports back and quota that returned. A scheduled wakeup dies with the
    process and never fires under `claude -p`: a headless run has no heartbeat and relies on the
    watchdog. Cancel the wakeup at closeout (step 8).

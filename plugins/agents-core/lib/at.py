@@ -1687,9 +1687,13 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
     with os.fdopen(fd, "w") as out:
         out.write("\n".join(lines) + "\n")
     os.replace(tmp, marker)
-    waiting = ("wait for workers inside this turn; report `Run: BLOCKED <decision>` only when no target can advance"
-               if source == "codex" and not os.environ.get("AGENTS_SUPERVISOR")
-               else "the turn ends only on `Run: WAITING <job>` or `Run: BLOCKED <decision>` until they are done")
+    if source == "codex" and not os.environ.get("AGENTS_SUPERVISOR"):
+        waiting = "wait for workers inside this turn; report `Run: BLOCKED <decision>` only when no target can advance"
+    else:
+        job = "<job>"
+        if coordinator and not os.environ.get("AGENTS_SUPERVISOR"):
+            job = "<live task or timer ID> <optional description>"
+        waiting = f"the turn ends only on `Run: WAITING {job}` or `Run: BLOCKED <decision>` until they are done"
     print(f"run-guard: armed for this session ({len(lines) - len(meta)} target(s)); {waiting}")
     if not want_watch:
         return 0

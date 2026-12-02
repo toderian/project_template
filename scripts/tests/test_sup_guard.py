@@ -27,8 +27,10 @@ ALLOWED = [
     "at sup escalate 'TASK-4 needs (a schema) choice: \"x\", y; z? yes! [a] a=b/c+d-e' --task TASK-4 --q Q3",
     "at sup answer Q3 'use the \u00e9tat (v2); it is fine'", "at sup escalate 'it'\"'\"'s here' --task TASK-4",
     "at lease list --json", "at lease list", "at sup task TASK-4", "at sup task TASK-4 --profile rm",
+    "at sup level --task TASK-4",
 ]
 DENIED = [
+    "at sup level --task TASK-4 --profile other", "at sup level --task TASK-4 full",
     "at sup status; rm -rf x", "at sup status && x", "at sup status | x", "at sup status > f",
     "$(x)", "`x`", "FOO=1 at sup status", "PATH=. at sup status", "/usr/bin/git status",
     "./at sup status", 'sh -c "at sup status"', 'bash -lc "at sup status"',

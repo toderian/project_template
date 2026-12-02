@@ -195,11 +195,26 @@ expected to have; `at task size` prints it above the phase's size table and the 
 it like a checklist item. It may budget tests and fixtures too. Without one, expect test+fixture growth within
 ~2x code growth and no fixture of 500 lines or more without a stated reason; `at task size` flags both.
 
-A plan is serial unless it says otherwise. When a phase does not need the phase before it, say so
-with one `After:` line under its heading: `After: none`, or `After: 1, 2` for the phases it does
-need. A phase without the line depends on the previous one. Write the lines whenever a task has two
-or more phases that touch different files; `agents-core:execute-plan` then runs them as parallel
-lanes. Child tasks of a parent state the same with `Blocked by`.
+#### Planning parallel work
+
+For each phase or sibling task, identify the output it needs to start, the files it will write,
+and any resource it needs exclusively. Check whether a shared prerequisite can finish early and
+unblock several consumers. Record merge, rollout and final integration checks at the point they
+apply so independent implementation can start earlier.
+
+When two units can run together, include `parallel` in the task's or parent's `Execution` row,
+preserving other execution modes. Give concurrent units disjoint `Files:` scopes. Keep work
+serial where it consumes an unfinished output, shares writes or needs the same exclusive resource.
+If only the final check needs a shared resource, order that check separately so implementation can overlap.
+
+- **Phases.** In a parallel plan put `After:` under every phase heading. Use `After: none` for
+  each independent start and list direct prerequisites for each dependent phase. For example, an
+  API code list and a UI language foundation can both start with `After: none`. A reader that
+  needs both gets `After: 1, 2`. Omitting the line makes a phase wait for its predecessor.
+- **Parent and children.** Link each child to the parent with the `Parent` row. In each child's
+  `Blocked by` row list only prerequisite task IDs. Omit the row for an independent start. In
+  the parent, name which children can start together and which outputs unblock the rest. Recheck
+  that order when adding a sibling.
 
 A phase names the files it edits with its `Files:` lines. A bare path is in the task's own checkout. A path in
 another repo of the `Repos` row is written `<repo-slug>:<path>` (`Files: edge-node:extensions/x.py`); the slug must

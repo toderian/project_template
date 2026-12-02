@@ -41,13 +41,14 @@ Each item should be:
 
 ### 3. Break each slice into phases
 
-For each vertical slice, identify logical phases — committable steps that build on each other. Think: "Where are the natural commit points?"
+For each vertical slice, identify separately committable phases. Check dependencies both within
+each slice and across siblings using “Planning parallel work” in the task-ledger convention.
 
 Each phase should:
 
 - Produce a working, committable state
 - Be small enough to reason about
-- Build on the previous phase
+- Name any prerequisite output
 
 ### 4. Check for existing work
 
@@ -80,7 +81,7 @@ Present the proposed tasks as a numbered list. For each:
 - **Phases**: list of committable steps
 - **Acceptance criteria**: overall criteria for the task to be done
 - **Related tests**: known test files that will be affected or created, or `N/A - <reason>`
-- **Blocked by**: which other tasks must complete first (if any)
+- **Blocked by**: which other tasks must complete first (if any). Show which proposed tasks can start together.
 
 Ask the user:
 

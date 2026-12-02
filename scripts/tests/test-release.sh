@@ -87,10 +87,12 @@ rm -f dirty.txt
 DRY_OUT="$(env -u AT_REQUIRE_CODEX_LIVE bash scripts/release.sh "$NEW_VERSION" --dry-run 2>&1)"; DRY_RC=$?
 assert_eq "$DRY_RC" "0" "release --dry-run exits 0: $DRY_OUT"
 if grep -q "would: set version to $NEW_VERSION" <<<"$DRY_OUT"; then pass; else fail "dry run names the version bump"; fi
-if grep -q "AT_REQUIRE_CODEX_LIVE=1 AT_EXPECT_CODEX_VERSION=0.172.0 bash scripts/tests/run-all.sh" <<<"$DRY_OUT"; then
+# CI lists the supported minimum first and the current CLI last.
+CI_CURRENT_CODEX="$(sed -n 's/^ *codex-version: //p' .github/workflows/check.yml | jq -er 'last')"
+if [[ -n "$CI_CURRENT_CODEX" ]] && grep -Fq "AT_REQUIRE_CODEX_LIVE=1 AT_EXPECT_CODEX_VERSION=$CI_CURRENT_CODEX bash scripts/tests/run-all.sh" <<<"$DRY_OUT"; then
   pass
 else
-  fail "release requires the pinned current Codex gate by default"
+  fail "release must require the current Codex version tested in CI ($CI_CURRENT_CODEX)"
 fi
 if grep -q "dry run: nothing changed" <<<"$DRY_OUT"; then pass; else fail "dry run says it changed nothing"; fi
 assert_eq "$(versions)" "$EXPECT_OLD" "dry run leaves every version at $OLD_VERSION"

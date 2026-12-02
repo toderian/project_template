@@ -939,9 +939,10 @@ check "coordinator: Codex keeps its separate actor contract" 1 "$(grep -q coordi
 for tool in Bash PowerShell Read Write NotebookEdit mcp__example__write; do
   run_case "coordinator: parent must delegate ${tool}" "${CL_HOOK}" "$(cl_tool "${tool}")" 2
 done
-for tool in Agent SendMessage AskUserQuestion; do
+for tool in Agent SendMessage AskUserQuestion TaskOutput; do
   run_case "coordinator: parent can use ${tool}" "${CL_HOOK}" "$(cl_tool "${tool}")" 0
 done
+run_case "coordinator: shell-backed Monitor belongs to a worker" "${CL_HOOK}" "$(cl_tool Monitor)" 2
 run_case "coordinator: a fresh session can load its initial execution skill" "${CL_HOOK}" \
   "$(cl_tool Skill fresh | jq '.tool_input.skill="agents-core:execute-plan"')" 0
 run_case "coordinator: an armed session can resume through its exact execution router" "${CL_HOOK}" \
@@ -966,8 +967,13 @@ run_case "coordinator: named running worker can wake the parent" "${GUARD_HOOK}"
 run_case "coordinator: unrelated background work cannot justify a wait" "${GUARD_HOOK}" "$(cl_stop 'Run: WAITING worker-other' "${cl_live}")" 2
 run_case "coordinator: completed worker with no other wake requires follow-through" "${GUARD_HOOK}" "$(cl_stop 'Run: WAITING worker-123' '[]')" 2
 run_case "coordinator: absent registry leaves an unsupported wait in-turn" "${GUARD_HOOK}" "$(guard_payload direct 'Run: WAITING worker-123')" 2
+cl_timer=$(cl_stop 'Run: WAITING scheduled wakeup cron-123' '[]' | jq '.session_crons=[{id:"cron-123",recurring:false}]')
+cl_retry=$("${GUARD_HOOK}" <<< "${cl_timer}" 2>&1)
+check "coordinator: description before the timer ID blocks the stop" 2 "$?"
+check "coordinator: retry shows the accepted ID-first form" 0 \
+  "$(grep -Fq 'Run: WAITING <live task or timer ID> <optional description>' <<< "${cl_retry}"; echo $?)"
 run_case "coordinator: registered session timer can wake the parent" "${GUARD_HOOK}" \
-  "$(cl_stop 'Run: WAITING cron-123' '[]' | jq '.session_crons=[{id:"cron-123",recurring:false}]')" 0
+  "$(jq '.last_assistant_message="Run: WAITING cron-123 scheduled wakeup"' <<< "${cl_timer}")" 0
 printf '| 1 | blocked |\n| 2 | implementing |\n' > "${CL_STATE}"
 run_case "coordinator: postponing one phase cannot park an active sibling" "${GUARD_HOOK}" "$(cl_stop 'Run: BLOCKED owner decision for phase one' '[]')" 2
 cl_guard disarm

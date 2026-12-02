@@ -495,6 +495,11 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None, tick=False)[0], "land_refused TASK-1"); self.assertEqual(len(lands()), 2)
         sw.step(P, None, tick=False); self.assertEqual(len(lands()), 2)
         st.touch(P, "answered Q1"); sw.step(P, None, tick=False); self.assertEqual(len(lands()), 3)
+        self.assertEqual(len(st.queue(P)), 1)
+        self.assertEqual(sum(cmd.startswith("notify ") for cmd in self.argv()), 1)
+        (self.fake / "rc-sup-land").write_text("missing review\n")
+        st.touch(P, "review"); sw.step(P, None, tick=False)
+        self.assertEqual(len(st.queue(P)), 2)
         (self.fake / "rc-sup-land").unlink()
         st.touch(P, "again"); self.assertEqual(sw.step(P, None, tick=False), ["landed TASK-1", "settled TASK-1"])  # the open land_refused entry is closed
         self.assertEqual(self.kinds().count("landed"), 1); self.assertEqual(sw.step(P, None, tick=False), [])

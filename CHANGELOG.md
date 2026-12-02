@@ -2,6 +2,14 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.23.5 — 2026-12-02
+
+- Task authors and coordinators identify phases and child tasks that can start together and record their dependencies.
+- Task startup chooses branch names from repo conventions, with `task/<TASK-ID>` as the fallback for tracked tasks.
+- Claude coordinator wait instructions put the registered task or timer ID first. The Monitor hook directs coordinators to worker completion notifications or tracked output.
+- Supervisors can check a task's effective decision level. Repeated landing attempts with the same refusal share one open notice.
+- CI and releases check Codex CLI 0.173.0. CI also tests the supported minimum, 0.147.0.
+
 ## 1.22.0 — 2026-12-01
 
 ### Added

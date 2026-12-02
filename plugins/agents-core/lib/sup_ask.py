@@ -526,9 +526,13 @@ def _escalate(profile: str, _task, a) -> int:
 
 
 def _instruct(profile: str, _task, a) -> int:
+    import grants
     st.instruct(profile, a.text)
     st.touch(profile, "instruct")
     print("instruction recorded")
+    level = grants.level(st.config(profile).get("hub") or Path.cwd(), profile=profile)
+    print(f"Profile decision level: {level}. "
+          "Task and pack grants take precedence. Check a task with at sup level --task <TASK-ID>.")
     return 0
 
 

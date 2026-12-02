@@ -3,7 +3,7 @@
 # agents-core:execute-plan when it opens a run) may only end a turn while guarded work is open
 # if its last message says why, on a line of its own:
 #
-#   Run: WAITING <the background job or subagent that will report back>
+#   Run: WAITING <live task or timer ID> <optional description> (direct Claude coordinator)
 #   Run: BLOCKED <what only the owner can decide>
 # An unsupervised Codex coordinator waits for workers inside its current turn. A completion
 # notification alone does not establish that the client will start another parent turn.
@@ -531,7 +531,11 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
     echo "If only workers are outstanding, wait for their results in this turn."
   else
     echo "End the turn only with one of these as a line of its own in your last message:"
-    echo "  Run: WAITING <the background job or subagent that will report back>   (it must be running now)"
+    if [ -n "${CLAUDE_COORDINATOR}" ]; then
+      echo "  Run: WAITING <live task or timer ID> <optional description>   (put the exact ID immediately after WAITING)"
+    else
+      echo "  Run: WAITING <the background job or subagent that will report back>   (it must be running now)"
+    fi
   fi
   if [ "${SUP_LEVEL}" = full ]; then
     echo "  Run: BLOCKED owner-only: data-loss: <path or command>   (only when no open row can proceed without it)"

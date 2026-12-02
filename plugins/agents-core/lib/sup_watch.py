@@ -30,7 +30,8 @@ landed task's row is settled to `done` and its watcher queue entries closed; a r
 when task/<ID> has a new tip, the owner touches or the hub's `git status --porcelain` changes; before the starts, a pack
 repo whose branch was reset off its recorded tip takes the branch head as tip when its pack worktree is clean and no task
 holds it (sup_workers.repair_tips), so a landing never leaves a stale tip to the next task; `watch start` warns about a dirty hub; `dead`, `start_refused`, `land_refused`, `owed`, `overdue`,
-`ticks_paused`, `limited` (once per reset) and a BLOCKED or GAVE_UP stop add a non-blocking queue entry (source `watcher`) and run `at notify`;
+`ticks_paused`, `limited` (once per reset) and a BLOCKED or GAVE_UP stop add a non-blocking queue entry (source `watcher`) and run `at notify`.
+Repeated landings refused for the same reason share their task's open notice until it closes;
 a `dead`, `start_refused`, `land_refused` or BLOCKED/GAVE_UP notice closes itself (`by: sup`, with the reason) once its task
 starts, wakes or lands again, and a tick's escalation of an event once that event is handled or moot. A resource that
 comes free wakes a worker waiting on it when it is auto or granted (also a queued grant). When every live worker waits
@@ -566,7 +567,7 @@ NOTIFY = ("dead", "start_refused", "land_refused", "owed", "overdue", "ticks_pau
 
 
 def _notices(profile: str, mem: dict, acts: list[str]) -> None:
-    """Trouble reaches the owner without a tick: a non-blocking queue entry and a best-effort `at notify`, once per event."""
+    """Notify on trouble. Retries of the same open landing refusal share one queue entry."""
     last = mem.get("notice_id", 0)
     for e in sup_state.events_since(profile, last):
         last = max(last, e["id"])
@@ -577,10 +578,23 @@ def _notices(profile: str, mem: dict, acts: list[str]) -> None:
             continue  # the limit is the account's: one notice per reset, however many workers hit it
         what = f"{kind} {e.get('status') or ''}".strip()
         detail = e.get("reason") or e.get("resource") or (f"until {e['resume_at']}" if e.get("resume_at") else "")
+        question = f"{what} {task or ''}: {detail}".strip()
+        fields = {"notice": kind, "event": e["id"]}
         with sup_state.locked(profile):
+            if kind == "land_refused":
+                # Retries can be triggered by unrelated writes in the hub. Keep distinct refusal
+                # reasons visible even when their first 200 display characters are identical.
+                key = hashlib.sha256(question.encode()).hexdigest()
+                fields["key"] = key
+                existing = next((q for q in sup_state.queue(profile) if q.get("source") == "watcher"
+                                 and q.get("task") == task and q.get("notice") == kind
+                                 and (q.get("key") == key or ("key" not in q and q.get("question") == question))), None)
+                if existing:
+                    sup_state.queue_mark(profile, existing["id"], **fields)
+                    continue
             qid = sup_state.queue_add(profile, task if task and sup_state.TASK.match(task) else None,
-                                      f"{what} {task or ''}: {detail}".strip()[:200], source="watcher", blocking=False)
-            sup_state.queue_mark(profile, qid, notice=kind, event=e["id"])  # what _stale closes it by
+                                      question[:200], source="watcher", blocking=False)
+            sup_state.queue_mark(profile, qid, **fields)
         _run_at(profile, ["notify", f"{profile}: {what} {task or ''}".strip()], timeout=30, with_profile=False)
         acts.append(f"notified {what} {task or ''}".strip())
     mem["notice_id"] = last

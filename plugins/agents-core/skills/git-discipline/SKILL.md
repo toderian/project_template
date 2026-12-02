@@ -27,9 +27,19 @@ branches unless the user explicitly asks or host/CI policy requires it. If the s
 non-default branch, ask before continuing or switching.
 
 **Working/product repos**: work on the current/default branch unless a user instruction, task file,
-issue, repo-specific `AGENTS.md`, or `.config/repos.project.md` row says `task-branch`. When
-`task-branch` mode applies and no task branch is defined, ask for one, or ask whether the current branch
-should be treated as the task branch. Do not create nested/subbranches unless the user explicitly asks.
+issue, repo-specific `AGENTS.md`, or `.config/repos.project.md` row says `task-branch`.
+
+Once a task branch is authorized, use its explicit or recorded name. For a new branch, apply the
+repo's naming convention automatically. If it has none, use `task/<TASK-ID>` for a tracked task
+or `task/<short-kebab-case-slug>` for an untracked plan. Record the chosen name at startup and
+reuse it on resume. A routine name needs no owner confirmation. Check an existing branch's
+association with the task before reusing it. Create nested branches only on explicit request.
+
+For a new task branch, use the requested base, otherwise the repo's configured integration
+branch or, when unspecified, its default branch. In `ask` mode, use any work-mode and base
+decisions already supplied by the user or task.
+Ask only about an unresolved checkout or base choice that changes where the work lands.
+Include the derived branch name as information if that choice needs a question.
 
 `Work mode` values (`default-branch` / `same-branch` / `task-branch` / `read-only` / `ask`) and the
 `Autonomy max` ceiling are recorded per repo in `.config/repos.project.md`; work mode decides *where*

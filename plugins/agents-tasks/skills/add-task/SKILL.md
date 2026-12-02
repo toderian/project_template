@@ -1,6 +1,6 @@
 ---
 name: add-task
-description: "Create an area-prefixed task in docs/tasks_manager/_todos/ with a brief, phases, acceptance criteria, priority, optional spec/design sections, optional roadmap placement, and dates only when scheduling intent is explicit. Use when the user says \"add task\", \"create task\", \"file a task\", \"track this task\", or wants an existing task made implementation-ready with spec and design sections."
+description: "Create an area-prefixed task in docs/tasks_manager/_todos/ with a brief, phases, acceptance criteria, priority, optional spec/design sections, roadmap placement, and dates when scheduling intent is explicit. Use when the user says \"add task\", \"create task\", \"file a task\", \"track this task\", creates a parent with children, or wants an existing task made implementation-ready."
 metadata:
   source: playbooks/skills/productivity/add-task.md
   pack: task-management
@@ -73,6 +73,10 @@ phases or a criterion that no phase delivers, stop and cut before saving (the
 open task — a new root cause or a new surface — becomes a second task, not another phase: one task
 that absorbed three reports ships as one review-proof PR.
 
+When shaping or revising multiple phases, creating a parent, or adding a child to an existing
+parent, check which work can start together. Read the sibling scopes and apply “Planning parallel
+work” in `todo-convention.md`. Record the dependencies before saving the tasks.
+
 ### 4b. Spec and design sections, when the criteria alone would lose intent
 
 For a task whose behavior or approach needs agreement before code — a public interface, a data
@@ -97,7 +101,8 @@ heading inside the horizon. Run sync and check again afterwards.
 ### 6. Report
 
 Return the task ID and path; area, type, priority; whether it was placed on the roadmap; any area row
-created; and whether spec/design sections were added.
+created; and whether spec/design sections were added. For multi-part work, name what can start
+together or the concrete dependency that requires serial execution.
 
 ## Quality bar
 

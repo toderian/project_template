@@ -8,8 +8,8 @@ Use this reference when you can dispatch the plugin's named subagents (`executio
 - Start a subagent with the named card as its type and the prompt from `references/briefs.md`. Select the identifier exposed by the launcher (for example, `subagent_type: agents-core:reviewer`). Start an independent reviewer with the criteria, snapshot and evidence paths. Check the actual loaded card. Readers have no shell or file edit tools. The execution worker packages the diff, reports and any requested check output. A reviewer returns its report.
 - Launch report-producing workers in the **background** and collect their terminal results.
   When authorized work is runnable, dispatch it in this turn. To wait out of turn in a
-  coordinator run, use `Run: WAITING <live task ID> <job>` only for a running background task
-  or scheduled wake that will return control to this session. With no verified wake, wait in-turn.
+  coordinator run, use `Run: WAITING <live task or timer ID> <optional description>` for a
+  verified wake. Put the exact ID first. Otherwise wait in-turn for the worker's result.
 - Run the phase reviewers **in parallel in one turn** (sized to the phase per SKILL.md step 5.6:
   one `Stage: both` reviewer for a small phase; otherwise two, plus security when applicable),
   each read-only; each reply is the report, which the stop hook saves to its `Report:` path. Do the same
