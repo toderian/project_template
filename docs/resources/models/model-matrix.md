@@ -42,16 +42,17 @@ Read the live windows with `workbooks/model-bench/providers/oc-glm.quota.sh`.
 
 ## Best for what
 
-Default roles. Model defaults in the model policy and agent cards should match this table.
+Default roles for small slices (about 50 changed lines or less). Model defaults in the model policy
+and agent cards should match this table. The bench rows rest on single runs (see Lab results
+2026-12-03): treat them as first readings, and run 3 samples per config before changing a default.
 
 | Role | Default | Alternatives | Avoid | Checked | Source |
 |---|---|---|---|---|---|
-| Implementation from a detailed spec | Sonnet 5.5 | efficient Codex (gpt-6.2-sol, gpt-6.1-terra) | - | 2026-12-03 | research, bench |
-| Isolated small implementation (fenced, one module) | GLM 5.4 | Sonnet 5.5, gpt-6.1-terra | GLM on repo tasks of 15 min or more (times out) | 2026-12-03 | bench |
-| Planning | Opus 5.5 | - | - | 2026-12-03 | research |
-| Hard debugging | Opus 5.5 | - | - | 2026-12-03 | research |
-| Final review | Opus 5.5 | a different family at least as strong as the author | any reviewer weaker than the author | 2026-12-03 | research, bench |
-| Extra review (second opinion) | GLM 5.4 | Codex at least as strong as the author | as the only reviewer of a stronger model's work | 2026-12-03 | bench |
+| Implementer, mechanical or from a detailed spec | Sonnet 5.5 medium | budget: Haiku 5.5 medium (about 14x cheaper, 3x slower); cross-family: gpt-6.1-terra medium | high effort by default (no gain over medium, +40% cost) | 2026-12-03 | bench, research |
+| Implementer, logic fix | Sonnet 5.5 medium | cross-family: gpt-6.1-terra medium | GLM 5.4 (silent stop, timeouts) | 2026-12-03 | bench |
+| Reviewer | Sonnet 5.5 medium | second reviewer: gpt-6.2-sol or gpt-6.1-terra medium (cross-family); Haiku 5.5 as a cheap first pass | a reviewer weaker than the author as the only reviewer | 2026-12-03 | bench, research |
+| Planning, hard debugging, third fix round | Opus 5.5 (high effort untested by the bench) | - | Opus as the default for small slices (cost, and a confident false blocker in review) | 2026-12-03 | research, bench |
+| Background work funded by plan quota (small isolated implementation, extra review) | GLM 5.3 | - | GLM 5.4 until its sandbox and timeout issues are rechecked; GLM on repo tasks of about 15 min or more | 2026-12-03 | bench |
 
 ## Findings
 
@@ -59,22 +60,68 @@ Default roles. Model defaults in the model policy and agent cards should match t
 |---|---|---|
 | Cost per solved task: Sonnet 5.5 at high effort solves 87.6% at $0.11 per solved task. Opus 5.5 at low effort solves 87.4% at $0.12; at medium effort 92.8% at $0.22. Sonnet 5.5 high is the cheapest way to Opus-low quality; pay for Opus medium only when the extra 5 points matter. | 2026-12-03 | research |
 | Cross-family review finds different bugs than same-family review, so a second reviewer from another family adds coverage. The reviewer must be at least as strong as the author: a weaker reviewer misses what a stronger author got subtly wrong. | 2026-12-03 | research, bench |
-| GLM 5.4 as reviewer: found 4/4 planted defects with 0 false positives (case 04). | 2026-12-03 | bench |
-| GLM 5.4 as implementer: good on small fenced tasks; times out on repo tasks that take about 15 minutes (900 s limit). | 2026-12-03 | bench |
-| GLM via OpenCode carries about 22k tokens of harness overhead per run, before any task content. Small tasks pay it on every run. | 2026-12-03 | bench |
-| GLM coding-plan cost: 12-30 credits per small run, so one 5-hour window (12,000 credits) fits about 400 to 1,000 small runs. | 2026-12-03 | bench |
+| High effort bought nothing over medium on small slices: Sonnet 5.5 high passed the same cases as medium at about +40% cost. | 2026-12-03 | bench (n=1) |
+| The brief element that decided pass/fail was `Examples:` with the exact expected output line: case 10 passed 8/8 with it (spec brief) and 1/3 without it (terse brief). `Tests:` and `Interface:` hints changed nothing measurable. | 2026-12-03 | bench (n=1) |
+| Commit format lands only when the brief states it: Claude and GLM committed in the repo format on spec briefs, never on terse ones. Codex cannot commit under `workspace-write` (`.git` is read-only). | 2026-12-03 | bench |
+| GLM 5.4 as reviewer: found 4/4 planted defects with 0 false positives (case 04) and 2/2 on the real diff (case 12). | 2026-12-03 | bench |
+| GLM 5.4 as implementer: good on small fenced tasks; on repo tasks it hit the 900 s timeout twice and once wrote outside the workdir, was rejected by the sandbox and ended silently with exit 0 and no edits. | 2026-12-03 | bench |
+| GLM via OpenCode carries about 22k tokens of harness overhead per run, before any task content, and takes 250-900 s per repo run. | 2026-12-03 | bench |
+| GLM coding-plan cost: 12-30 credits per small run, so one 5-hour window (12,000 credits) fits about 400 to 1,000 small runs. The 2026-12-03 lab (8 GLM runs on cases 10-12) used about 520 credits of the 5-hour window. | 2026-12-03 | bench |
+| Codex runs read 0.3-1.4M cached tokens each and took 1.5-3x Claude's wall time. | 2026-12-03 | bench |
 
 ### Lab results 2026-12-03
 
-<!-- TODO(coordinator): fill from the running lab (workbooks/model-bench, configs/lab-jobs.txt,
-     cases 10-12, spec and terse briefs). Summarize with scripts/summarize-lab.py and
-     scripts/rescore-case12.py; paste only the tables, never run-dir paths or session ids. -->
+First readings: 31 live runs, 1 sample per config, on 3 real cases of this repo at the `v1.24.1`
+code (`workbooks/model-bench/configs/lab-jobs.txt`). Case 10 is mechanical (`release.sh` dry run
+says where the suite runs), case 11 a logic fix (git-quoted non-ASCII paths in `task_size`), case 12
+a review of a real `release.sh` diff with 2 planted defects. Checks are objective: hidden
+behaviours, the model's own test passes and fails on the base file, file fence, `build.py --check`.
+No rate limits were hit.
 
-TODO: cost per passing run by role and brief style, per model and effort. Pending the lab run.
+Costs marked `*` are list-price estimates from token counts (USD per 1M tokens, in / out / cached:
+gpt-6.2-sol 2 / 10 / 0.10, gpt-6.1-terra 1 / 5 / 0.05, gpt-6.2-astra 8 / 40 / 0.40, GLM 5.3
+1.40 / 4.40 / 0.26; GLM 5.4 has no API price yet, so GLM 5.3's rates are assumed). GLM runs were
+paid from the coding plan, not per token. Claude costs are the CLI's `total_cost_usd`.
 
-| Case | Role | Model | Effort | Brief | Pass | Cost (USD) | Wall (s) | Checked | Source |
-|---|---|---|---|---|---|---|---|---|---|
-| TODO | | | | | | | | 2026-12-03 | bench |
+Results, as result / wall seconds / USD:
+
+| Config | 10 spec | 11 spec | 12 review | 10 terse | 11 terse |
+|---|---|---|---|---|---|
+| Opus 5.5 medium | pass / 106 / 0.29 | pass / 68 / 0.33 | 2/2 found, 1 false blocker / 0.31 | | |
+| Sonnet 5.5 medium | pass / 77 / 0.11 | pass / 55 / 0.17 | pass, 2/2 / 0.12 | fail, 4/5 / 0.14 | pass / 67 / 0.11 |
+| Sonnet 5.5 high | pass / 113 / 0.16 | pass / 66 / 0.18 | pass, 2/2 / 0.17 | | |
+| Haiku 5.5 medium | pass / 264 / 0.011 | not run | pass, 2/2 / 0.010 | | |
+| gpt-6.2-sol medium | pass / 153 / 0.17* | pass / 109 / 0.12* | pass, 2/2 / 0.10* | pass / 454 / 0.32* | pass / 282 / 0.22* |
+| gpt-6.1-terra medium | pass / 212 / 0.09* | pass / 88 / 0.06* | pass, 2/2 / 0.03* | | |
+| gpt-6.2-astra high | not run | pass / 143 / 0.50* | not run | | |
+| GLM 5.4 | pass / 763 / 0.35* | fail, silent stop / 0.19* | pass, 2/2 / 0.23* | fail, timeout, 4/5 | pass (timed out after the fix) |
+| GLM 5.3 | pass / 250 / 0.21* | pass / 581 / 0.35* | pass, 2/2 / 0.19* | | |
+
+Review (case 12): every reviewer found both planted defects as blocking and returned FAIL. Extra
+findings the auto-score counted were real gaps in the diff's own test (hand-audited with
+`scripts/rescore-case12.py`), except one Opus claim that was false. gpt-6.1-terra gave the thinnest
+review and missed the test gap.
+
+Cost per passing run, all runs:
+
+| Config | Passes | USD per pass |
+|---|---|---|
+| Haiku 5.5 medium | 3/3 | 0.011 |
+| gpt-6.1-terra medium | 3/3 | 0.058* |
+| Sonnet 5.5 medium | 4/5 | 0.164 |
+| Sonnet 5.5 high | 3/3 | 0.170 |
+| gpt-6.2-sol medium | 5/5 | 0.186* |
+| GLM 5.3 | 3/3 | 0.248* |
+| Opus 5.5 medium | 2/3 | 0.460 |
+| GLM 5.4 | 3/5 | 0.472* |
+| gpt-6.2-astra high | 1/1 | 0.502* |
+
+Sonnet 5.5 medium was the fastest config on every case.
+
+Recommended defaults from this lab (first readings, n=1): implementer Sonnet 5.5 medium, budget
+Haiku 5.5 medium, cross-family gpt-6.1-terra medium; reviewer Sonnet 5.5 medium with gpt-6.2-sol or
+gpt-6.1-terra medium as second reviewer; Opus 5.5 only for hard work or a third fix round; GLM 5.3
+for quota-funded background work, not GLM 5.4 for now. The Best for what table above carries them.
 
 ## Refresh procedure
 

@@ -63,7 +63,7 @@ Env:
 | `MODEL` (alias `BENCH_MODEL`) | provider model id; empty means the CLI's default |
 | `EFFORT` | reasoning effort (`--effort` for claude, `model_reasoning_effort` for codex, `--variant` for oc-glm) |
 | `BENCH_TIMEOUT` | seconds per case, default 900 |
-| `BENCH_SOURCE_REPO`, `BENCH_SOURCE_REF` | repo and ref the repo cases snapshot; default this repo, `HEAD` |
+| `BENCH_SOURCE_REPO`, `BENCH_SOURCE_REF` | repo and ref the repo cases snapshot; default this repo, and `HEAD` for cases 02-03, the pinned base for cases 10-12 |
 | `BENCH_BRIEF=<style>` | use `brief.<style>.md` when the case has one (`spec`, `terse`) |
 | `BENCH_TAG`, `BENCH_RESULTS` | run-dir suffix and results file override (the lab sets both) |
 | `BENCH_TMP` | parent of the run dirs |
@@ -74,9 +74,11 @@ keeps `repo/` (the work), `prompt.md`, `raw.jsonl` (provider events), `final.txt
 `stderr.log` and `setup.log`. Delete `$BENCH_TMP` when done; nothing else is written outside this
 folder.
 
-Repo cases track this repo's code, so a later commit can change or even solve a task. The
-2026-12-03 lab ran against `v1.24.1`: set `BENCH_SOURCE_REF=v1.24.1` to compare with those rows.
-Case 03's setup fails loudly when its seed site is gone rather than scoring a different task.
+Repo cases build on this repo's code, so a later commit can change or even solve a task. Cases
+10-12 pin their base to `v1.24.1` (commit `71aef6a`), whose case files match the 2026-12-03 lab base,
+so their rows stay comparable; the setup fails if the source repo lacks that commit. Cases 02 and 03
+snapshot `HEAD`, and case 03's setup fails loudly when its seed site is gone rather than scoring a
+different task. `BENCH_SOURCE_REF` overrides the ref for every repo case.
 
 Safety: repo cases are clones or snapshots with no remote, so nothing can be pushed. Snapshot cases
 are history-free, so a seeded bug cannot be read from history. Run only inside a scratch dir, never
