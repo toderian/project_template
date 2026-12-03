@@ -268,6 +268,9 @@ run_case "git: marker for another branch does not confirm main" "${GIT_HOOK}" \
   "$(git_payload 'git -c agents.allowProtectedPush=develop push origin main')" 2
 run_case "git: confirmed force push main still blocks" "${GIT_HOOK}" \
   "$(git_payload 'git -c agents.allowProtectedPush=main push -f origin main')" 2
+assert_eq "$(git_payload_in "${MAIN_REPO}" 'git push origin main' | "${BASH_BIN}" "${GIT_HOOK}" 2>&1 \
+  | { o=$(cat); echo "$(grep -c 'allowProtectedPush' <<< "$o") $(grep -c 'needs the owner' <<< "$o")"; })" "0 1" \
+  "git: a protected-push denial names no override for the agent to apply"
 git -C "${PUSH_REPO}" config agents.protectedBranches 'release/*'
 run_case "git: protectedBranches glob override blocks release/1" "${GIT_HOOK}" \
   "$(git_payload_in "${PUSH_REPO}" 'git push origin release/1')" 2
@@ -281,6 +284,8 @@ run_case "git: add -f blocks" "${GIT_HOOK}" \
   "$(git_payload 'git add -f build/out.bin')" 2
 run_case "git: combined short flags with f block" "${GIT_HOOK}" \
   "$(git_payload 'git add -Af')" 2
+run_case "git: a long option holding f is no forced add" "${GIT_HOOK}" \
+  "$(git_payload 'git add --pathspec-from-file=paths.txt')" 0
 run_case "git: forced add in a later segment blocks" "${GIT_HOOK}" \
   "$(git_payload 'git add a.md && git add -f b.md')" 2
 run_case "git: quoted .creds/ path still blocks" "${GIT_HOOK}" \
@@ -633,6 +638,8 @@ run_case "bash: braces inside a quoted sed script are not expanded" "${BASH_HOOK
   "$(git_payload "sed -i 's/{a,b}/.env/' README.md")" 0
 run_case "bash: a dotfile bracket glob does not crash the guard" "${BASH_HOOK}" \
   "$(git_payload 'cp -r ../template/.[!.]* . && echo X=1 >> .env')" 2
+run_case "bash: appending .env patterns to .gitignore is no .env write" "${BASH_HOOK}" \
+  "$(git_payload $'printf \'.env\\n.env.*\\n\' >> .gitignore && cat >> .gitignore <<EOF\n.creds/\nEOF')" 0
 run_case "bash: an unclosed [ in a path does not crash the guard" "${BASH_HOOK}" \
   "$(git_payload "echo x > '.creds['; tee .env")" 2
 run_case "bash: copying dotfiles into . by bracket glob blocks" "${BASH_HOOK}" \
@@ -951,6 +958,19 @@ run_case "coordinator: a loaded skill cannot execute commands for the armed pare
   "$(cl_tool Skill | jq '.tool_input={skill:"local:export",args:"write fixture"}')" 2
 run_case "coordinator: another skill runs only in the delegated worker" "${CL_HOOK}" \
   "$(cl_tool Skill | jq '.agent_id="child-a" | .tool_input.skill="local:export"')" 0
+for cmd in 'at sup status' 'at sup status --profile p1 --json' 'at sup queue --all' 'at sup inbox --task T-1' 'at sup level --task T-1'; do
+  run_case "coordinator: parent can read supervisor state: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
+done
+for cmd in 'at sup inbox --ack A-1' 'at sup need lab --minutes 5' 'at sup answer Q1 yes' 'at sup status; rm -rf x' \
+  $'at sup status\nrm -rf x' 'at sup status > f' 'at sup status $(x)' 'at sup status | sh' 'at supx status'; do
+  run_case "coordinator: parent cannot run: ${cmd//$'\n'/\\n}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
+done
+mkdir -p "${WORKDIR}/harness/tasks"; : > "${WORKDIR}/harness/tasks/b1x2.output"
+run_case "coordinator: parent can read a background task's output file" "${CL_HOOK}" \
+  "$(cl_tool Read | jq --arg p "${WORKDIR}/harness/tasks/b1x2.output" '.tool_input.file_path=$p')" 0
+mkdir -p "${WORKDIR}/cl-repo/tasks"; git -C "${WORKDIR}/cl-repo" init -q; : > "${WORKDIR}/cl-repo/tasks/r.output"
+run_case "coordinator: a tasks/*.output file inside the checkout stays a worker's read" "${CL_HOOK}" \
+  "$(cl_tool Read | jq --arg p "${WORKDIR}/cl-repo/tasks/r.output" --arg c "${WORKDIR}/cl-repo" '.cwd=$c | .tool_input.file_path=$p')" 2
 run_case "coordinator: parent can consult installed runtime guide" "${CL_HOOK}" \
   "$(cl_tool Read | jq --arg p "${HOOKS_DIR}/../skills/execute-plan/references/runtime-claude.md" '.tool_input.file_path=$p')" 0
 run_case "coordinator: native child can edit in the same session" "${CL_HOOK}" \
@@ -964,14 +984,24 @@ run_case "coordinator: pending phase after summary requires continuation" "${GUA
 run_case "coordinator: empty handoff with no live worker cannot strand the next phase" "${GUARD_HOOK}" "$(cl_stop '' '[]')" 2
 run_case "coordinator: native handoff can await an in-flight child without parent text" "${GUARD_HOOK}" "$(cl_stop '' "${cl_live}")" 0
 run_case "coordinator: named running worker can wake the parent" "${GUARD_HOOK}" "$(cl_stop 'Run: WAITING worker-123 final review' "${cl_live}")" 0
-run_case "coordinator: unrelated background work cannot justify a wait" "${GUARD_HOOK}" "$(cl_stop 'Run: WAITING worker-other' "${cl_live}")" 2
+cl_two='[{"id":"worker-123","type":"subagent","status":"running"},{"id":"worker-456","type":"subagent","status":"running"}]'
+run_case "coordinator: unrelated id with two workers in flight cannot justify a wait" "${GUARD_HOOK}" "$(cl_stop 'Run: WAITING worker-other' "${cl_two}")" 2
+cl_retry=$("${GUARD_HOOK}" <<< "$(cl_stop 'Run: WAITING worker-other' "${cl_two}")" 2>&1)
+check "coordinator: the send-back lists the live ids" 0 "$(grep -Fq 'live IDs: worker-123 worker-456)' <<< "${cl_retry}"; echo $?)"
+run_case "coordinator: the one subagent in flight wakes the parent whatever the line names" "${GUARD_HOOK}" \
+  "$(cl_stop 'Run: WAITING the implementer' "${cl_live}")" 0
+run_case "coordinator: a live id anywhere on the line is accepted" "${GUARD_HOOK}" \
+  "$(cl_stop 'Run: WAITING phase 2 reviewer (worker-456)' "${cl_two}")" 0
 run_case "coordinator: completed worker with no other wake requires follow-through" "${GUARD_HOOK}" "$(cl_stop 'Run: WAITING worker-123' '[]')" 2
+run_case "coordinator: a finished subagent does not count as the one in flight" "${GUARD_HOOK}" \
+  "$(cl_stop 'Run: WAITING worker-x' '[{"id":"worker-123","type":"subagent","status":"completed"}]')" 2
 run_case "coordinator: absent registry leaves an unsupported wait in-turn" "${GUARD_HOOK}" "$(guard_payload direct 'Run: WAITING worker-123')" 2
 cl_timer=$(cl_stop 'Run: WAITING scheduled wakeup cron-123' '[]' | jq '.session_crons=[{id:"cron-123",recurring:false}]')
-cl_retry=$("${GUARD_HOOK}" <<< "${cl_timer}" 2>&1)
-check "coordinator: description before the timer ID blocks the stop" 2 "$?"
-check "coordinator: retry shows the accepted ID-first form" 0 \
-  "$(grep -Fq 'Run: WAITING <live task or timer ID> <optional description>' <<< "${cl_retry}"; echo $?)"
+run_case "coordinator: a timer id after a description is accepted" "${GUARD_HOOK}" "${cl_timer}" 0
+cl_retry=$("${GUARD_HOOK}" <<< "$(jq '.last_assistant_message="Run: WAITING cron-999"' <<< "${cl_timer}")" 2>&1)
+check "coordinator: an unknown timer id is sent back" 2 "$?"
+check "coordinator: retry shows the form and the live timer id" 0 \
+  "$(grep -Fq 'Run: WAITING <live task or timer ID> <optional description>   (name one of the live IDs: cron-123)' <<< "${cl_retry}"; echo $?)"
 run_case "coordinator: registered session timer can wake the parent" "${GUARD_HOOK}" \
   "$(jq '.last_assistant_message="Run: WAITING cron-123 scheduled wakeup"' <<< "${cl_timer}")" 0
 printf '| 1 | blocked |\n| 2 | implementing |\n' > "${CL_STATE}"
@@ -1349,6 +1379,11 @@ check "typed: supervised at decide, BLOCKED owner-only: release (on the task's l
   "$(sup_typed 'Run: BLOCKED owner-only: release' | tail -1)"
 check "typed: supervised at decide, a data-loss item is let through" "exit=0" \
   "$(sup_typed 'Run: BLOCKED owner-only: data-loss: drops the prod volume' | tail -1)"
+mkdir -p "${STR_REPO}/docs/tasks_manager/_runs/STR-007"
+printf '| Phase | Status |\n|---|---|\n| 1 | parked |\nNote: parked phase 1: decide: retry count\n' > "${STR_REPO}/docs/tasks_manager/_runs/STR-007/state.md"
+check "typed: supervised at decide, an owner-only stop waits on an open decide park" "exit=2" \
+  "$(sup_typed 'Run: BLOCKED owner-only: release' | tail -1)"
+rm -f "${STR_REPO}/docs/tasks_manager/_runs/STR-007/state.md"
 check "typed: supervised, a failing level lookup (no profile state) fails open (stops as today)" "exit=0" \
   "$(typed_hook sess-lvl 'Run: BLOCKED owner: x' "" AGENTS_SUPERVISOR=p5 AGENTS_SUP_DIR="${WORKDIR}/sup-none" AGENTS_SUP_TASK=STR-007 | tail -1)"
 check "typed: supervised at decide, an item not on the line is sent back" "exit=2" "$(sup_typed 'Run: BLOCKED owner-only: deploy' | tail -1)"
@@ -1376,6 +1411,26 @@ check "typed: a supervised merge stop is sent back too" "exit=2" \
   "$(typed_hook sess-k 'Run: BLOCKED merge: https://github.com/a/code/pull/7' "" AGENTS_SUPERVISOR=p1 AGENTS_SUP_DIR="${WORKDIR}/sup-none" | tail -1)"
 check "typed: a strict task with no Owner only: line uses the default line (deploy is let through)" "exit=0" \
   "$(typed_hook sess-granted 'Run: BLOCKED owner-only: deploy' | tail -1)"
+# at level decide or full an owner-only stop waits until the run's decide-class parks are decided (run-state.md)
+DP_STATE="${STR_REPO}/docs/tasks_manager/_runs/STR-002/state.md"; mkdir -p "$(dirname "${DP_STATE}")"
+printf '| Phase | Status |\n|---|---|\n| 1 | parked |\n| 2 | pending |\nNote: parked phase 1: decide: pick the cache library\n' > "${DP_STATE}"
+check "typed: level decide, an owner-only stop with an open decide park is sent back listing it" "exit=2 1" \
+  "$(typed_hook sess-granted 'Run: BLOCKED owner-only: deploy' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'phase 1: pick the cache library' <<< "$o")"; })"
+printf '| Phase | Status |\n|---|---|\n| 1 | parked |\n| 2 | pending |\nNote: parked phase 1: owner-only: deploy\n' > "${DP_STATE}"
+check "typed: level decide, an owner-only park does not hold the owner-only stop" "exit=0" \
+  "$(typed_hook sess-granted 'Run: BLOCKED owner-only: deploy' | tail -1)"
+printf '| Phase | Status |\n|---|---|\n| 1 | committed |\n| 2 | parked |\nNote: parked phase 1: decide: pick the cache library\n' > "${DP_STATE}"
+check "typed: level decide, a decide park whose row moved on is closed" "exit=0" \
+  "$(typed_hook sess-granted 'Run: BLOCKED owner-only: deploy' | tail -1)"
+printf '| Phase | Status |\n|---|---|\n| 1 | blocked |\nNote: parked: decide: which region\n' > "${DP_STATE}"
+check "typed: level decide, a task-level decide park is open while a row is parked or blocked" "exit=2" \
+  "$(typed_hook sess-granted 'Run: BLOCKED owner-only: deploy' | tail -1)"
+rm -f "${DP_STATE}"
+printf '| Phase | Status |\n|---|---|\n| 1 | parked |\nNote: parked phase 1: decide: pick the cache library\n' \
+  > "${STR_REPO}/docs/tasks_manager/_runs/STR-001/state.md"
+check "typed: a strict run with no level keeps the owner-only stop despite a decide park" "exit=0" \
+  "$(typed_hook sess-strict 'Run: BLOCKED owner-only: release' | tail -1)"
+printf '| Phase | Status |\n|---|---|\n| 1 | pending |\n' > "${STR_REPO}/docs/tasks_manager/_runs/STR-001/state.md"
 check "typed: an owner-only item that names a PR url is matched before the url" "exit=0" \
   "$(typed_hook sess-strict 'Run: BLOCKED owner-only: release: tag v1 from https://github.com/a/code/pull/7' | tail -1)"
 check "typed: a code-repo merge item of the Owner only: line is still a merge" "exit=2 1" \
@@ -1804,6 +1859,16 @@ check "grant: ... and records nothing" 0 "$(grant_files)"
 run_case "fence: agent Bash at grant merge is denied" "${GIT_HOOK}" "$(git_payload 'at grant merge GRT-001')" 2
 run_case "fence: at grant after another command is denied" "${GIT_HOOK}" "$(git_payload 'at grant show; at grant level full GRT-001')" 2
 run_case "fence: at grant show stays allowed" "${GIT_HOOK}" "$(git_payload 'at grant show')" 0
+# a text tool only reads the words; `at grant --help` only prints the usage
+for cmd in 'at grant --help' 'at grant -h' "grep -n 'at grant\\|x' notes.md | head" 'rg "at grant merge" plugins/' \
+  'echo "at grant merge X" > notes.md'; do
+  run_case "fence: allowed: ${cmd}" "${GIT_HOOK}" "$(git_payload "${cmd}")" 0
+done
+for cmd in 'at grant --help merge X' 'at grant --help; at grant merge X' "grep 'x|y' f; at grant merge X" \
+  'echo "at grant merge X" | bash' 'cat f; at grant level full X' 'grep x $(at grant merge X)' 'bash -c "x|at grant merge X"' \
+  'LESSOPEN="|at grant show;at grant merge X %s" less f' 'cat <(at grant merge X)'; do
+  run_case "fence: still denied: ${cmd}" "${GIT_HOOK}" "$(git_payload "${cmd}")" 2
+done
 run_case "fence: a commit message naming at grant stays allowed" "${GIT_HOOK}" "$(git_payload 'git commit -m "add at grant merge"')" 0
 for cmd in '"at" grant merge GRT-001' 'bash -c "at grant merge GRT-001"' 'python3 "$P/lib/at.py" grant merge GRT-001' \
   'echo grant merge GRT-001 | xargs at' 'python3 -c "import grants; grants.record(1)"' 'python3 -c "from grants import record"' \
@@ -1885,6 +1950,16 @@ CMD
 for cmd in "${ORCH_A}" "${ORCH_B}" 'cd x && "$VIRTUAL_ENV/bin/python" -m pytest' "grep -n 'a\\|b' f; \${AT} x" \
   "grep -n 'GA_CODE=\\|\"\\\$GA_CODE\"' t.sh | head" '$X docs/_plans/_runs/owner-grants-and-merge/x'; do
   merge_case "merge fence: stays allowed in an armed run (variable command, no merge word): ${cmd:0:60}" sess-armed "${cmd}" 0
+done
+# false positives of the variable rule: a `/` joins a word to its path; a `|` inside quotes splits no segment
+for cmd in 'cd x && "$VENV/bin/python" -m pytest tests/app/api/' 'grep -n -E "pr|$PAT" notes.md' \
+  "rg 'merge|\$HOME' docs | head"; do
+  merge_case "merge fence: stays allowed in an armed run (no merge word segment): ${cmd}" sess-armed "${cmd}" 0
+done
+# the documented bypasses stay hits: the merge word in another segment, a command word assigned at the start
+for cmd in 'G=gh; A=pr; B=merge; $G $A $B 1' 'a=g; b=h; $a$b' 'grep "x|y" f; $G pr merge 1' \
+  "echo 'x; \$G api y" "bash -c 'a=g;b=h;\$a\$b api x'" 'cat <(gh pr merge 1)'; do
+  merge_case "merge fence: armed run still denies: ${cmd}" sess-armed "${cmd}" 2
 done
 # a graphql query= field built by the shell could name the merge mutation from a variable
 for cmd in 'gh api graphql -f query="mutation{${m}PullRequest(input:{pullRequestId:1}){clientMutationId}}"' 'gh api graphql -F "query=$Q"' \

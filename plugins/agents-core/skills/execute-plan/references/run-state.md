@@ -90,6 +90,13 @@ Rules the validator enforces:
 - Free lines after the table start with `Phase N:`, `Ruling:`, `Decision:`, `Interface:`, `Note:`, or
   one of the merge lines below. Nothing else. `Ruling:` closes a review finding; `Decision:` records a choice you made where you
   would otherwise have asked the owner (`<question> — <chosen> — why: … — cost if wrong: …`).
+- Parked rows: a `Note: parked: <question>` (or the driver's `Note: parked phase N: <why>`) may carry its class
+  as the first word after the colon: `Note: parked: decide: <question>` is a decision the run's autonomy level lets
+  it take, `Note: parked: owner-only: <item>` one only the owner takes; the phase form is
+  `Note: parked phase N: decide: <why>`. A phase parked at its repair cap is `decide` (the coordinator or the
+  supervisor can extend it). At level `decide` or `full` the run guard refuses `Run: BLOCKED owner-only: …` while a
+  `decide` park is open (its row, or with no phase any row, `parked` or `blocked`): decide those first. A note with
+  no class reads as before.
 - Merge lines: `PR: <url>` (written when you open a PR, hub PRs included; `at pr merge` merges only a
   listed PR), `Verified: PASS <ISO time>` (a plan without the ledger, once verify passes), and the
   lines `at pr` writes itself: `Merge pending: <url> <branch> <gate>` (a code PR that waits for the

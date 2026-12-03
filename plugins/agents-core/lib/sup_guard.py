@@ -92,6 +92,9 @@ INTERPRETERS = re.compile(
     r"ssh|pwsh|python[0-9.]*)")
 META = set("&;|<>`$(){}\\")
 QUOTED_DENY = set("&|<>`$\\{}")  # still refused inside one single-quoted word; `( ) ; "` and the rest are inert there
+# the free text of an answer or escalation may compare (`p95 < 200 ms`): a single-quoted `<`/`>` is inert to bash
+TEXT_COMMANDS = ("at sup answer ", "at sup escalate ")
+TEXT_QUOTED_DENY = QUOTED_DENY - set("<>")
 TOKEN_RE = re.compile(r"[a-f0-9]{16,64}")
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
 MAX_LEN = 8192
@@ -330,7 +333,8 @@ def decide(command, agent_type, tables, session_id=None):
     if any(_control(c) for c in command):
         return False, "shell metacharacter or control character"
     parts = _unquoted(command)
-    if parts is None or any(c in META for c in parts[0]) or any(c in QUOTED_DENY for w in parts[1] for c in w):
+    quoted_deny = TEXT_QUOTED_DENY if command.startswith(TEXT_COMMANDS) else QUOTED_DENY
+    if parts is None or any(c in META for c in parts[0]) or any(c in quoted_deny for w in parts[1] for c in w):
         return False, "shell metacharacter or control character"
     try:
         argv = shlex.split(command, posix=True)

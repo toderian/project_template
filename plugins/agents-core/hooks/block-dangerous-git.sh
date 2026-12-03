@@ -22,7 +22,8 @@ run_armed() {
 GIT_COMMAND_PREFIX='(^|[;&|[:space:]])["'"'"']?([^[:space:]"'"'"']*/)?git["'"'"']?([[:space:]]+(-C[[:space:]]+[^[:space:]]+|-c[[:space:]]+[^[:space:]]+|--git-dir(=|[[:space:]])[^[:space:]]+|--work-tree(=|[[:space:]])[^[:space:]]+|--[[:alnum:]-]+(=[^[:space:]]+)?))*[[:space:]]+'
 CREDS_PATH_PATTERN='(^|[[:space:]"'"'"'])([^[:space:]"'"'"']*/)?\.creds([/\\]|[[:space:]"'"'"']|$)'
 VENV_PATH_PATTERN='(^|[[:space:]"'"'"'])([^[:space:]"'"'"']*/)?\.venv([/\\]|[[:space:]"'"'"']|$)'
-FORCE_ADD_PATTERN='(^|[[:space:]])(--force|-[^[:space:]]*f[^[:space:]]*)([[:space:]]|$)'
+# `--force`, or a short-flag cluster holding f (`-f`, `-Af`); a long option such as `--pathspec-from-file` is no cluster
+FORCE_ADD_PATTERN='(^|[[:space:]])(--force|-[[:alpha:]]*f[[:alpha:]]*)([[:space:]]|$)'
 BROAD_ADD_PATTERN='(^|[[:space:]])(--[[:space:]]+)?(-A|--all|\.|\.\/|:\/)([[:space:]]|$)'
 LOCAL_ONLY_STAGED_PATTERN='(^|/)(\.creds|\.venv)(/|$)'
 
@@ -44,6 +45,31 @@ NO_HEREDOC=$(printf '%s\n' "$COMMAND" | awk '
       tag = word
     }
   }')
+
+# split_segments <text>: the `; & |`/newline-separated pieces of <text>, split only outside quotes, so the `|` of
+# `grep -E "a|$b"` stays inside its piece. Quoting is kept; a newline inside quotes becomes a space. A backslash
+# escapes the next character outside single quotes (and inside `$'...'`). Exit 3 when a quote is left open.
+split_segments() {
+  printf '%s\n' "$1" | awk '
+    { buf = buf (NR > 1 ? "\n" : "") $0 }
+    END {
+      q = ""; seg = ""; n = length(buf)
+      for (i = 1; i <= n; i++) {
+        c = substr(buf, i, 1)
+        if (c == "\n" && q != "") c = " "
+        if (q == "S") { if (c == "\047") q = ""; seg = seg c; continue }
+        if (c == "\\" && i < n) { d = substr(buf, ++i, 1); seg = seg c (d == "\n" ? " " : d); continue }
+        if (q == "A") { if (c == "\047") q = ""; seg = seg c; continue }
+        if (q == "D") { if (c == "\"") q = ""; seg = seg c; continue }
+        if (c == "\"") q = "D"
+        else if (c == "\047") q = (substr(seg, length(seg)) == "$") ? "A" : "S"
+        else if (c == ";" || c == "&" || c == "|" || c == "\n") { print seg; seg = ""; continue }
+        seg = seg c
+      }
+      print seg
+      if (q != "") exit 3
+    }'
+}
 
 # add_segments <text>: the `; & |`-separated pieces of <text> that run `git add`.
 add_segments() {
@@ -212,7 +238,8 @@ require_confirmed() {
   project_push_review "$PUSH_SRC" "$target"
   is_protected "$target" || { require_review "$PUSH_SRC"; return 0; }
   [ "$confirmed" = "$target" ] && return 0
-  deny_push "push to protected branch '$target'. Ask the user in chat first. Only after an explicit yes, rerun as 'git -c ${CONFIRM_KEY}=${target} push <remote> ${target}'; the user then confirms a second time in the permission prompt."
+  # the reason names no override: an agent that reads a ready command line applies it without asking
+  deny_push "push to protected branch '$target' needs the owner. Ask the owner in chat and stop; never add the confirmation marker yourself (agents-core:git-discipline)."
 }
 
 check_push_segment() {
@@ -366,13 +393,31 @@ fi
 # the `git … commit` call, so `git commit -m x; bash -c -m "at grant ..."` and `bash -c -m "at grant ..." git commit`
 # keep their full text. A message holding a separator or a newline is split too, and its tail is then checked like
 # a command: a false denial, never a pass.
+# The `at grant` and variable-command checks below read GRANT_SEGS instead: the same text split only outside quotes
+# (split_segments), so a `|` inside a quoted pattern starts no segment. The plain split stays for a command whose
+# quoted text may run as code (a shell, an interpreter, eval, ssh, watch, ...: CODE_RUNNER), one holding `$(`, a
+# backtick, `<(` or `>(` (nested quotes the splitter cannot follow), and one with a quote left open.
 GRANT_REFUSED="Only the owner grants a merge, a level or the hub: '! at grant ...' or a typed grant phrase. Ask the owner."
-GRANT_TEXT_BT=$(printf '%s\n' "$NO_HEREDOC" | tr ';&|' '\n' \
-  | sed -E -e "\\%^[[:space:]]*${GIT_COMMAND_PREFIX}commit([[:space:]]|\$)%{" \
+# cut_commit_messages: stdin segments with the `-m`/`--message` text cut from a segment that starts with `git … commit`
+cut_commit_messages() {
+  sed -E -e "\\%^[[:space:]]*${GIT_COMMAND_PREFIX}commit([[:space:]]|\$)%{" \
     -e 's/(-m|--message)(=|[[:space:]]+)"([^"`$]|\$[^("])*"//g' \
-    -e "s/(-m|--message)(=|[[:space:]]+)'[^'\`\$]*'//g" -e '}' \
-  | tr -d "\"'\\\\")
+    -e "s/(-m|--message)(=|[[:space:]]+)'[^'\`\$]*'//g" -e '}'
+}
+GRANT_TEXT_BT=$(printf '%s\n' "$NO_HEREDOC" | tr ';&|' '\n' | cut_commit_messages | tr -d "\"'\\\\")
 GRANT_TEXT=$(printf '%s\n' "$GRANT_TEXT_BT" | tr '`' ' ')  # a backtick starts a command, like a space
+CODE_RUNNER='(^|[^A-Za-z0-9_.-])(sh|bash|zsh|dash|ksh|fish|python[0-9.]*|node|perl|ruby|php|eval|exec|script|watch|ssh|su|sudo|parallel|tmux|screen)([[:space:]]|$)'
+# nested: the command holds `$(`, a backtick, `<(` or `>(`
+nested() { [[ "$1" == *'$('* || "$1" == *'`'* || "$1" == *'<('* || "$1" == *'>('* ]]; }
+QSPLIT_OK="" QUOTE_OPEN="" GRANT_SEGS="$GRANT_TEXT"
+if ! nested "$NO_HEREDOC"; then
+  if ! QSEGS=$(split_segments "$NO_HEREDOC"); then
+    QUOTE_OPEN=1
+  elif ! echo "$GRANT_TEXT" | grep -qE "$CODE_RUNNER"; then
+    QSPLIT_OK=1
+    GRANT_SEGS=$(printf '%s\n' "$QSEGS" | cut_commit_messages | tr -d "\"'\\\\")
+  fi
+fi
 deny_grant() { echo "BLOCKED: '$COMMAND' $1. $GRANT_REFUSED" >&2; exit 2; }
 if echo "$GRANT_TEXT" | grep -qE 'agents-template/grants([/[:space:]]|$)'; then
   deny_grant "names the owner-grant store"
@@ -389,16 +434,28 @@ if echo "$GRANT_TEXT" | grep -qE '(^|[^A-Za-z0-9_.-])(claude|codex)([^A-Za-z0-9_
   && echo "$GRANT_TEXT" | grep -qiE "$GRANT_PHRASE"; then
   deny_grant "hands a grant phrase to a child session"
 fi
+TEXT_TOOL='^[[:space:]]*([^[:space:]]*/)?(grep|egrep|rg|ag|echo|printf|cat|head|tail|less|wc)([[:space:]]|$)'
+RUNS_CODE='(^|[^A-Za-z0-9_.-])(sh|bash|zsh|dash|ksh|python[0-9.]*|node|perl)([[:space:]]|$)'
+# A segment whose first word is a text tool (`grep -n 'at grant' f`) only reads the words: skipped when the command was
+# split outside quotes (QSPLIT_OK: no code runner, nothing nested). `at grant --help` only prints the usage. A quoted
+# `|`, `;`, `&` or `!` stays inside its segment, so it also counts as a word boundary before `at` (`"x|at grant ..."`).
+# grant_reads <segment>: the segment is exactly `at grant --help|-h`, or each `at grant` in it is followed by show|check
+grant_reads() {
+  echo "$1" | grep -qE '^[[:space:]]*([^[:space:]]*/)?at(\.py)?[[:space:]]+grant[[:space:]]+(--help|-h)[[:space:]]*$' && return 0
+  ! echo "$1" | grep -oE '(^|[[:space:](|;&!])([^[:space:]]*/)?at(\.py)?[[:space:]]+grant([[:space:]]+[^[:space:]]+)?' \
+    | grep -vqE '[[:space:]]grant[[:space:]]+(show|check)$'
+}
 while IFS= read -r segment; do
-  if echo "$segment" | grep -qE '(^|[[:space:](])([^[:space:]]*/)?at(\.py)?[[:space:]]+grant([[:space:]]|$)' \
-    && ! echo "$segment" | grep -qE '(^|[[:space:](])([^[:space:]]*/)?at(\.py)?[[:space:]]+grant[[:space:]]+(show|check)([[:space:]]|$)'; then
+  if echo "$segment" | grep -qE '(^|[[:space:](|;&!])([^[:space:]]*/)?at(\.py)?[[:space:]]+grant([[:space:]]|$)' \
+    && ! grant_reads "$segment" \
+    && ! { [ -n "$QSPLIT_OK" ] && echo "$segment" | grep -qE "$TEXT_TOOL"; }; then
     deny_grant "runs at grant"
   fi
-  if echo "$segment" | grep -qE '(^|[[:space:](])xargs([[:space:]]+[^[:space:]]+)*[[:space:]]+([^[:space:]]*/)?at(\.py)?([[:space:]]|$)' \
+  if echo "$segment" | grep -qE '(^|[[:space:](|;&!])xargs([[:space:]]+[^[:space:]]+)*[[:space:]]+([^[:space:]]*/)?at(\.py)?([[:space:]]|$)' \
     && echo "$GRANT_TEXT" | grep -qE '(^|[[:space:]])grant([[:space:]]|$)'; then
     deny_grant "runs at grant through xargs"
   fi
-done < <(printf '%s\n' "$GRANT_TEXT" | tr ';&|' '\n')
+done <<< "$GRANT_SEGS"
 
 # Raw merges: in an armed run or a supervised session (AGENTS_SUPERVISOR), a run merges through `at pr merge`, which
 # holds the gates, so these are refused: `gh pr merge`; `gh api` with a merge path (`…/pulls/N/merge`, `…/merges`), a
@@ -411,12 +468,10 @@ done < <(printf '%s\n' "$GRANT_TEXT" | tr ';&|' '\n')
 # untouched (the seed `ask` rule on `gh pr merge` still prompts there). Matched on the grant fence's text (quote
 # characters dropped, commit message cut). A segment whose first word is a text tool (`grep 'gh pr merge' f`,
 # `echo … > notes.md`) only reads the words, unless the command also runs a shell or an interpreter (`echo … | bash`)
-# or the segment holds a command substitution (`echo $(gh pr merge 1)`).
+# or the segment holds a command or process substitution (`echo $(gh pr merge 1)`, `cat <(gh pr merge 1)`).
 # Script files are the accepted same-uid residual.
 GH='(^|[^A-Za-z0-9_.-])gh([[:space:]]+(-R|--repo)([[:space:]]+|=)[^[:space:]]+)*[[:space:]]+'
 GHPR="${GH}pr([[:space:]]+(-R|--repo)([[:space:]]+|=)[^[:space:]]+)*[[:space:]]+"
-TEXT_TOOL='^[[:space:]]*([^[:space:]]*/)?(grep|egrep|rg|ag|echo|printf|cat|head|tail|less|wc)([[:space:]]|$)'
-RUNS_CODE='(^|[^A-Za-z0-9_.-])(sh|bash|zsh|dash|ksh|python[0-9.]*|node|perl)([[:space:]]|$)'
 INLINE_CODE='(^|[^A-Za-z0-9_.-])(python[0-9.]*|node|perl)([[:space:]]+-[^[:space:]]+)*[[:space:]]+-[A-Za-z]*[ce]'
 API_PUT='(^|[[:space:]])(-[A-Za-z]*X[[:space:]=]*|--method([[:space:]]+|=))PUT([^A-Za-z]|$)'
 has() { printf '%s\n' "$1" | grep -qE "$2"; }
@@ -439,7 +494,7 @@ api_path_built() {
 MERGE_HIT=""
 has "$GRANT_TEXT" "$RUNS_CODE" && TEXT_SKIP="" || TEXT_SKIP=1
 while IFS= read -r segment; do
-  [ -n "$TEXT_SKIP" ] && [[ "$segment" != *'$('* && "$segment" != *'`'* ]] && has "$segment" "$TEXT_TOOL" && continue
+  [ -n "$TEXT_SKIP" ] && ! nested "$segment" && has "$segment" "$TEXT_TOOL" && continue
   has "$segment" "${GH}(alias[[:space:]]+set|auth[[:space:]]+token)([^A-Za-z0-9_-]|\$)" && MERGE_HIT=1
   has "$segment" "${GHPR}(merge([^A-Za-z0-9_-]|\$)|[^[:space:]]*[\$\`])" && MERGE_HIT=1
   if has "$segment" "${GH}api([[:space:]]|\$)"; then
@@ -451,7 +506,8 @@ done < <(printf '%s\n' "$GRANT_TEXT_BT" | tr ';&|' '\n')
 # A command built from a shell variable (`g=gh; $g pr merge 1`, `…/merg${x}e`): a `${` or `$name` in a command that
 # also holds `pr merge`, `/merg` or `merge` in a `gh api` segment. A bare `gh` with a variable argument
 # (`gh pr view "$url"`) is not a hit. The gated `at pr merge <url>` is left out first.
-VAR_TEXT=$(printf '%s\n' "$GRANT_TEXT" | sed -E 's#(^|[[:space:](/])at(\.py)?[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)#\1at-pr-merge #g')  # its <url> stays an argument
+at_pr_merge_word() { sed -E 's#(^|[[:space:](/])at(\.py)?[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)#\1at-pr-merge #g'; }  # its <url> stays an argument
+VAR_TEXT=$(printf '%s\n' "$GRANT_TEXT" | at_pr_merge_word)
 has "$VAR_TEXT" '\$(\{|[A-Za-z0-9_])' && has "$VAR_TEXT" "pr[[:space:]]+merge|/merg|${GH}api.*merg" && MERGE_HIT=1
 # A segment whose command word is a variable (`$g pr merge 1`, `"$GH" api …/merge`) runs a program the text cannot
 # name: a hit only when that segment also holds a merge word as a whole word (merge, pr, api, graphql, gh), so
@@ -459,16 +515,23 @@ has "$VAR_TEXT" '\$(\{|[A-Za-z0-9_])' && has "$VAR_TEXT" "pr[[:space:]]+merge|/m
 # The merge word may sit in another segment of the same command (`G=gh; A=pr; B=merge; $G $A $B 1`), so the word
 # is looked for in the whole command; a command word whose variable a segment of the command assigns at its start
 # (`a=g; b=h; $a$b …`) is a hit whatever the words.
+# A `/` joins a word to its path (`"$VENV/bin/python" -m pytest tests/app/api/` holds no `api` word), and segments are
+# split outside quotes (GRANT_SEGS: `grep -E "pr|$PAT" f` holds no `$PAT` segment). A command whose quotes cannot be
+# split (one left open) is a hit when it holds a variable and a merge word.
 VAR_CMD_HIT=""
 MERGE_WORD_ANY=""
-has "$VAR_TEXT" '(^|[^A-Za-z0-9_.-])(merge|pr|api|graphql|gh)([^A-Za-z0-9_.-]|$)' && MERGE_WORD_ANY=1
+has "$VAR_TEXT" '(^|[^A-Za-z0-9_./-])(merge|pr|api|graphql|gh)([^A-Za-z0-9_./-]|$)' && MERGE_WORD_ANY=1
+VAR_SEGS=$(printf '%s\n' "$GRANT_SEGS" | tr '`' ' ' | at_pr_merge_word)
+if [ -n "$QUOTE_OPEN" ] && [ -n "$MERGE_WORD_ANY" ] && has "$VAR_TEXT" '\$(\{|[A-Za-z0-9_])'; then
+  VAR_CMD_HIT=1
+fi
 while IFS= read -r segment; do
   has "$segment" '^[[:space:]({]*\$(\{|[A-Za-z0-9_])' || continue
   [ -n "$MERGE_WORD_ANY" ] && VAR_CMD_HIT=1
   cmd_var=$(printf '%s\n' "$segment" | sed -nE 's/^[[:space:]({]*\$\{?([A-Za-z_][A-Za-z0-9_]*).*/\1/p')
-  [ -n "$cmd_var" ] && has "$VAR_TEXT" "^[[:space:]({]*(export[[:space:]]+|local[[:space:]]+|readonly[[:space:]]+|declare[[:space:]]+[^[:space:]]*[[:space:]]*)?([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*${cmd_var}=" \
+  [ -n "$cmd_var" ] && has "$VAR_SEGS" "^[[:space:]({]*(export[[:space:]]+|local[[:space:]]+|readonly[[:space:]]+|declare[[:space:]]+[^[:space:]]*[[:space:]]*)?([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*${cmd_var}=" \
     && VAR_CMD_HIT=1
-done <<< "$VAR_TEXT"
+done <<< "$VAR_SEGS"
 # `gh api graphql` with a `query=` field built by the shell (a `$` or backtick in its value, or in the field's key):
 # the mutation's name could come from a variable. Fields are read from the command with its quoting (python3 shlex);
 # text shlex cannot split counts as built.

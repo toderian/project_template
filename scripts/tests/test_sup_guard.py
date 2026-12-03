@@ -28,8 +28,12 @@ ALLOWED = [
     "at sup answer Q3 'use the \u00e9tat (v2); it is fine'", "at sup escalate 'it'\"'\"'s here' --task TASK-4",
     "at lease list --json", "at lease list", "at sup task TASK-4", "at sup task TASK-4 --profile rm",
     "at sup level --task TASK-4",
+    # a single-quoted `<`/`>` in an answer or escalation is inert text
+    "at sup answer Q3 'keep p95 < 200 ms; refuse > 1 s'", "at sup escalate 'choose a -> b or b <- a' --task TASK-4",
 ]
 DENIED = [
+    # outside answer|escalate a quoted `<`/`>` stays refused; unquoted it is a redirect everywhere
+    "at sup deny TASK-1 lab 'a > b'", "at sup answer Q3 yes > f", "at sup escalate 'a' < f",
     "at sup level --task TASK-4 --profile other", "at sup level --task TASK-4 full",
     "at sup status; rm -rf x", "at sup status && x", "at sup status | x", "at sup status > f",
     "$(x)", "`x`", "FOO=1 at sup status", "PATH=. at sup status", "/usr/bin/git status",

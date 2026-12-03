@@ -15,6 +15,10 @@
 # anything else is sent back (counted). A supervised worker (AGENTS_SUPERVISOR set) is strict only when `sup_ask.py
 # level` reads its task's autonomy level as decide (its `Owner only:` line, or a `data-loss:` item) or full (a
 # `data-loss:` item only: the tick decides the rest, D5); the send-back says to ask the supervisor with `at sup ask`.
+# At level decide or full (a grant record's level, or the supervised level) an owner-only BLOCKED is sent back while a
+# guarded state file holds an open `Note: parked ... decide:` park (decide_parks): the run decides those first.
+# A direct Claude coordinator's WAITING is accepted when any word on it is a live task or timer id, or when exactly one
+# subagent is in flight; the send-back lists the live ids.
 # A slow or failing `at` or `sup_ask.py`, or an unreadable task file, fails open (today's guard).
 # The DONE notice lists every `Merge pending:` PR of the run's state files with no `Merged:` line.
 #
@@ -327,17 +331,20 @@ DEFAULT_OWNER_ONLY="Owner only: code-repo merge (unless granted), release, deplo
 # strict_scan: STRICT=1 when an armed task has an `### Unattended run` section, a merge grant in force or a level record
 # (`at grant show <ID>`: `merge allowed` or `level <name>`; a revoked merge is no grant); OWNER_ONLY holds
 # their `Owner only:` lines. A state target's plan is its frontmatter `task_file:`, relative to its checkout. Once.
-STRICT="" OWNER_ONLY="" SCANNED=""
+STRICT="" OWNER_ONLY="" SCANNED="" RUN_LEVEL=""
 strict_scan() {
-  local kind a b file root out granted
+  local kind a b file root out granted shown
   [ -z "${SCANNED}" ] || return 0
   SCANNED=1
   while IFS=$'\t' read -r kind a b; do
     file="" granted=""
     if [ "${kind}" = task ]; then
       file=$(compgen -G "${a}/docs/tasks_manager/_todos/${b}-*.md" | head -1)
-      printf '%s' "${b}" | grep -qE '^[A-Z][A-Z0-9]*-[0-9]+$' \
-        && at_bounded "${a}" grant show "${b}" | grep -qE '^grant [^:]*: merge allowed;|; level (strict|decide|full)( |$)' && granted=1
+      shown=""
+      printf '%s' "${b}" | grep -qE '^[A-Z][A-Z0-9]*-[0-9]+$' && shown=$(at_bounded "${a}" grant show "${b}" | head -c 4096)
+      printf '%s\n' "${shown}" | grep -qE '^grant [^:]*: merge allowed;|; level (strict|decide|full)( |$)' && granted=1
+      # the run's level for decide_parks: decide or full on any guarded task
+      printf '%s\n' "${shown}" | grep -qE '; level (decide|full)( |$)' && RUN_LEVEL=decide
     else
       file=$(read_capped "${a}" | awk 'NR == 1 && !/^---/ { exit } NR > 1 && /^---/ { exit }
                   /^task_file:/ { sub(/^task_file:[[:space:]]*/, ""); sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, ""); print; exit }')
@@ -372,7 +379,7 @@ sup_scan() {
     *) return 0 ;;
   esac
   SUP_LEVEL="${out#level }"; SUP_LEVEL="${SUP_LEVEL%%$'\n'*}"
-  STRICT=1 OWNER_ONLY+="${DATA_LOSS_ONLY}"$'\n'
+  STRICT=1 OWNER_ONLY+="${DATA_LOSS_ONLY}"$'\n' RUN_LEVEL=decide
 }
 # scan_run: the strict check that fits the session (sup_scan under AGENTS_SUPERVISOR, else strict_scan)
 scan_run() { if [ -n "${AGENTS_SUPERVISOR:-}" ]; then sup_scan; else strict_scan; fi; }
@@ -390,6 +397,27 @@ owner_only_stop() {
   return 1
 }
 
+# decide_parks: one "  - <state.md> phase <N>: <question>" line (at most 10) per open decide-class park of the run: a
+# `Note: parked: decide: <question>` line while some row is parked or blocked, or `Note: parked phase N: decide: ...`
+# while row N is (run-state.md, "Parked rows"). An owner-only or unclassified park is not listed.
+decide_parks() {
+  local kind a b
+  while IFS=$'\t' read -r kind a b; do
+    if [ "${kind}" = task ]; then
+      compgen -G "${a}/docs/tasks_manager/_todos/${b}-*.md" >/dev/null || continue
+      a="${a}/docs/tasks_manager/_runs/${b}/state.md"
+    fi
+    read_capped "${a}" | F="${a}" awk -F'|' '
+      /^\|[[:space:]]*[0-9]+[a-z]?[[:space:]]*\|/ { p = $2; s = $3; gsub(/[[:space:]]/, "", p); gsub(/[[:space:]]/, "", s)
+        st[p] = s; if (s == "parked" || s == "blocked") any = 1; next }
+      /^Note: parked( phase [0-9]+[a-z]?)?: decide:/ {
+        ph = ""; if (match($0, /^Note: parked phase [0-9]+[a-z]?/)) { ph = substr($0, 20, RLENGTH - 19) }
+        q = $0; sub(/^Note: parked( phase [0-9]+[a-z]?)?: decide:[[:space:]]*/, "", q); n++; P[n] = ph; Q[n] = q }
+      END { for (i = 1; i <= n; i++) if (P[i] == "" ? any : (st[P[i]] == "parked" || st[P[i]] == "blocked"))
+              print "  - " ENVIRON["F"] (P[i] == "" ? "" : " phase " P[i]) ": " substr(Q[i], 1, 200) }'
+  done < <(marker_targets) | ascii_lines | head -10
+}
+
 # Typed BLOCKED reasons: SEND_BACK=merge (any run, D7) or strict (a strict run, not an owner-only item). The order is
 # sup_ask.escalation_refused's: the default line's `code-repo merge` item is always a merge; then an owner-only item
 # (the `data-loss:` item or a whole item of the task's `Owner only:` line) lets the stop through; only then is a
@@ -403,12 +431,16 @@ if [ -n "${DECLARED}" ]; then
     SEND_BACK=wait
   elif [ "${DECL_KIND}" = WAITING ] && [ -n "${CLAUDE_COORDINATOR}" ]; then
     # Claude's Stop payload lists live tasks and scheduled wakeups when the
-    # registry is available. An arbitrary description or an unrelated cron
-    # does not establish that the named worker will wake this session.
-    wake_id=${DECL_TEXT%%[[:space:]]*}
-    if ! jq -e --arg id "${wake_id}" '
-      any(.background_tasks[]?; .id == $id and (.status == "running" or .status == "pending")) or
-      any(.session_crons[]?; .id == $id)' <<< "${INPUT}" >/dev/null; then
+    # registry is available. The line is accepted when any word on it is a
+    # live id, or when exactly one subagent is in flight (it wakes this
+    # session whatever the line names). An unrelated cron does not.
+    if ! jq -e --arg text "${DECL_TEXT}" '
+      ([$text | splits("[[:space:]*_`,;:()]+")] | map(select(length > 0))) as $words |
+      ([.background_tasks[]? | select(.status == "running" or .status == "pending") | .id | strings]
+        + [.session_crons[]? | .id | strings]) as $live |
+      any($words[]; . as $w | $live | any(.[]; . == $w)) or
+      ([.background_tasks[]? | select(.type == "subagent" and (.status == "running" or .status == "pending"))] | length == 1)
+      ' <<< "${INPUT}" >/dev/null; then
       SEND_BACK=no_wake
     fi
   elif [ "${DECL_KIND}" = BLOCKED ]; then
@@ -419,7 +451,11 @@ if [ -n "${DECLARED}" ]; then
     else
       scan_run
       if [ -n "${STRICT}" ] && owner_only_stop "${DECL_TEXT}"; then
-        :
+        # at decide or full the run decides its decide-class parks before an owner-only item may stop it
+        if [ -n "${RUN_LEVEL}" ]; then
+          PARKS=$(decide_parks)
+          [ -z "${PARKS}" ] || SEND_BACK=decide_park
+        fi
       elif printf '%s' "${DECL_TEXT}" | grep -qiE "${MERGE_WORD}([^a-z]|\$)" \
         && ! printf '%s' "${DECL_TEXT}" | grep -qiE "${MERGE_WORD}[[:space:]-]+conflict"; then
         SEND_BACK=merge
@@ -502,8 +538,13 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
   printf '%s\n' "${OPEN}"
   case "${SEND_BACK}" in
     no_wake)
-      echo "Claude did not report this WAITING id as an in-flight task or scheduled wakeup."
+      echo "Claude did not report any id on this WAITING line as an in-flight task or scheduled wakeup."
       echo "Collect completed workers and dispatch the next authorized phase. Wait in-turn when the registry is unavailable." ;;
+    decide_park)
+      echo "This run is at level decide or full, and these parks are yours to decide (\`Note: parked ... decide:\`):"
+      printf '%s\n' "${PARKS}"
+      echo "Decide each inside \`Authorised\`/\`Defaults\`, add a \`Decision:\` line, set its row back to pending and continue."
+      echo "Stop on the owner-only item only when nothing else can proceed." ;;
     active)
       echo "A guarded phase is still recorded as implementing, reviewing or fixing. Reconcile its worker."
       echo "Continue active work. If the owner decision blocks it too, have the execution worker checkpoint that phase as blocked." ;;
@@ -532,7 +573,9 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
   else
     echo "End the turn only with one of these as a line of its own in your last message:"
     if [ -n "${CLAUDE_COORDINATOR}" ]; then
-      echo "  Run: WAITING <live task or timer ID> <optional description>   (put the exact ID immediately after WAITING)"
+      LIVE=$(jq -r '[(.background_tasks[]? | select(.status == "running" or .status == "pending") | .id | strings),
+        (.session_crons[]? | .id | strings)] | join(" ")' <<< "${INPUT}" 2>/dev/null | ascii | cut -c1-300)
+      echo "  Run: WAITING <live task or timer ID> <optional description>   (name one of the live IDs: ${LIVE:-none reported})"
     else
       echo "  Run: WAITING <the background job or subagent that will report back>   (it must be running now)"
     fi
