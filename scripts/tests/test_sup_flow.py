@@ -91,8 +91,8 @@ class Flow(unittest.TestCase):
         os.environ.update(AGENTS_SUP_DIR=self.env["AGENTS_SUP_DIR"], AGENTS_LEASE_DIR=self.env["AGENTS_LEASE_DIR"])
         self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("AGENTS_SUP_DIR", "AGENTS_LEASE_DIR")])
 
-    def at(self, *argv, env=None, ok=True):
-        p = subprocess.run([sys.executable, str(LIB / "at.py"), "sup", *argv, "--profile", "p"], cwd=self.work, capture_output=True,
+    def at(self, *argv, env=None, ok=True, profile="p"):
+        p = subprocess.run([sys.executable, str(LIB / "at.py"), "sup", *argv, "--profile", profile], cwd=self.work, capture_output=True,
                            text=True, env={**self.env, **(env or {})}, timeout=60)
         if ok:
             self.assertEqual(p.returncode, 0, f"at sup {' '.join(argv)}: {p.stdout}{p.stderr}")
@@ -160,6 +160,172 @@ class Flow(unittest.TestCase):
         git(wt, "mv", f"docs/tasks_manager/_todos/{task}-F_x.md", f"docs/tasks_manager/_todos_archived/{task}-F_x.md")
         f = wt / f"docs/tasks_manager/_todos_archived/{task}-F_x.md"; f.write_text(f.read_text().replace("- [ ]", "- [x]")); git(wt, "add", "-A")
         git(wt, "commit", "-q", "-m", f"{task} closeout")
+
+    def maintenance_queue(self):
+        """Return the owner's accepted identities; pack contents and ledger rows are a superset."""
+        from test_sup_workers import FAKE_CLAUDE as multi_session_cli
+        (self.tmp / "claude").write_text(multi_session_cli)
+        guide, catalog = "docs/guides/quick-start.md", "locales/fr.json"
+        todo = "docs/tasks_manager/_todos"
+        other = self.tmp / "other-hub"
+        git(self.hub, "clone", "-q", "--local", str(self.hub), str(other))
+        accepted = []
+        self.env.update(CLAUDE_CONFIG_DIR=str(self.tmp / "claude-config"),
+                        XDG_STATE_HOME=str(self.tmp / "xdg-state"), CODEX_HOME=str(self.tmp / "codex-state"),
+                        AGENTS_NOTIFY_CMD="true", TZ="UTC")
+        for profile, owner, hub, tasks in (
+            ("p", "editor", self.hub, ["DOC-001", "DOC-002", "LOC-003", "DOC-004", "LOC-006"]),
+            ("other", "other-editor", other, ["DOC-005", "LOC-003"]),
+        ):
+            git(hub, "config", "user.name", "Editor")
+            git(hub, "config", "user.email", "editor@example.invalid")
+            (hub / todo / f"{TASK}-F_x.md").unlink()
+            for name, content in ((guide, "# Quick guide\n"), (catalog, '{"save":"Enregistrer"}\n')):
+                (hub / name).parent.mkdir(parents=True, exist_ok=True)
+                (hub / name).write_text(content)
+            for task in tasks:
+                translation = task.startswith("LOC")
+                path = catalog if translation else guide
+                kind = "translation" if translation else "documentation"
+                rows = f"| Maintenance scope | {kind} |\n| Repos | . |\n"
+                if task == "DOC-004":
+                    rows += "| Blocked by | DOC-002 |\n"
+                spec = TASK_FILE.replace(TASK, task).replace("\n\n## Ready", "\n" + rows + "\n## Ready")
+                spec = spec.replace("src/a.py", path).replace("python3 -m unittest", f"test -s {path}")
+                spec = spec.replace("restart the dev server", "edit the specified guide or catalog")
+                spec = spec.replace("Owner only: push", "Owner only: published wording")
+                (hub / todo / f"{task}-F_x.md").write_text(spec)
+                if task == "LOC-006" or (profile == "other" and task == "LOC-003"):
+                    continue
+                accepted.append(dict(profile=profile, owner=owner, checkout=str(hub), task=task))
+            git(hub, "add", "-A")
+            git(hub, "commit", "-qm", "Prepare guide and catalog tasks")
+            self.at("init", "--hub", str(hub), "--from", str(self.tmp / "profile.json"), profile=profile)
+
+        for pack, tasks in (("wording", ["DOC-001"]), ("guide", ["DOC-002", "DOC-004"]),
+                            ("catalog", ["LOC-003"])):
+            self.at("pack", pack, *tasks)
+            self.at("start-pack", pack)
+        self.at("pack", "unaccepted", "LOC-006")
+        self.at("pack", "external", "DOC-005", "LOC-003", profile="other")
+        self.at("start-pack", "external", profile="other")
+
+        self.at("start-worker", "DOC-001")
+        a = st.worker_for("p", task="DOC-001")
+        self.at("ask", "Choose published wording", "--option", "Guide", "--option", "Manual",
+                env={"AGENTS_SUP_TASK": a["task"], "CLAUDE_CODE_SESSION_ID": a["session"]})
+        self.at("escalate", "Choose published wording", "--task", a["task"], "--q", "Q1", "--blocking")
+        self.at("start-worker", "DOC-002")
+        b = st.worker_for("p", task="DOC-002")
+        self.assertEqual(len(st.live_workers("p")), 2)
+        wt = Path(b["cwd"])
+        (wt / guide).write_text("# Quick guide\n\nSave the catalog.\n")
+        self.close_out(b["task"], wt)
+        self.worker_done(b)
+        return accepted
+
+    def worker_done(self, worker):
+        subprocess.run([sys.executable, str(LIB / "sup_event.py"), "done", "--session", worker["session"]],
+                       cwd=self.work, env={**self.env, "AGENTS_SUPERVISOR": "p"}, check=True,
+                       capture_output=True, timeout=10)
+
+    def maintenance_watch(self, pass_number):
+        # Freeze the watcher's wall clock at 30-second intervals. Keep subprocess timeouts real.
+        driver = """import sys, time
+sys.path.insert(0, sys.argv.pop(1))
+import at, sup_state
+epoch = int(sys.argv.pop(1))
+time.time = lambda: epoch
+sup_state.now = lambda: time.strftime("%Y-%m-%dT%H:%M:%S%z", time.gmtime(epoch))
+sys.exit(at.main(sys.argv[1:]))
+"""
+        result = subprocess.run([sys.executable, "-c", driver, str(LIB), str(1796256000 + 30 * pass_number),
+                                 "sup", "watch", "once", "--no-tick", "--profile", "p"], cwd=self.work,
+                                env=self.env, capture_output=True, text=True, timeout=30, check=True)
+        return result.stdout.splitlines()
+
+    def test_maintenance_return_and_next_watcher_pass(self):
+        accepted = self.maintenance_queue()
+        a, b, c, d, e = (row["task"] for row in accepted)
+        self.assertEqual((a, b, c, d, e), ("DOC-001", "DOC-002", "LOC-003", "DOC-004", "DOC-005"))
+        self.assertEqual(st.read_pack("other", "external")["tasks"], [e, c])
+        self.assertEqual(st.read_pack("p", "unaccepted")["tasks"], ["LOC-006"])
+
+        self.assertEqual(len(st.live_workers("p")), 1)
+        self.assertFalse(st.landed("p", b, self.hub))
+        guide_blob = ["git", "-C", str(self.hub), "show", "refs/heads/main:docs/guides/quick-start.md"]
+        self.assertEqual(subprocess.check_output(guide_blob), b"# Quick guide\n")
+        self.assertEqual(self.maintenance_watch(1), [f"started {c}", f"landed {b}"])
+        self.assertEqual(subprocess.check_output(guide_blob), b"# Quick guide\n\nSave the catalog.\n")
+        self.assertTrue(st.landed("p", b, self.hub))
+        self.assertEqual(len(st.live_workers("p")), 2)
+        self.assertIsNone(st.worker_for("p", task=d))
+        self.assertEqual(self.maintenance_watch(2), [])  # D is unblocked but both slots are occupied
+        worker = st.worker_for("p", task=c)
+        self.close_out(c, Path(worker["cwd"]))
+        self.worker_done(worker)
+        self.assertEqual(self.maintenance_watch(3), [f"started {d}", f"landed {c}"])
+        self.assertEqual(self.maintenance_watch(4), [])
+        calls = self.claude_calls()
+        starts = [call["task"] for call in calls if call["argv"][0] == "--bg"]
+        self.assertEqual(starts, [a, b, c, d])
+        self.assertFalse(any("-p" in call["argv"] for call in calls))
+        self.assertEqual([(q["id"], q["task"], q["for_owner"]) for q in st.queue("p")], [("Q1", a, True)])
+        self.assertEqual(st.workers("other"), [])
+
+    def test_maintenance_dependency_waits_one_pass_with_a_free_slot(self):
+        accepted = self.maintenance_queue()
+        b, c, d = (row["task"] for row in accepted[1:4])
+        self.at("cap", "3")  # spare capacity isolates starts-before-landing from the cap case
+        self.assertEqual(self.maintenance_watch(1), [f"started {c}", f"landed {b}"])
+        self.assertEqual(len(st.live_workers("p")), 2)
+        self.assertTrue(st.landed("p", b, self.hub))
+        self.assertIsNone(st.worker_for("p", task=d))
+        self.assertEqual(self.maintenance_watch(2), [f"started {d}"])
+        self.assertEqual([q["id"] for q in st.queue("p")], ["Q1"])
+
+    def test_maintenance_native_worker_return(self):
+        accepted = self.maintenance_queue()
+        b, c = accepted[1]["task"], accepted[2]["task"]
+        # The owner launcher can describe its chosen transport without executing it.
+        description = json.loads(self.at("chat", "--print-command").stdout)
+        self.assertEqual(description["argv"][0], self.env["AGENTS_CLAUDE_BIN"])
+        self.assertEqual(description["env"]["AGENTS_SUPERVISOR"], "p")
+        # Replay the installed Codex role hook while the supervisor remains idle.
+        hooks = json.loads((LIB.parent / "hooks/hooks.codex.json").read_text())["hooks"]["SubagentStop"]
+        role_hook, = [h["command"] for entry in hooks if "implementer" in entry["matcher"].split("|")
+                      for h in entry["hooks"]]
+        wt = Path(st.worker_for("p", task=b)["cwd"])
+        report = f"docs/tasks_manager/_runs/{b}/report.md"
+        (wt / report).parent.mkdir(parents=True)
+        reply = f"## Status: DONE\n## Summary: Updated guide.\nReport: {report}"
+        payload = dict(hook_event_name="SubagentStop", cwd=str(wt), agent_type="implementer",
+                       last_assistant_message=reply)
+        count = len(self.claude_calls())
+        hook = subprocess.run(["bash", "-c", role_hook], input=json.dumps(payload), cwd=wt, text=True,
+                              capture_output=True, check=True, timeout=10,
+                              env={**self.env, "PLUGIN_ROOT": str(LIB.parent)})
+        self.assertEqual((hook.stdout.strip(), (wt / report).read_text()), ("{}", reply))
+        self.assertEqual(len(self.claude_calls()), count)
+        self.assertIsNone(st.worker_for("p", task=c))
+
+        # One valid owner-only footer can end a parent turn with its other armed tasks open.
+        session = "fixture-editor"
+        env = {**self.env, "CODEX_SESSION_ID": session, "PLUGIN_ROOT": str(LIB.parent),
+               "AGENTS_RUN_GUARD_DIR": str(self.tmp / "guard")}
+        owned = [r["task"] for r in accepted if r["owner"] == "editor"]
+        subprocess.run([sys.executable, str(LIB / "at.py"), "run-guard", "arm", *owned],
+                       cwd=self.hub, env=env, capture_output=True, check=True, timeout=10)
+        hooks = json.loads((LIB.parent / "hooks/hooks.codex.json").read_text())["hooks"]["Stop"]
+        command, = [h["command"] for entry in hooks for h in entry["hooks"] if "run-guard.sh" in h["command"]]
+        stop = dict(hook_event_name="Stop", session_id=session, cwd=str(self.hub),
+                    last_assistant_message="DOC-001 needs wording.\nRun: BLOCKED owner-only: published wording")
+        result = subprocess.run(["bash", "-c", command], input=json.dumps(stop), cwd=self.hub, env=env,
+                                text=True, capture_output=True, check=True, timeout=15)
+        self.assertEqual(result.stdout.strip(), "{}")
+        self.assertIn("kind=BLOCKED", (self.tmp / "guard" / f"{session}.status").read_text().splitlines())
+        self.assertIsNone(st.worker_for("p", task=c))
+        self.assertEqual(len(self.claude_calls()), count)
 
     def test_a_pack_with_a_sibling_repo_runs_two_tasks_in_order_and_done_names_the_branch(self):
         T1, T2 = "TST-009", "TST-010"
