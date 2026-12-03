@@ -18,6 +18,39 @@ def run(tmp, *args, scenario="pass", harness="claude", parent_env=None):
                           cwd=str(tmp), capture_output=True, text=True, env=env)
 def log(tmp): return subprocess.run(["git", "-C", str(tmp), "log", "--oneline"], capture_output=True, text=True).stdout
 class TaskRun(unittest.TestCase):
+    def test_explicit_final_skip_and_legacy_status(self):
+        tmp = repo()
+        self.addCleanup(shutil.rmtree, tmp)
+        state = tmp / STATE
+        outcome = state.with_name("final-outcome.json")
+
+        def status(*ids):
+            proc = subprocess.run([str(AT), "task", "status", *ids], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return proc.stdout.strip()
+
+        done = run(tmp, "--no-final-review")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(outcome.exists())
+        self.assertIn("final_review: skipped", state.read_text())
+        self.assertEqual(status("TST-003"), "no open run")
+        # Older complete row tables have no durable declaration for their final.
+        original = state.read_text()
+        state.write_text(original.replace("final_review: skipped\n", ""))
+        self.assertIn("final unknown", status("TST-003"))
+        self.assertEqual(status(), "no open run")
+        self.assertEqual(status("TST-404"), "no open run")
+        state.write_text(original)
+        ordinary = run(tmp)
+        self.assertEqual(ordinary.returncode, 0, ordinary.stdout + ordinary.stderr)
+        self.assertNotIn("final_review: skipped", state.read_text())
+        passed = outcome.read_bytes()
+        self.assertEqual(json.loads(passed)["status"], "passed")
+        self.assertEqual(status("TST-003"), "no open run")
+        self.assertEqual(run(tmp, "--no-final-review").returncode, 0)
+        self.assertEqual(outcome.read_bytes(), passed)
+        self.assertNotIn("final_review: skipped", state.read_text())
+
     def test_claude_links_only_matching_provider_result_even_on_failed_exit(self):
         import sys
         from unittest.mock import patch

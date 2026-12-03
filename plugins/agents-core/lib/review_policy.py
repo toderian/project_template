@@ -201,6 +201,10 @@ def _coverage(decision, criterion_name, text, heads=None, plan_path=None):
                     continue
             items.append((name, mode, hashlib.sha256(content).hexdigest() if content is not None else ""))
         covered.append(("code" if checkout == decision["code"] else "hub", repo_label(repo, decision["hub"]), rev, items))
+    return coverage_digest(covered, criterion_name, text)
+
+
+def coverage_digest(covered, criterion_name, text):
     return digest([covered, criterion_name, _criterion_text(text)])
 
 

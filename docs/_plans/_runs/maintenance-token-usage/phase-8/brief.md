@@ -1,0 +1,11 @@
+# Make the declared provider choice hold through a scripted maintenance run
+
+Honor a committed translation or ordinary documentation role assignment in the existing single-checkout serial driver. Codex handles authorized implementation and eligible intermediate review and Claude handles the required final peer review on this profile. Preserve stricter policy, existing roles and revision identity. Reject a changed profile, a control file or policy change, an unverifiable driver artifact or unsupported shell check before the next dispatch or commit. Missing required provider capacity leaves a visible pending gate.
+
+Verify final peer usage against independently observed task, checkout, session, response and time. A reviewer's separate session ID proves only that identity. Typed built-in maintenance checks identify the declared files and the reviewed and committed trees. The public passive observer must verify the actual contents from bounded committed inputs. Keep missing or unreliable evidence unknown. Exercise a repair, a failed and repeated final review, resumption, foreign and forged evidence, unavailable provider and ordinary legacy runs using fake adapters.
+
+The offline decision fixture and optional fresh local HTTP probe support scope and routing audits. Their model inputs, byte counts and tool inventories have the limitations recorded in subcheck 8. This delivery does not change the generic supervisor or enable a live pilot. Source-path records under subchecks preserve the original review and reservation identifiers for this single delivery commit.
+
+Status should show a pending required final after phase-only execution and preserve a proven current approval. The check compares scoped committed, staged and working bytes with the approval. Unverifiable or changed evidence must keep the gate visible. Apply the existing per-call timeout and supported cost hint to the final reviewer, and validate actual staged content before an opted-in reviewer starts and before commit.
+
+Canonical integration includes the private-index package used by both fresh and reused final approval. Historical check validation derives the required proof kind from the bounded committed task declarations; an ambiguous or weaker record stays unknown. Subchecks 13 and 17 preserve all three original repair rounds and the initial canonical integration findings.

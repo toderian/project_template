@@ -246,7 +246,26 @@ For a coordinator-armed standalone plan, the execution worker appends the output
 [--no-final-review] [--lanes N] [--retry-blocked] [--at-review-cap park|continue] [--force-unlock] [--dry-run]` executes this loop without an orchestrating session: it writes the same files, one
 process per dispatch, and commits each phase (`feat: <ID> phase N — <title>`), leaving `state.md`
 dirty until the next phase's commit sweeps it in and committing the last one as
-`chore: <ID> run state`. Differences from the skill:
+`chore: <ID> run state`.
+
+For a new, single-checkout translation task, the owner can commit this row in the task's metadata table before starting the scripted driver:
+
+```markdown
+| Maintenance providers | translation codex/claude |
+```
+
+Use `documentation codex/claude` for ordinary user guides or tutorials. Each phase needs explicit repo-relative files on its `Files:` line. The selected profile accepts these content conventions:
+
+- Documentation uses UTF-8 Markdown directly under `docs/guides/` or `docs/tutorials/`, for example `docs/guides/getting-started.md`. Use a lowercase hyphenated filename and start with a level-one heading. Control-plane names, front matter and active template directives fall outside this convention.
+- Translation uses a flat JSON object of message keys and string values, directly under `locales/`, `l10n/` or `i18n/`. Use a two-letter language filename with an optional script or region, for example `locales/fr.json` or `i18n/zh-Hant-TW.json`. Both conventions require ordinary non-executable files. A new file must satisfy the content checks before review.
+
+Run `at task run <TASK-ID>` to use Codex for implementation, repairs and phase reviews. The small-mode final gate requires the existing consented Claude peer. Each peer dispatch uses the driver’s `--timeout` and passes its `--budget-usd` hint to Claude (`0` omits the hint). The runner reports a pending final when that peer is unavailable. Project policy can require an available peer during startup or add native reviews that conflict with this assignment. Tasks requiring custom `--check` commands or an `agents.readinessCheck` shell script are ineligible. The driver still runs its built-in state and ledger checks. It validates declared content in the reviewed Git tree before accepting each phase or final repair. A matching `Maintenance scope` row also enables historical phase check receipts.
+
+The driver records the path and content digest of each run output at its producing step. The receipt lives under `at-maintenance-outputs/` in this worktree's Git directory, keyed by task and starting commit. Resuming requires that receipt and its matching outputs, including ignored diff packages. An extra, missing, independently staged or edited output stops dispatch and commit.
+
+The binding applies to this driver's managed role dispatches for one serial task, including `--phase` and `--retry-blocked`. Dispatch receipts identify what the controller launched. Agent tool calls, Git hooks, other local commands, chat sessions and supervisor processes have separate execution paths. A worker report cannot establish provider-wide usage or approve the final gate. Execution authorization and peer consent are separate prerequisites.
+
+Differences from the skill:
 
 - `--mode auto` (default) picks large on ≥ 3 phases, `--security`, multiple repos, a Design section,
   or orchestrated execution. Every phase uses an implementation worker. Small mode uses one combined

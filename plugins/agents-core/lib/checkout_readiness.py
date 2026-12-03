@@ -44,7 +44,7 @@ def selected_script(checkout: Path) -> str | None:
     return path
 
 
-def check(checkout: Path, revision: str = "HEAD", resource: str = "dispatch") -> None:
+def check(checkout: Path, revision: str = "HEAD", resource: str = "dispatch", *, allow_script: bool = True) -> None:
     """The script receives the stage/resource as $1. Only its committed bytes are executed."""
     checkout = Path(checkout)
     base = resolve_revision(checkout, revision)
@@ -53,6 +53,8 @@ def check(checkout: Path, revision: str = "HEAD", resource: str = "dispatch") ->
     path = selected_script(checkout)
     if path is None:
         return
+    if not allow_script:
+        raise NotReady(f"{checkout}: maintenance providers cannot run the configured agents.readinessCheck script")
     tree = _git(checkout, "--literal-pathspecs", "ls-tree", "-z", base, "--", path)
     header = tree.stdout.partition(b"\t")[0].split()
     if tree.returncode or len(header) != 3 or header[0] not in (b"100644", b"100755") or header[1] != b"blob":

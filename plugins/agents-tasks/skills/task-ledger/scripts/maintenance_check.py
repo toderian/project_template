@@ -12,58 +12,184 @@ import sys
 import time
 
 import mdtables
+from maintenance_restore import unique
 
 
 OID = r"(?:[a-f0-9]{40}|[a-f0-9]{64})"
 TASK_FILE = r"docs/tasks_manager/_todos/([A-Z][A-Z0-9]{0,20}-[0-9]{1,12})-[\w.-]{1,120}\.md"
 MAX_BLOB = 256 * 1024
+MAX_CHECKED_BYTES = 4 * MAX_BLOB
+MAX_CHECKED_FILES = 128
 
 
-def git(root, *args):
+def git_bytes(root, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     return subprocess.check_output(["git", "--no-replace-objects", "--no-optional-locks", "-C", root, *args],
-                                   stderr=subprocess.DEVNULL, env=env, timeout=5).decode().rstrip("\n")
+                                   stderr=subprocess.DEVNULL, env=env, timeout=5)
 
 
-def blob(root, commit, path):
+def git(root, *args):
+    return git_bytes(root, *args).decode().rstrip("\n")
+
+
+def bounded_blob(root, commit, path, limit=MAX_BLOB):
     entry = git(root, "ls-tree", commit, "--", path)
     if not entry:
         return None
-    match = re.fullmatch(r"100(?:644|755) blob (" + OID + r")\t" + re.escape(path), entry)
-    if not match or int(git(root, "cat-file", "-s", match[1])) > MAX_BLOB:
+    match = re.fullmatch(r"(100(?:644|755)) blob (" + OID + r")\t" + re.escape(path), entry)
+    if not match or int(git(root, "cat-file", "-s", match[2])) > limit:
         raise ValueError("unusable evidence blob")
-    return git(root, "cat-file", "blob", match[1])
+    return match[1], git_bytes(root, "cat-file", "blob", match[2])
 
 
-def scope(root, commit, path, task, common):
-    text = blob(root, commit, path)
+def blob(root, commit, path):
+    entry = bounded_blob(root, commit, path)
+    return entry[1].decode() if entry else None
+
+
+def content_entries(root, revision, names):
+    """Read the modes and object IDs of exact declared paths without reading their blobs."""
+    entries = {}
+    for entry in git_bytes(root, "ls-tree", "-z", revision, "--", *names).split(b"\0"):
+        if entry:
+            header, name = entry.decode().split("\t", 1)
+            match = re.fullmatch(r"100644 blob (" + OID + r")", header)
+            if not match or name not in names:
+                raise ValueError("unusable content entry")
+            entries[name] = match[1]
+    return entries
+
+
+def final_status(root, state):
+    """Check a recorded maintenance final against the declared files with bounded local reads."""
+    import maintenance_restore as restore
+    import review_policy
+    import task_lanes
+    import task_provider_profile as profile
+    import task_run_evidence as evidence
+    import task_run_final
+    from task_brief import parse_task
+
+    rid = state.path.parent.name
+    task_file = state.front.get("task_file", "")
+    match = re.fullmatch(TASK_FILE, task_file)
+    base = state.front.get("code_policy_rev", "")
+    start = state.front.get("base_rev", "")
+    restore.require(match and match[1] == rid and re.fullmatch(OID, base) and
+                    re.fullmatch(restore.SHA, start) and base.startswith(start))
+    inputs = restore.Inputs(root)
+    task = Path(task_file)
+    inputs.confirm_task_file(task, rid)
+    archived = inputs.names(task.parent.with_name("_todos_archived")) or []
+    restore.require(not any(name.startswith(rid + "-") and name.endswith(".md") for name in archived))
+    original = blob(root, base, task_file)
+    selected = state.front["maintenance_providers"]
+    try:
+        restore.require(original and selected in profile.PROFILES and profile.declaration(original) == selected)
+    except profile.RunError as exc:
+        raise ValueError("invalid provider declaration") from exc
+    run = state.path.parent.relative_to(root)
+    outcome_path = run / "final-outcome.json"
+    rec = inputs.record(outcome_path, optional=True)
+    if rec is None:
+        return "final pending (Claude review required)"
+    if rec.get("status") in ("blocked", "failed", "exhausted"):
+        return "final " + rec["status"]
+    restore.require(rec.get("status") == "passed" and rec.get("base") == start and rec.get("checks") == []
+                    and rec.get("missing") == [] and all(isinstance(rec.get(k), str) and
+                    re.fullmatch(restore.DIGEST, rec[k]) for k in ("policy", "criteria", "identity")))
+    # Pin all Git reads to one HEAD. The verdict predates its bookkeeping commit.
+    history = git(root, "rev-list", "--first-parent", "--max-count=64", "HEAD").splitlines()
+    restore.require(isinstance(rec.get("head"), str))
+    head = history[0]
+    committed = blob(root, head, str(outcome_path))
+    restore.require(committed and json.loads(committed, object_pairs_hook=unique) == rec)
+    committed_task = blob(root, head, task_file)
+    working_task = inputs.read(task, plain=True).decode()
+    # Bound whitespace runs before applying the driver's multiline task/fence expressions.
+    restore.require(committed_task and all(t.count("\n") <= 4096 and not re.search(r"\s{257}", t)
+                                           for t in (original, committed_task, working_task)))
+    restore.require(review_policy._criterion_text(original) == review_policy._criterion_text(committed_task)
+                    == review_policy._criterion_text(working_task))
+    report = "final-review-peer.md"
+    restore.require(isinstance(rec.get("reports"), dict) and list(rec["reports"]) == [report])
+    recorded = restore.final_review(inputs, run, history, base, committed_task.splitlines(), record=rec)
+    restore.require(recorded.get("recorded_status") == "passed" and recorded["recorded_base"] == base)
+    reviewed = recorded["recorded_head"]
+
+    parsed = parse_task(rid, task, lines=original.splitlines())
+    restore.require(parsed.meta.get("Task ID") == rid and 0 < len(parsed.phases) <= MAX_CHECKED_FILES)
+    names = set()
+    for n in range(1, len(parsed.phases) + 1):
+        paths = task_lanes.fence(parsed, n)
+        restore.require(paths and all(len(p) <= 255 and profile.eligible_name(selected.startswith("documentation"), p)
+                                      for p in paths))
+        names.update(paths)
+        restore.require(len(names) <= MAX_CHECKED_FILES)
+    policy_path = {review_policy.POLICY}
+    restore.require(content_entries(root, base, policy_path) == content_entries(root, head, policy_path))
+    old = content_entries(root, base, names)
+    current = content_entries(root, head, names)
+    reviewed_files = content_entries(root, reviewed, names)
+    check_index = names | {task_file}
+    changed = current != reviewed_files
+    items = []
+    algo = "sha1" if len(head) == 40 else "sha256"
+    for name in sorted(names):
+        try:
+            data = inputs.read(Path(name), plain=True)
+        except FileNotFoundError:
+            data = None
+        obj = None
+        if data is not None:
+            obj = hashlib.new(algo, f"blob {len(data)}\0".encode() + data).hexdigest()
+        if obj != current.get(name):
+            changed = True
+            restore.require(current.get(name) == reviewed_files.get(name))
+            if data is not None:
+                # A previously approved working file may since have been staged. Only exempt
+                # a plain stage-zero blob with those exact bytes from the HEAD/index check.
+                entry = git(root, "-c", "core.fsmonitor=false", "ls-files", "--stage", "--", name,
+                            f":(exclude,glob){name}/**")
+                if entry == f"100644 {obj} 0\t{name}":
+                    restore.require(int(git(root, "cat-file", "-s", obj)) == len(data)
+                                    and git_bytes(root, "cat-file", "blob", obj) == data)
+                    check_index.remove(name)
+        if obj != old.get(name):
+            items.append((name, "absent", "") if obj is None else (name, "100644", hashlib.sha256(data).hexdigest()))
+    git(root, "-c", "core.fsmonitor=false", "diff-index", "--cached", "--quiet", "--no-ext-diff",
+        "--no-textconv", "--no-renames", "--ignore-submodules=none", head, "--", *sorted(check_index))
+    coverage = review_policy.coverage_digest([("code", ".", base, items)], task.name, working_task)
+    criteria = evidence.criteria_digest(parse_task(rid, task, lines=working_task.splitlines()))
+    identity = task_run_final.identity(coverage, criteria, rec["policy"], [], ["peer"], "codex", "claude", None)
+    restore.require(criteria == rec["criteria"] and head == git(root, "rev-parse", "--verify", "HEAD"))
+    if identity != rec["identity"]:
+        return "final pending (reviewed inputs changed)" if changed else "final unknown"
+    return ""
+
+
+def scope(root, commit, args, task, common):
+    text = blob(root, commit, args.task_file)
     if text is None:
         raise ValueError("missing maintenance declaration")
     metadata = {}
+    fields = {key.lower(): key for key in ("Task ID", "Maintenance scope", "Repos")}
     for line in text.splitlines():
         if line.startswith("## "):
             break
         if line.startswith("|"):
             cells = mdtables.split_table_row(line)
-            if cells and cells[0] in ("Task ID", "Maintenance scope", "Repos"):
-                if len(cells) != 2 or cells[0] in metadata:
+            key = fields.get(cells[0].lower()) if cells else None
+            if key:
+                if len(cells) != 2 or cells[0] != key or key in metadata:
                     raise ValueError("ambiguous maintenance declaration")
-                metadata[cells[0]] = cells[1]
+                metadata[key] = cells[1]
     repo_name = common.parent.name if common.name == ".git" else root.name
     if (metadata.get("Task ID") != task or metadata.get("Maintenance scope") not in ("translation", "documentation")
             or metadata.get("Repos", ".") not in (".", repo_name)):
         raise ValueError("requires one declared local translation or documentation task")
-    return metadata["Maintenance scope"]
-
-
-def unique(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("ambiguous receipt")
-        result[key] = value
-    return result
+    return declared_checks(text, metadata["Maintenance scope"], args, task)
 
 
 def verified_tree(root, args, task, commit, tree):
@@ -87,13 +213,56 @@ def verified_tree(root, args, task, commit, tree):
         "--ignore-submodules=none", tree, commit, "--", ".", *(f":(exclude){path}" for path in bookkeeping))
 
 
-def verify_check_proof(root, commit, gate, message, phase_tree):
-    trailer = "Maintenance-check-tree-v1: "
-    if "check_proof" in gate or any(line.startswith(trailer) for line in message.splitlines()):
-        if gate.get("check_proof") != "staged-tree-v1" or message.splitlines()[-1:] != [trailer + phase_tree]:
-            raise ValueError("unverified staged check record")
-        return
+def declared_checks(text, name, args, task):
+    from task_brief import parse_task
+    # at supplies its installed core library when dispatching the task script.
+    lib = str(os.environ.get("AT_CORE_LIB", Path(__file__).resolve().parents[4] / "agents-core" / "lib"))
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import task_lanes
+    import task_provider_profile as profile
 
+    try:
+        providers = profile.declaration(text)
+    except profile.RunError as exc:
+        raise ValueError("ambiguous maintenance provider") from exc
+    if providers is None:
+        return name, ()
+    if providers != name + " codex/claude" or text.count("\n") > 4096 or re.search(r"\s{257}", text):
+        raise ValueError("unusable maintenance declaration")
+    parsed = parse_task(task, Path(args.task_file), lines=text.splitlines())
+    paths = task_lanes.fence(parsed, args.phase) if args.phase <= len(parsed.phases) else None
+    if (not paths or len(paths) > MAX_CHECKED_FILES
+            or not all(profile.eligible_name(name == "documentation", path) for path in paths)):
+        raise ValueError("invalid declared maintenance files")
+    return name, tuple(sorted(set(paths)))
+
+
+def verify_checks(root, commit, gate, message, phase_tree, declaration):
+    import task_provider_profile as profile
+
+    name, paths = declaration
+    trailer = "Maintenance-check-tree-v1: "
+    if not paths and "check_proof" not in gate and not any(line.startswith(trailer) for line in message.splitlines()):
+        return verify_legacy_check(root, commit, gate)
+    expected = "profile-content-v1" if paths else "staged-tree-v1"
+    if gate.get("check_proof") != expected or message.splitlines()[-1:] != [trailer + phase_tree]:
+        raise ValueError("unverified staged check record")
+    if paths:
+        doc = name == "documentation"
+        kind = "documentation-guide-v1" if doc else "translation-catalog-v1"
+        if gate["checks"] != [f"{kind} {path}" for path in paths]:
+            raise ValueError("checks differ from declared phase files")
+        remaining = MAX_CHECKED_BYTES
+        for path in paths:
+            entry = bounded_blob(root, gate["reviewed_tree"], path, min(remaining, MAX_BLOB))
+            if not entry or not profile.eligible_content(doc, *entry):
+                raise ValueError("invalid reviewed maintenance content")
+            remaining -= len(entry[1])
+        return kind
+
+
+def verify_legacy_check(root, commit, gate):
     # Legacy messages joined commands with ', ' and gave no independent final tree identity.
     # Recognize one literal file operand only. Shell syntax or multiple commands need a typed record.
     checks = gate["checks"]
@@ -111,7 +280,7 @@ def verify_check_proof(root, commit, gate, message, phase_tree):
         raise ValueError("legacy check input changed")
 
 
-def observe(root, args, task, common, commit):
+def observe(root, args, task, common, commit, base_scope):
     path = f"docs/tasks_manager/_runs/{task}/phase-{args.phase}/gate.json"
     raw = blob(root, commit, path)
     if raw is None:
@@ -152,14 +321,16 @@ def observe(root, args, task, common, commit):
     if expected not in message:
         raise ValueError("phase commit does not confirm the requested checks")
     phase_tree = git(root, "rev-parse", "--verify", commit + "^{tree}")
-    verify_check_proof(root, commit, gate, message, phase_tree)
+    for revision in (gate["reviewed_tree"], commit):
+        if scope(root, revision, args, task, common) != base_scope:
+            raise ValueError("maintenance declaration changed")
+    kind = verify_checks(root, commit, gate, message, phase_tree, base_scope)
     verified_tree(root, args, task, commit, gate["reviewed_tree"])
-    scope(root, commit, args.task_file, task, common)
     # The receipt is identified by its immutable blob, even after the branch moves.
     oid = git(root, "rev-parse", "--verify", f"{commit}:{path}")
     return dict(task=task, phase=args.phase, gate=args.gate, base=args.base, repository=str(common), task_file=args.task_file,
                 source_commit=commit, source_path=path, receipt_blob=oid, checked_tree=gate["reviewed_tree"],
-                phase_tree=phase_tree, checks_passed=len(checks))
+                phase_tree=phase_tree, checks_passed=len(checks), **({"check_kind": kind} if kind else {}))
 
 
 @contextmanager
@@ -239,7 +410,7 @@ def cmd_wait(args, root):
     task = match[1]
     try:
         common = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve(strict=True)
-        scope(root, args.base, args.task_file, task, common)
+        base_scope = scope(root, args.base, args, task, common)
         key = hashlib.sha256(json.dumps([str(common), args.task_file, args.phase, args.gate, args.base]).encode()).hexdigest()
         state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
         directory = state / "agents-template/check-observations"
@@ -254,7 +425,7 @@ def cmd_wait(args, root):
                 if previous is not None:
                     if not re.fullmatch(OID, previous.get("source_commit", "")):
                         raise ValueError("unusable observation")
-                    record = observe(root, args, task, common, previous["source_commit"])
+                    record = observe(root, args, task, common, previous["source_commit"], base_scope)
                     if record and "phase_tree" not in previous and "checked_tree" not in previous:
                         previous.update(phase_tree=record["phase_tree"], checked_tree=record["checked_tree"])
                     if record != previous:
@@ -262,7 +433,7 @@ def cmd_wait(args, root):
                     disposition, record = "already_observed", previous
                     break
                 head = git(root, "rev-parse", "--verify", "HEAD^{commit}")
-                record = observe(root, args, task, common, head)
+                record = observe(root, args, task, common, head, base_scope)
             except (ValueError, TypeError, RecursionError, subprocess.SubprocessError):
                 record = None  # The next poll may find valid committed or cached evidence.
             if record:

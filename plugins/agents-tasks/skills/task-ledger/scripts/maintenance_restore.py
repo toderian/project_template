@@ -70,12 +70,14 @@ class Inputs:
         self.observed.update(os.fsencode(path) + b"\0")
         self.observed.update(str((info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size)).encode())
 
-    def read(self, path):
+    def read(self, path, *, plain=False):
         with self.directory(path.parent) as parent:
             fd = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
             with os.fdopen(fd, "rb") as stream:
                 info = os.fstat(fd)
                 self.observe(path, info)
+                if plain and (info.st_mode & 0o111 or info.st_nlink != 1):
+                    raise ValueError("reviewed input must be a plain content file")
                 budget = min(MAX_INPUT, self.bytes_left)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > budget:
                     raise ValueError("checkpoint input is not a regular file within the read budget")
@@ -238,12 +240,12 @@ def dispatches(inputs, run, stage, phase):
     return outstanding
 
 
-def final_review(inputs, run, history, base, task_lines):
+def final_review(inputs, run, history, base, task_lines, *, record=None):
     from review_policy import passed_text
     from task_run_evidence import digest
 
     path = run / "final-outcome.json"
-    rec = inputs.record(path, optional=True)
+    rec = record if record is not None else inputs.record(path, optional=True)
     if rec is None:
         return {"gate": "open", "status": "unrecorded"}
     result = {"source": str(path), "gate": "open", "status": "unknown"}

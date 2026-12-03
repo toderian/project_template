@@ -32,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -499,15 +500,29 @@ def run_review(args, repo, core_root, brief, cli, model, effort, gate):
             package.write(gate["patch"])
             package.flush()
             brief += f"\nCommitted diff for that exact range (read this file): {package.name}"
+        timeout = args.timeout or 900
+        if args.task_budget_usd is not None and args.timeout is not None:
+            timeout = args.timeout  # The task driver also honors an explicit zero-second limit.
         harness = task_run.Harness(cli, repo, core_root, model, None, None, Path(tmp) / "peer.log",
-                                   args.timeout or 900, None, effort=effort)
+                                   timeout, args.task_budget_usd, effort=effort)
         try:
+            started = task_run.evidence.stamp()
             message, session = harness.run(args.role, brief, writable=False, env=env)
+            finished = task_run.evidence.stamp()
             if message.strip() and task_run.parse_status(message) == "MISSING":
                 again, _ = harness.run(args.role, task_run.STATUS_REMINDER + brief, writable=False,
                                        session=session, env=env)
                 if task_run.parse_status(again) != "MISSING":
                     message = again
+            elif args.usage_fd is not None and cli == "claude" and message.strip():
+                # One receipt cannot account for both sides of a format retry.
+                observed = harness.dispatch_metadata()
+                if session and observed.get("claude_session_id") == session:
+                    metadata = task_run.evidence.peer_usage(observed, repo, started, finished)
+                    data = json.dumps(metadata).encode()
+                    if len(data) <= 8192:
+                        with contextlib.suppress(OSError):
+                            os.write(args.usage_fd, data)
         except task_run.RunError as exc:
             return _unavailable(str(exc), repo)
     if not message.strip():
@@ -560,6 +575,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--role", required=True, choices=ROLES)
     run.add_argument("--brief", required=True, help="file with the dispatch brief")
     run.add_argument("--out", required=True, help="file the peer's reply is saved to")
+    run.add_argument("--task-budget-usd", type=float, help=argparse.SUPPRESS)
+    run.add_argument("--usage-fd", type=int, help=argparse.SUPPRESS)
     run.add_argument("--state", help="--role implementer only: the run's state.md; its frontmatter must say "
                                      "`implementer: <cli>`, written only when the owner asked for that CLI")
     run.add_argument("--phase", type=int, help=f"--role implementer only: the phase; a fifth counted run of one "
@@ -583,5 +600,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str], repo: Path, core_root: Path, tasks_scripts: Path | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.action == "run":
+        if args.usage_fd is not None:
+            if args.usage_fd < 3 or args.role != "reviewer" or args.gate != "final":
+                return 2
+            try:
+                file = os.fstat(args.usage_fd)
+                if not stat.S_ISREG(file.st_mode) or file.st_nlink:
+                    return 2
+                os.set_inheritable(args.usage_fd, False)
+            except OSError:
+                return 2
         return cmd_run(args, repo, core_root, tasks_scripts)
     return {"enable": cmd_enable, "disable": cmd_disable, "status": cmd_status}[args.action](args, repo)

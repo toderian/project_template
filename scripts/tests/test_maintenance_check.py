@@ -21,6 +21,80 @@ import task_brief
 
 
 class MaintenanceCheck(unittest.TestCase):
+    def test_typed_observation_requires_declared_and_valid_reviewed_input(self):
+        # Supply consistent receipt metadata to the observer in memory. All task and
+        # input blobs come from one real Git snapshot. No phase commit or provider is needed.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+            git("init", "-q")
+            task = "TST-003"
+            task_file = "docs/tasks_manager/_todos/TST-003-F_greeting.md"
+            path = root / task_file
+            path.parent.mkdir(parents=True)
+            declaration = ("| Task ID | TST-003 |\n| Maintenance scope | translation |\n"
+                           "| Maintenance providers | translation codex/claude |\n## Greeting\n"
+                           "### Phases\n#### Phase 1: Greeting\nFiles: locales/fr.json\n")
+            (root / "locales").mkdir()
+            args = SimpleNamespace(phase=1, base="a" * 40, gate="b" * 32, task_file=task_file)
+            phase_commit = "c" * 40
+            gate_path = f"docs/tasks_manager/_runs/{task}/phase-1/gate.json"
+            git_read = maintenance_check.git
+            fr, it = "locales/fr.json", "locales/it.json"
+            valid = b'{"label":"salut"}'
+            both = declaration.replace(fr, fr + ", locales/de.json")
+            for name, data, original, reviewed, checked in (
+                    (it, b"invalid", declaration, declaration, [it]),
+                    (it, valid, declaration, declaration, [it]),
+                    (fr, b"invalid", declaration, declaration, [fr]),
+                    (fr, valid, declaration.replace("translation codex", "documentation codex"), declaration, [fr]),
+                    (it, valid, declaration, declaration.replace(fr, it), [it]),
+                    (fr, valid, both, both, [fr]),
+                    (fr, valid, both, both, ["locales/de.json", fr]),
+                    (fr, valid + b" " * maintenance_check.MAX_BLOB, declaration, declaration, [fr])):
+                with self.subTest(name=name, length=len(data), original=original, reviewed=reviewed, checked=checked):
+                    path.write_text(original)
+                    git("add", str(path))
+                    base_tree = git("write-tree")
+                    path.write_text(reviewed)
+                    (root / name).write_bytes(data)
+                    git("add", ".")
+                    tree = git("write-tree")
+                    checks = ["translation-catalog-v1 " + file for file in checked]
+                    gate = dict(id=args.gate, status="accepted", checks=checks, check_proof="profile-content-v1",
+                                base=args.base, reviewed_tree=tree)
+                    message = (f"What changed:\n- Greeting\n\nWhy:\n- {task_file}\n\nChecks:\n- {', '.join(checks)}: pass\n"
+                               f"- reviews: PASS\n\nMaintenance-check-tree-v1: {tree}")
+                    metadata = {
+                        ("rev-parse", "--verify", args.base + "^{commit}"): args.base,
+                        ("show", "-s", "--format=%P", "--no-show-signature", phase_commit): args.base,
+                        ("show", "-s", "--format=%s", "--no-show-signature", phase_commit): f"feat: {task} phase 1 — greeting",
+                        ("show", "-s", "--format=%b", "--no-show-signature", phase_commit): message,
+                        ("rev-parse", "--verify", phase_commit + "^{tree}"): tree,
+                        ("rev-parse", "--verify", f"{phase_commit}:{gate_path}"): "d" * 40,
+                    }
+                    def read(repo, *cmd):
+                        if cmd in metadata:
+                            return metadata[cmd]
+                        return git_read(repo, *(tree if v in (args.base, phase_commit) else v for v in cmd))
+
+                    read_blob = maintenance_check.blob
+                    def committed_blob(repo, rev, filename):
+                        if filename == gate_path:
+                            return json.dumps(gate)
+                        return read_blob(repo, base_tree if rev == args.base else tree, filename)
+
+                    with (patch.object(maintenance_check, "git", side_effect=read),
+                          patch.object(maintenance_check, "blob", side_effect=committed_blob)):
+                        common = root / ".git"
+                        for proof in ("profile-content-v1", "staged-tree-v1"):
+                            gate["check_proof"] = proof
+                            with self.subTest(proof=proof), self.assertRaises(ValueError):
+                                base_scope = maintenance_check.scope(root, args.base, args, task, common)
+                                maintenance_check.observe(root, args, task, common, phase_commit, base_scope)
+
     def test_historical_translation_result(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

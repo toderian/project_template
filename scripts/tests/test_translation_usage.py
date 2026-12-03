@@ -53,10 +53,10 @@ class TranslationUsage(unittest.TestCase):
         return subprocess.run([str(AT), *args], cwd=self.repo, env=self.env,
                               text=True, capture_output=True, timeout=15)
 
-    def dispatch(self, key, provider, role, stage, phase, translation=None, checkout=None):
+    def dispatch(self, key, provider, role, stage, phase, translation=None, checkout=None, session=None):
         # The provider originates the session/response IDs; the real receipt writer assigns the dispatch ID.
         checkout = checkout or self.repo
-        session = str(uuid.uuid4())
+        session = session or str(uuid.uuid4())
         response = uuid.uuid4().hex
         model = "opus" if provider == "claude" else "gpt-test"
         metadata = {"dispatch_cwd": str(checkout), "effective_model": model,
@@ -77,7 +77,9 @@ class TranslationUsage(unittest.TestCase):
                           "message": {"id": "msg_" + response, "role": "assistant", "model": model,
                                       "usage": {"input_tokens": 10, "cache_read_input_tokens": 2,
                                                 "cache_creation_input_tokens": 3, "output_tokens": 4}}}
-                json_lines(path, record, record)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a") as stream:
+                    stream.write((json.dumps(record) + "\n") * 2)
                 return verdict, session
             metadata["codex_thread_id"] = session
             day = Path(self.env["CODEX_HOME"]) / "sessions" / now.strftime("%Y/%m/%d")
@@ -115,6 +117,10 @@ class TranslationUsage(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         report = next(reports.glob("*-LOC-001.md")).read_text()
         for output in (report, diagnostic.stdout):
+            self.assertIn("Codex phase review dispatches compared with recorded Codex implementer sessions: "
+                          "0 shared, 2 distinct, 0 unknown.", output)
+            self.assertIn("Claude final review dispatches compared with recorded Claude implementer sessions: "
+                          "0 shared, 0 distinct, 2 unknown.", output)
             self.assertIn("6 (completed=5, reserved=1)", output)
             self.assertIn("Routing: implementer requested provider codex, observed provider codex", output)
             self.assertIn("Routing: reviewer requested provider claude, observed provider claude", output)
@@ -135,6 +141,21 @@ class TranslationUsage(unittest.TestCase):
         for line in diagnostic.stdout.splitlines():
             self.assertIn(line, text)
         return diagnostic.stdout
+
+    def test_review_session_comparison_needs_linked_responses(self):
+        session = str(uuid.uuid4())
+        self.dispatch("write", "claude", "implementer", "implementation", 1, session=session)
+        self.dispatch("edit", "claude", "implementer", "implementation", 1)
+        self.dispatch("same", "claude", "reviewer", "spec", 1, session=session)
+        self.dispatch("other", "claude", "reviewer", "quality", 1)
+        self.assertIn("1 shared, 1 distinct, 0 unknown.", self.metrics())
+
+        # Missing implementation evidence leaves any different session inconclusive.
+        receipt = self.run_dir / "phase-1/dispatches" / (evidence.digest("edit") + ".json")
+        event = json.loads(receipt.read_text())
+        del event["claude_session_id"]
+        receipt.write_text(json.dumps(event))
+        self.assertIn("1 shared, 0 distinct, 1 unknown.", self.metrics())
 
     def test_only_exact_recorded_lane_can_read_removed_checkout(self):
         stage = self.run_dir / "phase-1/dispatches"

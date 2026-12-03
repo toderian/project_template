@@ -21,6 +21,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -118,8 +119,8 @@ CODEX_CYBER = "daybreak_blue"
 class State:
     """In-memory copy of `_runs/<ID>/state.md`; `save()` rewrites the whole file."""
 
-    def __init__(self, path: Path, *, text: str | None = None) -> None:
-        self.path = path
+    def __init__(self, path: Path, *, text: str | None = None, write=task_objective.atomic_text) -> None:
+        self.path, self.write = path, write
         lines = (path.read_text(encoding="utf-8") if text is None else text).split("\n")
         end = lines.index("---", 1)
         self.front: dict[str, str] = {}
@@ -162,7 +163,7 @@ class State:
             out += [""] + self.ledger + [""]
             if not stamped and self.path.exists() and self.path.read_text(encoding="utf-8") == "\n".join(out):
                 return
-        task_objective.atomic_text(self.path, "\n".join(out))
+        self.write(self.path, "\n".join(out))
 
 
 # ---- harness ---------------------------------------------------------------------
@@ -181,6 +182,7 @@ class Harness:
         self.model, self.strong = model, strong or model
         self.driver_cmd = driver_cmd
         self.log = log
+        self.run_outputs = None
         self.timeout, self.budget_usd = timeout, budget_usd
         self.cost_usd = 0.0
         self._usage_lock = threading.Lock()
@@ -254,8 +256,7 @@ class Harness:
             except ProcessLookupError:
                 pass
             p.communicate()
-            with self.log.open("a", encoding="utf-8") as fh:
-                fh.write(f"\n### {now_iso()} {role} TIMEOUT after {self.timeout}s\n")
+            self.append_log(f"\n### {now_iso()} {role} TIMEOUT after {self.timeout}s\n")
             raise DispatchError(f"{role}: no reply within {self.timeout}s (--timeout); process killed") from exc
         finally:
             with _LIVE_LOCK:
@@ -404,10 +405,19 @@ class Harness:
         # Logs are portable run artifacts. Prompts, role bodies and raw model stderr stay private.
         hidden_after = {"-p", "--append-system-prompt", "--resume"}
         shown = [("<omitted>" if i and cmd[i - 1] in hidden_after else c) for i, c in enumerate(cmd)]
+        message = f"\n### {now_iso()} {role} rc={proc.returncode}\n$ {' '.join(shown)}\n"
+        if proc.returncode:
+            message += self._failure_reason(proc.stderr) + "\n"
+        self.append_log(message)
+
+    def append_log(self, message):
+        if self.run_outputs and (self.log.relative_to(self.repo).as_posix() in self.run_outputs.files
+                                 or self.log.exists() or self.log.is_symlink()):
+            self.run_outputs.verify_file(self.log)
         with self.log.open("a", encoding="utf-8") as fh:
-            fh.write(f"\n### {now_iso()} {role} rc={proc.returncode}\n$ {' '.join(shown)}\n")
-            if proc.returncode:
-                fh.write(self._failure_reason(proc.stderr) + "\n")
+            fh.write(message)
+        if self.run_outputs:
+            self.run_outputs.record(self.log)
 
 
 # ---- prompts ---------------------------------------------------------------------
@@ -626,7 +636,12 @@ class Runner:
         self.runs_rel = self.runs.relative_to(repo).as_posix()
         self.task_rel = self.task.path.relative_to(repo).as_posix()
         self.runs.mkdir(parents=True, exist_ok=True)
-        self.harness = Harness(args.harness, repo, core_root, args.model, args.strong_model,
+        self.provider_profile = None
+        self.run_outputs = None
+        native = args.harness
+        if "Maintenance providers" in self.task.meta and not getattr(args, "explicit_harness", bool(native)):
+            native = "codex"
+        self.harness = Harness(native, repo, core_root, args.model, args.strong_model,
                                args.driver_cmd, self.runs / "driver.log", args.timeout, args.budget_usd,
                                args.check, effort=args.effort, strong_effort=args.strong_effort)
         self.project = args.project or f"{repo.name}; checks: {', '.join(args.check) or 'none configured'}"
@@ -692,23 +707,58 @@ class Runner:
             raise RunError(f"phase {n}: HEAD moved from {base} to {head} during the implementer dispatch (implementers must not "
                            f"commit); inspect it, undo with `git reset --soft {base}`, then rerun")
 
+    def record_output(self, path):
+        if self.run_outputs:
+            self.run_outputs.record(path)
+
+    def write_output(self, path, text):
+        task_objective.atomic_text(path, text)
+        self.record_output(path)
+
+    def write_record(self, path, record):
+        task_objective.write_json(path, record)
+        self.record_output(path)
+
     def dispatch(self, role: str, prompt: str, *, writable: bool, strong: bool = False,
                  session: str | None = None, stage: str = "", phase: int = 0,
                  key=None, peer_cli: str | None = None) -> tuple[str, str | None]:
         directory = self.runs / (f"phase-{phase}" if phase else "final") / "dispatches"
         if key is None:
             key = str(uuid.uuid4())  # independent wave dispatch; its parent owns the integration checkpoint
+        model = self.harness.strong if strong else self.harness.model
+        effort = self.harness.strong_effort if strong else self.harness.effort
+        metadata = None if peer_cli else getattr(self.harness, "dispatch_metadata", None)
+        peer_usage = None
+        if self.provider_profile and peer_cli == "claude" and stage == "final-peer":
+            peer_usage = {}
+            metadata = peer_usage.copy
+            model = effort = None  # The peer selects its own configuration.
+
         def invoke():
             if peer_cli:
-                return self.peer_review(prompt, directory, key, "phase" if phase else "final")
-            return self.harness.run(role, prompt, writable=writable, strong=strong, session=session,
-                                    env={"AT_TASK_STAGE": stage, "AT_TASK_PHASE": str(phase)})
+                return self.peer_review(prompt, directory, key, "phase" if phase else "final", peer_usage)
+            if self.provider_profile and writable:
+                import task_provider_profile
+                before = task_provider_profile.writer_bookkeeping(self, phase)
+            reply = self.harness.run(role, prompt, writable=writable, strong=strong, session=session,
+                                     env={"AT_TASK_STAGE": stage, "AT_TASK_PHASE": str(phase)})
+            if self.provider_profile and writable and task_provider_profile.writer_bookkeeping(self, phase) != before:
+                raise RunError("maintenance worker changed driver-owned bookkeeping")
+            if self.provider_profile and writable and phase:
+                report = self.runs / f"phase-{phase}" / "report.md"
+                if report.is_file():
+                    self.record_output(report)
+            return reply
         def recorded(attempt):
-            return evidence.dispatch(directory, [key, role, stage, phase, attempt], invoke, role=role,
+            if self.provider_profile:
+                import task_provider_profile
+                task_provider_profile.check_dispatch(self, role, stage, phase, writable, peer_cli)
+            result = evidence.dispatch(directory, [key, role, stage, phase, attempt], invoke, role=role,
                                      provider=peer_cli or self.harness.name, stage=stage or "implementation", phase=phase, session=session,
-                                     model=self.harness.strong if strong else self.harness.model,
-                                     effort=self.harness.strong_effort if strong else self.harness.effort,
-                                     metadata=None if peer_cli else getattr(self.harness, "dispatch_metadata", None))
+                                     model=model, effort=effort, metadata=metadata, save=self.write_record)
+            if self.run_outputs:
+                self.run_outputs.verify()
+            return result
         try:
             reply, returned = recorded("dispatch")
             if role in ("reviewer", "security-auditor") and not peer_cli and (
@@ -721,14 +771,26 @@ class Runner:
         except ValueError as exc:
             raise RunError(str(exc)) from exc
 
-    def peer_review(self, prompt, directory, key, gate):
+    def peer_review(self, prompt, directory, key, gate, usage=None):
         brief = directory / f"peer-{evidence.digest(key)}.md"
         out = brief.with_suffix(".reply")
-        task_objective.atomic_text(brief, prompt)
-        proc = sh([str(self.core_root / "bin/at"), "peer", "run", "--from", self.harness.name,
-                   "--role", "reviewer", "--gate", gate, "--brief", str(brief), "--out", str(out)], self.repo)
+        self.write_output(brief, prompt)
+        cmd = [str(self.core_root / "bin/at"), "peer", "run", "--from", self.harness.name,
+               "--role", "reviewer", "--gate", gate, "--brief", str(brief), "--out", str(out)]
+        if usage is None:
+            proc = sh(cmd, self.repo)
+        else:
+            # Anonymous regular file: no peer-writable checkout path and no pipe capacity limit.
+            with tempfile.TemporaryFile() as channel:
+                fd = channel.fileno()
+                proc = sh([*cmd, "--timeout", str(self.harness.timeout),
+                           "--task-budget-usd", str(self.harness.budget_usd), "--usage-fd", str(fd)],
+                          self.repo, pass_fds=(fd,))
+                if proc.returncode == 0:
+                    usage.update(evidence.read_peer_usage(channel, self.repo))
         if proc.returncode or not out.is_file():
             raise DispatchError(f"peer unavailable: {last_output_line(proc)}")
+        self.record_output(out)
         return out.read_text(encoding="utf-8"), None
 
     def policy(self, state, gate, paths=None):
@@ -740,14 +802,19 @@ class Runner:
             raise RunError(str(exc)) from exc
         if blockers := decision["blockers"]:
             raise RunError("; ".join(blockers))
+        if self.provider_profile and gate == "phase" and decision["providers"]:
+            raise RunError("maintenance phase requires a peer review incompatible with Codex-only intermediate work")
         return decision
 
     def criteria_digest(self):
-        criteria = evidence.criteria(self.tb.load_task(self.repo, self.task.taskid))
-        normalized = re.sub(r"\[[xX]\]", "[ ]", json.dumps(criteria, sort_keys=True))
-        return evidence.digest(normalized)
+        return evidence.criteria_digest(self.tb.load_task(self.repo, self.task.taskid))
 
     def check_final_capabilities(self, decision):
+        if self.provider_profile:
+            import task_run_final
+            jobs = task_run_final.final_jobs(self, decision)
+            if jobs not in (["peer"], ["1"]):
+                raise RunError(f"maintenance final requires additional native review jobs: {', '.join(jobs)}")
         if "blind" in decision["perspectives"]:
             if reason := self.harness.blind_blocker(self.args.public_interface):
                 raise RunError(reason)
@@ -762,22 +829,42 @@ class Runner:
     # -- state
     def open_state(self) -> State:
         path = self.runs / "state.md"
-        if not path.exists():
+        import task_provider_profile
+        existing = path.exists()
+        self.provider_profile = task_provider_profile.bind(self, self.tb.state_front(path), existing)
+        if self.provider_profile and self.harness.name != "codex":
+            raise RunError("--harness conflicts with maintenance providers")
+        if self.provider_profile:
+            import review_policy
+            base = review_policy.revision(self.repo, self.tb.state_front(path).get("code_policy_rev") or "HEAD")
+            self.run_outputs = task_provider_profile.RunOutputs(self, base)
+            self.harness.run_outputs = self.run_outputs
+        if not existing:
             ns = argparse.Namespace(runtime=self.harness.name, base=self.head(),
                                     branch=self.git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip(),
                                     work_mode="same-branch", autonomy="L1")
-            task_objective.atomic_text(path, self.tb.render_state(self.task, self.repo, ns))
+            text = self.tb.render_state(self.task, self.repo, ns)
+            if self.provider_profile:
+                state = State(path, text=text, write=self.write_output)
+                state.save(maintenance_providers=self.provider_profile)
+            else:
+                task_objective.atomic_text(path, text)
             self.say(f"opened {path.relative_to(self.repo)}")
         errors, _ = self.tb.check_state(path, self.task, self.repo)
         if errors:
             raise RunError("state.md is invalid; fix it first:\n  " + "\n  ".join(errors))
-        state = State(path)
+        state = State(path, write=self.write_output)
         if state.front.get("code_repo") and self.tb.code_checkout(state.front, self.repo).resolve() != self.repo.resolve():
             raise RunError("separate code_repo needs a delegated native execution worker in that checkout")
         if state.front.get("base_rev") in (None, "", "unknown"):
             if any(row[1] != "pending" for row in state.rows):
                 raise RunError("legacy run missing its starting revision; reconcile base_rev before dispatch")
             state.save(base_rev=state.front.get("code_policy_rev") or state.front.get("hub_policy_rev") or self.head())
+        if self.provider_profile:
+            self.provider_base = state.front["code_policy_rev"]
+            self.ledger_outputs = task_provider_profile.ledger_paths(self)
+            if all(row[1] == "committed" for row in state.rows):
+                task_provider_profile.check_scope(self, 0)
         if state.front.get("runtime") != self.harness.name:
             state.save(runtime=self.harness.name)
         return state
@@ -803,8 +890,13 @@ class Runner:
         keep_out.extend([f":(exclude){self.runs_rel}", f":(exclude){self.reports_rel}"])
         if self.lane:
             keep_out.append(f":(exclude){self.task_rel}")
-        self.git("add", "-A", "--", ".", *keep_out)
-        return self.git("write-tree").stdout.strip()
+        staged = self.git("add", "-A", "--", ".", *keep_out)
+        if self.provider_profile and staged.returncode:
+            raise RunError(f"could not stage maintenance files: {last_output_line(staged)}")
+        tree = self.git("write-tree")
+        if self.provider_profile and tree.returncode:
+            raise RunError(f"could not snapshot maintenance files: {last_output_line(tree)}")
+        return tree.stdout.strip()
 
     def tree_changed(self) -> str:
         """'' when the tree to commit is the one the last review saw, else which paths differ (at most five)."""
@@ -816,8 +908,16 @@ class Runner:
     def bookkeeping_paths(self) -> list[str]:
         """The driver's own files: the run directory (not the lock), the task file, the ledgers the sync writes."""
         outputs = self.objective_paths() + self.ledger_outputs
-        return [self.runs_rel, self.task_rel, *(p.relative_to(self.repo).as_posix() for p in outputs if p.exists()),
+        runs = self.run_outputs.commit_paths() if self.run_outputs else [self.runs_rel]
+        return [*runs, self.task_rel, *(p.relative_to(self.repo).as_posix() for p in outputs if p.exists()),
                 f":(exclude){self.runs_rel}/lock"]
+
+    def stage_bookkeeping(self, paths):
+        staged = self.git("add", "--", *paths)
+        if self.run_outputs:
+            if staged.returncode:
+                raise RunError(f"could not stage maintenance outputs: {last_output_line(staged)}")
+            self.run_outputs.verify_staged()
 
     def park(self, state: State, n: int, why: str) -> None:
         """A row that cannot go on: `parked` in an unattended run (nobody answers a blocked row), else `blocked`."""
@@ -854,7 +954,7 @@ class Runner:
             if applied.returncode:
                 raise RunError(f"could not restore work from {gate['stash']}; reconcile its checkout before continuing")
             del gate["stash"]
-            task_objective.write_json(checkpoint_path, gate)
+            self.write_record(checkpoint_path, gate)
         if not resuming:
             self.require_clean_tree()
             for cmd in self.args.check:
@@ -873,12 +973,12 @@ class Runner:
                 task_objective.reserve(self.objective_repo, self.task.taskid, gate_name, limit, "legacy/" + old.name)
             cap, used = task_objective.allowance(self.objective_repo, self.task.taskid, gate_name, limit)
             if old_waves and used >= cap:
-                task_objective.write_json(checkpoint_path, {"exhausted": True, "legacy": True, "findings": [p.name for p in old_waves]})
+                self.write_record(checkpoint_path, {"exhausted": True, "legacy": True, "findings": [p.name for p in old_waves]})
                 raise RunError(f"{gate_name} exhausted at {used}/{cap} from legacy findings; reconcile its saved edits")
             gate = {"base": self.head(), "id": uuid.uuid4().hex, "operational_retries": retries,
                     "starting_wave": used, "wave": used, "verdicts": {}, "exhausted": False,
                     "initial_attempt": int(state.row(n)[2]) + 1}
-            task_objective.write_json(checkpoint_path, gate)
+            self.write_record(checkpoint_path, gate)
         if gate.get("status") == "accepted" and self.head() != gate["base"]:
             subject = self.git("log", "-1", "--format=%s").stdout.strip()
             prefix = f"feat: {self.task.taskid} phase {n} — "
@@ -904,6 +1004,7 @@ class Runner:
             fh.write("Scope fence: only the files this phase requires; report NEEDS_CONTEXT for anything else.\n")
             for l in notes:
                 fh.write(l + "\n")
+        self.record_output(brief)
         base = gate["base"]
         dispatch_head = self.head()
         if not gate["verdicts"]:
@@ -921,7 +1022,7 @@ class Runner:
                 reply, session = self.dispatch("implementer", STATUS_REMINDER + implementer_prompt(self.runs_rel, n, self.project),
                                                writable=True, phase=n, key=[gate["id"], "format"],
                                                session=session if self.harness.name == "claude" else None)
-            (pdir / "implementer-reply.md").write_text(reply, encoding="utf-8")
+            self.write_output(pdir / "implementer-reply.md", reply)
             self.must_not_have_committed(n, dispatch_head)
             status = parse_status(reply)
             if status in ("NEEDS_CONTEXT", "BLOCKED", "MISSING"):
@@ -933,7 +1034,7 @@ class Runner:
 
             verdicts = self.review_round(state, n, pdir, base, round_no=0, generation=gate["id"])
             gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree, session=session, policy=initial_policy["fingerprint"])
-            task_objective.write_json(checkpoint_path, gate)
+            self.write_record(checkpoint_path, gate)
         else:
             verdicts, self.reviewed_tree, session = gate["verdicts"], gate["reviewed_tree"], gate.get("session")
             self.phase_size = task_size.measure(self.repo, base)
@@ -941,7 +1042,7 @@ class Runner:
             # Evidence changed outside the model loop. Revalidate it once without replenishing the repair allowance.
             verdicts = self.review_round(state, n, pdir, base, 0, generation=[gate["id"], "changed", self.criteria_digest()])
             gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree)
-            task_objective.write_json(checkpoint_path, gate)
+            self.write_record(checkpoint_path, gate)
         round_no = gate["wave"]
         grew: list[set[str]] = []  # code files each fix round grew, in round order
         structural = None
@@ -957,12 +1058,12 @@ class Runner:
                 round_no = task_objective.reserve(self.objective_repo, self.task.taskid, gate_name, limit,
                                                   f"{self.task.taskid}/{gate['id']}/{round_no + 1}")
                 gate.update(pending_wave=round_no, exhausted=False)
-                task_objective.write_json(checkpoint_path, gate)
+                self.write_record(checkpoint_path, gate)
             previous_tree = gate["reviewed_tree"]
             items = [f"{i}. [{sev}] {{{evidence.finding_id(text)}}} {text}  (from {stage})" for i, (sev, text, stage)
                      in enumerate(open_findings(verdicts), 1)]
-            (pdir / f"findings-{round_no}.md").write_text(
-                f"# Open findings — phase {n}, round {round_no}\n\n" + "\n".join(items) + "\n", encoding="utf-8")
+            self.write_output(pdir / f"findings-{round_no}.md",
+                f"# Open findings — phase {n}, round {round_no}\n\n" + "\n".join(items) + "\n")
             attempt = gate.get("initial_attempt", 1) + round_no - gate.get("starting_wave", 0)
             state.set(n, status="fixing", attempt=str(attempt), open=str(len(items)))
             state.note(f"Phase {n}: fix round {round_no}/{cap} ({len(items)} open)")
@@ -979,7 +1080,7 @@ class Runner:
                                                implementer_prompt(self.runs_rel, n, self.project, round_no, strong, structural),
                                                writable=True, strong=strong, session=resume, phase=n, key=[gate["id"], "fix", round_no])
             session = new_session or session
-            (pdir / f"implementer-reply-{round_no}.md").write_text(reply, encoding="utf-8")
+            self.write_output(pdir / f"implementer-reply-{round_no}.md", reply)
             self.must_not_have_committed(n, dispatch_head)
             if (status := parse_status(reply)) in ("NEEDS_CONTEXT", "BLOCKED", "MISSING"):  # its edits are unreviewed: never commit them
                 state.set(n, status="blocked", open=str(len(items)))
@@ -991,10 +1092,10 @@ class Runner:
                                          before=previous_tree, generation=gate["id"])
             gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree, wave=round_no, session=session)
             gate.pop("pending_wave")
-            task_objective.write_json(checkpoint_path, gate)
+            self.write_record(checkpoint_path, gate)
             if self.reviewed_tree == previous_tree and not verdicts_pass(verdicts):
                 gate.update(exhausted=True, stopped_at_cap=cap, blocker="repair left reviewed contents and failing criteria unchanged")
-                task_objective.write_json(checkpoint_path, gate)
+                self.write_record(checkpoint_path, gate)
                 task_objective.exhaust(self.objective_repo, self.task.taskid, gate_name, limit)
                 state.set(n, status="blocked", open=str(len(open_findings(verdicts))))
                 state.note(f"Phase {n}: repair {round_no} made no change; failing example and disposition in {pdir.name}/gate.json")
@@ -1004,7 +1105,7 @@ class Runner:
             if structural and repeat & grew[-1]:
                 state.set(n, status="blocked", open=str(len(open_findings(verdicts))))
                 gate.update(exhausted=True, blocker=f"structural repair still grew {structural}")
-                task_objective.write_json(checkpoint_path, gate)
+                self.write_record(checkpoint_path, gate)
                 state.note(f"Phase {n}: structural round still grew {structural}; the shape is wrong for these findings — "
                            f"decide a redesign or accept the size by hand, then set the row to pending and rerun")
                 state.save()
@@ -1024,7 +1125,7 @@ class Runner:
                 state.set(n, status="blocked", open=str(len(open_items)))
                 task_objective.exhaust(self.objective_repo, self.task.taskid, gate_name, limit)
                 gate.update(exhausted=True, blocker="fix-loop cap", open_findings=open_items)
-                task_objective.write_json(checkpoint_path, gate)
+                self.write_record(checkpoint_path, gate)
                 state.note(f"Phase {n}: fix-loop cap reached with {len(open_items)} open finding(s); "
                            f"see phase-{n}/gate.json for open findings; a further fix requires a recorded objective extension")
                 state.save()
@@ -1052,21 +1153,29 @@ class Runner:
             self.say(f"phase {n}: {why}; not committed")
             return False
 
+        checks = self.args.check
+        proof = "staged-tree-v1"
+        scope = self.task.meta.get("Maintenance scope")
+        if self.provider_profile:
+            import task_provider_profile
+            passed = task_provider_profile.check_reviewed_content(self, self.reviewed_tree, n)
+            if self.provider_profile.split()[0] == scope:
+                checks = passed
+                proof = "profile-content-v1"
         summary = ", ".join(f"{k} {v['verdict']}" for k, v in verdicts.items())
         size = self.size_line(self.phase_size)
         entry = (f"### {now_iso()} - Phase {n}: {self.tb.phase_title(self.task.phases[n - 1])} (at task run, {self.harness.label()})\n\n"
                  f"**Actions taken:** implementer dispatch ×{state.row(n)[2]}; reviews: {summary}.\n"
                  f"**Decisions made:** {decision or 'see `Ruling:` lines in `' + self.runs_rel + '/state.md` (if any).'}\n"
-                 f"**Test results:** {', '.join(self.args.check) or 'no --check command configured'}: pass.\n"
+                 f"**Test results:** {', '.join(checks) + ': pass' if checks else 'no phase checks recorded'}.\n"
                  f"**Size:** {size}.\n"
                  f"**Outcome:** see `{self.runs_rel}/phase-{n}/` for the brief, report and reviews.")
-        gate.update(status="accepted", decision=decision, checks=self.args.check, criteria=self.criteria_digest(),
+        gate.update(status="accepted", decision=decision, checks=checks, criteria=self.criteria_digest(),
                     policy=initial_policy["fingerprint"], reviewed_tree=self.reviewed_tree)
-        record_checks = (self.args.check and not self.lane and not self.args.no_commit
-                         and self.task.meta.get("Maintenance scope") in ("translation", "documentation"))
+        record_checks = checks and not self.lane and not self.args.no_commit and scope in ("translation", "documentation")
         if record_checks:
-            gate["check_proof"] = "staged-tree-v1"
-        task_objective.write_json(checkpoint_path, gate)
+            gate["check_proof"] = proof
+        self.write_record(checkpoint_path, gate)
         if self.lane:
             self.lane_entry = entry
         else:
@@ -1082,14 +1191,19 @@ class Runner:
         # the next phase's commit sweeps it in (the run directory is exempt from the clean-tree gate); the last one is
         # committed by `run()`. Same rule as the skill: no metadata-only commit per phase.
         if not self.lane:
-            self.sync_ledgers()  # ticked checkboxes change the generated ledgers; they ride in the commit
-            self.git("add", "--", *self.bookkeeping_paths())
+            if self.provider_profile:
+                import task_provider_profile
+                task_provider_profile.sync_ledgers(self, gate, checkpoint_path)
+                task_provider_profile.check_scope(self, n, gate["generated_ledgers"])
+            else:
+                self.sync_ledgers()  # ticked checkboxes change the generated ledgers; they ride in the commit
+            self.stage_bookkeeping(self.bookkeeping_paths())
         title = self.tb.phase_title(self.task.phases[n - 1])
         msg = (f"feat: {self.task.taskid} phase {n} — {title}\n\nWhat changed:\n- phase {n} of {self.task.title}\n\n"
-               f"Why:\n- {self.task_rel}\n\nChecks:\n- {', '.join(self.args.check) or 'none configured'}: pass\n"
+               f"Why:\n- {self.task_rel}\n\nChecks:\n- {', '.join(checks) + ': pass' if checks else 'none configured'}\n"
                f"- reviews: {summary}\n- size: {size}\n" + (f"\n{decision}\n" if decision else ""))
         if record_checks:
-            # The staged tree includes the accepted gate's exact command array and reviewed tree.
+            # The staged tree includes the accepted gate's exact checks and reviewed tree.
             # A commit hook that changes the index invalidates this observation.
             staged = self.git("write-tree")
             if staged.returncode == 0:
@@ -1142,6 +1256,9 @@ class Runner:
                      previous=None, before=None, generation=None) -> dict[str, dict]:
         import review_policy
         self.reviewed_tree = self.stage_code()
+        if self.provider_profile:
+            import task_provider_profile
+            task_provider_profile.check_reviewed_content(self, self.reviewed_tree, n)
         diff_args = ["--", ".", f":(exclude){self.runs_rel}", f":(exclude){self.objective_path().relative_to(self.repo)}"]
         left = before or base
         diff = self.git("diff", "--binary", left, self.reviewed_tree, *diff_args).stdout
@@ -1151,9 +1268,10 @@ class Runner:
                     self.git("diff", run_base, self.reviewed_tree, *diff_args).stdout)
             state.note(f"Phase {n}: implementer changed nothing; reviewing against the run diff since {run_base}")
         delta = pdir / (f"fix-{round_no}.patch" if round_no else "diff.patch")
-        task_objective.atomic_text(delta, diff)
-        _, self.last_size = task_size.write_phase(self.repo, self.runs, self.task.path, self.task.taskid, n, base,
+        self.write_output(delta, diff)
+        size_path, self.last_size = task_size.write_phase(self.repo, self.runs, self.task.path, self.task.taskid, n, base,
                                                   fix_round=round_no or None, fix_base=before)
+        self.record_output(size_path)
         self.phase_size = task_size.measure(self.repo, base) if round_no else self.last_size
         if round_no:
             state.note(f"Note: Phase {n} fix {round_no}: {self.size_line(self.last_size, growth=True)}")
@@ -1202,12 +1320,12 @@ class Runner:
                                      key=[generation, round_no, self.reviewed_tree, decision["fingerprint"]],
                                      peer_cli=decision["selected_peer"] if k == "peer" else None)
             return reply
-        with ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
+        with ThreadPoolExecutor(max_workers=1 if self.run_outputs else max(1, len(jobs))) as pool:
             replies = dict(zip(jobs, pool.map(check, jobs)))
         for k, reply in replies.items():
             suffix = "" if k == "both" else f"-{k}"
             name = f"re-review-{round_no}{suffix}.md" if round_no else f"review{suffix}.md"
-            task_objective.atomic_text(pdir / name, reply)
+            self.write_output(pdir / name, reply)
             out[k] = review_result(reply, name)
             if round_no and not out[k]["operational"]:
                 known = {evidence.finding_id(text) for _, text, _ in open_findings(previous)}
@@ -1231,15 +1349,16 @@ class Runner:
                 state.set(n, **{k: out[k]["verdict"]})
             if verdicts_pass({k: out[k]}) and (required or decision["providers"]) and review_policy.passed(pdir / name):
                 for view in (["quality", "spec"] if k == "both" else ["quality"] if k == "peer" else [k]):
-                    review_policy.record(decision, pdir, view, decision["selected_peer"] if k == "peer" else self.harness.name,
+                    rec = review_policy.record(decision, pdir, view, decision["selected_peer"] if k == "peer" else self.harness.name,
                                          pdir / name, self.task.path, before=before_coverage, dedicated=k in ("spec", "quality", "security"))
+                    self.record_output(pdir / "review-evidence" / (review_policy.digest(rec) + ".json"))
         if verdicts_pass(out) and (missing := review_policy.missing(decision, pdir, self.task.path)):
             raise RunError(f"phase {n} missing required evidence: {', '.join(missing)}")
         if round_no:
             outstanding = {evidence.finding_id(t) for _, t, _ in open_findings(out)}
             disposition = [{"finding": t, "source": st, "status": "open" if evidence.finding_id(t) in outstanding else "resolved"}
                            for _, t, st in open_findings(previous)]
-            task_objective.write_json(pdir / f"disposition-{round_no}.json", disposition)
+            self.write_record(pdir / f"disposition-{round_no}.json", disposition)
         state.save()
         return out
 
@@ -1299,6 +1418,8 @@ class Runner:
                 self.mode, reasons = "large", ["state.md"]
             else:
                 state.note(f"Note: escalated from small to large ({', '.join(reasons)})")
+        if self.provider_profile and self.mode != "small":
+            raise RunError("maintenance final requires additional native review jobs in large mode")
         state.save(mode=self.mode, mode_reason=", ".join(reasons) or "no large trigger")
 
     def runnable(self, state: State, pending: list[int]) -> list[int]:
@@ -1323,7 +1444,7 @@ class Runner:
                 checkpoint["stash"] = self.git("rev-parse", "stash@{0}").stdout.strip()
                 import review_policy
                 checkpoint["outside_identity"] = review_policy.coverage(self.policy(state, "phase"), self.task.path)
-                task_objective.write_json(gate, checkpoint)
+                self.write_record(gate, checkpoint)
             state.note(f'Note: phase {n}: its edits are in `git stash` as "{name}" (`git stash list`); pop it to fix by hand')
             self.say(f"phase {n}: its edits are kept in `git stash` ({name})")
         if self.unattended:  # a blocked row stays blocked otherwise; its notes say why
@@ -1336,6 +1457,10 @@ class Runner:
             print(f"at task run: {stop}", file=sys.stderr)
             return 1
         import checkout_readiness
+        if (state.front.get("final_review") == "skipped" and self.args.final_review
+                and not self.args.phase and not self.args.dry_run):
+            del state.front["final_review"]
+            state.save()
         self.decide_mode(state)
         fences = [task_lanes.fence(self.task, n) for n in range(1, len(state.rows) + 1) if not self.args.phase or n == self.args.phase]
         paths = [item for fence in fences for item in fence] if all(fences) else None
@@ -1350,7 +1475,8 @@ class Runner:
             self.check_final_capabilities(final_policy)
         if not self.args.dry_run:
             try:
-                checkout_readiness.check(self.repo, state.front.get("code_policy_rev") or state.front["base_rev"])
+                checkout_readiness.check(self.repo, state.front.get("code_policy_rev") or state.front["base_rev"],
+                                         allow_script=not self.provider_profile)
             except checkout_readiness.NotReady as exc:
                 raise RunError(str(exc)) from exc
         self.lanes = 1 if self.args.phase else self.args.lanes
@@ -1427,20 +1553,27 @@ class Runner:
             self.commit_run_dir(f"chore: {self.task.taskid} run state")
             return 1 if "blocked" in statuses else 4
         ok = True
-        if self.args.final_review and not self.args.phase and all(r[1] == "committed" for r in state.rows):
-            ok = self.final_review(state)
+        if not self.args.phase and all(r[1] == "committed" for r in state.rows):
+            if self.args.final_review:
+                ok = self.final_review(state)
+            elif not (self.runs / "final-outcome.json").exists():
+                state.save(final_review="skipped")
         self.commit_run_dir(f"chore: {self.task.taskid} run state")
         self.done = ok and self.args.final_review and not self.args.phase and all(r[1] == "committed" for r in state.rows)
         return 0 if ok else 1
 
     def commit_run_dir(self, message: str) -> None:
-        paths = [self.runs_rel, self.task_rel]
+        if self.run_outputs:
+            import task_provider_profile
+            task_provider_profile.check_scope(self, 0)
+        runs = self.run_outputs.commit_paths() if self.run_outputs else [self.runs_rel]
+        paths = [*runs, self.task_rel]
         paths.extend(str(p.relative_to(self.repo)) for p in self.objective_paths() if p.exists())
         dirty = [l for l in self.git("status", "--porcelain", "--", *paths).stdout.splitlines()
                  if not l.endswith("/lock")]
         if self.args.no_commit or not dirty:
             return
-        self.git("add", "--", *paths, f":(exclude){self.runs_rel}/lock")
+        self.stage_bookkeeping([*paths, f":(exclude){self.runs_rel}/lock"])
         proc = self.git("commit", "-q", "-m", message, "--", *paths)  # only these paths: the user's staged work stays staged
         if proc.returncode != 0:
             raise RunError(f"commit `{message.splitlines()[0]}` failed: {(proc.stderr or proc.stdout).strip()[-400:]}")
@@ -1547,6 +1680,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str], repo: Path, core_root: Path, tasks_scripts: Path) -> int:
     args = build_parser().parse_args(argv)
+    args.explicit_harness = bool(args.harness)
     if not args.harness:
         args.harness = "claude" if shutil.which(args.driver_cmd or "claude") else "codex" if shutil.which("codex") else None
         if not args.harness:
@@ -1558,7 +1692,7 @@ def main(argv: list[str], repo: Path, core_root: Path, tasks_scripts: Path) -> i
     if args.lanes > 1 and args.no_commit:
         print("at task run: --lanes needs commits to merge; drop --no-commit", file=sys.stderr)
         return 2
-    problems = preflight(repo, tasks_scripts, args.task_ids)
+    problems = preflight(repo, tasks_scripts, args.task_ids, args.phase)
     if problems:
         print("at task run: " + "\n  ".join(problems), file=sys.stderr)
         return 2  # before any phase runs
@@ -1612,7 +1746,7 @@ def checkout_problem(repo, task):
     return None
 
 
-def preflight(repo: Path, tasks_scripts: Path, ids: list[str]) -> list[str]:
+def preflight(repo: Path, tasks_scripts: Path, ids: list[str], phase: int | None = None) -> list[str]:
     """Every id well formed with a task file, and every `After:` graph valid, before the first task runs."""
     sys.path.insert(0, str(tasks_scripts))
     import task_brief  # noqa: E402  (agents-tasks skill script)
@@ -1623,6 +1757,11 @@ def preflight(repo: Path, tasks_scripts: Path, ids: list[str]) -> list[str]:
             continue
         try:
             task = task_brief.load_task(repo, tid)
+            if phase is not None and not 1 <= phase <= len(task.phases):
+                problems.append(f"{tid}: --phase must name an existing phase (1 through {len(task.phases)})")
+            if len(ids) > 1 and ("Maintenance providers" in task.meta or
+                                 task_brief.state_front(repo / task_brief.RUNS_DIR / tid / "state.md").get("maintenance_providers")):
+                problems.append(f"{tid}: maintenance providers require one serial task")
             problems += [f"{tid}: {p}" for p in after_problems(task)]
             if problem := checkout_problem(repo, task):
                 problems.append(problem)

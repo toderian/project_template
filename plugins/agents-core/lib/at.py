@@ -1517,6 +1517,8 @@ def cmd_task(args: argparse.Namespace) -> int:
         return task_report.main(list(args.rest[1:]), repo_root())
     if args.rest[0] == "status":
         import task_report  # lib/task_report.py, next to this file
+        if tasks := find_tasks_root():
+            sys.path.append(str(tasks / "skills" / "task-ledger" / "scripts"))
         return task_report.status_main(list(args.rest[1:]), repo_root(), run_guard_dir())
     if args.rest[0] == "handoff":
         scripts = tasks_root() / "skills" / "task-ledger" / "scripts"

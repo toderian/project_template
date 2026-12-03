@@ -1,0 +1,5 @@
+# Observe an actual built-in check on an opted-in maintenance phase
+
+Expose a positive historical result only for a typed, existing built-in verification that ran and passed on the exact accepted translation or documentation change. Keep the separately recorded reviewed tree and final staged tree provable through the passive observer. Keep the committed maintenance provider profile's prohibition on arbitrary shell checks. Verify the normal scripted task run and passive wait through fake adapters, including a failed check, ambiguous records and unmodified legacy behavior. This repair can record and verify observed local evidence only. Keep the existing authority, target and task fences, review policy, provider call counts and session cap. Live spend is $0.
+
+The full staging candidate includes accepted phase 6 through 12 source on 3a65f90, combined tree 60668ef28fd48c93c16aec4d34849de6165603b6. Full source-only patch SHA-256 fdcb72aae2688e203010375adb5149fdc0da33efec39db9aa625037331fcaed9.

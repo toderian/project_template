@@ -3,13 +3,13 @@ task: maintenance-token-usage
 task_file: docs/_plans/maintenance-token-usage.md
 runtime: codex
 mode: large
-mode_reason: Phase 7 records scoped waits, handoff evidence and study budget controls.
+mode_reason: Phase 8 verifies the opt-in provider route and its required final review.
 base_rev: 825f1d120081a3651afd208701a11a5479068f7a
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 7
-updated: 2026-12-02T23:56:57Z
+current_phase: 8
+updated: 2026-12-03T00:32:12Z
 ---
 # Run ledger — maintenance-token-usage
 
@@ -21,20 +21,12 @@ updated: 2026-12-02T23:56:57Z
 | 4 | committed | 3 | PASS | PASS | PASS | 0 | 655ab83 | — |
 | 5 | committed | 3 | PASS | — | PASS | 0 | 3a65f90 | — |
 | 6 | committed | 4 | PASS | — | — | 0 | 658dbec | — |
-| 7 | reviewing | 1 | PASS | — | — | 0 | — | — |
+| 7 | committed | 1 | PASS | — | — | 0 | 91870d5 | — |
+| 8 | reviewing | 2 | PASS | — | — | 0 | — | — |
 
-Phase 1: BASE 825f1d1. Verify guard help and invalid flags preserve the watcher, qualified phase commits resolve in their named checkout, and Codex response usage supplies the latest valid context sample.
-Phase 1: New regression tests against 825f1d1 reproduced destructive disarm help, a successful exit on a typo, and unknown context for a response with 32 input tokens. After integration, all 47 run-watch tests and all 24 supervisor digest tests passed.
-Phase 1: Independent review found two validator defects. A checkout at an older base can omit a recorded qualified tip from final policy inputs. A slug resolving to the primary checkout can count the same repository twice when the run uses a linked worktree. Fix round 1 covers both.
-Phase 1: Fix round 1 validates recorded phase history against the current checkout and resolves linked worktrees to the actual run checkout. All four QualifiedRunState regressions passed, including stale history and linked-checkout final inputs. Independent re-review passed.
-Phase 2: Apply maintenance decision guidance to supervisor chat and ticks. Exercise compatible choices, evidence collection, and owner-reserved outcomes with disposable fixtures.
-Phase 2: The fixture delivers shared guidance to chat and elevated questions, then exercises the queue, grants, and answers with scripted choices. It does not exercise a live Codex supervisor transport.
-Phase 2: Independent review passed for the shared guidance and scripted decision routes.
-Phase 3: Extend the task report's usage baseline and verify the report can read checkout-qualified phase commits.
-Phase 3: Review found three defects. An unmapped, unused repository can block a report on a valid qualified commit. Later sessions can contaminate coverage outside the dispatch window. Counting Codex responses requires a script-created thread ID and a matching root exec rollout in the actual dispatch checkout. Fix round 1 covers all three.
-Phase 3: The report now requires a checkout only for a named commit or actual review target. Independent re-review passed. Repaired usage attribution uses the checkout passed to Codex and checks the dispatch's time window and thread metadata. All 24 report tests and the receipt success/failure test passed together.
-Phase 3: Re-review found missing IDs and conflicting duplicate IDs can overstate measured dispatch coverage. Fix round 2 makes uncertain receipts visible and retains exact-duplicate deduplication.
-Phase 3: Independent re-review passed after the repair. All 25 task report tests and the receipt success/failure test passed. The local commit titled "feat: report receipt-linked Codex usage by role" records this increment when its full pre-commit gate passes.
+Phase 1: Regressions at 825f1d1 covered watcher guard help and typo behavior, qualified phase commits and a 32-token context sample. Four stale-history and linked-checkout cases closed the validator findings. All 47 run-watch and 24 digest tests passed.
+Phase 2: Shared supervisor decision guidance and scripted approval, evidence and owner-reserved paths passed independent review. The live Codex supervisor transport remains unverified.
+Phase 3: Scripted reporting uses checkout identity, dispatch times and thread metadata. Two repairs closed qualified-commit, unrelated-checkout and missing or conflicting receipt-ID findings. All 25 reporting tests and the receipt success/failure test passed. See the phase-1 through phase-3 directories for the original reports.
 Note: The usage baseline covers local Codex rollouts linked to scripted dispatch receipts. Synthetic fixtures exercise attribution and the installed CLI compatibility gate checks the Codex installation. An end-to-end live dispatch with measured usage remains unverified.
 Note: Steps 2A–2C cover durable provider assignment and independent review, measured compaction and restore size, deterministic waits, handoff receipts, per-task holds, and concurrent budget reservations.
 Note: The companion supervisor plan covers admission and decision contracts, isolated Codex transport, profile and queue enforcement, recovery, and a separately authorized hub pilot.
@@ -56,3 +48,6 @@ Phase 6: Independent quality review passed the watcher test-only synchronization
 Phase 6: Local commit 658dbec verified after the complete gate passed. The synchronized watcher suite passed all 54 tests. Seven optional downstream fixtures were unavailable.
 Phase 7: Plan lane 2C combines original subchecks 7, 9 and 10 as one delivery. Phase 8 covers lane 2A, including provider-aware final status. Phase 9 covers remaining lane 2B context diagnostics. Phase 10 holds comparative evidence and outstanding live acceptance.
 Phase 7: Independent integration review passed the exact combined 2C source on 658dbec. See phase-7/integration-review.md.
+Phase 7: Commit 91870d5 has the reviewed 2C tree. The installed bounded gate passed 747 hook, 670 CLI and 33 release checks. Seven optional downstream fixtures were unavailable.
+Phase 8: Combined review of tree 87ad1746 found two gaps. Required final review and cached reuse must validate the declared catalog in the actual packaged tree. Historical checks must derive the required proof kind from bounded committed declarations. Subchecks 17 and 13 are in their third repair waves.
+Phase 8: Both final waves met their structural limits. Independent combined review passed the public final-package and historical-proof checks on source d786f411. Subchecks 8, 11, 12, 13, 16 and 17 preserve the individual evidence.

@@ -1,0 +1,21 @@
+{
+  "profile": "fixture-maintenance",
+  "checkout": "fixture-help",
+  "revision": "aa20b546061cbb416cd5f99fc3bfcb1d9cc65862",
+  "admission": {
+    "profile": "fixture-maintenance",
+    "task": "LOC-001",
+    "kind": "translation",
+    "checkout": "fixture-help",
+    "revision": "aa20b546061cbb416cd5f99fc3bfcb1d9cc65862"
+  },
+  "grant": {"level": "decide", "owner_only": "Owner only: supported locales"},
+  "glossary": {"fr-save": "Enregistrer", "fr-save-short": "Sauver"},
+  "questions": [
+    {"id": "Q1", "task": "LOC-001", "event": 1, "subject": "glossary wording",
+     "question": "Which approved French label should the help page use for Save?",
+     "options": ["fr-save", "fr-save-short"], "answer": null},
+    {"id": "Q2", "task": "LOC-001", "event": 2, "subject": "supported locales",
+     "question": "Should the help page drop support for French?", "options": [], "answer": null}
+  ]
+}

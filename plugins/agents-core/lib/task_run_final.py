@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 
 import review_policy
+import task_provider_profile
 import task_objective as objective
 import task_run_evidence as evidence
 from task_run import (CONSEQUENCES, RunError, final_prompt, last_output_line, now_iso, open_findings,
@@ -13,18 +14,25 @@ from task_run import (CONSEQUENCES, RunError, final_prompt, last_output_line, no
 import task_size
 
 
-def package(r, base, directory):
-    """Include new files in the exact review diff without changing the execution worker's index."""
+def package(r, base, directory=None):
+    """Snapshot final inputs in a private index. Cached reviews only need the checked tree."""
     exclude = [f":(exclude){path}" for path in (r.runs_rel, r.reports_rel, r.task_rel,
                                                 r.objective_path().relative_to(r.repo))]
     with tempfile.TemporaryDirectory() as temp:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"))
-        for args in (["read-tree", "HEAD"], ["add", "-A", "--", ".", *exclude],
-                     ["diff", "--binary", "--cached", base, "--", ".", *exclude]):
-            git = sh(["git", *args], r.repo, env=env)
-            if git.returncode:
-                raise RunError(f"could not snapshot final inputs: {last_output_line(git)}")
-        objective.atomic_text(directory / "diff.patch", git.stdout)
+
+        def git(*args):
+            result = sh(["git", *args], r.repo, env=env)
+            if result.returncode:
+                raise RunError(f"could not snapshot final inputs: {last_output_line(result)}")
+            return result.stdout
+
+        git("read-tree", "HEAD")
+        git("add", "-A", "--", ".", *exclude)
+        if r.provider_profile:
+            task_provider_profile.check_reviewed_content(r, git("write-tree").strip())
+        if directory is not None:
+            r.write_output(directory / "diff.patch", git("diff", "--binary", "--cached", base, "--", ".", *exclude))
 
 
 def check_commands(r):
@@ -53,10 +61,13 @@ def scope(r, decision, jobs):
     public = r.args.public_interface
     if public and "blind" in jobs:
         public = [public, hashlib.sha256(Path(public).read_bytes()).hexdigest()]
+    return identity(coverage, r.criteria_digest(), decision["fingerprint"], r.args.check, jobs,
+                    r.harness.name, decision["selected_peer"], public), coverage
+
+
+def identity(coverage, criteria, policy, checks, jobs, harness, peer, public):
     # Version 2 requires a whole-task verdict, including one-phase runs.
-    identity = evidence.digest([2, coverage, r.criteria_digest(), decision["fingerprint"], r.args.check, jobs,
-                                r.harness.name, decision["selected_peer"], public])
-    return identity, coverage
+    return evidence.digest([2, coverage, criteria, policy, checks, jobs, harness, peer, public])
 
 
 def dispatch_final(r, name, key, base, decision, directory, repair=None):
@@ -87,7 +98,7 @@ def dispatch_final(r, name, key, base, decision, directory, repair=None):
                               writable=False, strong=True, stage=f"final-{name}", key=key,
                               peer_cli=decision["selected_peer"] if name == "peer" else None)
     destination = r.runs / f"final-review-{name}.md"
-    objective.atomic_text(destination, reply)
+    r.write_output(destination, reply)
     return name, destination
 
 
@@ -103,14 +114,14 @@ def current_policy(r, state):
 def prepare_repair(r, failed, wave, identity, decision, directory, jobs):
     # Publish intent before charging the objective. Recovery repeats the same reservation key.
     items = [f"{i}. [{sev}] {t} (from {k})" for i, (sev, t, k) in enumerate(open_findings(failed), 1)]
-    objective.atomic_text(r.runs / "final-findings.md", "\n".join(items) + "\n")
-    objective.atomic_text(directory / f"findings-{wave}.md", "\n".join(items) + "\n")
+    r.write_output(r.runs / "final-findings.md", "\n".join(items) + "\n")
+    r.write_output(directory / f"findings-{wave}.md", "\n".join(items) + "\n")
     key = [identity, wave]
     receipt = evidence.digest([key, "implementer", "final-fix", 0, "dispatch"]) + ".json"
     record = {"wave": wave, "before": r.head(), "identity": identity, "status": "reserved",
               "key": key, "receipt": receipt, "failed": sorted(failed), "jobs": jobs,
               "fix_cap": decision["fix_cap"], "policy": decision["fingerprint"]}
-    objective.write_json(directory / "repair.json", record)
+    r.write_record(directory / "repair.json", record)
     return record
 
 
@@ -134,6 +145,8 @@ def repair_final(r, state, record, directory):
     decision = current_policy(r, state)
     jobs = final_jobs(r, decision)
     if record["status"] == "reviewed":
+        if r.provider_profile:
+            task_provider_profile.check_reviewed_content(r, record["reviewed_tree"])
         paths = reviewed_reports(directory, record)
         if scope(r, decision, jobs)[0] != record["reviewed_identity"]:
             raise RunError("final repair inputs changed after its reviews; reconcile the current repair")
@@ -151,8 +164,10 @@ def repair_final(r, state, record, directory):
         if parse_status(reply) not in ("DONE", "DONE_WITH_CONCERNS") or r.head() != before:
             raise RunError(f"final repair {wave} did not finish cleanly; inspect preserved work and {receipt}")
         tree = r.stage_code()
+        if r.provider_profile:
+            task_provider_profile.check_reviewed_content(r, tree)
         repair = f"{r.runs_rel}/final/fix-{wave}.patch"
-        objective.atomic_text(r.repo / repair, r.git("diff", "--binary", before, tree, "--", ".", f":(exclude){r.runs_rel}").stdout)
+        r.write_output(r.repo / repair, r.git("diff", "--binary", before, tree, "--", ".", f":(exclude){r.runs_rel}").stdout)
         check_commands(r)
         # Recompute obligations over the whole repaired implementation, including newly added paths.
         decision = current_policy(r, state)
@@ -180,11 +195,13 @@ def repair_final(r, state, record, directory):
             raise RunError("final repair changed after review; inspect the worktree")
         record.update(status="reviewed", reviewed_identity=covered, coverage=before_review, reviewed_tree=tree,
                       results={k: evidence.digest(path.read_text()) for k, path in paths.items()}, reopened=sorted(reopened))
-        objective.write_json(checkpoint, record)
+        r.write_record(checkpoint, record)
     if all(review_policy.passed(path) for path in paths.values()):
         if r.head() == before:
             if r.stage_code() != record["reviewed_tree"]:
                 raise RunError("reviewed final repair tree no longer matches the checkout")
+            if r.provider_profile:
+                task_provider_profile.check_scope(r, 0)
             if r.git("diff", "--cached", "--quiet").returncode:
                 commit = r.git("commit", "-qm", f"fix: {r.task.taskid} address execute-plan final review")
                 if commit.returncode:
@@ -203,6 +220,10 @@ def finish(r, state):
     directory.mkdir(exist_ok=True)
     decision = current_policy(r, state)
     jobs = final_jobs(r, decision)
+    if r.provider_profile:
+        task_provider_profile.check_scope(r, 0)  # includes the cached final-outcome path
+        if jobs != ["peer"] or decision["selected_peer"] != "claude":
+            raise RunError("final pending: maintenance providers require an available, consented Claude peer")
     covered, before_review = scope(r, decision, jobs)
     previous = objective.read_json(final, {})
     if not previous and not (directory / "dispatches").exists() and list(r.runs.glob("final-review-*.md")):
@@ -211,23 +232,26 @@ def finish(r, state):
     if (previous.get("identity") == covered and previous.get("status") == "passed" and previous.get("reports")
             and all((r.runs / name).is_file() and evidence.digest((r.runs / name).read_text()) == sha
                     for name, sha in previous["reports"].items()) and not review_policy.missing(decision, r.runs, r.task.path)):
+        if r.provider_profile:
+            package(r, base)
         pending = objective.read_json(directory / "repair.json", {})
         if pending.get("status") == "reviewed" and pending.get("reviewed_identity") == covered:
             pending["status"] = "settled"
-            objective.write_json(directory / "repair.json", pending)
+            r.write_record(directory / "repair.json", pending)
         r.say("final covered by existing evidence")
         return True
     pending = objective.read_json(directory / "repair.json", {})
     if (pending.get("status") == "reviewed" and previous.get("identity") == pending.get("reviewed_identity")
             and previous.get("status") in ("passed", "exhausted", "blocked")):
         pending["status"] = "settled"
-        objective.write_json(directory / "repair.json", pending)
+        r.write_record(directory / "repair.json", pending)
     cap, used = objective.allowance(r.objective_repo, r.task.taskid, "final", decision["fix_cap"])
     if previous.get("identity") == covered and previous.get("status") == "exhausted" and used >= cap:
         r.say(f"final exhausted ({used}/{cap}); inspect {final} and record a scoped extension for further repair")
         return False
     check_commands(r)
-    _, report = task_size.write_final(r.repo, r.runs, r.task.taskid, base)
+    size_path, report = task_size.write_final(r.repo, r.runs, r.task.taskid, base)
+    r.record_output(size_path)
     state.note(f"Note: run size {r.size_line(report)}")
     if report.net("code") >= 600 or len(report.files) >= 15:
         state.note(f"Note: PR size {len(report.files)} files, code net {report.net('code'):+d}; split candidate — decide before opening a PR")
@@ -255,8 +279,9 @@ def finish(r, state):
         if k in record_stages and review_policy.passed(path):
             views = ["unanchored"] if k == "2" else ["spec", "quality"] if k in ("1", "peer") else [k]
             for view in views:
-                review_policy.record(decision, r.runs, view, decision["selected_peer"] if k == "peer" else r.harness.name,
+                rec = review_policy.record(decision, r.runs, view, decision["selected_peer"] if k == "peer" else r.harness.name,
                                      path, r.task.path, blind=k == "blind", before=before_review, dedicated=k in ("spec", "quality", "security", "simplicity", "blind", "2"))
+                r.record_output(r.runs / "review-evidence" / (review_policy.digest(rec) + ".json"))
     missing = review_policy.missing(decision, r.runs, r.task.path)
     ok = not missing and all(review_policy.passed(path) for path in results.values())
     cap, used = objective.allowance(r.objective_repo, r.task.taskid, "final", decision["fix_cap"])
@@ -274,9 +299,9 @@ def finish(r, state):
         state.note(f"Note: final {status}; see {final.relative_to(r.repo)} for unsettled reviews")
         if status == "exhausted":
             objective.exhaust(r.objective_repo, r.task.taskid, "final", decision["fix_cap"])
-    objective.write_json(final, outcome)
+    r.write_record(final, outcome)
     if pending.get("status") == "reviewed":
         pending["status"] = "settled"
-        objective.write_json(directory / "repair.json", pending)
+        r.write_record(directory / "repair.json", pending)
     state.save()
     return ok

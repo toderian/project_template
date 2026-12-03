@@ -38,8 +38,8 @@ consequence-heavy reviews. Record requested and effective role, model, effort an
 status when exposed. Leave unavailable fields unknown. A named role and a different model have
 distinct purposes. Independence requires a separate worker with the required inputs.
 
-For an independent diff review, select the loaded role with `agent_type="reviewer"` and
-`fork_turns="none"` when the launcher offers those arguments. Supply the criteria, checkout,
+For an independent diff review, select the loaded reviewer role where supported and explicitly
+request fresh history (`fork_turns="none"` on launchers exposing it). Supply the criteria, checkout,
 base and reviewed snapshot, evidence paths and report destination. For an unanchored review,
 omit prior verdicts and the author's reasoning. If independent context cannot be established,
 use the compatible adapter or checkpoint the pending review.
@@ -54,6 +54,45 @@ Dispatch a fresh Codex implementer for repairs. Pass open findings, actual fix d
 implementation report paths. For a blind validator pass only criteria and the public interface,
 without inherited conversation or access to the code checkout. A writable worktree alone still
 exposes the implementation.
+
+### Translation and documentation tasks
+
+For one checkout with an owner-declared task metadata row `Maintenance scope` of `translation`
+or `documentation`, start **every new authorized assignment** from its scoped brief. On
+`collaboration.spawn_agent` set `fork_turns="none"` explicitly. Omitting it inherits the parent
+conversation on that surface. On another client use its documented fresh-history option. If
+unavailable, use the authorized adapter or checkpoint the gate under the capability rule above.
+
+Use the [role brief](briefs.md) for the current gate. For an implementer, supply the absolute
+checkout, exact phase brief and ledger paths, accepted spec and criterion references, file
+fence, checks, report path and current base. Pin the reviewed snapshot for review. Preserve
+recorded policy decisions and repair reservations. Give each role only its permitted inputs,
+including the isolated public interface for a blind validator. Reuse an existing worker only for
+a clarification on the same task, role and evidence revision. A repair gets the recorded findings
+and fix delta under its existing reservation.
+
+After compaction or handoff, have the execution worker run `at task restore <TASK-ID>` and
+follow the returned pointers to the original decisions and evidence. Reconcile any active worker
+before a new launch. Missing evidence needs inspection at its source. Historical final-review
+evidence leaves the current final gate open. To observe an already authorized scripted phase
+check, the execution worker can wait once locally with its repository-relative task file, phase
+number, recorded gate ID and full base commit.
+
+```bash
+at task wait-check "$task_file" --phase "$phase" --gate "$gate_id" --base "$base_sha" --timeout 220
+```
+
+The receipt identifies historical checks at the checked tree. Apply the current review and
+authorization gates before advancing. On timeout, report the missing observation.
+
+Audit context outside hooks on a disposable task. Put a harmless marker only in the parent and
+a different marker in the brief. Match the launch arguments and child identity to the first
+child request. Where the client exposes that request, verify the brief marker is present and
+the parent marker absent. Compare its reported input tokens (including cached input) with
+the next request after a matched handoff or compaction. Keep unavailable observations unknown.
+`codex debug prompt-input "$brief"` can preview startup messages for a synthetic local brief
+on clients exposing that command. Its serialized bytes measure preview size. Confirm actual
+history and request usage separately from linked provider evidence.
 
 ## Scripted driver
 

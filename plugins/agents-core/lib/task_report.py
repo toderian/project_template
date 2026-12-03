@@ -11,7 +11,8 @@ Exit 0 on success, 2 on usage, input or filesystem errors. Imported by lib/at.py
 
 `at task status [<ID>...]` (status_main) prints one line per open run, with no model call: every state.md
 under docs/tasks_manager/_runs/ and docs/_plans/_runs/ plus the `state` lines of run-guard markers armed in
-this repo, kept when a row is not `committed`.
+this repo. Also includes recorded final holds and required maintenance finals awaiting a result.
+An explicit lookup reports an unknown final for older all-committed runs without a disposition.
 
 "Needs you" is what is open now: rows that are `parked` or `blocked`, each with its ledger lines
 (`Phase N: ...`, `Note: parked phase N: ...` or, in a run not marked unattended, `Note: blocked phase N: ...`,
@@ -34,7 +35,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from task_report_inputs import activity_inputs, task_state
+from task_report_inputs import activity_inputs, directory, read_text, task_state
 from task_run import State
 from task_usage import THREAD, timestamp
 
@@ -681,6 +682,35 @@ def marker_ids(rows: list[list[str]]) -> list[str]:
             if (r[0] == "state" and len(r) > 1) or (r[0] == "task" and len(r) > 2)]  # a malformed line is skipped
 
 
+def final_stage(root: Path, st: State, explicit: bool) -> str:
+    """Describe the recorded disposition after the phase rows, without resolving live policy."""
+    rid = st.path.parent.name
+    profile = st.front.get("maintenance_providers")
+    unknown = "final unknown" if explicit or profile else ""
+    if profile:
+        if st.front.get("task") != rid or not ID_RE.fullmatch(rid) or st.path != root / TASKS / "_runs" / rid / "state.md":
+            return unknown
+        try:
+            from maintenance_check import final_status
+            return final_status(root, st)
+        except (ImportError, OSError, ValueError, RecursionError, subprocess.SubprocessError):
+            return unknown
+    try:
+        with directory(st.path.parent) as parent:
+            try:
+                outcome = json.loads(read_text(parent, "final-outcome.json"))
+            except FileNotFoundError:
+                return "" if st.front.get("final_review") == "skipped" else unknown
+            status = outcome.get("status") if isinstance(outcome, dict) else None
+            if status in ("blocked", "failed", "exhausted"):
+                return f"final {status}"
+            if status != "passed":
+                return unknown
+            return ""
+    except (OSError, ValueError, ReportError, RecursionError):
+        return "final unknown"
+
+
 def status_main(argv: list[str], repo: Path, guard: Path) -> int:
     if any(a.startswith("-") for a in argv):
         print("usage: at task status [<TASK-ID|run id>...]", file=sys.stderr)
@@ -706,7 +736,7 @@ def status_main(argv: list[str], repo: Path, guard: Path) -> int:
     paths += [Path(r[1]) for _, rows in markers for r in rows if r[0] == "state" and Path(r[1]).name == "state.md"]
     shown = 0
     for sp in dict.fromkeys(p.resolve() for p in paths if p.is_file()):
-        root = next((x for x in roots if x in sp.parents), None)
+        root = max((x for x in roots if x in sp.parents), key=lambda x: len(x.parts), default=None)
         if root is None:
             continue
         rid = sp.parent.name
@@ -719,13 +749,16 @@ def status_main(argv: list[str], repo: Path, guard: Path) -> int:
             shown += 1
             continue
         todo = [r for r in st.rows if len(r) > 1 and r[1] != "committed"]
-        final = sp.parent / "final-outcome.json"
-        final_state = json.loads(final.read_text()) if final.is_file() else {}
-        if not todo and final_state.get("status") not in ("blocked", "failed", "exhausted"):
+        phase = f"phase {todo[0][0]} {todo[0][1]}" if todo else final_stage(root, st, bool(argv))
+        if not phase:
             continue
-        phase = f"phase {todo[0][0]} {todo[0][1]}" if todo else f"final {final_state['status']}"
         parts = [rid, f"{len(st.rows) - len(todo)}/{len(st.rows)} committed", phase, *budget(repo, rid)]
-        parts += [printable(x)[:80] for x in reversed(st.ledger) if x.startswith("Note:")][:1]
+        note = next((printable(x) for x in reversed(st.ledger) if x.startswith("Note:")), "")
+        if note:
+            parts.append(note[:160 if phase.startswith("final ") else 80])
+        if phase.startswith("final ") and st.front.get("updated"):
+            parts.append(f"state updated {st.front['updated']}")
+
         mine = [m for m, rows in markers if any((r[0] == "task" and r[2:3] == [rid])
                                                 or (r[0] == "state" and Path(r[1]).resolve() == sp) for r in rows)]
         stops = [s for s in map(marker_stop, mine) if s and s[1] and s[1] != "DONE"]

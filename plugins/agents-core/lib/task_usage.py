@@ -87,6 +87,12 @@ def claude_responses(home, launch, event, compactions):
             or start is None or end is None or start > end):
         return {}, False
 
+    if "provider_started" in event or "provider_finished" in event:
+        inner_start, inner_end = (timestamp(event.get(k)) for k in ("provider_started", "provider_finished"))
+        if inner_start is None or inner_end is None or not start <= inner_start <= inner_end <= end:
+            return {}, False
+        start, end = inner_start, inner_end
+
     found, excluded_messages, excluded_requests = defaultdict(set), set(), set()
     unidentified = False
     try:
@@ -150,6 +156,40 @@ def claude_responses(home, launch, event, compactions):
     return owned, unidentified or len(owned) != len(found)
 
 
+REVIEW_ROLES = {"reviewer", "security-auditor", "spec-validator"}
+
+
+def review_session_comparisons(events, measured, provider, coverage_unknown):
+    """Compare provider sessions with identified responses inside this scripted run."""
+    session_field = {"Claude": "claude_session_id", "Codex": "codex_thread_id"}[provider]
+    implementations = [event for event in events if event.get("role") == "implementer"]
+    sessions = {event[session_field] for event in implementations if event["id"] in measured["implementer"]}
+    complete = bool(implementations) and len(implementations) == len(measured["implementer"]) and not coverage_unknown
+    gates = {}
+    for event in events:
+        role = event.get("role")
+        if role not in REVIEW_ROLES:
+            continue
+        phase = event.get("phase")
+        gate = event.get("gate")
+        if type(phase) is not int or phase < 0 or gate != ("phase" if phase else "final"):
+            gate = "unknown"
+        counts = gates.setdefault(gate, Counter())
+        session = event.get(session_field) if event["id"] in measured[role] else None
+        if session and session in sessions:
+            counts["shared"] += 1
+        elif session and complete:
+            counts["distinct"] += 1
+        else:
+            counts["unknown"] += 1
+    return [
+        f"{provider} {gate} review dispatches compared with recorded {provider} implementer sessions: "
+        f"{counts['shared']} shared, {counts['distinct']} distinct, {counts['unknown']} unknown. "
+        "Prompt isolation and approved revision are unverified by session IDs."
+        for gate, counts in sorted(gates.items())
+    ]
+
+
 def provider_usage(events, coverage_unknown, provider, read, compactions=None):
     events = [event for event in events if event.get("provider") == provider.lower()]
     if not events:
@@ -203,12 +243,13 @@ def provider_usage(events, coverage_unknown, provider, read, compactions=None):
         if ambiguous := sum(r == role for r, _ in incomplete):
             lines.append(f"{provider} usage incomplete for {ambiguous} {role} dispatch(es) with ambiguous response records.")
         final_reviews = {e["id"] for e in events if e.get("gate") == "final" and e.get("role") == role
-                         and role in ("reviewer", "security-auditor", "spec-validator")}
+                         and role in REVIEW_ROLES}
         if final_reviews:
             identified = len(final_reviews & measured[role])
             coverage = (f"{identified} verified dispatch(es) with identified responses; total coverage unknown"
                         if coverage_unknown else f"{identified}/{len(final_reviews)} recorded dispatches with identified responses")
             lines.append(f"{provider} final review ({role}): {coverage}.")
+    lines.extend(review_session_comparisons(events, measured, provider, coverage_unknown))
     return lines
 
 

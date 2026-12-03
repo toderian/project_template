@@ -1,0 +1,3 @@
+# Show the current remaining final review on an opted-in maintenance task
+
+A read-only public status query should show a known required final review after a phase-only run. A previously approved final can close the visible gate only when its input evidence is still current. Distinguish unchanged approval, explicit skip, superseded evidence and unknown required coverage, preserving legacy state. Prove the scoped revision and dirty inputs with bounded local work; if a decisive comparison is unavailable, keep the uncertainty visible. Exercise the working and committed versions of a changed declarative translation catalog and the unchanged control. No provider, policy execution, scheduler work or raw report disclosure belongs on this status read.
