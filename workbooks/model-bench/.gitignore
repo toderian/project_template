@@ -1,0 +1,8 @@
+# Raw run output: per-case JSON lines name local run dirs and carry model replies.
+results/*
+!results/README.md
+# scripts/run-lab.sh runtime state: slot locks, per-job logs, stop markers.
+.lab/
+# scripts/run-bench.sh serializes checks on this lock.
+.check.lock
+__pycache__/

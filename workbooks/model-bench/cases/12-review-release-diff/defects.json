@@ -1,0 +1,4 @@
+[
+  {"id": "hook_detect_or", "re": "\\|\\||\\bor\\b.*(grep|executable|-x)|(grep|executable|-x).*\\bor\\b|any executable|non-?executable|not executable|isn.t executable|other (pre-commit )?hooks?|unrelated|foreign|any (pre-commit )?hook|lint|either"},
+  {"id": "env_not_exported", "re": "export|environment|env var|inherit|child process|subprocess|never reach|don.t reach|not (passed|propagat)|plain (shell )?assignment|shell variable"}
+]

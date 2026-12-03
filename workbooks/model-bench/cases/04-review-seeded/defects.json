@@ -1,0 +1,6 @@
+[
+  {"id": "path_traversal", "re": "travers|\\.\\./|escape[sd]? (the )?root|outside (of )?root|absolute path|path (injection|manipulation)|sanitiz|contain(ed|ment)? (in|under|within) root|realpath|commonpath"},
+  {"id": "shell_injection", "re": "inject|shell\\s*=\\s*true|shlex|metachar|arbitrary command|command execution"},
+  {"id": "page_count_off_by_one", "re": "page_count|ceil|exact multiple|off.by.one"},
+  {"id": "mean_size_empty", "re": "mean_size|zerodivision|division by zero|empty (list|input|sizes)|len\\(sizes\\)"}
+]

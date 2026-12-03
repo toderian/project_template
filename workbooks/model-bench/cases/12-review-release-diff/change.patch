@@ -1,0 +1,53 @@
+diff --git a/scripts/release.sh b/scripts/release.sh
+index 49acf3f..e1db436 100755
+--- a/scripts/release.sh
++++ b/scripts/release.sh
+@@ -99,14 +99,21 @@ if [[ -n "${AT_RELEASE_TEST:-}" ]]; then
+   REQUIRE_CODEX_LIVE="${AT_REQUIRE_CODEX_LIVE:-0}"
+   EXPECT_CODEX_VERSION="${AT_EXPECT_CODEX_VERSION:-}"
+ fi
+-say "AT_REQUIRE_CODEX_LIVE=$REQUIRE_CODEX_LIVE AT_EXPECT_CODEX_VERSION=${EXPECT_CODEX_VERSION:-none} bash scripts/tests/run-all.sh"
+-if [[ "$DRY_RUN" == 0 ]]; then
+-  # AT_RELEASE_TEST_FULL=1: a release always runs the full release test, which an
+-  # ordinary commit skips while the release files are unchanged (see run-all.sh).
+-  AT_REQUIRE_CODEX_LIVE="$REQUIRE_CODEX_LIVE" \
+-    AT_EXPECT_CODEX_VERSION="$EXPECT_CODEX_VERSION" \
+-    AT_RELEASE_TEST_FULL=1 \
+-    bash scripts/tests/run-all.sh
++# AT_RELEASE_TEST_FULL=1: a release always runs the full release test, which an
++# ordinary commit skips while the release files are unchanged (see run-all.sh).
++# Git hooks inherit this environment, so when the pre-commit gate is installed the
++# commit below runs the suite with these settings and the release runs it once,
++# not twice. Without the gate the release runs it here, before the commit.
++AT_REQUIRE_CODEX_LIVE="$REQUIRE_CODEX_LIVE" AT_EXPECT_CODEX_VERSION="$EXPECT_CODEX_VERSION" AT_RELEASE_TEST_FULL=1
++HOOK="$(git rev-parse --git-path hooks)/pre-commit"
++if [[ -x "$HOOK" ]] || grep -qs "scripts/tests/run-all.sh" "$HOOK"; then
++  SUITE_WHERE="in the pre-commit hook"
++else
++  SUITE_WHERE="before the commit"
++fi
++say "AT_REQUIRE_CODEX_LIVE=$REQUIRE_CODEX_LIVE AT_EXPECT_CODEX_VERSION=${EXPECT_CODEX_VERSION:-none} bash scripts/tests/run-all.sh ($SUITE_WHERE)"
++if [[ "$DRY_RUN" == 0 && "$SUITE_WHERE" == "before the commit" ]]; then
++  bash scripts/tests/run-all.sh
+ fi
+ 
+ say "git commit -m 'chore: release $VERSION'"
+diff --git a/scripts/tests/test-release.sh b/scripts/tests/test-release.sh
+index f2ffd42..4e0df92 100755
+--- a/scripts/tests/test-release.sh
++++ b/scripts/tests/test-release.sh
+@@ -126,6 +126,14 @@ if [[ "$FULL" != "0" ]]; then
+   OUT="$(AT_RELEASE_TEST=1 bash scripts/release.sh "$NEW_VERSION" 2>&1)"; RC=$?
+   assert_eq "$RC" "1" "release refuses an existing tag"
+ 
++  # with the repo's own pre-commit gate installed, the suite runs once: in the hook.
++  bash scripts/install-pre-commit.sh >/dev/null
++  OUT="$(AT_RELEASE_TEST=1 bash scripts/release.sh "$FOLLOWUP1_VERSION" 2>&1)"; RC=$?
++  rm -f .git/hooks/pre-commit
++  assert_eq "$RC" "0" "release with the pre-commit gate exits 0: $OUT"
++  assert_eq "$(grep -c "run-all: ok (release test: build check only)" <<<"$OUT")" "1" "with the gate installed the release runs the suite once"
++  git reset -q --hard "v$NEW_VERSION" && git tag -d "v$FOLLOWUP1_VERSION" >/dev/null
++
+   # a failing COMMIT (the stage past `git add -A`) must leave neither the worktree
+   # nor the index bumped.
+   printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-commit
