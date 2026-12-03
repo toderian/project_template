@@ -179,13 +179,22 @@ short; `plugins/agents-core/skills/execute-plan/references/run-state.md` has the
 bundled safety hooks. In Codex, open `/hooks` after installation or an update and review/trust the
 hook definitions; changed hooks are skipped until their new hash is trusted.
 
-The seed `.claude/settings.json` sets `"autoCompactWindow": 300000`, so Claude Code compacts the
-conversation near 300k tokens instead of filling the model's whole window. To change it in one
-checkout without touching the committed file, put a number in `.claude/settings.local.json` (for
-example `{"autoCompactWindow": 1000000}`); `"auto"` there does not override the project value.
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW=<tokens>` in the shell and `/autocompact` in a session also win.
-`at init` adds the key only when the repo has none.
-With this key and no `agents.contextBudget`, the run guard has no context budget; set `git config agents.contextBudget <n>` to get the handoff stop.
+The seed sets Claude's `autoCompactWindow` to 300000. To change one checkout, set a numeric
+window in `.claude/settings.local.json`. A top-level `"auto"` there leaves the project value
+in place. `at init` adds the key only when absent. On Claude Code 2.1.334 the minimum numeric
+window is 100000. A model-specific setting, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, or a session
+override can affect the window. Claude reserves room for summarization before the window fills.
+
+`at doctor --context` shows checkout declarations, relevant environment overrides and the
+armed run guard's safe-boundary handoff budget. Add `--usage TASK-ID` to include the task's
+receipt-linked compaction observations in time order. The configuration check reads checkout
+settings only. User profiles, managed settings, launch flags and the running client's effective
+trigger stay unverified. In Codex 0.173.0, `model_auto_compact_token_limit` declares a trigger
+limit, `model_auto_compact_token_limit_scope` selects which tokens count, and `model_context_window`
+declares model capacity. A positive integer Claude checkout window disables the implicit handoff
+budget for both clients. Set `git config agents.contextBudget <n>` to select an explicit budget.
+The guard accepts up to 19 decimal digits with an optional leading minus. Zero and negative
+values turn it off. A malformed or oversized explicit value selects the 150000-token fallback.
 
 It also sets `"env": {"GIT_EDITOR": "true"}`: an agent's shell has no terminal, so a git command
 that opens an editor would hang. With it, `git commit` without `-m` aborts at once, `--amend`,

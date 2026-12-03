@@ -3,13 +3,13 @@ task: maintenance-token-usage
 task_file: docs/_plans/maintenance-token-usage.md
 runtime: codex
 mode: large
-mode_reason: Phase 8 verifies the opt-in provider route and its required final review.
+mode_reason: Phase 9 records bounded context settings and a local compaction calibration.
 base_rev: 825f1d120081a3651afd208701a11a5479068f7a
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 8
-updated: 2026-12-03T00:32:12Z
+current_phase: 9
+updated: 2026-12-03T00:49:57Z
 ---
 # Run ledger — maintenance-token-usage
 
@@ -22,7 +22,8 @@ updated: 2026-12-03T00:32:12Z
 | 5 | committed | 3 | PASS | — | PASS | 0 | 3a65f90 | — |
 | 6 | committed | 4 | PASS | — | — | 0 | 658dbec | — |
 | 7 | committed | 1 | PASS | — | — | 0 | 91870d5 | — |
-| 8 | reviewing | 2 | PASS | — | — | 0 | — | — |
+| 8 | committed | 2 | PASS | — | — | 0 | 54a402d | — |
+| 9 | reviewing | 2 | PASS | — | — | 0 | — | — |
 
 Phase 1: Regressions at 825f1d1 covered watcher guard help and typo behavior, qualified phase commits and a 32-token context sample. Four stale-history and linked-checkout cases closed the validator findings. All 47 run-watch and 24 digest tests passed.
 Phase 2: Shared supervisor decision guidance and scripted approval, evidence and owner-reserved paths passed independent review. The live Codex supervisor transport remains unverified.
@@ -51,3 +52,5 @@ Phase 7: Independent integration review passed the exact combined 2C source on 6
 Phase 7: Commit 91870d5 has the reviewed 2C tree. The installed bounded gate passed 747 hook, 670 CLI and 33 release checks. Seven optional downstream fixtures were unavailable.
 Phase 8: Combined review of tree 87ad1746 found two gaps. Required final review and cached reuse must validate the declared catalog in the actual packaged tree. Historical checks must derive the required proof kind from bounded committed declarations. Subchecks 17 and 13 are in their third repair waves.
 Phase 8: Both final waves met their structural limits. Independent combined review passed the public final-package and historical-proof checks on source d786f411. Subchecks 8, 11, 12, 13, 16 and 17 preserve the individual evidence.
+Phase 8: Commit 54a402d contains the verified 2A source and its original subcheck evidence. The installed bounded full repository gate passed.
+Phase 9: The context doctor and armed guard share a bounded file reader. Both numeric parsing and the additional FIFO, symlink and oversized settings findings were resolved in subcheck 14. Independent review passed integrated source 1aa8828b. Manual local calibration remains separate from a real provider response.

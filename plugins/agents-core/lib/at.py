@@ -1047,6 +1047,18 @@ def doctor_task_usage(repo: Path, taskid: str) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
+    if getattr(args, "context", False):
+        if any(getattr(args, flag, False) for flag in ("drift", "claude", "codex", "all_harnesses")):
+            print("at doctor: --context can only be combined with --usage TASK-ID", file=sys.stderr)
+            return 2
+        import context_doctor
+        repo = repo_root()
+        for line in context_doctor.lines(repo, _git_context_budget()):
+            print(line)
+        if args.usage is not None:
+            return doctor_task_usage(repo, args.usage)
+        print("Last observed compaction = unknown. Add --usage TASK-ID for receipt-linked observations.")
+        return 0
     if getattr(args, "drift", False):
         if getattr(args, "usage", None) is not None:
             print("at doctor: select either --drift or --usage", file=sys.stderr)
@@ -1551,7 +1563,46 @@ def _run_guard_clear(marker: Path, everything: bool = False, keep_watch: bool = 
         marker.unlink(missing_ok=True)
 
 
-CONTEXT_BUDGET = 150000  # tokens; the supervisor's own default is sup_watch.CONTEXT_BUDGET
+def _git_context_budget() -> str:
+    """Read one short setting, keeping an oversized override distinct from an absent one."""
+    import select
+    try:
+        proc = subprocess.Popen(["git", "config", "agents.contextBudget"],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+    except FileNotFoundError:
+        return ""
+    # Allow surrounding whitespace and git's newline. Never collect the entire value or echo it.
+    limit = 128
+    deadline = time.monotonic() + 15
+    with proc, proc.stdout:
+        data = bytearray()
+        try:
+            while len(data) <= limit:
+                timeout = max(0, deadline - time.monotonic())
+                if not select.select([proc.stdout], [], [], timeout)[0]:
+                    return ""
+                chunk = proc.stdout.read(limit + 1 - len(data))
+                if not chunk:
+                    status = proc.wait(timeout=max(0, deadline - time.monotonic()))
+                    return data.decode(errors="replace").strip() if status == 0 else ""
+                data.extend(chunk)
+            return "oversized"
+        except subprocess.TimeoutExpired:
+            return ""
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def _guard_windows():
+    from context_doctor import CLAUDE_FILES, settings
+    root = _run_capture(["git", "rev-parse", "--show-toplevel"])
+    if root and root.returncode == 0:
+        checkout_settings = Path(root.stdout.strip()) / ".claude"
+        for name in CLAUDE_FILES:
+            config = settings(checkout_settings / name, json.loads)
+            if config is not None:
+                yield name, config.get("autoCompactWindow")
 
 
 def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
@@ -1565,20 +1616,8 @@ def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
     stop = task_report.marker_stop(marker)
     if os.environ.get("AGENTS_SUPERVISOR") or not marker.is_file() or (stop and stop[1] == "DONE"):
         return 0
-    done = _run_capture(["git", "config", "agents.contextBudget"])
-    value = done.stdout.strip() if done and done.returncode == 0 else ""
-    budget = int(value) if re.fullmatch(r"-?[0-9]+", value) else CONTEXT_BUDGET
-    if not value:
-        root = _run_capture(["git", "rev-parse", "--show-toplevel"])
-        if root and root.returncode == 0:
-            for name in ("settings.local.json", "settings.json"):
-                try:
-                    settings = json.loads((Path(root.stdout.strip()) / ".claude" / name).read_text())
-                except (OSError, ValueError):
-                    continue
-                if isinstance(settings, dict) and type(settings.get("autoCompactWindow")) is int and settings["autoCompactWindow"] > 0:
-                    budget = 0
-                    break
+    from context_doctor import guard_budget
+    budget, _ = guard_budget(_git_context_budget(), _guard_windows())
     import sup_digest  # lib/sup_digest.py, next to this file: the transcript tail reader
     ctx = sup_digest.last_context(rest[1]) if budget > 0 else None
     if ctx is None or ctx <= budget:
@@ -1978,6 +2017,8 @@ def build_parser() -> argparse.ArgumentParser:
                                 help="require both Claude and Codex runtime readiness")
     doctor_harness.add_argument("--usage", metavar="TASK-ID",
                                 help="show receipt-linked routing and usage for one task without writing a report")
+    p_doctor.add_argument("--context", action="store_true",
+                          help="inspect checkout compaction declarations and the safe-boundary handoff budget")
     p_doctor.add_argument("--drift", action="store_true",
                           help="print one line if the repo is behind the plugin seed, else nothing; "
                                "always exits 0 (used by the session-start hook)")

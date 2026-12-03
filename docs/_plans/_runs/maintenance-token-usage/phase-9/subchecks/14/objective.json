@@ -1,0 +1,29 @@
+{
+  "phase-14": {
+    "limit": 3,
+    "native": {
+      "phase-14-findings-1-80c7b30c": {
+        "key": "phase-14-findings-1-80c7b30c",
+        "policy": "a6e442d497d36e77274482a6680004174e6d2e425134cccd5beede3e65bec1de",
+        "report": "docs/_plans/_runs/maintenance-token-usage/phase-14/report-fix-1.md",
+        "sha256": "b8f14d4f9e8ec64e008a3b4eed869c0441661ddea1c28531b1f0d6332151d645",
+        "status": "DONE",
+        "task": "maintenance-token-usage",
+        "wave": 1
+      },
+      "phase-14-findings-2-ca34fa1a": {
+        "key": "phase-14-findings-2-ca34fa1a",
+        "policy": "a6e442d497d36e77274482a6680004174e6d2e425134cccd5beede3e65bec1de",
+        "report": "docs/_plans/_runs/maintenance-token-usage/phase-14/report-fix-2.md",
+        "sha256": "4b276e3a68c32f3125cf5462283ed38df4a90fd7f8c2b3945155de5ebf0d2286",
+        "status": "DONE",
+        "task": "maintenance-token-usage",
+        "wave": 2
+      }
+    },
+    "waves": [
+      "native/phase-14-findings-1-80c7b30c",
+      "native/phase-14-findings-2-ca34fa1a"
+    ]
+  }
+}

@@ -559,7 +559,7 @@ printf '{"type":"assistant","message":{"id":"m1","model":"x","usage":{"input_tok
 ctx() { # ctx <transcript> [budget|-]: "<exit> <stdout>" of `at run-guard context` for session sess-l, run in CTX_REPO
   if [ "${2:--}" = - ]; then git -C "$CTX_REPO" config --unset agents.contextBudget; else git -C "$CTX_REPO" config agents.contextBudget "$2"; fi
   local out; out="$(cd "$CTX_REPO" && AGENTS_RUN_GUARD_DIR="$GUARD_TMP" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
-    "$REPO/plugins/agents-core/bin/at" run-guard context --session sess-l --transcript "$GUARD_TMP/$1" 2>/dev/null)"
+    timeout 10 "$REPO/plugins/agents-core/bin/at" run-guard context --session sess-l --transcript "$GUARD_TMP/$1" 2>&1)"
   echo "$? $out"
 }
 printf 'kind=WAITING\n' > "$GUARD_TMP/sess-l.status"
@@ -579,8 +579,91 @@ printf '{"autoCompactWindow":null}\n' > "$CTX_REPO/.claude/settings.local.json"
 assert_eq "$(ctx big.jsonl)" "1 200010" "run-guard context: null keeps the default budget"
 printf '{"autoCompactWindow":300000}\n' > "$CTX_REPO/.claude/settings.json"
 assert_eq "$(ctx big.jsonl)" "0 " "run-guard context: null local setting falls through to positive project setting"
+# Configuration-only doctor uses checkout declarations, emits no arbitrary values and leaves both clients idle.
+context_doctor() (
+  cd "$CTX_REPO" || exit 1
+  unset CLAUDE_CODE_AUTO_COMPACT_WINDOW DISABLE_AUTO_COMPACT DISABLE_COMPACT
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 timeout 10 at doctor --context "$@"
+)
+# Keep a positive checkout window in place to distinguish invalid explicit budgets from absent ones.
+assert_eq "$(ctx big.jsonl -1)" "0 " "negative explicit handoff budget stays off"
+assert_stdout_contains "$(context_doctor)" "off (git agents.contextBudget)" "doctor preserves negative budget"
+oversized_budget="$(python3 -c 'print("9" * 4500)')"
+assert_eq "$(ctx big.jsonl "$oversized_budget")" "1 200010" "oversized budget triggers the default handoff"
+ctx_out="$(context_doctor 2>&1)"
+assert_eq "$?" "0" "doctor accepts a checkout with an oversized budget"
+assert_stdout_contains "$ctx_out" "150000 tokens (invalid git agents.contextBudget)" "doctor reports the invalid explicit budget"
+assert_stdout_lacks "$ctx_out" "${oversized_budget:0:20}" "doctor never echoes the oversized budget"
+git -C "$CTX_REPO" config --unset agents.contextBudget
+mkdir -p "$CTX_REPO/.codex"
+cat > "$CTX_REPO/.codex/config.toml" <<'TOML'
+model_auto_compact_token_limit = 150000
+model_auto_compact_token_limit_scope = "body_after_prefix"
+model_context_window = 1000000
+[unrelated]
+access_key = "private-fixture"
+TOML
+printf '{"autoCompactWindow":180000,"autoCompactEnabled":false,"env":{"DISABLE_AUTO_COMPACT":"1"}}\n' \
+  > "$CTX_REPO/.claude/settings.local.json"
+ctx_out="$(context_doctor)"
+assert_stdout_contains "$ctx_out" "Claude settings.json autoCompactWindow = 300000" "doctor reports repo declaration"
+assert_stdout_contains "$ctx_out" "checkout window = 180000 (settings.local.json)" "doctor reports local window override"
+assert_stdout_contains "$ctx_out" "autoCompactEnabled = disabled" "doctor preserves disabled setting"
+assert_stdout_contains "$ctx_out" "DISABLE_AUTO_COMPACT = disable requested" "doctor reports settings env declaration"
+assert_stdout_contains "$ctx_out" "model_auto_compact_token_limit = 150000" "doctor reports Codex limit"
+assert_stdout_contains "$ctx_out" "model_auto_compact_token_limit_scope = body_after_prefix" "doctor reports counted scope"
+assert_stdout_contains "$ctx_out" "model_context_window = 1000000" "doctor reports distinct Codex capacity"
+assert_stdout_contains "$ctx_out" "Codex effective native trigger = unknown" "no active Codex threshold inferred"
+assert_stdout_contains "$ctx_out" "Armed unsupervised handoff budget = off" "guard still sees positive checkout window"
+assert_stdout_contains "$ctx_out" "Last observed compaction = unknown" "doctor invents no compaction"
+assert_stdout_lacks "$ctx_out" "private-fixture" "config secrets stay private"
+printf '{"autoCompactWindow":"auto"}\n' > "$CTX_REPO/.claude/settings.local.json"
+assert_stdout_contains "$(context_doctor)" "checkout window = 300000 (settings.json)" "local auto leaves numeric repo declaration"
+printf '{"autoCompactWindow":0}\n' > "$CTX_REPO/.claude/settings.json"
+printf 'model_auto_compact_token_limit = 0\n' > "$CTX_REPO/.codex/config.toml"
+ctx_out="$(context_doctor)"
+assert_stdout_contains "$ctx_out" "0 (below 100000 minimum)" "zero Claude window is unsupported"
+assert_stdout_contains "$ctx_out" "0 (nonpositive, behavior unverified)" "zero Codex limit is never assumed to disable compaction"
+assert_stdout_contains "$ctx_out" "150000 tokens (default)" "zero checkout window keeps fallback budget"
+git -C "$CTX_REPO" config agents.contextBudget 88000
+ctx_out="$(cd "$CTX_REPO" && CLAUDE_CODE_AUTO_COMPACT_WINDOW=200k DISABLE_COMPACT=1 at doctor --context)"
+assert_stdout_contains "$ctx_out" "process env CLAUDE_CODE_AUTO_COMPACT_WINDOW = 200k" "doctor exposes environment window"
+assert_stdout_contains "$ctx_out" "process env DISABLE_COMPACT = disable requested" "doctor exposes disable flag"
+assert_stdout_contains "$ctx_out" "88000 tokens (git agents.contextBudget)" "explicit guard budget wins"
+git -C "$CTX_REPO" config --unset agents.contextBudget
+printf '{"autoCompactWindow":"private-fixture"}\n' > "$CTX_REPO/.claude/settings.json"
+printf 'model_auto_compact_token_limit = "private-fixture"\n' > "$CTX_REPO/.codex/config.toml"
+ctx_out="$(context_doctor)"
+assert_stdout_contains "$ctx_out" "autoCompactWindow = unsupported value" "doctor identifies invalid Claude legacy values"
+assert_stdout_contains "$ctx_out" "model_auto_compact_token_limit = unsupported value" "doctor identifies invalid Codex values"
+assert_stdout_lacks "$ctx_out" "private-fixture" "invalid context values stay private"
+rm "$CTX_REPO/.codex/config.toml"
+printf 'model_auto_compact_token_limit = 432101\n' > "$WORKDIR/private-config"
+ln -s "$WORKDIR/private-config" "$CTX_REPO/.codex/config.toml"
+ctx_out="$(context_doctor)"
+assert_stdout_contains "$ctx_out" "TOML unreadable or unsupported" "doctor rejects linked config"
+assert_stdout_lacks "$ctx_out" "432101" "doctor does not follow linked config"
 rm "$CTX_REPO/.claude/settings.local.json"
 rm "$CTX_REPO/.claude/settings.json"
+window_file="$CTX_REPO/.claude/settings.local.json"
+python3 -c 'import json, sys; sys.stdout.write(json.dumps({"autoCompactWindow":222222}).ljust(1024 * 1024))' > "$window_file"
+assert_eq "$(ctx big.jsonl)" "0 " "guard accepts a positive local window at the settings size limit"
+assert_stdout_contains "$(context_doctor)" "off (positive settings.local.json autoCompactWindow)" "doctor accepts the same local window"
+printf ' ' >> "$window_file"
+printf '{"autoCompactWindow":222222}\n' > "$WORKDIR/linked-window"
+for fixture in oversized symlink fifo directory malformed; do
+  case "$fixture" in
+    symlink) ln -s "$WORKDIR/linked-window" "$window_file" ;;
+    fifo) mkfifo "$window_file" ;;
+    directory) mkdir "$window_file" ;;
+    malformed) printf '{"autoCompactWindow":222222' > "$window_file" ;;
+  esac
+  assert_eq "$(ctx big.jsonl)" "1 200010" "guard uses fallback for $fixture settings"
+  ctx_out="$(context_doctor 2>&1)"
+  assert_stdout_contains "$ctx_out" "Claude settings.local.json unreadable or unsupported" "doctor rejects $fixture settings"
+  assert_stdout_lacks "$ctx_out" "222222" "doctor hides contents of $fixture settings"
+  if [[ -d "$window_file" ]]; then rmdir "$window_file"; else rm "$window_file"; fi
+done
 assert_eq "$(AGENTS_SUPERVISOR=p1 ctx big.jsonl)" "0 " "run-guard context: a supervised session exits 0"
 assert_eq "$(ctx nope.jsonl)" "0 " "run-guard context: an unreadable transcript exits 0"
 printf 'kind=DONE\n' > "$GUARD_TMP/sess-l.status"

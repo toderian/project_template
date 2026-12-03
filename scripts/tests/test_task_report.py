@@ -209,6 +209,12 @@ class Report(unittest.TestCase):
         log(boundary, {**first, "uuid": "child", "parentUuid": "boundary"})
         self.assertIn("boundary-reported context 91 tokens before, 8 tokens after; next request input 11 tokens",
                       report())
+        diagnostic = subprocess.run([str(AT), "doctor", "--context", "--usage", "TST-001"],
+                                    cwd=self.repo, capture_output=True, text=True, env=self.env)
+        self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
+        self.assertIn("boundary-reported context 91 tokens before, 8 tokens after; next request input 11 tokens",
+                      diagnostic.stdout)
+        self.assertIn("effective native trigger = unknown", diagnostic.stdout)
         for fields in ({"started": "invalid"}, {"context": "unknown"}, {"claude_session_id": None},
                        {"claude_session_id": "../file"}, {"dispatch_cwd": "/other"}, {"session": "returned-elsewhere"},
                        {"context": "resumed", "requested_session": None}):
