@@ -32,6 +32,7 @@ import datetime
 import json
 import os
 import re
+import stat
 import statistics
 import sys
 import textwrap
@@ -628,10 +629,161 @@ def _profile(args) -> str | None:
     return profile
 
 
+MAINTENANCE_ID = ("profile", "owner", "checkout", "task")
+MAINTENANCE_SNAPSHOT_BYTES = 8 * 1024 * 1024
+# ISO 8601 permits Z, ±HH, ±HHMM and ±HH:MM. fromisoformat normalizes invalid offset minutes.
+MAINTENANCE_OFFSET = re.compile(r"(?:Z|[+-](?:[01][0-9]|2[0-3])(?::?[0-5][0-9])?)\Z")
+MAINTENANCE_STATES = ("ready", "running", "closed", "held", "unknown")
+
+
+def _fields(row, names):
+    if isinstance(row, dict):
+        values = tuple(row.get(name) for name in names)
+        if all(isinstance(v, str) and v.strip() and v.isprintable() for v in values):
+            return values
+    return None
+
+
+def _maintenance_identity(row, header=False):
+    fields = _fields(row, MAINTENANCE_ID[:3] if header else MAINTENANCE_ID)
+    if not fields or not sup_state.NAME.fullmatch(fields[0]) or not os.path.isabs(fields[2]):
+        return None
+    if not header and not sup_state.TASK.fullmatch(fields[3]):
+        return None
+    return fields
+
+
+def _invalid_constant(token):
+    raise ValueError(f"invalid JSON constant {token}")
+
+
+def _unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate checkpoint field")
+        result[key] = value
+    return result
+
+
+def _observation_time(value):
+    if isinstance(value, str) and value.isprintable() and MAINTENANCE_OFFSET.search(value):
+        try:
+            if value.endswith("Z"):
+                value = value[:-1] + "+00:00"
+            dt = datetime.datetime.fromisoformat(value)
+            if dt.tzinfo is not None:
+                return dt
+        except ValueError:
+            pass
+    return None
+
+
+def maintenance_status(profile, path, hub=None):
+    """Report only the named observation. Membership is keyed by the entire accepted identity."""
+    result = {"profile": profile, "observed_at": None, "state": "unknown", "reason": "", "rows": []}
+    try:
+        # A FIFO can wait for a producer even on open. Check the actual opened file before reading.
+        with open(path, "rb", buffering=0, opener=lambda p, flags: os.open(p, flags | os.O_NONBLOCK)) as src:
+            if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+                raise ValueError("checkpoint must be a regular file")
+            payload = src.read(MAINTENANCE_SNAPSHOT_BYTES + 1)
+        if len(payload) > MAINTENANCE_SNAPSHOT_BYTES:
+            raise ValueError(f"checkpoint exceeds {MAINTENANCE_SNAPSHOT_BYTES} byte limit")
+        data = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_keys, parse_constant=_invalid_constant)
+    except (OSError, ValueError, RecursionError) as exc:
+        result["reason"] = f"checkpoint unavailable: {exc}"
+        return result
+
+    scope = _maintenance_identity(data, header=True)
+    if not scope or type(data.get("schema_version")) is not int or data["schema_version"] != 1:
+        result["reason"] = "invalid maintenance checkpoint header"
+        return result
+    if profile != scope[0] or (hub is not None and str(hub) != scope[2]):
+        result["reason"] = "checkpoint scope mismatch"
+        return result
+
+    observed = _observation_time(data.get("observed_at"))
+    until = _observation_time(data.get("valid_until"))
+    now = datetime.datetime.now(datetime.timezone.utc)
+    problem = ""
+    if observed is not None:
+        result["observed_at"] = data["observed_at"]
+    if observed is None or until is None or until <= observed:
+        problem = "invalid checkpoint observation interval"
+    elif now < observed:
+        problem = "checkpoint observation is in the future"
+    elif now >= until:
+        problem = "stale checkpoint"
+
+    accepted = data.get("accepted")
+    if not isinstance(accepted, list) or not accepted:
+        result["reason"] = "accepted membership missing"
+        return result
+    members = {}
+    for member in accepted:
+        identity = _maintenance_identity(member)
+        if not identity or identity in members:
+            problem = problem or "invalid or duplicate accepted identity"
+        if identity:
+            members[identity] = None
+
+    observations = data.get("rows")
+    if not isinstance(observations, list):
+        problem = problem or "checkpoint rows missing"
+    else:
+        for row in observations:
+            identity = _maintenance_identity(row)
+            if identity not in members:
+                problem = problem or "observation outside accepted membership"
+            elif members[identity] is not None:
+                problem = problem or "duplicate observation"
+            else:
+                members[identity] = row
+
+    incomplete = False
+    for identity, row in members.items():
+        external = identity[:3] != scope
+        facts = _fields(row, ("state", "reason", "wake"))
+        if problem or not facts or facts[0] not in MAINTENANCE_STATES:
+            facts = ("unknown", problem or "missing or invalid observation", "unknown")
+            incomplete = True
+        elif external and facts != ("unknown", "externally owned", "unknown"):
+            facts = ("unknown", "invalid external observation", "unknown")
+            incomplete = True
+        state, reason, wake = facts
+        result["rows"].append(dict(zip(MAINTENANCE_ID, identity), state=state, reason=reason, wake=wake, external=external))
+
+    owned = {r["state"] for r in result["rows"] if not r["external"]}
+    if problem or incomplete or not owned or "unknown" in owned:
+        result["reason"] = problem or "accepted work has unavailable evidence"
+    elif owned == {"closed"}:
+        result.update(state="complete", reason="all owned tasks closed")
+    elif owned & {"ready", "running"}:
+        result.update(state="active", reason="owned work ready or running")
+    else:
+        result.update(state="waiting", reason="remaining owned tasks held")
+    return result
+
+
+def _maintenance_lines(status):
+    yield f"Accepted set {status['state']} | observed {status['observed_at'] or 'unknown'} | {status['reason']}"
+    for external, label in ((False, "Owned"), (True, "Externally owned")):
+        yield label
+        for row in status["rows"]:
+            if row["external"] == external:
+                identity = " ".join(f"{key}={row[key]}" for key in MAINTENANCE_ID)
+                yield f"  {identity} | {row['state']} | {row['reason']} | wake: {row['wake']}"
+
+
 def cmd_status(args) -> int:
     profile = _profile(args)
     if profile is None:
         return 2
+    if args.maintenance_snapshot is not None:
+        status = maintenance_status(profile, args.maintenance_snapshot, args.hub)
+        print(json.dumps(status) if args.json else "\n".join(_maintenance_lines(status)))
+        return 0
     try:
         hub = sup_state.hub(profile, args.hub)
     except ValueError as e:
@@ -731,6 +883,9 @@ def register(sup_sub) -> None:
             p.add_argument("task_id")
         else:
             p.add_argument("--json", action="store_true")
+        if name == "status":
+            p.add_argument("--maintenance-snapshot", type=Path, metavar="FILE",
+                           help="show all accepted tasks from one local maintenance checkpoint (up to 8 MiB)")
         if name == "measure":
             p.add_argument("--since", help="ISO date")
         p.set_defaults(func=func)

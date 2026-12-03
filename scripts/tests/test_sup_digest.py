@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for plugins/agents-core/lib/sup_digest.py: status, done check, measure."""
-import argparse, contextlib, io, json, os, subprocess, sys, tempfile, unittest
+import argparse, contextlib, datetime, io, json, os, subprocess, sys, tempfile, unittest
+from unittest import mock
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
@@ -251,6 +252,178 @@ class Status(Base):
     def test_no_profile_is_a_usage_error(self):
         code, _, err = self.cli("status", "--hub", str(self.hub))
         self.assertEqual(code, 2); self.assertTrue(err.startswith("at: sup: "))
+
+
+class MaintenanceStatus(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "checkpoint.json"
+        now = datetime.datetime.now(datetime.timezone.utc)
+        self.scope = {"profile": P, "owner": "editor", "checkout": str(Path(tmp.name) / "guide")}
+        self.data = {"schema_version": 1, **self.scope,
+                     "observed_at": (now - datetime.timedelta(minutes=3)).isoformat(),
+                     "valid_until": (now + datetime.timedelta(hours=1)).isoformat(),
+                     "accepted": [], "rows": []}
+
+    def member(self, task, state, reason, wake, **scope):
+        identity = {**self.scope, **scope, "task": task}
+        self.data["accepted"].append(identity)
+        self.data["rows"].append(dict(identity, state=state, reason=reason, wake=wake))
+
+    def status(self, *args):
+        import at
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = at.main(["sup", "status", "--profile", P, "--maintenance-snapshot", str(self.path), *args])
+        self.assertEqual(code, 0)
+        return out.getvalue()
+
+    def save_status(self):
+        self.path.write_text(json.dumps(self.data))
+        return json.loads(self.status("--json"))
+
+    def test_public_status_reads_one_checkpoint_for_all_members(self):
+        self.member("DOC-001", "held", "owner wording Q1", "owner answers Q1")
+        self.member("DOC-002", "closed", "guide landed", "none")
+        self.member("LOC-003", "ready", "translation admitted", "next reconciliation")
+        self.member("DOC-004", "held", "dependency DOC-002", "landing receipt")
+        for different in ({"profile": "other"}, {"owner": "other-editor"}, {"checkout": "/elsewhere"}):
+            self.member("LOC-003", "unknown", "externally owned", "unknown", **different)
+        for n in range(75):
+            self.member(f"DOC-{n+10:03}", "running", "observed worker", "worker returns")
+        self.path.write_text(json.dumps(self.data))
+
+        with contextlib.ExitStack() as stack:
+            forbidden = ("sup_state.hub", "sup_digest.digest", "sup_digest.worker_usage", "sup_watch.step",
+                         "sup_workers.cmd_start_worker", "subprocess.Popen", "socket.socket.connect", "time.sleep")
+            for name in forbidden:
+                stack.enter_context(mock.patch(name, side_effect=AssertionError(name)))
+            opened = stack.enter_context(mock.patch("builtins.open", wraps=open))
+            path_open = stack.enter_context(mock.patch("io.open", wraps=io.open))
+            text = self.status()
+        opened.assert_called_once()
+        path_open.assert_not_called()
+        self.assertEqual(Path(opened.call_args.args[0]), self.path)
+        self.assertIn(f"Accepted set active | observed {self.data['observed_at']}", text)
+        owned, external = text.split("Externally owned\n")
+        for row in self.data["rows"]:
+            identity = " ".join(f"{key}={row[key]}" for key in ("profile", "owner", "checkout", "task"))
+            line = f"{identity} | {row['state']} | {row['reason']} | wake: {row['wake']}"
+            self.assertIn(line, external if row["reason"] == "externally owned" else owned)
+        self.assertEqual(text.count(" | wake: "), len(self.data["accepted"]))
+
+    def test_set_summary_accounts_for_held_ready_running_unknown_and_external(self):
+        self.member("DOC-001", "closed", "landed", "none")
+        self.member("DOC-002", "held", "owner wording", "owner reply")
+        self.member("DOC-001", "unknown", "externally owned", "unknown", owner="another")
+        for state, expected in (("ready", "active"), ("running", "active"), ("held", "waiting"),
+                                ("closed", "complete"), ("unknown", "unknown")):
+            with self.subTest(state=state):
+                self.data["rows"][1]["state"] = state
+                self.assertEqual(self.save_status()["state"], expected)
+        self.data["rows"].pop()
+        self.data["rows"][1]["state"] = "closed"
+        missing = self.save_status()
+        self.assertEqual((missing["state"], missing["rows"][-1]["state"]), ("unknown", "unknown"))
+        self.assertTrue(missing["rows"][-1]["external"])
+
+    def test_stale_future_or_unknown_observation_time_cannot_confirm_work(self):
+        self.member("DOC-001", "closed", "landed", "none")
+        for start, end in (("2020-01-02T00:00:00Z", "2020-01-03T00:00:00Z"),
+                           ("2099-01-02T01:00:00+01:00", "2099-01-03T00:00:00Z"),
+                           ("2020-01-02T00:00:00", "2099-01-03T00:00:00Z"),
+                           ("2020-01-02T00:00:00Z", None)):
+            with self.subTest(start=start, end=end):
+                self.data.update(observed_at=start, valid_until=end)
+                report = self.save_status()
+                self.assertEqual((report["state"], report["rows"][0]["state"]), ("unknown", "unknown"))
+                self.assertEqual(report["observed_at"], None if start.endswith("00:00:00") else start)
+
+    def test_missing_duplicate_unaccepted_or_malformed_rows_remain_unknown(self):
+        self.member("LOC-003", "closed", "landed", "none")
+        row = self.data["rows"][0]
+        for rows in ([], [row, row], [dict(row, owner="other")], [row, dict(row, task="LOC-006")],
+                     [dict(row, state="done")], [dict(row, wake=None)], [dict(row, reason="")], None):
+            with self.subTest(rows=rows):
+                self.data["rows"] = rows
+                report = self.save_status()
+                self.assertEqual(report["state"], "unknown")
+                self.assertEqual([(r["task"], r["state"]) for r in report["rows"]], [("LOC-003", "unknown")])
+        self.data["rows"] = [row]
+        self.data["accepted"] *= 2
+        report = self.save_status()
+        self.assertEqual(report["state"], "unknown")
+        self.assertIn("duplicate accepted", report["reason"])
+
+    def test_invalid_identity_never_confirms_completion(self):
+        self.data["owner"] = "Guide Editor"
+        self.member("DOC-001", "closed", "landed", "none", owner="Guide Editor")
+        self.assertEqual(self.save_status()["state"], "complete")
+        for field, value in (("checkout", "guide"), ("task", "N/A")):
+            with self.subTest(field=field):
+                with contextlib.ExitStack() as stack:
+                    for part in (self.data["accepted"][0], self.data["rows"][0], self.data):
+                        if field in part:
+                            stack.enter_context(mock.patch.dict(part, {field: value}))
+                    self.assertEqual(self.save_status()["state"], "unknown")
+        self.member("DOC-002", "unknown", "externally owned", "unknown", profile="bad profile")
+        self.assertEqual(self.save_status()["state"], "unknown")
+
+    def test_checkpoint_overflow_uses_one_bounded_read_before_decoding(self):
+        self.member("DOC-001", "closed", "landed", "none")
+        payload = json.dumps(self.data).encode()
+        with mock.patch.object(dg, "MAINTENANCE_SNAPSHOT_BYTES", len(payload), create=True):
+            for extra, expected in ((b"", "complete"), (b" ", "unknown"), (b"\xff", "unknown")):
+                with self.subTest(extra=extra):
+                    self.path.write_bytes(payload + extra)
+                    with self.path.open("rb") as stream:
+                        reader = mock.MagicMock(wraps=stream)
+                        reader.__enter__.return_value = reader
+                        with mock.patch("builtins.open", return_value=reader):
+                            status = json.loads(self.status("--json"))
+                    reader.read.assert_called_once_with(len(payload) + 1)
+                    self.assertEqual(status["state"], expected)
+                    if extra:
+                        self.assertIn("byte limit", status["reason"])
+
+    def test_malformed_timezone_minutes_on_either_timestamp(self):
+        self.member("DOC-001", "closed", "landed", "none")
+        for field, bad in (("observed_at", "2020-01-01T00:00:00+0099"),
+                           ("valid_until", "2099-01-01T00:00:00+00:99")):
+            with self.subTest(field=field), mock.patch.dict(self.data, {field: bad}):
+                self.assertEqual(self.save_status()["state"], "unknown")
+
+    def test_non_json_constants_anywhere_invalidate_snapshot(self):
+        self.member("DOC-001", "closed", "landed", "none")
+        for value in (float("nan"), float("inf"), -float("inf")):
+            with self.subTest(value=value):
+                self.data["diagnostic"] = value
+                self.assertEqual(self.save_status()["state"], "unknown")
+
+    def test_external_observation_cannot_assert_a_worker_or_closure(self):
+        self.member("DOC-001", "closed", "landed", "none")
+        self.member("DOC-001", "closed", "landed elsewhere", "none", owner="other")
+        status = self.save_status()
+        self.assertEqual(status["state"], "unknown")
+        self.assertEqual(status["rows"][1]["state"], "unknown")
+        self.assertTrue(status["rows"][1]["external"])
+
+    def test_wrong_profile_hub_and_malformed_checkpoints(self):
+        self.member("DOC-001", "closed", "landed", "none")
+        self.path.write_text(json.dumps(self.data))
+        self.assertEqual(json.loads(self.status("--hub", "/wrong", "--json"))["state"], "unknown")
+        self.data["profile"] = "other"
+        self.assertEqual(self.save_status()["rows"], [])
+        self.data.update(profile=P, schema_version=True)
+        self.assertEqual(self.save_status()["state"], "unknown")
+        for blob in (b"{}", b"{", b'{"a":1,"a":2}', b"\xff"):
+            self.path.write_bytes(blob)
+            self.assertEqual(json.loads(self.status("--json"))["state"], "unknown")
+        self.path.unlink()
+        self.assertEqual(json.loads(self.status("--json"))["state"], "unknown")
+        os.mkfifo(self.path)
+        self.assertEqual(json.loads(self.status("--json"))["state"], "unknown")
 
 
 class Done(Base):
