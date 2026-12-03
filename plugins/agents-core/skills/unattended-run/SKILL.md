@@ -193,9 +193,11 @@ The rule below applies from the first phase to closeout. At each point where you
    ```
 
 3. **Owner only, irreversible, or it loses data or evidence:** do not act. Set the row to `parked`,
-   add `Note: parked: <the question, with the option you recommend>`, and continue with the next
-   phase or task that does not depend on it. A question in neither class is decided when it is
-   reversible inside the task, parked otherwise.
+   add `Note: parked: owner-only: <the question, with the option you recommend>` (phase form
+   `Note: parked phase N: owner-only: …`), and continue with the next phase or task that does not
+   depend on it. A question in neither class is decided when it is reversible inside the task,
+   parked otherwise. An item parked only until you decide it later (a decide-class item waiting on
+   evidence) is `Note: parked: decide: <question>`: the run guard does not let the run stop on it.
 
 **Asking.** Ask the owner only an owner-only item, and ask it once. Batch every open owner question
 into one ask per wake. An unanswered question is re-surfaced in `Needs you:` on every status, never
