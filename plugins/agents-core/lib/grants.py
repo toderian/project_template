@@ -5,11 +5,15 @@ supervisor share (is_hub, owner_only_match). The only reader and writer of the s
 Store: ${XDG_STATE_HOME:-~/.local/state}/agents-template/grants/<repo-key>/<kind>-<name>.json, kind task|pack|profile:
   {"merge": true|false|null, "level": "strict|decide|full"|null, "by": "owner", "how": "chat|command",
    "line": "<owner text>", "ts"}       null = not set by this scope
+  release-<X.Y.Z>.json: {"release": "X.Y.Z", "push": true, "by", "how", "line", "ts"}: the owner's go to push the
+  release X.Y.Z (`release push <X.Y.Z>`); read by release_push(), removed by end_release()
   hub.json: {"hub": true, "repo": "host/owner/name", "by", "how", "line", "ts"}: the owner marked this repo the hub
   (`at grant hub <path>`); a PR is a marker-hub PR only when its url names that repo
 <repo-key>: <name>-<sha1 of the git common dir, 12 hex>, so every worktree of a checkout shares its grants.
 Writers: `at grant` (run by the owner as `! at grant …`; the Bash hook denies it to an agent) and
 hooks/owner-grant.sh (`python3 grants.py prompt <cwd>`, the prompt on stdin, filtered as below).
+Owner phrases (from_prompt, one per line, whole line): `allow merge <scope>`, `revoke merge <scope>`,
+`autonomy <strict|decide|full> <scope>`, `decide for <scope>` (= `autonomy decide <scope>`), `release push <X.Y.Z>`.
 A scope belongs to the repo of the cwd: a task is open in its docs/tasks_manager/_todos/, a pack or profile is a
 supervisor profile's whose hub is that repo. Lookup is task over pack over profile, field by field. A merge grant on
 a profile is refused. A grant ends when its task leaves _todos/ (archived), its pack is closed, or the owner revokes it.
@@ -31,7 +35,9 @@ import sup_state  # lib/sup_state.py, next to this file: read_json, and the supe
 LEVELS = ("strict", "decide", "full")
 TASK = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+\Z")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
-PHRASE = re.compile(r"(allow merge|revoke merge|autonomy (strict|decide|full)) (.+)\Z")  # on a lowercased line
+PHRASE = re.compile(r"(allow merge|revoke merge|autonomy (strict|decide|full)|decide for) (.+)\Z")  # on a lowercased line
+RELEASE_PHRASE = re.compile(r"release push v?([0-9]+\.[0-9]+\.[0-9]+)\Z")  # on a lowercased line
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
 NO_OWNER_ENV = ("AGENTS_NO_OWNER_INPUT", "AGENTS_SUPERVISOR", "AGENTS_SUP_TASK")  # sessions the owner never types in
 
 
@@ -74,6 +80,35 @@ def label(kind: str, name: str) -> str:
     return name if kind == "task" else f"{kind} {name}"
 
 
+def _guard_dir() -> Path:
+    """at.py's run_guard_dir(), repeated here so grants.py stays a leaf module."""
+    base = os.environ.get("AGENTS_RUN_GUARD_DIR")
+    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(base) if base else Path(state) / "agents-template" / "run-guard"
+
+
+def armed(key: str, task: str) -> bool:
+    """True when a run-guard marker (`at run-guard arm`, which agents-core:execute-plan runs) holds `task` in a checkout
+    of the repo `key` and its run is not DONE. An unreadable guard dir or marker reads as not armed."""
+    try:
+        markers = [f for f in _guard_dir().iterdir() if f.is_file() and "." not in f.name]
+    except OSError:
+        return False
+    for f in markers:
+        try:
+            with f.open(encoding="utf-8", errors="replace") as fh:
+                lines = fh.read(65536).splitlines()
+            status = f.with_name(f.name + ".status")
+            if status.is_file() and "kind=DONE" in status.read_text(errors="replace").splitlines():
+                continue
+        except OSError:
+            continue
+        roots = [x.split("\t")[1] for x in lines if x.count("\t") == 2 and x.startswith("task\t") and x.endswith("\t" + task)]
+        if any(repo_key(r) == key for r in roots):
+            return True
+    return False
+
+
 # ---- supervisor profiles whose hub is this repo --------------------------------------
 
 def _profiles_for(key: str) -> list[str]:
@@ -96,7 +131,10 @@ def _packs(key: str) -> list[dict]:
 
 def check_scope(key: str, root, kind: str, name: str) -> None:
     """GrantError unless the scope belongs to the repo `key` (checkout `root`) and is still open."""
-    if kind == "task":
+    if kind == "release":
+        if not VERSION.match(name):
+            raise GrantError(f"release {name!r} must be a version X.Y.Z")
+    elif kind == "task":
         if not list((Path(root) / "docs" / "tasks_manager" / "_todos").glob(f"{name}-*.md")):
             raise GrantError(f"{name} is not an open task in {root}/docs/tasks_manager/_todos/")
     elif kind == "pack":
@@ -127,14 +165,18 @@ def describe(rec: dict) -> str:
     parts = {True: ["merge allowed"], False: ["merge revoked"]}.get(rec.get("merge"), [])
     parts += [f"level {rec['level']}"] if rec.get("level") in LEVELS else []
     parts += ["this repo is the hub"] if rec.get("hub") is True else []
+    parts += [f"release push {rec['release']}"] if rec.get("push") is True and isinstance(rec.get("release"), str) else []
     return "; ".join(parts) or "nothing set"
 
 
 def record(cwd, changes: list[tuple[str, str, bool | None, str | None]], how: str, line: str) -> list[str]:
     """Write every (kind, name, merge, level) change for the repo of `cwd`, or none (GrantError). Returns one
-    "Recorded for <scope>: …" line per change."""
+    "Recorded for <scope>: …" line per change. Kind `release` (name X.Y.Z, merge and level None) records the owner's
+    go to push that release."""
     key, root = _where(cwd)
     for kind, name, merge, level in changes:
+        if kind == "release" and (merge is not None or level is not None):
+            raise GrantError("a release grant carries no merge or level")
         if merge is not None and kind == "profile":
             raise GrantError("a merge grant is per task or pack, never per profile")
         if level is not None and level not in LEVELS:
@@ -143,6 +185,9 @@ def record(cwd, changes: list[tuple[str, str, bool | None, str | None]], how: st
     recs = {}
     for kind, name, merge, level in changes:
         path = store_root() / key / f"{kind}-{name}.json"
+        if kind == "release":
+            recs[path] = {"release": name, "push": True}
+            continue
         rec = recs.get(path) or sup_state.read_json(path, {}) or {"merge": None, "level": None}
         rec["merge"] = rec.get("merge") if merge is None else merge
         rec["level"] = rec.get("level") if level is None else level
@@ -213,6 +258,10 @@ def from_prompt(prompt: str, cwd, env=os.environ) -> list[str]:
     lines = [" ".join(x.split()) for x in prompt.strip().splitlines() if x.strip()]
     changes = []
     for line in lines:
+        rel = RELEASE_PHRASE.match(line.lower())
+        if rel:
+            changes.append(("release", rel.group(1), None, None))
+            continue
         m = PHRASE.match(line.lower())
         if not m:
             return []
@@ -220,7 +269,9 @@ def from_prompt(prompt: str, cwd, env=os.environ) -> list[str]:
             kind, name = parse_scope(m.group(3).split())
         except GrantError:
             return []
-        if m.group(2):
+        if m.group(1) == "decide for":
+            changes.append((kind, name, None, "decide"))
+        elif m.group(2):
             changes.append((kind, name, None, m.group(2)))
         elif kind == "profile":
             return []
@@ -248,7 +299,7 @@ def in_force(cwd) -> list[tuple[str, dict]]:
         rec = sup_state.read_json(f, {})
         if f.stem == "hub" and rec.get("hub") is True:
             out.append(("hub", rec))
-        elif rec and kind in ("task", "pack", "profile") and _in_force(key, root, kind, name):
+        elif rec and kind in ("task", "pack", "profile", "release") and _in_force(key, root, kind, name):
             out.append((label(kind, name), rec))
     return out
 
@@ -287,14 +338,48 @@ def effective(cwd, task: str | None = None, pack: str | None = None, profile: st
     return out
 
 
+def owner_started(cwd, task: str | None) -> bool:
+    """True when the owner started a run of `task`: it sits in an open pack of a supervisor profile whose hub is this
+    repo, or a run guard armed for it is not DONE (armed())."""
+    if not task:
+        return False
+    try:
+        key, _root = _where(cwd)
+    except GrantError:
+        return False
+    return any(task in p.get("tasks", []) and p.get("state") != "closed" for p in _packs(key)) or armed(key, task)
+
+
 def level(cwd, task: str | None = None, pack: str | None = None, profile: str | None = None) -> str:
-    """The supervisor's autonomy level for a task (effective(): task over pack over profile); `strict` when none is set
-    and on any error, so a broken store never widens what the tick may decide. Bounded by the git timeouts of _git."""
+    """The supervisor's autonomy level for a task (effective(): task over pack over profile). None set: `decide` for an
+    owner-started run (owner_started()), else `strict`. Any error reads `strict`, so a broken store never widens what
+    the tick may decide. Bounded by the git timeouts of _git."""
     try:
         found = effective(cwd, task, pack, profile)["level"]
+        if found in LEVELS:
+            return found
+        return "decide" if owner_started(cwd, task) else "strict"
     except Exception:  # noqa: BLE001 - fail to strict, whatever went wrong
         return "strict"
-    return found if found in LEVELS else "strict"
+
+
+def release_push(cwd, version: str) -> bool:
+    """True when the owner recorded `release push <version>` for the repo of `cwd`; False on any error."""
+    try:
+        key, _root = _where(cwd)
+    except GrantError:
+        return False
+    if not VERSION.match(version):
+        return False
+    rec = sup_state.read_json(store_root() / key / f"release-{version}.json", {})
+    return rec.get("push") is True and rec.get("release") == version and rec.get("by") == "owner"
+
+
+def end_release(cwd, version: str) -> None:
+    """Remove the release grant once the release is pushed: one owner go, one push."""
+    key, _root = _where(cwd)
+    if VERSION.match(version):
+        (store_root() / key / f"release-{version}.json").unlink(missing_ok=True)
 
 
 # ---- shared matchers -----------------------------------------------------------------

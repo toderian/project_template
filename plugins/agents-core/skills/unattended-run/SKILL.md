@@ -59,9 +59,11 @@ down each point where you would have to choose or be allowed:
   to; what it may do to another session's work; what always waits for the owner.
 
 - **Asked every time, each through `agents-core:ask` with its recommended default:**
-  1. At the review cap (a phase still failing review after the fix rounds): park the phase, or
-     continue with the open findings recorded (never with a critical one, and only in a task marked
-     `Execution: unattended`). Recommend park: never self-rule a critical finding.
+  1. At the review cap (a phase still failing review after the fix rounds): the coordinator first
+     extends the repair rounds itself while the open findings shrink, within the run's repair ceiling
+     (a decide-class item, step 5). Once they stop shrinking: park the phase, or continue with the open
+     findings recorded (never with a critical one, and only in a task marked `Execution: unattended`).
+     Recommend park: never self-rule a critical finding.
   2. Lane cap for the night, for a plan with independent phases (`at task run --lanes N`). Recommend 2.
   3. The model refuses, or a safety classifier stops a step. Recommend running that one phase on the
      other harness (`at task run <TASK-ID> --phase N --harness codex --retry-blocked`), else park it.
@@ -97,6 +99,10 @@ no new question and the owner has confirmed the playback.
 
 Verdict: `READY` when step 2 has no gap, this step has no open question and the playback is
 confirmed; otherwise `NOT READY`, and the run does not start. Re-run the failed lines of step 2 after the answers.
+The `READY` verdict names the autonomy level the run will use (`at grant show <TASK-ID>`, or `at sup level --task
+<TASK-ID>` under a supervisor): an owner-started run (armed by `agents-core:execute-plan`, or in an open pack)
+reads `decide` unless the owner set another. The owner sets one by typing a whole message such as
+`decide for <TASK-ID>` or `autonomy strict <TASK-ID>`; you never record a level yourself.
 
 ### 4. Record the mark and the scope
 
@@ -160,24 +166,46 @@ and its first turn that ends on a progress summary stops the night. Done when `a
 lists every task of the run (or the plan's `state.md`). Exit 3 means this harness has no guard:
 hold the `Run:` rule by hand.
 
-The rule below applies to every task that carries the mark, from the first phase to closeout. At
-each point where you would ask the owner:
+**Decision classes.** Every coordinator decides in the interest of finishing the task: a supervised
+worker, the supervisor's tick, and a direct coordinator running `agents-core:execute-plan` with no
+supervisor, whether or not the task carries the mark.
+
+- **Decide, never ask:** another repair or review round while the open findings shrink, within the
+  run's repair ceiling; dropping a step whose criterion existing evidence already covers (never a
+  `Required` step, a security or data-migration check, or a criterion whose only evidence is that
+  step); a choice between options that keep the agreed scope and acceptance; retries, order, lanes,
+  and the model or harness of a phase; a follow-up task for an out-of-scope finding; anything
+  reversible inside the task's checkout and branch.
+- **Owner only:** push or merge to a protected branch, release, deploy or a shared environment;
+  money or quota outside the grants; a change of scope or acceptance; waiving a failing required
+  check; anything destructive, or that loses data or evidence; legal or policy matters; a sign-off
+  the task reserves for the owner; real credentials or targets; every item of the task's
+  `Owner only:` line.
+
+The rule below applies from the first phase to closeout. At each point where you would ask the owner:
 
 1. **A `Defaults` line answers it:** do that.
-2. **Inside `Authorised`:** take the option you would recommend, act, and add to the run state:
+2. **Inside `Authorised` or the decide class:** take the option you would recommend, act, and add to
+   the run state:
 
    ```text
    Decision: <the question> — <what you chose> — why: <one clause> — cost if wrong: <one clause>
    ```
 
-3. **`Owner only`, outside both lists, irreversible, or it loses data or evidence:** do not act.
-   Set the row to `parked`, add `Note: parked: <the question, with the option you recommend>`, and
-   continue with the next phase or task that does not depend on it.
+3. **Owner only, irreversible, or it loses data or evidence:** do not act. Set the row to `parked`,
+   add `Note: parked: <the question, with the option you recommend>`, and continue with the next
+   phase or task that does not depend on it. A question in neither class is decided when it is
+   reversible inside the task, parked otherwise.
+
+**Asking.** Ask the owner only an owner-only item, and ask it once. Batch every open owner question
+into one ask per wake. An unanswered question is re-surfaced in `Needs you:` on every status, never
+asked again. Under a supervisor, the question goes through `at sup ask` (below), never as a chat or
+parent-session message; an identical open question is not queued twice.
 
 A failing tool or host is not a decision point: retry twice with a changed approach, try the
 alternative the plan allows, then park.
 
-**Under a supervisor** (`AGENTS_SUPERVISOR` is set): a decision outside the authorised scope goes to
+**Under a supervisor** (`AGENTS_SUPERVISOR` is set): a decision outside `Authorised` and the decide class goes to
 `at sup ask "<question>" --option … --recommend …` (`--source` is no place for evidence paths: put them in the
 question), and a shared resource to `at sup need <resource> --minutes <n>` (`--minutes` is required; `at sup release
 <resource>` when done; `at sup need --cancel <resource>` withdraws a need you no longer have). Both print the exact
@@ -188,7 +216,8 @@ more. An `at sup ask --no-block` never ends the turn: keep working, and when onl
 wait for, end the turn with `WAITING supervisor: <Q-id>`. Never wait in a shell loop that polls the
 inbox: the session then looks busy and nothing wakes it. A required check is never dropped because its
 lease is busy: wait for the grant. Only the owner, or an `Authorised:` line, may waive it.
-When the task's supervisor level is `decide` or `full` (`at sup level` prints it), a `Run: BLOCKED` is
+An owner-started task reads `decide` unless the owner set a level. When the task's supervisor level
+is `decide` or `full` (`at sup level` prints it), a `Run: BLOCKED` is
 sent back unless it is `Run: BLOCKED owner-only: <item>`: at `decide` a whole item of the task's
 `Owner only:` line or `data-loss: <path or command>`, at `full` only the `data-loss:` one. Ask
 everything else with `at sup ask`: the supervisor decides it at that level. At `strict` nothing changes.
@@ -208,7 +237,8 @@ and what is open now first under "needs you". Commit the report with the run; a 
 same file. Do not compose the summary by hand. A plan-only run has no task id: list the same lines
 by hand from its `state.md`.
 
-Put the parked questions from the report to the owner through `agents-core:ask`, all at once. The
+Put the parked questions from the report to the owner through `agents-core:ask`, all at once, in
+one message; one already asked is re-surfaced in it, never asked as a new question. The
 `Decision:`, `Ruling:` and `Note: parked` lines are copied into each task's completion summary at
 closeout.
 

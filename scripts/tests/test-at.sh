@@ -2734,7 +2734,11 @@ lv_esc() { # lv_esc <task> <text>: `at sup escalate` as the tick runs it; stdout
 LV_PROMPT='e = [{"id": 1, "kind": "ask", "task": "LVT-001", "q": "Q1"}, {"id": 2, "kind": "ask", "task": "LVT-002", "q": "Q2"}]
 sup_tick._digest = lambda *a, **k: "(digest)"
 print(sup_tick._prompt("lp", sys.argv[2], e))'
-# strict (nothing set): today's prompt and today's escalations
+# nothing set: a task of an open pack is an owner-started run and reads decide; a task outside it reads strict
+assert_eq "$(lv_py 'print(grants.level(sys.argv[2], "LVT-001", profile="lp"), grants.level(sys.argv[2], "LVT-003", profile="lp"))')" \
+  "decide strict" "levels: nothing set, a pack task reads decide and a task outside any pack strict"
+# strict (set by the owner): today's prompt and today's escalations
+lv_set pack lpk strict
 LV_OUT="$(lv_py "$LV_PROMPT")"
 assert_stdout_lacks "$LV_OUT" '"level"' "levels: at strict no event line carries a level"
 assert_stdout_lacks "$LV_OUT" "Autonomy levels" "levels: at strict the tick prompt has no level rules (today's prompt)"

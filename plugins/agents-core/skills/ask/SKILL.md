@@ -24,8 +24,11 @@ the format below, the ones you asked badly included.
 - A fact you can find (code, tests, docs, a command, the web): find it, do not ask.
 - A choice that is cheap to undo and has a conventional answer: take it, say so in one line.
 - A decision already made in this conversation, the task file or a `Ruling:` / `Decision:` line: use it.
+- Inside a run, another repair or review round, dropping a step existing evidence already covers, and
+  any choice that keeps the agreed scope are the coordinator's: decide, log a `Decision:` line, go on
+  (the classes in `agents-core:unattended-run` step 5).
 - What is left is the user's: a trade-off between things they own (scope, risk, money, time, other
-  people), an action that is hard to undo, or an authorisation.
+  people), an action that is hard to undo, or an authorisation outside the run's grant.
 
 Done when every remaining question passes the last test.
 
@@ -73,6 +76,9 @@ Full names for files, tasks, hosts and jobs; nothing that needs earlier chat to 
   (`Reply e.g. "1A 2B"`).
 - **A run keeps working while it waits:** ask once. Until the answer, every progress or status message
   carries `Needs you: <the question, one line>` above its `Run:` line; a status reply starts with it.
+  An unanswered question is re-surfaced that way, never asked again.
+- **A supervised run** (`AGENTS_SUPERVISOR` set): the question goes through `at sup ask`, with its
+  options and `--recommend`, never as a chat or parent-session message.
 - **A permission classifier denied an action the owner already authorised:** say the harness refused
   it, not the owner, give the exact `! <command>` line for the owner to run, and ask once.
 

@@ -137,7 +137,10 @@ field, a skipped node), or that calls something on the changed path a "known gap
 parent's to accept: it needs the owner's ruling in chat, quoted in the line. Without it the finding
 stays open.
 
-A failed required check or unresolved blocker at cap needs a decision. Preserve the failing case, evidence and worktree. Only an authorized, finite extension can fund another fix.
+A failed required check or unresolved blocker at cap needs a decision, and the parent takes it. Preserve the
+failing case, evidence and worktree. While the open findings shrink, the parent (or the supervisor) extends the fix
+rounds itself within the run's repair ceiling and logs a `Decision:` line; once they stop shrinking it parks the item
+and keeps working. More rounds are never an owner question.
 
 ## Escape ratchet
 

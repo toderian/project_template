@@ -54,7 +54,9 @@ The dispatch rules, status vocabulary, fix-loop cap and `Ruling:` format come fr
 - Every decision taken without the owner has a `Decision:` line in `state.md`.
 
 If a phase does not converge within the fix-loop cap, or the final review does not converge in one
-fix wave, stop and report the remaining issues instead of looping.
+fix wave, decide or park, and keep working: extend the rounds yourself while the open findings shrink,
+within the run's repair ceiling, with a `Decision:` line; once they stop shrinking, park the item and
+go on with the work that does not depend on it. Never loop on findings that do not shrink.
 
 ## Run to the end
 
@@ -78,12 +80,15 @@ existing change or undoing a commit needs authority for that action. Honor an ex
   or `at grant`) the only stop is `Run: BLOCKED owner-only: <one item of the task's Owner only: line>`;
   `Run: BLOCKED owner: <text>` is for a run with neither. `Merge pending:` PRs never keep a run open;
   the final notice lists them.
-- A task marked `Execution: unattended` is decided by `agents-core:unattended-run`: inside the scope
-  the owner authorised you choose and record a `Decision:` line, outside it you park the row and
-  continue with what does not depend on it.
-- A question to the owner goes through `agents-core:ask` once, never as a bare sentence. Until it is
-  answered, every later progress or status message keeps `Needs you: <the question, one line>` just
-  above its `Run:` line; the Stop hook notifies the owner.
+- Every run, marked `Execution: unattended` or not, applies the decision classes of
+  `agents-core:unattended-run` step 5: a decide-class item (another round while findings shrink, a
+  step existing evidence covers, a scope-preserving choice) you decide and log as a `Decision:` line;
+  an owner-only item you park, and continue with what does not depend on it. An owner-started run
+  reads level `decide` unless the owner set another.
+- Only an owner-only item reaches the owner, through `agents-core:ask` once, never as a bare sentence;
+  under a supervisor through `at sup ask`. Batch every open question into one ask per wake. Until it
+  is answered, every later progress or status message keeps `Needs you: <the question, one line>` just
+  above its `Run:` line, never asking it again; the Stop hook notifies the owner.
 - Answer a status question with a progress update in the open turn. For each accepted task give
   its latest verified result, active worker or next action, and concrete blocker if any. Resume
   dispatch or waiting immediately. `at task status` can read checkpoints without a model turn.
@@ -125,39 +130,11 @@ launch `at task run <TASK-ID> [--mode small|large|auto]` as the delegated driver
 A pasted plan or a `docs/_plans/` file without `agents-tasks` uses the same loop with
 hand-written briefs (§"Without agents-tasks" there).
 
-### Effective review decision
+### Review gates and repairs
 
-The execution worker resolves each gate in the actual code checkout and hub using
-`at review-policy --from <claude|codex> --gate <gate> --code-repo <checkout> --code-rev <base> --hub-rev <base>`.
-Include the changed paths and criteria. Keep each policy fingerprint and its sources. Honor
-owner-written instructions in addition to the resolver. A required unavailable peer blocks before
-dispatch. Use the same gate and trusted revisions on resume. A code-aware reviewer cannot satisfy
-blind acceptance. Capture a `--prepare` token before review, then use `--record`, `--before`,
-`--criterion`, `--perspective`, `--provider` and `--report` for the worker's exact coverage.
-Use `--dedicated` or `--blind` only for dispatches meeting those obligations. Query `--evidence`
-before final review, integration or closeout. Reuse matching coverage and run required fresh checks.
-Independent sibling integration has its own check.
-
-### Reserve a native repair
-
-The execution worker assigns a stable key to the original findings checkpoint and records it
-before starting any repair, including a final fix. Use the existing run's task ID or plan slug,
-trusted bases and the complete changed-path set.
-
-```bash
-at task objective reserve <task-or-plan> --gate <phase-N|final> --key <repair-id> \
-  --from <claude|codex> --code-rev <code-base> --hub-rev <hub-base> \
-  --code-repo <checkout> --path <changed-path>
-```
-
-Repeat `--path` for every changed path. An optional `--limit` can tighten the resolved limit.
-A fresh reservation (exit 0) authorizes one implementation dispatch. Exit 3 means the execution
-worker retrieves the already completed repair report. Exit 4 means a prior reservation is
-unresolved. Inspect the worktree and recover its worker reply, or return the checkpoint and the
-decision needed. Changing the key, resuming, or increasing the run mode never authorizes a
-replacement dispatch. Once the scoped worker actually finishes and its report is persisted, use
-`at task objective finish <task-or-plan> --gate <gate> --key <repair-id> --report <worker-report>`.
-This records the repair and its evidence. Independent review determines whether it passes.
+Before the first review dispatch and before any repair, the execution worker resolves the effective
+review decision for the gate and reserves each native repair, as in
+[references/review-gates.md](references/review-gates.md).
 
 ### 1. Resolve and normalize the input
 
@@ -186,31 +163,10 @@ at its replacement or is ignored with the uncertainty noted.
 
 ### 2. Resolve repo scope, branch policy and autonomy
 
-Single repo, on its default branch, no `Repos` row: record `work_mode: default-branch`,
-`autonomy: L1` (or the task's stricter `Autonomy`) and move on. Otherwise:
-
-1. If `.config/repos.project.md` exists, read it and run `at repos-check`; a `Repos` row names the
-   execution scope, and `at repos-check --local` validates `.local/repos.map` before another checkout
-   is edited.
-2. Record each repo's `Default branch`, `Integration branch` and `Work mode` in the execution log,
-   and the effective autonomy (repo `Autonomy max`, task/user request, runtime limits) per the
-   `agents-core:git-discipline` skill (references/autonomy-levels.md).
-
-Branch behavior by `Work mode`: `default-branch` commits on the configured default branch (ask if
-the checkout is elsewhere); `same-branch` stays put; `task-branch` resolves the name automatically
-under the branch policy above; `read-only` stops before writes. In `ask` mode, resolve only an
-outstanding choice of checkout or base. Record the selected name and proceed when naming is the
-only decision. Without a registry, stay on the current branch if it is the default one and ask
-otherwise. Never create a branch merely because this skill will commit.
-
-Autonomy: `L0` is read-only (stop before edits); `L1` allows local edits, checks and commits; `L2`
-adds push and CI repair on the allowed branch; `L3` adds draft PRs. No level authorizes deploy,
-release, mark-ready-for-review, history rewrite, broad connector writes, or secret exposure. Merges
-go only through `at pr merge <PR-URL> --task <ID>`: hub PRs merge with no grant; a code PR needs the
-owner's merge grant, else it stays `Merge pending:` and work that needs it stacks on its branch
-(`at pr stack`), never a stop. Record each PR you open as `PR: <url>` in `state.md`.
-Before any later push, CI repair, PR or connector write, re-check and log that the effective level
-permits it.
+Single repo on its default branch with no `Repos` row: record `work_mode: default-branch`, `autonomy: L1`
+(or the task's stricter `Autonomy`) and move on. Otherwise resolve each repo's work mode, branch and
+effective autonomy as in [references/repo-scope.md](references/repo-scope.md). No level authorizes deploy or
+release; merges go only through `at pr merge <PR-URL> --task <ID>`, and a refused code PR is stacked on, never a stop.
 
 ### 3. Protect the worktree and open the run
 
@@ -238,21 +194,11 @@ permits it.
    chain, or the run-state path for a plan without a task ledger. Confirm the marker belongs
    to the requesting session. If the identity or hook is unavailable, record that and use the in-turn
    wait above. The guard ends itself when the tasks are archived; `at run-guard disarm` is the owner's.
-   When the task's `### Unattended run` section says `Watch: on`, arm with the watchdog instead:
-   `at run-guard arm --coordinator --watch --budget-usd <its watch budget> --max-resumes <its restarts> <TASK-ID>`,
-   plus `--allow-bypass` only when that section has an `allow bypass` line. A detached watcher then
-   restarts this session headless if its process dies ([references/run-state.md](references/run-state.md)).
-   A re-arm (a resumed run) keeps a running watcher with its caps; a new watcher continues the restart
-   count, and its caps can only lower the recorded ones. To change the caps of a live watcher,
-   have the execution worker disarm at the owner's request, then re-arm with the same coordinator
-   and watch flags. This starts a new count and prints the restarts left.
-5. Heartbeat, for a task marked `unattended` and only where the harness has a scheduler (a recurring
-   wakeup in an interactive session): schedule one, every 30 minutes unless the task says otherwise,
-   with the prompt `run guard check: collect finished results and resume from state.md if work can
-   advance or the job died. If only a live job remains, use Run: WAITING followed by its exact registered ID, or wait in-turn if unavailable.` It
-   catches a job that never reports back and quota that returned. A scheduled wakeup dies with the
-   process and never fires under `claude -p`: a headless run has no heartbeat and relies on the
-   watchdog. Cancel the wakeup at closeout (step 8).
+   When the task's `### Unattended run` section says `Watch: on`, arm with the watchdog instead
+   (`--watch` and its caps, [references/watch-and-heartbeat.md](references/watch-and-heartbeat.md)).
+5. Heartbeat, for a task marked `unattended` where the harness has a scheduler: schedule the
+   recurring run guard check in [references/watch-and-heartbeat.md](references/watch-and-heartbeat.md)
+   §"Heartbeat", and cancel it at closeout (step 8).
 
 Never use destructive cleanup to get a clean tree.
 
@@ -273,21 +219,9 @@ Peer check: in parallel, the same brief goes to `at peer run --role plan-critic`
 Continue at the first uncommitted phase. Workers read the checkout and reports. The requesting
 thread keeps returned paths, decisions and verdicts in context.
 
-**Context budget.** In a repo with `.claude/settings.json` or `.claude/settings.local.json` setting
-`autoCompactWindow`, Claude compacts and the run guard has no budget stop unless
-`git config agents.contextBudget` is set explicitly. After compaction, re-read `state.md` before
-the next row. Otherwise, past ~150k tokens of context (`git config agents.contextBudget`), do not start
-another phase. Finish the current one (commit, close the row), add `Note: handoff: <next row; open
-findings files; anything a fresh session needs that is not in the file yet>` to `state.md`, commit it,
-and end the turn on the line `Run: HANDOFF`. A fresh session resumes from the file
-([references/run-state.md](references/run-state.md) §"Resume"). In an armed run the context guard
-enforces this: after a commit past the budget it says so, and from then on it refuses `at task brief`
-and a hand-written `brief.md` until compaction brings context under budget or a re-arm clears it.
-Without a supervisor the owner is notified to clear the session and start
-`agents-core:execute-plan <TASK-ID>` again; under a supervisor (`AGENTS_SUPERVISOR` set) the supervisor starts the fresh session.
-Where the guard is not armed (`at run-guard arm` exited 3), keep the budget by hand: finish the
-phase, write the `Note: handoff:` line, commit, and end the turn on
-`Run: BLOCKED context budget: start a fresh session and run agents-core:execute-plan <ids>` so the owner sees it.
+**Context budget.** Past the budget (`git config agents.contextBudget`, ~150k tokens) do not start another
+phase: finish the current one, write the `Note: handoff:` line and end on `Run: HANDOFF`, as in
+[references/context-budget.md](references/context-budget.md).
 
 1. **Gate.** `git status --short`; run the phase's baseline checks. If a required check already
    fails, stop unless the failure is clearly unrelated and recorded as an accepted baseline. Under a

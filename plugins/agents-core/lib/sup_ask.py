@@ -4,7 +4,8 @@ Worker side (task from --task or AGENTS_SUP_TASK, session from CLAUDE_CODE_SESSI
 for the owner and `need` takes a lease or asks for it. Both set the worker row to `waiting` and print the last
 line the worker ends its turn with, `WAITING supervisor: <Q-id or resource>`. An `ask --no-block` leaves the row as it
 is and tells the worker to keep working, ending its turn on that line only when nothing else is left (never a polling
-loop). `inbox` shows the answers.
+loop). An `ask` whose text (case and spaces ignored) is already open for the task adds nothing: it prints that
+question's id and, when blocking, waits on it (one question, asked once). `inbox` shows the answers.
 Supervisor and owner side: `answer` closes a question (first answer wins) and puts the answer in the task's
 inbox; `grant` and `deny` settle a `need`; `queue` lists the owner's open questions. A row set to `stopped`
 with `waiting_for` None is what the watcher wakes. Chat-only commands (`instruct`, `answer --owner`, and the ones in the
@@ -177,6 +178,17 @@ def _ask(profile: str, task: str, a) -> int:
             elif old.get("blocking"):
                 print(f"WAITING supervisor: {old['id']}")
             return 0
+    same = next((q for q in st.queue(profile) if q.get("task") == task and q.get("source") != "sup"
+                 and _one(q.get("question", ""), 2000).lower() == _one(a.question, 2000).lower()), None)
+    if same:  # batching: an open question is re-surfaced, never asked again (no new entry, no new event)
+        print(same["id"])
+        print("already open: not asked again; it stays in the queue until answered")
+        if blocking:
+            if not same.get("blocking"):
+                st.queue_mark(profile, same["id"], blocking=True)
+            _set_row(profile, row, state="waiting", waiting_for=same["id"])
+            print(f"WAITING supervisor: {same['id']}")
+        return 0
     qid = st.queue_add(profile, task, a.question, a.option or [], a.recommend,
                        "worker" if worker else (a.source or "worker"), blocking)
     if worker and a.source:

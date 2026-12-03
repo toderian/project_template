@@ -4,9 +4,12 @@ import contextlib, io, json, os, sys, tempfile, time, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
+import grants
 import lease
 import sup_ask
 import sup_state as st
+
+NO_OWNER = grants.NO_OWNER_ENV
 
 P = "p"
 
@@ -343,6 +346,17 @@ class Ask(unittest.TestCase):
         self.at("escalate", "quiet")
         self.assertEqual(log.read_text().splitlines(), [f"notify {P}: needs you"])
 
+    def test_an_open_question_asked_again_is_resurfaced_not_queued_twice(self):
+        self.assertEqual(self.at("ask", "Which db?", "--no-block")[0], 0)
+        code, out, _ = self.at("ask", "which  DB?")  # same text, case and spaces aside; now blocking
+        self.assertEqual(code, 0)
+        self.assertEqual((out.splitlines()[0], out.splitlines()[-1]), ("Q1", "WAITING supervisor: Q1"))
+        self.assertEqual([(q["id"], q["blocking"]) for q in st.queue(P)], [("Q1", True)])
+        self.assertEqual(len(st.events_since(P, 0)), 1)  # no second ask event
+        self.assertEqual(st.worker_for(P, task="TASK-1")["waiting_for"], "Q1")
+        self.at("answer", "Q1", "pg")
+        self.assertEqual(self.at("ask", "Which db?")[1].splitlines()[0], "Q2")  # answered: a new question
+
     def test_since_age_keeps_the_utc_offset(self):
         ts = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.gmtime(time.time() - 7200))
         self.assertEqual(sup_ask._age(ts), "2h")
@@ -354,6 +368,67 @@ class Ask(unittest.TestCase):
                 sup_ask.main(["inbox", "--profile", P, "--task", "bad"])
             self.assertEqual(cm.exception.code, 2)
             self.assertEqual(sup_ask.main(["inbox", "--profile", P]), 2)
+
+
+class GrantLevels(unittest.TestCase):
+    """grants.py: the default level of an owner-started run, and the `decide for` / `release push` phrases."""
+
+    def setUp(self):
+        import subprocess
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.old = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.old)))
+        t = Path(self.tmp.name)
+        os.environ.update(XDG_STATE_HOME=str(t / "state"), AGENTS_SUP_DIR=str(t / "sup"),
+                          AGENTS_RUN_GUARD_DIR=str(t / "guard"), GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        for k in NO_OWNER + ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID"):
+            os.environ.pop(k, None)
+        self.hub = t / "hub"; todos = self.hub / "docs/tasks_manager/_todos"; todos.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(self.hub)], check=True)
+        for tid in ("TASK-1", "TASK-2"):
+            (todos / f"{tid}-F_x.md").write_text(f"# {tid}\n")
+        (t / "guard").mkdir()
+        (st.root() / P / "packs").mkdir(parents=True)
+        st.write_json(st.root() / P / "config.json", {"hub": str(self.hub)})
+
+    def arm(self, task, done=False):
+        g = Path(os.environ["AGENTS_RUN_GUARD_DIR"])
+        (g / "sess-1").write_text(f"task\t{self.hub}\t{task}\nmeta\tcwd\t{self.hub}\n")
+        if done:
+            (g / "sess-1.status").write_text("kind=DONE\n")
+
+    def test_level_defaults_to_decide_for_an_owner_started_run(self):
+        self.assertEqual(grants.level(self.hub, "TASK-1", profile=P), "strict")  # not started by the owner
+        self.arm("TASK-1")
+        self.assertEqual((grants.level(self.hub, "TASK-1"), grants.level(self.hub, "TASK-2")), ("decide", "strict"))
+        self.arm("TASK-1", done=True)
+        self.assertEqual(grants.level(self.hub, "TASK-1"), "strict")  # the armed run is DONE
+        st.write_json(st.root() / P / "packs/pk.json", {"name": "pk", "tasks": ["TASK-2"], "state": "running"})
+        self.assertEqual(grants.level(self.hub, "TASK-2", profile=P), "decide")  # in an open pack
+        grants.record(self.hub, [("task", "TASK-2", None, "strict")], "command", "autonomy strict TASK-2")
+        self.assertEqual(grants.level(self.hub, "TASK-2", profile=P), "strict")  # the owner's own level wins
+        self.assertEqual(grants.level(self.hub, None, profile=P), "strict")  # no task: no run
+
+    def test_owner_only_items_still_reach_the_owner_at_the_default_decide(self):
+        st.write_json(st.root() / P / "packs/pk.json", {"name": "pk", "tasks": ["TASK-1"], "state": "running"})
+        self.assertIsNone(sup_ask.escalation_refused(P, "TASK-1", "deploy: to production"))
+        self.assertIsNone(sup_ask.escalation_refused(P, "TASK-1", "data-loss: rm -rf data/"))
+        self.assertIn("decide it yourself", sup_ask.escalation_refused(P, "TASK-1", "extend the review rounds?"))
+
+    def test_decide_for_and_release_push_phrases(self):
+        self.assertEqual(grants.from_prompt("Decide for TASK-1", self.hub), ["Recorded for TASK-1: level decide"])
+        self.assertEqual(grants.effective(self.hub, "TASK-1")["level"], "decide")
+        self.assertFalse(grants.release_push(self.hub, "1.25.0"))
+        self.assertEqual(grants.from_prompt("release push v1.25.0", self.hub), ["Recorded for release 1.25.0: release push 1.25.0"])
+        self.assertTrue(grants.release_push(self.hub, "1.25.0"))
+        self.assertFalse(grants.release_push(self.hub, "1.25.1"))
+        self.assertIn("release 1.25.0", "\n".join(grants.status_lines(self.hub)))
+        grants.end_release(self.hub, "1.25.0")
+        self.assertFalse(grants.release_push(self.hub, "1.25.0"))
+        # whole lines only: free text, a bad version, a mixed prompt or a session the owner does not type in records nothing
+        for text, env in (("please decide for TASK-2", {}), ("release push 1.25", {}), ("decide for TASK-2\nthanks", {}),
+                          ("decide for TASK-2", {"AGENTS_SUPERVISOR": P}), ("release push 2.0.0", {"AGENTS_NO_OWNER_INPUT": "1"})):
+            self.assertEqual(grants.from_prompt(text, self.hub, env={**os.environ, **env}), [], text)
+        self.assertIsNone(grants.effective(self.hub, "TASK-2")["level"]); self.assertFalse(grants.release_push(self.hub, "2.0.0"))
 
 
 if __name__ == "__main__":

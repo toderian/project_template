@@ -1,0 +1,27 @@
+# Repo scope, branch policy and autonomy (step 2)
+
+Single repo, on its default branch, no `Repos` row: record `work_mode: default-branch`,
+`autonomy: L1` (or the task's stricter `Autonomy`) and move on. Otherwise:
+
+1. If `.config/repos.project.md` exists, read it and run `at repos-check`; a `Repos` row names the
+   execution scope, and `at repos-check --local` validates `.local/repos.map` before another checkout
+   is edited.
+2. Record each repo's `Default branch`, `Integration branch` and `Work mode` in the execution log,
+   and the effective autonomy (repo `Autonomy max`, task/user request, runtime limits) per the
+   `agents-core:git-discipline` skill (references/autonomy-levels.md).
+
+Branch behavior by `Work mode`: `default-branch` commits on the configured default branch (ask if
+the checkout is elsewhere); `same-branch` stays put; `task-branch` resolves the name automatically
+under the branch policy above; `read-only` stops before writes. In `ask` mode, resolve only an
+outstanding choice of checkout or base. Record the selected name and proceed when naming is the
+only decision. Without a registry, stay on the current branch if it is the default one and ask
+otherwise. Never create a branch merely because this skill will commit.
+
+Autonomy: `L0` is read-only (stop before edits); `L1` allows local edits, checks and commits; `L2`
+adds push and CI repair on the allowed branch; `L3` adds draft PRs. No level authorizes deploy,
+release, mark-ready-for-review, history rewrite, broad connector writes, or secret exposure. Merges
+go only through `at pr merge <PR-URL> --task <ID>`: hub PRs merge with no grant; a code PR needs the
+owner's merge grant, else it stays `Merge pending:` and work that needs it stacks on its branch
+(`at pr stack`), never a stop. Record each PR you open as `PR: <url>` in `state.md`.
+Before any later push, CI repair, PR or connector write, re-check and log that the effective level
+permits it.
