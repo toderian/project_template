@@ -60,9 +60,10 @@ you can describe in one sentence skips Frame and Critique — never Test.
   destructive or remote operations without an explicit ask. Full ladder: `agents-core:git-discipline`.
 - Work on the current or default branch unless the task, this file, or `.config/repos.project.md` says
   otherwise. Do not open a branch merely because commits will happen.
-- Push feature branches and open PRs when asked. A push to `main`, `master` or `develop` needs an
-  explicit yes in chat, then `git -c agents.allowProtectedPush=<branch> push …`, which prompts again.
-- Plugin hooks block force push, unconfirmed pushes to protected branches, `git reset --hard`,
+- Push feature branches and open PRs when asked. Never push `main`, `master` or `develop`: ask the
+  owner in chat and stop. The owner pushes it, or types `release push <X.Y.Z>` so the repo's release
+  command pushes that release.
+- Plugin hooks block force push, every agent push to a protected branch, `git reset --hard`,
   `git clean -f`, `git branch -D`, forced staging, writes into `.creds/` and other secret paths, and
   dangerous shell. A block is a guardrail: ask, do not
   route around it. Task-file conventions are reminders only; `at ledger check` is the gate. A role
@@ -106,6 +107,7 @@ available skills and pick from that instead of guessing another prefix.
 | Branch, commit, or push question | `agents-core:git-discipline` |
 | Second opinion from the other agent CLI | `agents-core:subagent-protocol` §"Peer check" (`at peer`, opt-in per checkout) |
 | Owner asks the other CLI to implement while this session supervises | `agents-core:execute-plan` with `implementer:` in `state.md` (`agents-core:subagent-protocol` references/peer-check.md §"Peer implementer") |
+| Keep the main thread free: dispatch work to background threads (`dispatch on`, `at dispatch enable`) | `agents-core:dispatch-first` |
 | Delegating work | `agents-core:subagent-protocol` (agents: `execution-worker`, `implementer`, `reviewer`, `researcher`, `plan-critic`, `security-auditor`, `spec-validator`) |
 | Pausing or handing off | `agents-core:handoff` |
 | Sync saved repository memories between agents | `agents-extras:sync` (explicit invocation; local shared memory) |

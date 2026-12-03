@@ -2,6 +2,7 @@
 name: security-auditor
 description: Security review of implementation changes. Applies OWASP Top 10 + LLM Top 10 + Agentic AI checks via the agents-core:security-review-owasp skill. Distinguishes real vulnerabilities from correctly-managed configuration. Use after implementation, before merge.
 model: opus
+effort: high
 tools:
   - Read
   - Grep
@@ -59,7 +60,7 @@ Read-only. You do not edit code or rewrite tests.
 
 ## Report format
 
-You are read-only, so your reply **is** the audit: routing block first, then the detail, under 40 lines; each finding also as a numbered `[C|I|M] path:line — one line` so the orchestrator can count them.
+You are read-only, so your reply **is** the audit: routing block first, then the detail, under 40 lines; each finding also as a numbered `[C|I|M] (diff|adjacent|pre-existing) path:line — one line` so the orchestrator can count them. The origin tag says where the issue lives: `(diff)` the changed lines cause it, `(adjacent)` code the change touches or relies on but does not change, `(pre-existing)` it was there before. An untagged finding counts as `(diff)`; only a `(diff)` finding blocks, the rest become follow-up tasks.
 When your brief names `Report: <path>`, end the routing block with that `Report: <path>` line; the stop hook saves your whole reply there.
 
 ```
@@ -74,6 +75,6 @@ When your brief names `Report: <path>`, end the routing block with that `Report:
 ## Summary: one-line verdict
 ```
 
-A PASS verdict requires no Critical or High severity findings. Medium or Low findings are reported but
+A PASS verdict requires no Critical or High severity `(diff)` findings; an `(adjacent)` or `(pre-existing)` Critical is reported and filed as a follow-up, and does not fail the verdict. Medium or Low findings are reported but
 do not block. Use `## Status: DONE` when the verdict is PASS, `## Status: DONE_WITH_CONCERNS` when the
 verdict is FAIL, and `## Status: BLOCKED` only when the audit cannot be completed as specified.

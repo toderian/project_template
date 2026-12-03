@@ -142,7 +142,7 @@ class Workers(unittest.TestCase):
         return p.read_text().splitlines() if p.exists() else []
 
     def running_pack(self, tasks=("TASK-1", "TASK-2", "TASK-3"), parallel=False, name="a"):
-        self.assertEqual(self.cli("pack", name, *tasks, *(["--parallel"] if parallel else []))[0], 0)
+        self.assertEqual(self.cli("pack", name, *tasks, *(["--parallel"] if parallel else ["--serial"]))[0], 0)
         rc, _, err = self.cli("start-pack", name); self.assertEqual(rc, 0, err)
 
     def add_session(self, sid):
@@ -471,7 +471,7 @@ class Workers(unittest.TestCase):
         self.assertEqual(self.cli("pack", "a", "TASK-1", "TASK-1")[0], 2)
         self.assertEqual(self.cli("pack", "a", "TASK-1", "TASK-2", "TASK-3")[0], 0)
         self.assertEqual(self.cli("pack", "b", "TASK-3")[0], 3)
-        self.assertEqual(self.cli("pack", "a", "TASK-1", "TASK-2")[0], 0)
+        self.assertEqual(self.cli("pack", "a", "TASK-1", "TASK-2", "--serial")[0], 0)
         self.assertEqual(self.cli("order", "a", "TASK-2", "TASK-3")[0], 2)
         self.assertEqual(self.cli("order", "a", "TASK-2", "TASK-1")[0], 0)
         self.assertEqual(st.read_pack("p", "a")["tasks"], ["TASK-2", "TASK-1"])
@@ -490,6 +490,15 @@ class Workers(unittest.TestCase):
             self.assertIn(what, log)
         self.assertNotIn("cap 9", log)
         out = self.cli("packs")[1]; self.assertIn("a running serial TASK-1 TASK-2", out)
+
+    def test_a_pack_is_parallel_by_default_and_offers_every_ready_task_up_to_the_cap(self):
+        self.blocked("TASK-3", "TASK-1")
+        self.assertEqual(self.cli("pack", "d", "TASK-1", "TASK-2", "TASK-3")[0], 0)
+        self.assertTrue(st.read_pack("p", "d")["parallel"])
+        self.assertEqual(self.cli("start-pack", "d")[0], 0)
+        self.assertEqual(sw.next_tasks("p"), ["TASK-1", "TASK-2"])  # TASK-3 waits for its blocker
+        self.cli("cap", "1"); self.assertEqual(sw.next_tasks("p"), ["TASK-1"])
+        self.assertEqual(self.cli("pack", "e", "TASK-4", "--serial", "--parallel")[0], 2)
 
     # pack branches, pack worktrees, the worker's map and the one-task-per-repo rule
     def repos(self):
@@ -710,9 +719,9 @@ class Workers(unittest.TestCase):
 
     def test_pack_and_start_pack_refuse_an_open_blocker_outside_the_pack_a_serial_order_against_an_edge_and_a_cycle(self):
         self.blocked("TASK-2", "TASK-1"); self.blocked("TASK-3", "TASK-7")
-        for argv, edge in ((("TASK-3",), "TASK-3 is blocked by TASK-7"), (("TASK-2", "TASK-1"), "TASK-2 is blocked by TASK-1")):
+        for argv, edge in ((("TASK-3",), "TASK-3 is blocked by TASK-7"), (("TASK-2", "TASK-1", "--serial"), "TASK-2 is blocked by TASK-1")):
             rc, _, err = self.cli("pack", "a", *argv); self.assertEqual(rc, 3, err); self.assertIn(edge, err)
-        self.assertEqual(self.cli("pack", "a", "TASK-2", "TASK-1", "--parallel")[0], 0)  # parallel: the order is free
+        self.assertEqual(self.cli("pack", "a", "TASK-2", "TASK-1")[0], 0)  # parallel (the default): the order is free
         self.blocked("TASK-4", "TASK-5"); self.blocked("TASK-5", "TASK-4")
         rc, _, err = self.cli("pack", "b", "TASK-4", "TASK-5", "--parallel"); self.assertEqual(rc, 3); self.assertIn("cycle", err)
         self.assertIn("is blocked by", err)

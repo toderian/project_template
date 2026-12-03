@@ -36,11 +36,19 @@ criteria over. A `Blocked by` cell that names a phase (`<ID> Phase <n>`, as `TAS
   and a `--branch` in the pack; the hub's own slug needs neither.
 - Per phase `Files:`: the paths the phase edits. In a sibling repo write `slug:path` (`edge-node:extensions/x.py`);
   a bare path is in the task's own checkout. No `.` or `..` path segment. Two tasks that can run together may not
-  share an entry.
+  share an entry. Count the generated files and seed copies a phase rebuilds as its entries.
+- Per phase `After:` when a child has two or more phases: `After: none` unless the phase needs an earlier phase's
+  output to begin (the start rule of `todo-convention.md` §"Planning parallel work"), and the `Execution:` wave line
+  that `at task waves <ID>` prints, under `### Phases`. The worker then starts each wave's phases together.
+- In the parent: the `Execution:` wave line over its children (`at task waves <parent ID>`), or
+  `Execution: sequential — <reason>`.
 - Per phase `Checks:`: the command that proves the phase, or a `### Related tests` section.
 - `Resources:` with a duration for each lab resource, as the supervisor profile names it (`lab 20m`), or
   `Resources: none`. Write it in each child: it is not inherited from the parent. Estimate a suite's duration
   from its measured runtime plus a margin, never a round guess: a worker asks within this line.
+- Each step that uses a lab resource ends with `— Cost: high; Needed-if: <condition>`, and the criterion it serves
+  states an outcome, not the lab run. The worker drops the step when the condition is false or other evidence
+  covers it (`agents-core:execute-plan` step 5.12), and never asks for the lab.
 
 ### 4. Unattended section
 
@@ -51,17 +59,19 @@ defect or unrelated red check, a lab-resource conflict), so each gets a `Default
 
 ### 5. Choose the shape
 
-- Serial (the default): one task after the previous one landed. Choose it when tasks touch the same code or each
-  needs the result of the one before.
-- `--parallel`: only for tasks that do not block each other and share no repo. Tasks that share a repo run one after
-  another anyway, because each sibling repo has one pack branch and one worktree.
+- Parallel (the default): every task whose `Blocked by` tasks have landed starts, up to the profile's cap. Tasks
+  that share a pack repo still run one after another, because each sibling repo has one pack branch and one
+  worktree, and two tasks that can run together may not share a `Files:` entry (`at sup ready` refuses it: add the
+  `Blocked by` that orders them).
+- `--serial`: one task after the previous one landed. Choose it only with a reason the owner hears in step 7, for
+  example every task needs one lab for every step.
 - One branch per sibling repo: `--branch <slug>=<branch>`. Each branch gets one commit per phase and is never
   pushed by the supervisor. Branch names the owner would put on a pull request.
 
 ### 6. Check
 
 ```bash
-at sup pack <name> <ID>... [--parallel] [--branch <slug>=<branch>]...
+at sup pack <name> <ID>... [--serial] [--branch <slug>=<branch>]...
 at sup ready --pack <name>
 ```
 
@@ -69,7 +79,8 @@ Both need a profile: `--profile <name>` or `AGENTS_SUPERVISOR`.
 
 `at sup ready --pack` prints `ready`, or one line per problem (`<ID>: <problem>` or `pack <name>: <problem>`) and
 exits 3; a `warning:` line on stderr names a standing question the `Defaults:` does not answer (it does not
-refuse: ask it in step 4). It also prints on stderr a `grants:` line with the autonomy level (`strict`, `decide`
+refuse: ask it in step 4), or a multi-phase task without its `After:` lines or `Execution:` wave line (fix it in
+step 3). It also prints on stderr a `grants:` line with the autonomy level (`strict`, `decide`
 or `full`) and the merge grant the pack will run with, and one line per task whose own grant differs; no
 `grants:` line means `strict` and no merge grant. `at sup pack` runs in any session but a worker or a supervisor tick. Fix the task file the line names and
 run it again. It checks every task's readiness, the order against the pack, that no blocker names a phase, that
@@ -78,7 +89,8 @@ share a `Files:` entry. `at sup start-pack` runs the same check.
 
 ### 7. Play it back
 
-Tell the owner, in one short list: the tasks in start order with what blocks each, the branch per sibling repo,
+Tell the owner, in one short list: the start waves (which tasks start together, what blocks each, and the reason
+when the pack is `--serial`), the branch per sibling repo,
 the lab resources and durations, what `Owner only` keeps for them, the autonomy level and merge grant from the
 `grants:` lines (`strict` escalates outside `Defaults`; `decide` answers everything but `Owner only:` items and data
 or evidence loss; `full` decides `Owner only:` items too; only the owner changes them, with `! at grant`), the rule for each standing question (fence

@@ -421,7 +421,8 @@ class Generator:
                 finalize()
                 inphase = False
 
-            if inphase and re.match(r"^[ \t\r\f\v]*-[ \t\r\f\v]*\[[ xX]\]", line):
+            # `[~]` is a step dropped with a `Decision: drop` line: resolved, like `[x]`.
+            if inphase and re.match(r"^[ \t\r\f\v]*-[ \t\r\f\v]*\[[ xX~]\]", line):
                 hasitem = True
                 if re.search(r"\[ \]", line):
                     allchecked = False
@@ -1117,6 +1118,25 @@ class Generator:
                 return matches[0]
         return None
 
+    def check_parallel_plans(self) -> None:
+        """Warn on an active task with 2+ phases, or a parent with 2+ open children, that does not state its waves.
+
+        The rule and the line format are in todo-convention.md §"Planning parallel work"; task_waves.py computes them.
+        """
+        import task_waves
+        active = [t for t in self.task_ids if self.task_dir.get(t) == "_todos"
+                  and self.task_status.get(t) in ("open", "in_progress")]
+        texts = {t: self.task_file[t].read_text(encoding="utf-8") for t in active}
+        kids: dict[str, dict[str, list[str]]] = {}
+        for t, text in texts.items():
+            m = task_waves.PARENT_RE.search(text)
+            for parent in task_waves.ID_RE.findall(m.group(1)) if m else []:
+                b = task_waves.BLOCKED_RE.search(text)
+                kids.setdefault(parent, {})[t] = task_waves.ID_RE.findall(b.group(1)) if b else []
+        for t, text in texts.items():
+            for problem in task_waves.problems(text, kids.get(t)):
+                self.warn(f"task '{self.task_base[t]}': {problem} (see: at task waves {t})")
+
     def check_backlog_health(self) -> None:
         """Warn when the backlog is decaying: untriaged inbox, too much in progress, stalled work.
 
@@ -1235,6 +1255,7 @@ class Generator:
             self.record_inbox(path, "_inbox_archived")
 
         self.check_run_dirs()
+        self.check_parallel_plans()
 
         self.write_or_check(self.active_ledger, self.render_active(), "active ledger")
         self.write_or_check(self.done_ledger, self.render_done(), "done ledger")

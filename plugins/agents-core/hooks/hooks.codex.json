@@ -78,6 +78,14 @@
             "command": "\"${PLUGIN_ROOT}\"/hooks/run-guard-remind.sh"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT}\"/hooks/dispatch-mode.sh session"
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -86,6 +94,10 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}\"/hooks/owner-grant.sh"
+          },
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT}\"/hooks/dispatch-mode.sh prompt"
           }
         ]
       }

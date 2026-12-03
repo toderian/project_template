@@ -75,8 +75,8 @@ L1 may perform local implementation inside an approved workflow:
 - create local commits when the workflow authorizes commits
 
 L1 must stop before pushing, opening PRs, or writing to external project systems unless the user asks
-for that action or another rule explicitly authorizes it. A push to a protected branch always needs the
-two confirmations in `agents-core:git-discipline`, at every level. Existing downstream repos remain L1 unless they opt into a
+for that action or another rule explicitly authorizes it. A push to a protected branch is the owner's at
+every level (`agents-core:git-discipline`, Push discipline). Existing downstream repos remain L1 unless they opt into a
 higher level.
 
 ### L2: Branch Update and CI Repair

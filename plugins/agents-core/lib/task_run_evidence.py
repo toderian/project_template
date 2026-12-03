@@ -87,7 +87,7 @@ def dispatch(directory, identity, invoke, *, role, provider, stage, phase, sessi
     save(path, event)
     def observations():
         reported = (metadata() or {}) if metadata else {}
-        link = {"codex": "codex_thread_id", "claude": "claude_session_id"}.get(provider)
+        link = {"codex": "codex_thread_id", "claude": "claude_session_id", "oc-glm": "opencode_session_id"}.get(provider)
         if link and reported.get(link) and reported.get("dispatch_cwd"):
             event.update({link: reported[link], "dispatch_cwd": reported["dispatch_cwd"]})
             if "provider_started" in reported and "provider_finished" in reported:
@@ -111,6 +111,8 @@ def dispatch(directory, identity, invoke, *, role, provider, stage, phase, sessi
                 event[field] = reported[field]
         for field in ("effective_model", "effective_effort", "cost_usd"):
             event[field] = reported.get(field)
+        if isinstance(reported.get("tokens"), dict):  # oc-glm: summed step_finish counts; its plan has no USD price
+            event["tokens"] = reported["tokens"]
     event.update(status="completed", reply=reply, session=new_session, elapsed_seconds=time.monotonic() - start, finished=stamp())
     save(path, event)
     return reply, new_session

@@ -127,7 +127,7 @@ SETTINGS_DENY="$(python3 -c 'import json;print("\n".join(json.load(open(".claude
 assert_stdout_contains "$SETTINGS_DENY" "Edit(./.creds/**)" "settings.json denies writes into the local credential dir"
 assert_stdout_lacks "$SETTINGS_DENY" "Read(./.creds/**)" "settings.json leaves the local credential dir readable"
 SETTINGS_ASK="$(python3 -c 'import json;print("\n".join(json.load(open(".claude/settings.json"))["permissions"]["ask"]))')"
-assert_stdout_contains "$SETTINGS_ASK" "agents.allowProtectedPush" "settings.json asks before a confirmed protected push"
+assert_stdout_lacks "$SETTINGS_ASK" "agents.allowProtectedPush" "settings.json carries no protected-push override rule"
 assert_stdout_contains "$SETTINGS_ASK" "gh pr merge" "settings.json asks before a PR merge"
 
 # --- idempotence ------------------------------------------------------------
@@ -280,7 +280,7 @@ d["permissions"]["deny"].remove("Edit(./.creds/**)")
 p.write_text(json.dumps(d, indent=2) + "\n")
 PY
 DOCTOR_NOASK="$(at doctor 2>&1)"
-if grep -qE '^WARN +\.claude/settings\.json is missing 3 seed permission rule' <<<"$DOCTOR_NOASK"; then
+if grep -qE '^WARN +\.claude/settings\.json is missing 2 seed permission rule' <<<"$DOCTOR_NOASK"; then
   pass
 else
   fail "doctor warns about missing seed permission rules: $DOCTOR_NOASK"
@@ -296,7 +296,7 @@ p.write_text(json.dumps(d, indent=2) + "\n")
 PY
 at init --with-tasks >/dev/null 2>&1
 ASK_MERGED="$(python3 -c 'import json;print(json.load(open(".claude/settings.json"))["permissions"]["ask"])')"
-assert_eq "$ASK_MERGED" "['Bash(terraform apply*)', 'Bash(git *agents.allowProtectedPush*)', 'Bash(gh pr merge*)']" \
+assert_eq "$ASK_MERGED" "['Bash(terraform apply*)', 'Bash(gh pr merge*)']" \
   "at init unions the seed ask rules after the repo's own"
 assert_stdout_contains "$(at doctor 2>&1)" ".claude/settings.json carries the seed permission rules" \
   "doctor is clean once at init merged the rules"
@@ -1164,8 +1164,9 @@ peer 1 ok enable gemini >/dev/null; assert_eq "$?" "2" "at peer enable rejects a
 PEER_OUT="$(peer 1 ok enable codex:gpt-test claude)"
 assert_stdout_contains "$PEER_OUT" "sends the brief and the files the peer reads" "enable warns that code leaves to the provider"
 assert_eq "$(git -C "$PEER_REPO" config --get agents.peers)" "codex:gpt-test claude" "enable writes local git config"
-assert_eq "$(peer 1 ok status)" "peer: codex (model gpt-test, effort default, cyber daybreak_blue)" "from Claude Code the peer is codex"
-assert_eq "$(peer "" ok status --from codex)" "peer: claude (model default, effort default)" "from codex the peer is claude"
+# agents.peerRequired is unset and a peer is listed: the default mode is warn
+assert_eq "$(peer 1 ok status)" "peer: codex (model gpt-test, effort medium), warn" "from Claude Code the peer is codex; the policy fills the effort"
+assert_eq "$(peer "" ok status --from codex)" "peer: claude (model sonnet, effort medium), warn" "from codex the peer is claude, on the policy's reviewer model"
 peer "" ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/r.md" >/dev/null
 assert_eq "$?" "2" "at peer run needs --from when the caller is unknown"
 
@@ -1173,12 +1174,12 @@ PEER_OUT="$(peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out
 assert_eq "$PEER_RC" "0" "a peer review that FAILs the code still exits 0: $PEER_OUT"
 assert_stdout_contains "$PEER_OUT" "peer codex (reviewer): FAIL, 2 finding(s), 1 critical -> $WORKDIR/peer-out/r.md" \
   "the summary line counts each finding once"
-assert_contains "$WORKDIR/peer-out/r.md" "Peer: codex (model gpt-test, effort default, cyber daybreak_blue), role reviewer" "the saved reply names the peer and model"
+assert_contains "$WORKDIR/peer-out/r.md" "Peer: codex (model gpt-test, effort medium), role reviewer" "the saved reply names the peer and model"
 assert_contains "$WORKDIR/peer-out/r.md" "## Verdict: FAIL" "the saved reply holds the peer's text"
 assert_contains "$PEER_CALLS" "codex|depth=1|exec -C $PEER_REPO --sandbox read-only" "codex runs read-only, marked as a peer"
 assert_stdout_lacks "$(cat "$PEER_CALLS")" "--dangerously-bypass-hook-trust" "codex respects persisted hook trust"
 assert_contains "$PEER_CALLS" "-m gpt-test" "the model from agents.peers is passed on"
-assert_contains "$PEER_CALLS" "--cyber-access-program daybreak_blue -" "codex runs under Daybreak Blue"
+assert_stdout_lacks "$(cat "$PEER_CALLS")" "--cyber-access-program" "codex runs under no cyber program unless the model policy sets codex_cyber"
 assert_contains "$PEER_CALLS" "|fenced" "the brief carries the read-only fence"
 
 : > "$PEER_CALLS"
@@ -1189,15 +1190,15 @@ assert_contains "$PEER_CALLS" "--tools Read,Glob,Grep --strict-mcp-config" "a Cl
 # The caller picks model and effort per call; agents.peers holds the defaults (<cli>:<model>:<effort>).
 : > "$PEER_CALLS"
 peer 1 ok run --model gpt-big --effort high --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/m.md" >/dev/null
-assert_contains "$PEER_CALLS" '-m gpt-big -c model_reasoning_effort="high" --cyber-access-program daybreak_blue' "--model and --effort reach codex and outrank the setting"
-assert_contains "$WORKDIR/peer-out/m.md" "Peer: codex (model gpt-big, effort high, cyber daybreak_blue)" "the saved reply records the model and effort used"
+assert_contains "$PEER_CALLS" '-m gpt-big -c model_reasoning_effort="high" -' "--model and --effort reach codex and outrank the setting"
+assert_contains "$WORKDIR/peer-out/m.md" "Peer: codex (model gpt-big, effort high)" "the saved reply records the model and effort used"
 peer "" ok run --from codex --model opus --effort xhigh --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/m.md" >/dev/null
 assert_contains "$PEER_CALLS" "--model opus --effort xhigh" "--model and --effort reach claude"
 peer 1 ok enable codex::low claude:sonnet:medium >/dev/null
 assert_eq "$(git -C "$PEER_REPO" config --get agents.peers)" "codex::low claude:sonnet:medium" "enable stores default model and effort per CLI"
 peer 1 ok enable codex:gpt-x::low >/dev/null 2>&1; assert_eq "$?" "2" "enable refuses a fourth colon field"
 assert_eq "$(git -C "$PEER_REPO" config --get agents.peers)" "codex::low claude:sonnet:medium" "and keeps the stored setting"
-assert_eq "$(peer 1 ok status)" "peer: codex (model gpt-6-sol, effort low, cyber daybreak_blue)" "without a model codex runs on gpt-6-sol"
+assert_eq "$(peer 1 ok status)" "peer: codex (model gpt-6.2-sol, effort low), warn" "without a model a codex reviewer runs on the policy's model"
 : > "$PEER_CALLS"
 peer "" ok run --from codex --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/m.md" >/dev/null
 assert_contains "$PEER_CALLS" "--model sonnet --effort medium" "the stored defaults are used when the call names none"
@@ -1271,7 +1272,7 @@ git -C "$PEER_REPO" config --unset agents.protectedBranches
 rm -rf "$PEER_REPO/.git/agents"
 
 # B1: --required stores agents.peerRequired; unavailable then prints BLOCKED (exit code unchanged).
-assert_stdout_contains "$(peer 1 ok status)" "peer: codex (model gpt-test, effort default, cyber daybreak_blue)" "status without --required"
+assert_stdout_contains "$(peer 1 ok status)" "peer: codex (model gpt-test, effort medium)" "status without --required"
 case "$(peer 1 ok status)" in *required*) fail "status prints required before --required is set";; *) pass;; esac
 peer 1 ok enable codex:gpt-test claude --required >/dev/null
 assert_eq "$(git -C "$PEER_REPO" config --get agents.peerRequired)" "true" "enable --required stores agents.peerRequired"
@@ -1343,7 +1344,7 @@ assert_contains "$IMPL_OUT" "role implementer" "the saved reply names the role"
 assert_exists "$PEER_REPO/impl.txt" "the implementer edits the working tree"
 assert_contains "$PEER_CALLS" "|implfenced" "the implementer brief carries the no-commit fence"
 assert_contains "$PEER_CALLS" "|Code checkout: $(cd "$PEER_REPO" && pwd -P)" "the brief names the code checkout"
-assert_contains "$PEER_CALLS" "-m gpt-6-sol" "a codex implementer defaults to gpt-6-sol"
+assert_contains "$PEER_CALLS" "-m gpt-6.1-terra" "a codex implementer defaults to the policy's implementer model"
 rm -f "$PEER_REPO/impl.txt"; : > "$PEER_CALLS"
 impl_state "implementer: claude" "branch: $IMPL_BR"
 PEER_OUT="$(peer_impl "" implement --from codex --phase 2 --state "$IMPL_STATE")"; PEER_RC=$?
@@ -1409,6 +1410,35 @@ peer 1 ok disable >/dev/null
 assert_eq "$(git -C "$PEER_REPO" config --get agents.peers)" "" "disable removes the setting"
 assert_stdout_lacks "$(peer_doctor)" "peer check" "at doctor says nothing about peers when the feature is off"
 assert_eq "$(git -C "$PEER_REPO" status --porcelain | wc -l | tr -d ' ')" "0" "peer commands leave the working tree untouched"
+
+# --- at dispatch: dispatch-first mode as a checkout default ------------------
+DSP_REPO="$WORKDIR/dispatch-repo"; DSP_STATE="$WORKDIR/dispatch-state"
+git init -q "$DSP_REPO"
+dsp() { # dsp [session id] -- <at dispatch args...>: stdout+stderr
+  local sid="$1"; shift 2
+  (cd "$DSP_REPO" && env -u AGENTS_DISPATCH_DIR XDG_STATE_HOME="$DSP_STATE" CLAUDE_CODE_SESSION_ID="$sid" \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 at dispatch "$@" 2>&1)
+}
+assert_eq "$(dsp "" -- status)" "dispatch-first: off (default)" "at dispatch status: off until the checkout opts in"
+dsp "" -- frobnicate >/dev/null; assert_eq "$?" "2" "at dispatch rejects an unknown action"
+DSP_OUT="$(dsp "" -- enable)"; assert_eq "$?" "0" "at dispatch enable exits 0: $DSP_OUT"
+assert_eq "$(git -C "$DSP_REPO" config --local --get agents.dispatch)" "first" "enable writes local git config agents.dispatch=first"
+assert_eq "$(dsp "" -- status)" "dispatch-first: on (this checkout, git config --local agents.dispatch first)" "status names the checkout as the source"
+DSP_HOOK_OUT="$(jq -nc --arg c "$DSP_REPO" '{session_id:"s-dsp",cwd:$c}' | env -u AGENTS_SUPERVISOR -u AT_PEER_DEPTH -u CLAUDE_CODE_ENTRYPOINT \
+  XDG_STATE_HOME="$DSP_STATE" AGENTS_RUN_GUARD_DIR="$DSP_STATE/guard" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+  bash "$REPO/plugins/agents-core/hooks/dispatch-mode.sh" session)"
+assert_stdout_contains "$DSP_HOOK_OUT" "dispatch-first is on" "the session-start hook reads what enable wrote"
+mkdir -p "$DSP_STATE/agents-template/dispatch"
+printf 'off\n' > "$DSP_STATE/agents-template/dispatch/s-dsp"
+assert_eq "$(dsp s-dsp -- status)" "dispatch-first: off (this session, typed \`dispatch off\`)" "a session's typed off wins over the checkout"
+printf 'on\n' > "$DSP_STATE/agents-template/dispatch/s-dsp"; printf '4\n' > "$DSP_STATE/agents-template/dispatch/s-dsp.count"
+DSP_OUT="$(dsp s-dsp -- status)"
+assert_stdout_contains "$DSP_OUT" "dispatch-first: on (this session, typed \`dispatch on\`)" "a session's typed on is shown as the source"
+assert_stdout_contains "$DSP_OUT" "dispatch-first: 4 direct work call(s) in this owner turn" "status shows the turn's direct-call count"
+DSP_OUT="$(dsp "" -- disable)"; assert_eq "$?" "0" "at dispatch disable exits 0: $DSP_OUT"
+assert_eq "$(git -C "$DSP_REPO" config --local --get agents.dispatch; echo "rc=$?")" "rc=1" "disable removes the setting"
+dsp "" -- disable >/dev/null; assert_eq "$?" "0" "disable twice is not an error"
+assert_eq "$(dsp "" -- status)" "dispatch-first: off (default)" "status is off again after disable"
 
 # --- at addon: optional tools a repo switches on for itself -------------------
 # Only files are written; `npx` and `codex` are empty stand-ins on a PATH that hides the real ones.

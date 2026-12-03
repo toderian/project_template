@@ -102,6 +102,49 @@ def exhaust(repo, task, gate, limit):
         write_json(path, record)
 
 
+def note_blocking(repo, task, gate, limit, wave, count, ceiling):
+    """Record how many blocking findings the review at `wave` left, and the gate's repair ceiling.
+    A resumed review of the same wave replaces its entry, so a retry never fakes progress."""
+    with locked(store(repo, task)):
+        path, record = locate(repo, task)
+        g = record["gates"].setdefault(gate, {"limit": limit, "waves": []})
+        history = [entry for entry in g.get("blocking_history", []) if entry[0] != wave]
+        g["blocking_history"] = sorted(history + [[wave, count]])
+        g["ceiling"] = ceiling
+        write_json(path, record)
+
+
+def blocking_history(repo, task, gate):
+    """Blocking-finding counts in wave order: [4, 1, 0] reads "4 after the first review, then 1, then 0"."""
+    return [count for _, count in locate(repo, task)[1]["gates"].get(gate, {}).get("blocking_history", [])]
+
+
+def converging(history):
+    """The last repair left strictly fewer blocking findings than the round before it."""
+    return len(history) >= 2 and history[-1] < history[-2]
+
+
+def supervisor_extension(repo, task, gate, g, extra, by):
+    """A supervisor (`--authorized-by supervisor:<profile>`) may extend only at level decide or full, only while
+    the blocking set shrinks, and never past the gate's repair ceiling. Returns the `Decision:` line it records."""
+    import grants
+    profile = by.split(":", 1)[1].strip()
+    if not grants.NAME.fullmatch(profile):
+        raise ObjectiveError(f"invalid supervisor profile {profile!r}")
+    level = grants.level(repo, task, profile=profile)
+    if level not in ("decide", "full"):
+        raise ObjectiveError(f"supervisor extension needs level decide or full (have {level}); ask the owner")
+    history = [count for _, count in g.get("blocking_history", [])]
+    if not converging(history):
+        trail = "→".join(map(str, history)) or "none recorded"
+        raise ObjectiveError(f"blocking findings are not shrinking ({trail}); the owner decides a further repair")
+    ceiling = g.get("ceiling")
+    total = g["limit"] + sum(x["extra"] for x in g.get("extensions", [])) + extra
+    if ceiling is None or total > ceiling:
+        raise ObjectiveError(f"{gate} would allow {total} repairs, past its repair ceiling {ceiling}; ask the owner")
+    return f"Decision: {gate} extended by {extra} repair(s) by {by} — blocking {'→'.join(map(str, history))}; ceiling {ceiling}"
+
+
 def reserve(repo, task, gate, limit, key):
     """Reserve before launching a repair. Retrying an existing reservation never creates a wave."""
     with locked(store(repo, task)):
@@ -290,7 +333,10 @@ def main(argv, repo):
                     raise ObjectiveError("extension needs an existing gate, a positive allowance, an authorizer and a reason")
                 ext = {"by": args.authorized_by, "reason": args.reason, "extra": args.extra}
                 extensions = g.setdefault("extensions", [])
-                if ext not in extensions:
+                if not any({k: e.get(k) for k in ext} == ext for e in extensions):  # a repeated call is a no-op
+                    if args.authorized_by.startswith("supervisor:"):
+                        ext["decision"] = supervisor_extension(repo, args.task, args.gate, g, args.extra, args.authorized_by)
+                        print(ext["decision"])
                     extensions.append(ext)
                     g.pop("exhausted", None)
             else:

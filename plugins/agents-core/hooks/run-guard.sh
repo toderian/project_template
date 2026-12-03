@@ -344,7 +344,7 @@ strict_scan() {
       printf '%s' "${b}" | grep -qE '^[A-Z][A-Z0-9]*-[0-9]+$' && shown=$(at_bounded "${a}" grant show "${b}" | head -c 4096)
       printf '%s\n' "${shown}" | grep -qE '^grant [^:]*: merge allowed;|; level (strict|decide|full)( |$)' && granted=1
       # the run's level for decide_parks: decide or full on any guarded task
-      printf '%s\n' "${shown}" | grep -qE '; level (decide|full)( |$)' && RUN_LEVEL=decide
+      printf '%s\n' "${shown}" | grep -qE '; level (decide|full)( |$)|; level unset, runs as (decide|full)( |$)' && RUN_LEVEL=decide
     else
       file=$(read_capped "${a}" | awk 'NR == 1 && !/^---/ { exit } NR > 1 && /^---/ { exit }
                   /^task_file:/ { sub(/^task_file:[[:space:]]*/, ""); sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, ""); print; exit }')

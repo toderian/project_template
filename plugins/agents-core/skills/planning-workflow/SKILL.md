@@ -58,7 +58,10 @@ The single most common plan defect is "build something that already exists."
 Design the smallest change that achieves the goal:
 
 - which files must change, which can stay
-- what order they should change in
+- what order they should change in, and which parts start together: only a part that needs another's output
+  to begin waits for it; sharing files orders the merge, not the start. A plan of two or more phases states its
+  waves in one line, `Execution: parallel (waves: 1: P1, P2; 2: P3)` or `Execution: sequential — <reason>` (the
+  start rule and line format: `agents-tasks:task-ledger` references/todo-convention.md §"Planning parallel work")
 - what can be deferred to a follow-up without breaking the immediate outcome
 
 Default to subtraction. Every new file, abstraction, or dependency needs a reason.

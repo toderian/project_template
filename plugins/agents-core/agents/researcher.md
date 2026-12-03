@@ -1,7 +1,8 @@
 ---
 name: researcher
 description: Investigate before recommending. Searches codebase first, then authoritative external sources. Returns evidence-backed findings with citations and tradeoffs. Use when the team needs grounding before action — evaluating libraries, comparing approaches, surfacing prior art, refreshing doctrine.
-model: opus
+model: sonnet
+effort: medium
 tools:
   - Read
   - Grep

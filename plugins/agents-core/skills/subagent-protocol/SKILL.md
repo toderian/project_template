@@ -22,6 +22,7 @@ commits and closeout inside its grant. Parent actions are dispatch, wait, status
 owner decisions. This holds for one-file fixes and resumed runs. If a required worker is unavailable,
 return one blocker with the latest checkpoint. For other questions choose direct response or
 targeted research according to what the question needs.
+While dispatch-first mode is on, `agents-core:dispatch-first` decides instead.
 
 ## Status vocabulary
 
@@ -87,6 +88,8 @@ whole context on every poll, and its context only grows. So the parent coordinat
   dispatches a fresh subagent with a small brief to read the result and take the next step.
 - A step that needs several jobs gets one subagent per job result, not one subagent for the whole
   step. Brief it with paths, never with the history of earlier steps.
+- The parent waits once, with the longest timeout the harness allows, and never polls a running job:
+  `agents-core:execute-plan` references/context-budget.md §"Waiting and status reads".
 
 ## Research dispatch
 
@@ -116,9 +119,17 @@ When a review returns `FAIL` or blocking findings, the parent runs at most **thr
 slice, within the resolved gate allowance, then adjudicates. Consumed rounds survive resume and escalation. Each round hands the implementer the numbered open-findings list verbatim
 (never a paraphrase, never the whole review) and is followed by a re-review scoped to those findings
 and the fix diff only. A new finding a re-review raises outside those findings joins the loop only
-when it is a `[C]` finding on a realistic input or an unmet acceptance criterion; any other gets
-`Ruling: … — parked`. Peer re-runs for a push stamp add no fix rounds (`references/peer-check.md`
-§"Push stamp in a required checkout").
+when it is blocking (below); any other gets `Ruling: … — parked`. Peer re-runs for a push stamp add no
+fix rounds (`references/peer-check.md` §"Push stamp in a required checkout").
+
+**Blocking set.** A reviewer tags each finding's origin right after the severity: `(diff)` the changed
+lines cause it, `(adjacent)` it sits in code the change relies on but does not change, `(pre-existing)`
+it was there before. An untagged finding counts as `(diff)`. A finding blocks only when its origin is
+`(diff)` and it is a `[C]` finding, an unmet acceptance criterion or a failed required check. A `FAIL`
+review with no such finding keeps its verdict: all its findings block. Every other finding is a
+follow-up: it never enters the fix loop and never fails the gate. `at task run` writes follow-ups to
+`phase-N/followups.md` (`final/followups.md` for the final review); a hand-run coordinator keeps the
+same file. Closeout files each one that still holds as a task or an inbox idea.
 
 | Round | Who | Prompt |
 |---|---|---|
@@ -138,9 +149,11 @@ parent's to accept: it needs the owner's ruling in chat, quoted in the line. Wit
 stays open.
 
 A failed required check or unresolved blocker at cap needs a decision, and the parent takes it. Preserve the
-failing case, evidence and worktree. While the open findings shrink, the parent (or the supervisor) extends the fix
-rounds itself within the run's repair ceiling and logs a `Decision:` line; once they stop shrinking it parks the item
-and keeps working. More rounds are never an owner question.
+failing case, evidence and worktree. While the blocking findings shrink, the parent (or the supervisor) extends the fix
+rounds itself within the run's repair ceiling and logs a `Decision:` line; once they stop shrinking, or at the
+ceiling, it parks the item and keeps working. More rounds under the ceiling are never an owner question. The ceiling
+(default 5 repairs for a phase, 3 for the final review; `repair_ceiling` in the review policy) and the extend command:
+`agents-core:execute-plan` references/run-state.md §"Scripted resume and objective budgets".
 
 ## Escape ratchet
 
@@ -198,30 +211,34 @@ The implementer's self-report may be incomplete or optimistic. Verify independen
 
 When the checkout has enabled it (`at peer status` exits 0), a read-only second opinion comes from
 the other agent CLI through `at peer run`: at the large-work gates the workflow skills name, or when
-the user asks for a cross-check. It adds to the native review; its findings are evidence you verify,
-and an unavailable peer blocks when the resolved policy or `at peer enable <cli> --required` requires it: then
-exit 3 at a gate is BLOCKED (fix the setup; only the owner skips it). Procedure, exit codes and setup:
-[references/peer-check.md](references/peer-check.md). The other CLI implements a run only when the owner
-asks for it in that run: references/peer-check.md §"Peer implementer".
+the user asks for a cross-check. It adds to the native review; its findings are evidence you verify.
+`agents.peerRequired` decides what an unavailable peer (exit 3) means: `true` (`at peer enable <cli>
+--required`), or a provider the resolved policy requires, makes the gate BLOCKED (fix the setup; only the
+owner skips it); `warn`, the default where a peer is listed, prints a `WARN` line and the gate goes on;
+`false` is silent. When the calling CLI is the only one listed, a fresh read-only session of that CLI
+stands in (self-peer); it satisfies only the generic `peer` provider, never a provider a policy names.
+Procedure, exit codes and setup: [references/peer-check.md](references/peer-check.md). The other CLI
+implements a run only when the owner asks for it in that run: references/peer-check.md §"Peer implementer".
 
 ## Model selection
 
-Guidance for choosing a subagent's model class and reasoning effort. You, the dispatching session,
-set both on each dispatch; a value set on the dispatch outranks the role card's default.
-Availability varies by platform: where a level does not exist, take the nearest one.
+The model policy decides which provider, model and reasoning effort each role runs on. Read it,
+never guess it: `at models show` prints every role, `at models resolve <role> [--provider P]
+[--variant V]` one role. The plugin ships the policy; a repo overrides any key in
+`.agents/model-policy.json`. You, the dispatching session, set both values on each dispatch; a value
+set on the dispatch outranks the role card's default, which is the policy's Claude value for that role.
 
-| Task type | Model class | Effort | Rationale |
-|-----------|-------------|--------|-----------|
-| Exploration, search, file lookup | Haiku | low | Low complexity, high volume |
-| Mechanical implementation with detailed plan | Sonnet | low to medium | Plan provides all decisions |
-| Implementation, multi-file integration | Opus | medium | Needs cross-file reasoning |
-| Review of one phase, scoped re-review | Opus | high | Judgment on a bounded diff |
-| Final review, security review | Opus | highest the model offers | Judgment-heavy, high stakes |
-| Fix round 3 after two failed rounds | Opus | high | Fresh perspective on a slice that resisted two attempts |
-| Hard planning, an open architecture decision | Fable | highest the model offers | The only dispatch that earns the top tier |
+| Dispatch | Role to resolve |
+|---|---|
+| Exploration, search, a status read | `status` |
+| Implementation | `implementer` (`--variant budget` for a mechanical slice with exact examples, `--variant risky` for a risky one) |
+| Review of one phase, scoped re-review | `reviewer` |
+| Fix round 3 after two failed rounds | `escalation` |
+| Final review | `final-reviewer` |
+| Security review, plan critique | `security-auditor`, `plan-critic` |
 
-Fable is for the orchestrating session and for hard planning only. Name the model on every dispatch:
-`inherit` hands a subagent whatever the parent runs, which puts reviewers on the top tier.
+Name the model on every dispatch: `inherit` hands a subagent whatever the parent runs, which may be a
+top-tier model reserved for the orchestrating session.
 
 When the plan is specific enough (exact file paths, code snippets, acceptance criteria), cheaper models
 and lower effort execute reliably. Raise effort before raising the model class when a dispatch came

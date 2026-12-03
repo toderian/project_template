@@ -239,7 +239,7 @@ def wave_prompt(r, k: int, phases: list[int], base: str, parked: list[int], outs
             f"Scope fences: {fences}. A path a phase changed outside its fence is a finding unless its brief needs it.\n"
             f"Diff: {runs}/wave-{k}/diff.patch (BASE {base} → merged HEAD)\nScope fence: read-only; do not edit files.\n"
             f"Your reply is the report (saved to {runs}/wave-{k}/review.md): the ## Status / ## Verdict / ## Findings block "
-            "first, each finding as a numbered line '[C|I|M] path:line — one line', then ## Evidence; at most 40 lines.")
+            "first, each finding as a numbered line '[C|I|M] (diff|adjacent|pre-existing) path:line — one line', then ## Evidence; at most 40 lines.")
 
 
 def run_wave(r, state: State, wave: list[int]) -> bool:
@@ -353,6 +353,6 @@ def review(r, state: State, k: int, base: str, wave: list[int], merged: dict) ->
     except task_run.DispatchError as exc:
         reply = f"## Verdict: FAIL\n{exc}"
     (d / "review.md").write_text(reply, encoding="utf-8")
-    verdict, crit = task_run.parse_verdict(reply), [f for f in task_run.findings(reply) if f[0] == "C"]
+    verdict, crit = task_run.parse_verdict(reply), [f for f in task_run.findings(reply) if f[0] == "C" and task_run.origin(f[1]) == "diff"]
     state.note(f"Note: wave {k} review (phases {', '.join(map(str, phases))}): {verdict}, {len(crit)} critical; {r.runs_rel}/wave-{k}/review.md")
     return "" if verdict == "PASS" and not crit else f"its review did not pass, see {r.runs_rel}/wave-{k}/review.md"

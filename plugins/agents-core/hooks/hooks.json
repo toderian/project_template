@@ -3,6 +3,8 @@
     "PreToolUse": [
       { "matcher": "*", "hooks": [
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/coordinator-tools.sh" } ] },
+      { "matcher": "Bash|Read|Grep|Glob|Edit|MultiEdit|Write|NotebookEdit", "hooks": [
+        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/dispatch-mode.sh tool" } ] },
       { "matcher": "Bash", "hooks": [
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/block-dangerous-git.sh" },
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/block-dangerous-bash.sh" },
@@ -23,11 +25,14 @@
       { "matcher": "startup", "hooks": [
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/session-drift.sh" } ] },
       { "matcher": "resume|compact", "hooks": [
-        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run-guard-remind.sh" } ] }
+        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run-guard-remind.sh" } ] },
+      { "hooks": [
+        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/dispatch-mode.sh session" } ] }
     ],
     "UserPromptSubmit": [
       { "hooks": [
-        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/owner-grant.sh" } ] }
+        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/owner-grant.sh" },
+        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/dispatch-mode.sh prompt" } ] }
     ],
     "Notification": [
       { "matcher": "permission_prompt", "hooks": [

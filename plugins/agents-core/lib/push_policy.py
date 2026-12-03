@@ -92,8 +92,12 @@ def receipt_valid(repo, gate):
         return False
     data = json.loads(path.read_text())
     provider = data.get("provider")
-    return (data.get("verdict") == "PASS" and provider in {"claude", "codex"} and data.get("caller") != provider
-            and all(name == "peer" or name == provider for name in gate["providers"])
+    # A self-peer (same CLI as the caller, the only one this checkout lists) satisfies only the generic `peer`.
+    import peer
+    independent = data.get("caller") != provider and all(name in ("peer", provider) for name in gate["providers"])
+    self_peer = (provider == data.get("caller") and [cli for cli, _, _ in peer.configured(repo)] == [provider]
+                 and all(name == "peer" for name in gate["providers"]))
+    return (data.get("verdict") == "PASS" and provider in {"claude", "codex"} and (independent or self_peer)
             and data.get("perspectives") == gate["perspectives"])
 
 

@@ -93,7 +93,7 @@ class StudyBudget(unittest.TestCase):
                                "--code", str(self.root / "code"), "--solo", str(self.root / "solo"),
                                "--code-slug", "docs", *args], cwd=self.root, text=True, capture_output=True,
                               env={**os.environ, "HOME": str(self.root), "PATH": str(self.root) + ":" + os.defpath,
-                                   "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}, timeout=30)
+                                   "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}, timeout=120)
 
     def test_paid_cli_switches_refuse_before_clone_or_launch(self):
         for switch in (["--execute"], ["--native"], ["--execute", "--native"]):

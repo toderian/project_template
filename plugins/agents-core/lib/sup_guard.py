@@ -138,7 +138,7 @@ DEFAULT_MAIN = [
     # ask|need|release|inbox are in no table: the supervisor never runs them.
     _r("at sup instruct", PROFILE, ["any+"], chat=True),
     _r("at sup answer", {**PROFILE, "--owner": None}, ["q-id", "any+"], chat=True),
-    _r("at sup pack", {**PROFILE, "--parallel": None, "--branch": "slug=branch"}, ["name", "task-id+"], chat=True),
+    _r("at sup pack", {**PROFILE, "--parallel": None, "--serial": None, "--branch": "slug=branch"}, ["name", "task-id+"], chat=True),
     _r("at sup start-pack", PROFILE, ["name"], chat=True),
     _r("at sup pause-pack", PROFILE, ["name"], chat=True),
     _r("at sup close-pack", PROFILE, ["name"], chat=True),

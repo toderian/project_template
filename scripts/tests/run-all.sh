@@ -7,6 +7,10 @@ git_local_vars="$(git rev-parse --local-env-vars)"
 while IFS= read -r name; do
   unset "$name"
 done <<< "$git_local_vars"
+# The suite runs from agent sessions too. Their session and supervisor variables would make
+# `at sup` treat each fixture as that session (no chat token in the fixture HOME, so refused).
+# Tests that need one set it themselves.
+unset CLAUDE_CODE_SESSION_ID AGENTS_SUPERVISOR AGENTS_SUP_TASK AGENTS_SUP_TOPIC CODEX_IN_TURN CLAUDE_COORDINATOR
 python3 scripts/build.py --check
 # Inside the release test (test-release.sh releases a throwaway copy of this tree) the suite has
 # already run once on the same files, in the run that started the test. A release changes only the
@@ -41,6 +45,7 @@ STEPS=(
   "python3 scripts/tests/test_review_trace.py"
   "python3 scripts/tests/test_study_spend.py"
   "python3 scripts/tests/test_task_provider_profile.py"
+  "python3 scripts/tests/test_oc_glm.py"
   "python3 scripts/tests/test_task_run.py TaskRun"
   "python3 scripts/tests/test_task_run.py ReviewConvergence"
   "python3 scripts/tests/test_task_run.py Marks"
@@ -62,6 +67,7 @@ STEPS=(
   "python3 scripts/tests/test_sup_flow.py"
   "python3 scripts/tests/test_maintenance_queue.py"
   "python3 scripts/tests/test_task_size.py"
+  "python3 scripts/tests/test_model_policy.py"
   "python3 scripts/tests/test_task_report.py"
   "python3 scripts/tests/test_native_usage.py"
   "python3 scripts/tests/test_translation_usage.py"
@@ -94,7 +100,7 @@ can_share_batch() {
   case "${1#python3 scripts/tests/}" in
     test_sync_todo_ledgers.py|test_task_brief.py|test_review_policy.py|test_review_trace.py|\
     test_sup_land.py|test_sup_ask.py|test_sup_digest.py|test_sup_topics.py|\
-    test_task_size.py|test_task_report.py|test_native_usage.py|test_task_usage_distribution.py|\
+    test_task_size.py|test_model_policy.py|test_task_report.py|test_native_usage.py|test_task_usage_distribution.py|\
     test_task_usage_compaction.py|test_design_tree.py|test_explore.py) return 0 ;;
     *) return 1 ;;
   esac

@@ -13,6 +13,8 @@ import tempfile
 
 POLICY = ".agents/review-policy.json"
 GATES = {"plan": 1, "phase": 3, "final": 1, "closeout": 1, "push": 2, "integration": 1}
+# Repairs a supervisor may extend a gate to while its blocking findings shrink; past it only the owner extends.
+CEILINGS = {"phase": 5, "final": 3}
 PHASE = {"spec", "quality", "security"}
 PERSPECTIVES = PHASE | {"blind", "simplicity", "unanchored"}
 PROVIDERS = {"claude", "codex", "peer"}
@@ -59,16 +61,16 @@ def rules(data):
         gates = item.get("gates")
         fields(gates, GATES)
         for gate, rule in gates.items():
-            fields(rule, {"perspectives", "providers", "fix_cap", "separate_native"})
+            fields(rule, {"perspectives", "providers", "fix_cap", "repair_ceiling", "separate_native"})
             if type(rule.get("separate_native", False)) is not bool:
                 raise PolicyError(f"{gate}.separate_native must be boolean")
             for key, allowed in (("perspectives", PHASE if gate == "phase" else PERSPECTIVES), ("providers", PROVIDERS)):
                 values = rule.get(key, [])
                 if not isinstance(values, list) or not all(isinstance(s, str) and s in allowed for s in values):
                     raise PolicyError(f"invalid {key} in {gate}: allowed {sorted(allowed)}")
-            cap = rule.get("fix_cap", 0)
-            if type(cap) is not int or cap < 0:
-                raise PolicyError(f"{gate}.fix_cap must be a nonnegative integer")
+            for key in ("fix_cap", "repair_ceiling"):
+                if type(rule.get(key, 0)) is not int or rule.get(key, 0) < 0:
+                    raise PolicyError(f"{gate}.{key} must be a nonnegative integer")
             yield gate, rule, pattern
 
 
@@ -82,7 +84,7 @@ def resolve(code, hub=None, *, code_rev="HEAD", hub_rev="HEAD", gate="final", pa
     code, hub = Path(code).resolve(), Path(hub or code).resolve()
     if gate not in GATES:
         raise PolicyError(f"unknown review gate {gate}")
-    perspectives, providers, caps, sources, blockers = set(), set(), [], [], []
+    perspectives, providers, caps, ceilings, sources, blockers = set(), set(), [], [], [], []
     separate_native = False
     revisions = {}
     locations = [(code, code_rev)] + ([(hub, hub_rev)] if hub != code else [])
@@ -103,20 +105,27 @@ def resolve(code, hub=None, *, code_rev="HEAD", hub_rev="HEAD", gate="final", pa
                 providers.update(rule.get("providers", []))
                 if "fix_cap" in rule:
                     caps.append(rule["fix_cap"])
+                if "repair_ceiling" in rule:
+                    ceilings.append(rule["repair_ceiling"])
                 sources.append({"repo": str(checkout), "revision": rev, "file": POLICY, "path": pattern, **rule})
         except (ValueError, UnicodeError) as exc:
             raise PolicyError(f"{checkout}/{POLICY}@{rev}: {exc}") from exc
     if gate in ("final", "closeout", "push") and peer.required(code):
         providers.add("peer")
         sources.append({"repo": str(code), "setting": peer.REQUIRED_KEY, "providers": ["peer"]})
-    selected, reason = peer.pick(code, caller) if caller in peer.CLIS else (None, "supply --from claude|codex")
+    # Only a gate-capable CLI calls a gate: an advisory one (oc-glm) neither selects nor stands in for a reviewer.
+    selected, reason = peer.pick(code, caller, allow_self=True) if caller in peer.GATE_CLIS else (None, "supply --from claude|codex")
     for name in sorted(providers):
-        if not selected or name not in ("peer", selected[0]):
-            why = reason or f"selected peer is {selected[0]}, required peer is {name}"
+        # A self-peer (the caller is the only CLI listed) stands in for the generic `peer`, never a named provider.
+        if not selected or (name != "peer" and (name != selected[0] or name == caller)):
+            why = reason or (f"a self-peer of {caller} satisfies only the generic peer provider" if selected[0] == caller
+                             else f"selected peer is {selected[0]}, required peer is {name}")
             blockers.append(f"{code}: {gate} requires {name}: {why}; check local consent with at peer status --from {caller}")
     effective = dict(separate_native=separate_native, perspectives=sorted(perspectives), providers=sorted(providers),
                      fix_cap=min(caps) if caps else GATES[gate])
-    return dict(**effective, fingerprint=digest(effective), gate=gate, code=str(code), hub=str(hub),
+    # The ceiling stays out of the fingerprint: raising it never invalidates recorded review evidence.
+    ceiling = min(ceilings) if ceilings else CEILINGS.get(gate, GATES[gate])
+    return dict(**effective, fingerprint=digest(effective), repair_ceiling=ceiling, gate=gate, code=str(code), hub=str(hub),
                 revisions=revisions, caller=caller, selected_peer=selected[0] if selected else None,
                 blockers=blockers, sources=sources)
 
@@ -228,7 +237,7 @@ def passed_text(text):
     verdicts = re.findall(r"^\s*(?:#+\s*)?Verdict:\s*(.*?)\s*$", text, re.M)
     headers = re.findall(r"^\s*#+\s*Findings:\s*(.*)$", text, re.M)
     return (len(statuses) == 1 and statuses[0] in ("DONE", "DONE_WITH_CONCERNS") and verdicts == ["PASS"]
-            and not any(sev == "C" for sev, _ in found)
+            and not any(sev == "C" and task_run.origin(text) == "diff" for sev, text in found)
             and (not headers or (len(headers) == 1 and header and header[0] == len(found)
                  and (not header[1] or all(header[1].get(k, 0) == sum(sev == k for sev, _ in found)
                                            for k in ("C", "I", "M"))))))
@@ -254,7 +263,8 @@ def record(decision, directory, perspective, provider, report, criterion, *, bef
         rec = json.loads(previous.read_text())
         if rec["report"] == str(report.relative_to(directory)) and rec["perspective"] != perspective and (blind or rec["perspective"] == "blind" or (dedicated and rec.get("dedicated"))):
             raise PolicyError("dedicated and blind perspectives require separate dispatches and reports")
-    peer = provider != decision["caller"] and bool(re.match(rf"^Peer: {provider}\b[^\n]*role reviewer\b", text))
+    peer = (provider != decision["caller"] or provider == decision.get("selected_peer")) and bool(
+        re.match(rf"^Peer: {provider}\b[^\n]*role reviewer\b", text))
     label = repo_label(decision["code"], decision["hub"])
     rec = dict(repo=label, caller=decision["caller"], code_base=decision["revisions"][decision["code"]], hub_base=decision["revisions"][decision["hub"]],
                coverage=observed, criterion=Path(criterion).name, policy=decision["fingerprint"], gate=decision["gate"],
@@ -267,6 +277,16 @@ def record(decision, directory, perspective, provider, report, criterion, *, bef
         json.dump(rec, handle, sort_keys=True)
     Path(handle.name).replace(dest / (digest(rec) + ".json"))
     return rec
+
+
+def credited(rec, decision):
+    """Providers one evidence record discharges. A peer of the other CLI discharges `peer` and its own name; a
+    self-peer, recorded while the caller was the only CLI listed, discharges only the generic `peer`."""
+    if not rec["peer"]:
+        return set()
+    if rec["provider"] != decision["caller"]:
+        return {"peer", rec["provider"]}
+    return {"peer"} if decision.get("selected_peer") == decision["caller"] else set()
 
 
 def missing(decision, directory, criterion, *, heads=None):
@@ -290,9 +310,7 @@ def missing(decision, directory, criterion, *, heads=None):
                 continue
             if not decision["separate_native"] or (rec["provider"] == decision["caller"] and rec.get("dedicated")):
                 perspectives.discard(rec["perspective"])
-            if rec["peer"] and rec["provider"] != decision["caller"]:
-                providers.discard("peer")
-                providers.discard(rec["provider"])
+            providers -= credited(rec, decision)
         except (ValueError, KeyError, TypeError, OSError):
             continue
     return [*sorted(perspectives), *(f"provider:{name}" for name in sorted(providers))]
@@ -375,7 +393,5 @@ def archive_missing(hub, task_text, decision, *, heads=None):
             continue
         if not decision["separate_native"] or (rec["provider"] == decision["caller"] and rec.get("dedicated")):
             perspectives.discard(rec["perspective"])
-        if rec["peer"] and rec["provider"] != decision["caller"]:
-            providers.discard("peer")
-            providers.discard(rec["provider"])
+        providers -= credited(rec, decision)
     return [*sorted(perspectives), *(f"provider:{name}" for name in sorted(providers))]

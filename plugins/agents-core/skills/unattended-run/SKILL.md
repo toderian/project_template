@@ -60,9 +60,10 @@ down each point where you would have to choose or be allowed:
 
 - **Asked every time, each through `agents-core:ask` with its recommended default:**
   1. At the review cap (a phase still failing review after the fix rounds): the coordinator first
-     extends the repair rounds itself while the open findings shrink, within the run's repair ceiling
-     (a decide-class item, step 5). Once they stop shrinking: park the phase, or continue with the open
-     findings recorded (never with a critical one, and only in a task marked `Execution: unattended`).
+     extends the repair rounds itself while the blocking findings shrink, within the gate's repair ceiling
+     (a decide-class item, step 5; default 5 repairs for a phase, 3 for the final review). Once they stop
+     shrinking, or at the ceiling: park the phase, or continue with the open findings recorded (never with
+     a critical one, and only in a task marked `Execution: unattended`).
      Recommend park: never self-rule a critical finding.
   2. Lane cap for the night, for a plan with independent phases (`at task run --lanes N`). Recommend 2.
   3. The model refuses, or a safety classifier stops a step. Recommend running that one phase on the
@@ -81,7 +82,8 @@ down each point where you would have to choose or be allowed:
      and log a `Decision:`; park when it widens scope or is looser.
   7. **A found defect or an unrelated red check at the end:** recommend capturing it as an inbox idea
      with the evidence, and closing the task when its own criteria pass and the red check is the same
-     on the base branch; park when the task caused it.
+     on the base branch; park when the task caused it. A review finding tagged `(adjacent)` or
+     `(pre-existing)` is never this question: it is a follow-up, filed at closeout.
 
   Each answer is one `Defaults:` line; `at sup ready --pack` warns when one of 4-7 has none.
 
@@ -210,7 +212,9 @@ alternative the plan allows, then park.
 **Under a supervisor** (`AGENTS_SUPERVISOR` is set): a decision outside `Authorised` and the decide class goes to
 `at sup ask "<question>" --option … --recommend …` (`--source` is no place for evidence paths: put them in the
 question), and a shared resource to `at sup need <resource> --minutes <n>` (`--minutes` is required; `at sup release
-<resource>` when done; `at sup need --cancel <resource>` withdraws a need you no longer have). Both print the exact
+<resource>` when done; `at sup need --cancel <resource>` withdraws a need you no longer have). A lab for a step
+with a `Needed-if:` line adds `--reason 'Needed-if holds: <evidence>'`: the supervisor grants it only then
+(`agents-core:execute-plan` references/revalidate.md). Both print the exact
 `WAITING supervisor: <id>` line: end the turn with it as the last line. On waking, read `at sup inbox`,
 then `at sup inbox --ack <id>` for each entry you used. Keep working on what does not depend on the answer.
 Before a `need`, read the phase's `Resources:` line and ask within it, or say in `--reason` why you need

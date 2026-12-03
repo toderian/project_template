@@ -195,6 +195,30 @@ expected to have; `at task size` prints it above the phase's size table and the 
 it like a checklist item. It may budget tests and fixtures too. Without one, expect test+fixture growth within
 ~2x code growth and no fixture of 500 lines or more without a stated reason; `at task size` flags both.
 
+#### Outcomes, costly steps and dropped steps
+
+An acceptance criterion states an outcome a check can observe, never an activity. "Run the lab soak
+test" is an activity: it makes the soak test mandatory even when a cheaper check already proves the
+same thing. Write the outcome instead: "The scheduler keeps every job under its deadline at peak
+load". The soak test then becomes one step that may prove it.
+
+A checklist item can end with markers after ` — `, separated by `; `:
+
+- `Cost: high` for a step that holds a lab, a device or a deploy, or runs longer than ~10 minutes.
+- `Needed-if: <condition>` for the evidence that makes the step necessary. Give every `Cost: high`
+  step one.
+- `Required` for a step that must run whatever other evidence exists.
+
+```markdown
+- [ ] Soak test on the lab rig — Cost: high; Needed-if: the diff changes the job scheduler
+```
+
+During a run, the coordinator may drop a step whose `Needed-if:` condition is false, or whose
+outcome existing evidence already covers. It writes a `Decision: drop <step> — …` line in the run
+state (`agents-core:execute-plan` step 12) and rewrites the item as `- [~] Dropped: <step> — <evidence>`.
+The ledger counts `[~]` as resolved. Never dropped: a `Required` step, a security or data-migration
+check, or a step that is the only evidence for a criterion.
+
 #### Planning parallel work
 
 For each phase or sibling task, identify the output it needs to start, the files it will write,
@@ -202,19 +226,35 @@ and any resource it needs exclusively. Check whether a shared prerequisite can f
 unblock several consumers. Record merge, rollout and final integration checks at the point they
 apply so independent implementation can start earlier.
 
-When two units can run together, include `parallel` in the task's or parent's `Execution` row,
-preserving other execution modes. Give concurrent units disjoint `Files:` scopes. Keep work
-serial where it consumes an unfinished output, shares writes or needs the same exclusive resource.
-If only the final check needs a shared resource, order that check separately so implementation can overlap.
+**The start rule.** Parallel is the default. Only a data dependency delays a start: a unit that
+needs another unit's output before it can begin. A unit that only shares files with another, or
+needs an interface the other has not merged yet, starts at the same time; the shared files order
+the **merge**, not the start (lower phase or task first). Units with disjoint `Files:` scopes
+(generated files and seed copies a change rebuilds count as part of its scope) and no shared
+exclusive resource are independent. An exclusive resource (a lab, a device, a port, a migration
+number) serializes its units. If only the final check needs a shared resource, order that check
+separately so implementation can overlap.
 
-- **Phases.** In a parallel plan put `After:` under every phase heading. Use `After: none` for
-  each independent start and list direct prerequisites for each dependent phase. For example, an
-  API code list and a UI language foundation can both start with `After: none`. A reader that
-  needs both gets `After: 1, 2`. Omitting the line makes a phase wait for its predecessor.
+- **Phases.** Put `Files:` and `After:` under every phase heading of a task with more than one
+  phase. Use `After: none` for each independent start and list only data prerequisites for each
+  dependent phase. For example, an API code list and a UI language foundation can both start with
+  `After: none`. A reader that needs both gets `After: 1, 2`. A phase without an `After:` line
+  waits for its predecessor, so a missing line serializes the plan.
 - **Parent and children.** Link each child to the parent with the `Parent` row. In each child's
-  `Blocked by` row list only prerequisite task IDs. Omit the row for an independent start. In
-  the parent, name which children can start together and which outputs unblock the rest. Recheck
-  that order when adding a sibling.
+  `Blocked by` row list only prerequisite task IDs (data dependencies). Omit the row for an
+  independent start. Recheck the order when adding a sibling.
+- **The wave line.** A task with two or more phases, and a parent with two or more children, carries
+  one line directly under `### Phases`: `Execution: parallel (waves: 1: P1, P2; 2: P3)` (children by
+  ID: `waves: 1: T-12, T-13; 2: T-14`), or `Execution: sequential — <reason>` when no wave has two
+  units. Never leave it out: no line is not a default. `at task waves <TASK-ID>` computes the waves
+  from `After:`/`Files:` or `Blocked by`, prints the merge order of same-wave units that share a
+  file, and prints the line to copy. Also add `parallel` to the `Execution` metadata row when a
+  wave holds two units, preserving other execution modes.
+
+`at ledger check` warns on an active task or parent without the wave line, on a phase without
+`After:`, and on a wave line that disagrees with the computed waves; `at sup ready --pack` warns the
+same for each task of a pack. The scripted driver (`at task run --lanes N`) is stricter than the
+start rule: it never puts two phases whose `Files:` overlap in one wave.
 
 A phase names the files it edits with its `Files:` lines. A bare path is in the task's own checkout. A path in
 another repo of the `Repos` row is written `<repo-slug>:<path>` (`Files: edge-node:extensions/x.py`); the slug must
@@ -294,6 +334,7 @@ Written by `agents-tasks:complete-task` when the task closes, never at creation:
 | Area updates | None |
 | Follow-ups | I-012 |
 | Notable decisions/deviations | Kept token parsing in the existing helper. |
+| Dropped steps | None |
 
 ## Completion summary
 

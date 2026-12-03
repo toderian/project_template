@@ -112,7 +112,7 @@ run_case "git: branch -D blocks" "${GIT_HOOK}" \
 run_case "git: chained cd && bare git push blocks (target unresolved)" "${GIT_HOOK}" \
   "$(git_payload 'cd /tmp && git push')" 2
 
-# Push guard: feature branches pass, protected branches need the confirm marker.
+# Push guard: feature branches pass, protected branches are the owner's: no marker lets an agent through.
 PUSH_REPO="${WORKDIR}/push-repo"
 git init -q -b feat/x "${PUSH_REPO}"
 MAIN_REPO="${WORKDIR}/main-repo"
@@ -138,8 +138,8 @@ run_case "git: cd <main checkout> && bare push blocks as protected" "${GIT_HOOK}
   "$(git_payload_in "${PUSH_REPO}" "cd ${MAIN_REPO} && git push")" 2
 run_case "git: cd <main checkout> && push HEAD blocks as protected" "${GIT_HOOK}" \
   "$(git_payload_in "${PUSH_REPO}" "cd ${MAIN_REPO} && git push origin HEAD")" 2
-run_case "git: cd <main checkout> with the marker allowed" "${GIT_HOOK}" \
-  "$(git_payload_in "${PUSH_REPO}" "cd ${MAIN_REPO} && git -c agents.allowProtectedPush=main push")" 0
+run_case "git: cd <main checkout> with the old marker still blocks" "${GIT_HOOK}" \
+  "$(git_payload_in "${PUSH_REPO}" "cd ${MAIN_REPO} && git -c agents.allowProtectedPush=main push")" 2
 run_case "git: cd through a variable && bare push blocks (unresolved)" "${GIT_HOOK}" \
   "$(git_payload_in "${PUSH_REPO}" 'cd "$REPO_DIR" && git push')" 2
 run_case "git: cd - && bare push blocks (unresolved)" "${GIT_HOOK}" \
@@ -158,6 +158,14 @@ git init -q -b feat/r "${REVIEW_REPO}"
 git -C "${REVIEW_REPO}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
 run_case "git: push without peerRequired needs no stamp" "${GIT_HOOK}" \
   "$(git_payload_in "${REVIEW_REPO}" 'git push origin feat/r')" 0
+for v in warn WARN false off 0; do
+  git -C "${REVIEW_REPO}" config agents.peerRequired "${v}"
+  run_case "git: peerRequired ${v} lets an unstamped feature push through" "${GIT_HOOK}" \
+    "$(git_payload_in "${REVIEW_REPO}" 'git push origin feat/r')" 0
+done
+git -C "${REVIEW_REPO}" config agents.peerRequired ture
+run_case "git: an unknown peerRequired value blocks (a typo does not open the gate)" "${GIT_HOOK}" \
+  "$(git_payload_in "${REVIEW_REPO}" 'git push origin feat/r')" 2
 git -C "${REVIEW_REPO}" config agents.peerRequired true
 run_case "git: required peer, push feature branch without stamp blocks" "${GIT_HOOK}" \
   "$(git_payload_in "${REVIEW_REPO}" 'git push origin feat/r')" 2
@@ -262,12 +270,16 @@ run_case "git: push +refspec blocks (force)" "${GIT_HOOK}" \
   "$(git_payload 'git push origin +feat/x')" 2
 run_case "git: push --force-with-lease blocks" "${GIT_HOOK}" \
   "$(git_payload 'git push --force-with-lease origin feat/x')" 2
-run_case "git: confirmed push main allowed" "${GIT_HOOK}" \
-  "$(git_payload 'git -c agents.allowProtectedPush=main push origin main')" 0
+run_case "git: the old marker no longer confirms a push to main" "${GIT_HOOK}" \
+  "$(git_payload 'git -c agents.allowProtectedPush=main push origin main')" 2
 run_case "git: marker for another branch does not confirm main" "${GIT_HOOK}" \
   "$(git_payload 'git -c agents.allowProtectedPush=develop push origin main')" 2
-run_case "git: confirmed force push main still blocks" "${GIT_HOOK}" \
+run_case "git: marker with force push main still blocks" "${GIT_HOOK}" \
   "$(git_payload 'git -c agents.allowProtectedPush=main push -f origin main')" 2
+# The release command checks the owner's `release push <X.Y.Z>` grant itself (test-release.sh) and runs its push
+# outside this hook, so the hook lets the command through.
+run_case "git: the grant-checked release push command passes" "${GIT_HOOK}" \
+  "$(git_payload 'scripts/release.sh 1.2.3 --push')" 0
 assert_eq "$(git_payload_in "${MAIN_REPO}" 'git push origin main' | "${BASH_BIN}" "${GIT_HOOK}" 2>&1 \
   | { o=$(cat); echo "$(grep -c 'allowProtectedPush' <<< "$o") $(grep -c 'needs the owner' <<< "$o")"; })" "0 1" \
   "git: a protected-push denial names no override for the agent to apply"
@@ -958,11 +970,16 @@ run_case "coordinator: a loaded skill cannot execute commands for the armed pare
   "$(cl_tool Skill | jq '.tool_input={skill:"local:export",args:"write fixture"}')" 2
 run_case "coordinator: another skill runs only in the delegated worker" "${CL_HOOK}" \
   "$(cl_tool Skill | jq '.agent_id="child-a" | .tool_input.skill="local:export"')" 0
-for cmd in 'at sup status' 'at sup status --profile p1 --json' 'at sup queue --all' 'at sup inbox --task T-1' 'at sup level --task T-1'; do
-  run_case "coordinator: parent can read supervisor state: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
+for cmd in 'at sup status' 'at sup status --profile p1 --json' 'at sup queue --all' 'at sup inbox --task T-1' 'at sup level --task T-1' \
+  'at sup inbox --ack A-1' 'at sup need lab --minutes 5' 'at sup answer Q1 yes' 'at task status T-1' 'at ledger check' \
+  'at sup ask --task T-1 "extend the cap, findings shrink"' 'at' 'at sup ask --question "Use A (or B)?"' \
+  "at notify 'done; phase 2 next'" "at task objective extend T-1 --reason 'cost under \$5 & converging'" $'at\ttask status T-1'; do
+  run_case "coordinator: parent runs at itself: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
 done
-for cmd in 'at sup inbox --ack A-1' 'at sup need lab --minutes 5' 'at sup answer Q1 yes' 'at sup status; rm -rf x' \
-  $'at sup status\nrm -rf x' 'at sup status > f' 'at sup status $(x)' 'at sup status | sh' 'at supx status'; do
+for cmd in 'at sup status; rm -rf x' $'at sup status\nrm -rf x' 'at sup status > f' 'at sup status $(x)' 'at sup status | sh' \
+  'at sup status && git push' 'at sup status `x`' 'atx status' 'git status' 'bash -c "at sup status"' \
+  'at lease run db -- rm -rf build' 'at task run T-1 --driver-cmd /tmp/x' 'at sup ask "x $(rm x)"' 'at sup ask "a" ; rm x' \
+  "at x 'a' | sh" "at x 'unbalanced"; do
   run_case "coordinator: parent cannot run: ${cmd//$'\n'/\\n}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
 done
 mkdir -p "${WORKDIR}/harness/tasks"; : > "${WORKDIR}/harness/tasks/b1x2.output"
@@ -1428,7 +1445,8 @@ check "typed: level decide, a task-level decide park is open while a row is park
 rm -f "${DP_STATE}"
 printf '| Phase | Status |\n|---|---|\n| 1 | parked |\nNote: parked phase 1: decide: pick the cache library\n' \
   > "${STR_REPO}/docs/tasks_manager/_runs/STR-001/state.md"
-check "typed: a strict run with no level keeps the owner-only stop despite a decide park" "exit=0" \
+# no level record: an armed, owner-started run reads `decide` (`at grant show`: `level unset, runs as decide`)
+check "typed: an armed run with no level record runs as decide, so its decide park holds the owner-only stop" "exit=2" \
   "$(typed_hook sess-strict 'Run: BLOCKED owner-only: release' | tail -1)"
 printf '| Phase | Status |\n|---|---|\n| 1 | pending |\n' > "${STR_REPO}/docs/tasks_manager/_runs/STR-001/state.md"
 check "typed: an owner-only item that names a PR url is matched before the url" "exit=0" \
@@ -1775,7 +1793,7 @@ grep -v "agents-core:handoff" "${SEED_DIR}/AGENTS.md" > "${DRIFT_REPO}/AGENTS.md
 drift_case "drift: one missing routing row prints one line" "${DRIFT_REPO}" 1 "1 routing row(s)"
 
 jq 'del(.permissions.ask)' "${SEED_DIR}/settings.json" > "${DRIFT_REPO}/.claude/settings.json"
-drift_case "drift: missing ask rules join the same line" "${DRIFT_REPO}" 1 "2 permission rule(s)"
+drift_case "drift: missing ask rules join the same line" "${DRIFT_REPO}" 1 "1 permission rule(s)"
 AT_PEER_DEPTH=1 drift_case "drift: a peer-check session (at peer run) is silent" "${DRIFT_REPO}" 0
 drift_case "drift: an empty PATH (no jq, no python3) stays silent and exits 0" "${DRIFT_REPO}" 0 "" "${NONEXISTENT_PATH}"
 
@@ -1830,6 +1848,14 @@ check "grant: a typed pack scope writes the pack file" "true" "$(grant_field pac
 grant_hook 'autonomy decide profile p1' >/dev/null
 check "grant: a typed autonomy on a profile writes the profile file" "decide null" \
   "$(grant_field profile-p1 level) $(grant_field profile-p1 merge)"
+rm -rf "${GR_STORE}"
+grant_hook 'decide for GRT-001' >/dev/null
+check "grant: decide for <scope> sets the level through the hook" "decide" "$(grant_field task-GRT-001 level)"
+grant_hook 'release push 9.8.7' >/dev/null
+check "grant: release push <X.Y.Z> records the owner's go through the hook" "9.8.7 true owner" \
+  "$(grant_field release-9.8.7 release) $(grant_field release-9.8.7 push) $(grant_field release-9.8.7 by)"
+check "grant: release push inside a sentence records nothing" "1" \
+  "$(grant_hook 'please release push 9.8.8' >/dev/null; find "${GR_STORE}" -name 'release-*.json' | wc -l | tr -d ' ')"
 rm -rf "${GR_STORE}"
 check "grant: a phrase with other text in the prompt records nothing" $'exit=0\n0' \
   "$(grant_hook $'allow merge GRT-001\nand then deploy'; grant_files)"
@@ -1887,6 +1913,12 @@ done
 run_case "fence: a commit message naming the store path stays allowed" "${GIT_HOOK}" \
   "$(git_payload 'git commit -m "note agents-template/grants"')" 0
 run_case "fence: claude without a grant phrase stays allowed" "${GIT_HOOK}" "$(git_payload 'claude plugin validate .')" 0
+run_case "fence: 'decide for' as plain words in a child prompt stays allowed" "${GIT_HOOK}" \
+  "$(git_payload 'codex exec "review the diff and decide for each finding whether it blocks"')" 0
+run_case "fence: 'release push' as plain words in a child prompt stays allowed" "${GIT_HOOK}" \
+  "$(git_payload 'claude -p "summarize the release push flow"')" 0
+run_case "fence: a decide-for grant handed to a child is refused" "${GIT_HOOK}" "$(git_payload 'claude -p "decide for GRT-001"')" 2
+run_case "fence: a release-push grant handed to a child is refused" "${GIT_HOOK}" "$(git_payload 'codex exec "release push 1.2.3"')" 2
 run_case "fence: a command naming the store path is denied" "${GIT_HOOK}" \
   "$(git_payload 'echo x > ~/.local/state/agents-template/grants/k/task-A-1.json')" 2
 run_case "fence: running grants.py directly is denied" "${GIT_HOOK}" "$(git_payload 'python3 lib/grants.py prompt .')" 2
@@ -2090,6 +2122,118 @@ note_setup sess-pr; : > "${NOTE_LOG}"
 check "prompt: no jq exits 0 and prints only {}" $'{}\nexit=0' "$(prompt_hook sess-pr "" PATH="${NONEXISTENT_PATH}")"
 check "prompt: no jq sends nothing" 0 "$(note_count '^Run PROMPT' 1)"
 unset AGENTS_RUN_GUARD_DIR
+
+# ---------------------------------------------------------------------------
+# dispatch-mode.sh (SessionStart, UserPromptSubmit, PreToolUse): dispatch-first mode
+# ---------------------------------------------------------------------------
+DM_HOOK="${HOOKS_DIR}/dispatch-mode.sh"
+DM_DIR="${WORKDIR}/dispatch"; DM_GUARD="${WORKDIR}/dispatch-guard"; DM_REPO="${WORKDIR}/dispatch-repo"
+mkdir -p "${DM_GUARD}" "${DM_REPO}"; git -C "${DM_REPO}" init -q
+# dm <event> <payload> [env assignments...]: the hook's stdout and stderr, then "exit=<code>"
+dm() {
+  local ev="$1" payload="$2"; shift 2
+  printf '%s' "${payload}" | env -u AGENTS_SUPERVISOR -u AGENTS_SUP_TASK -u AGENTS_SUP_TOPIC -u AGENTS_NO_OWNER_INPUT \
+    -u AT_PEER_DEPTH -u CLAUDE_CODE_ENTRYPOINT AGENTS_DISPATCH_DIR="${DM_DIR}" AGENTS_RUN_GUARD_DIR="${DM_GUARD}" \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" "${BASH_BIN}" "${DM_HOOK}" "${ev}" 2>&1
+  echo "exit=$?"
+}
+dm_start() { jq -nc --arg s "${1:-dm1}" --arg c "${DM_REPO}" '{hook_event_name:"SessionStart",source:"compact",session_id:$s,cwd:$c}'; }
+dm_prompt() { jq -nc --arg p "$1" --arg s "${2:-dm1}" --arg c "${DM_REPO}" '{hook_event_name:"UserPromptSubmit",session_id:$s,prompt:$p,cwd:$c}'; }
+dm_tool() { jq -nc --arg t "$1" --arg s "${2:-dm1}" --arg c "${DM_REPO}" --arg cmd "${3:-ls}" \
+  '{hook_event_name:"PreToolUse",session_id:$s,tool_name:$t,tool_input:{command:$cmd},cwd:$c}'; }
+# dm_turn <n> [tool] [session] [env...]: one owner prompt, then n tool calls; prints their exit codes
+dm_turn() {
+  local n="$1" tool="${2:-Bash}" s="${3:-dm1}"; shift 3 2>/dev/null || shift $#
+  dm prompt "$(dm_prompt 'look at the failing test' "${s}")" "$@" >/dev/null
+  local i out=""
+  for ((i = 0; i < n; i++)); do out+="$(dm tool "$(dm_tool "${tool}" "${s}")" "$@" | tail -n1 | cut -d= -f2) "; done
+  echo "${out% }"
+}
+
+check "dispatch: PreToolUse is registered on the direct work tools only" "Bash|Read|Grep|Glob|Edit|MultiEdit|Write|NotebookEdit" \
+  "$(jq -r '[.hooks.PreToolUse[] | select(any(.hooks[]; .command | endswith("/hooks/dispatch-mode.sh tool"))) | .matcher] | join(",")' "${HOOKS_DIR}/hooks.json")"
+check "dispatch: SessionStart (every source) and UserPromptSubmit are registered" "1 1" \
+  "$(jq '[.hooks.SessionStart[] | select(has("matcher") | not) | .hooks[] | select(.command | endswith("/hooks/dispatch-mode.sh session"))] | length' "${HOOKS_DIR}/hooks.json") $(jq '[.hooks.UserPromptSubmit[].hooks[] | select(.command | endswith("/hooks/dispatch-mode.sh prompt"))] | length' "${HOOKS_DIR}/hooks.json")"
+check "dispatch: Codex gets the injection and the phrases but not the nudge" "0 1 1" \
+  "$(grep -c 'dispatch-mode.sh tool' "${HOOKS_DIR}/hooks.codex.json") $(grep -c 'dispatch-mode.sh session' "${HOOKS_DIR}/hooks.codex.json") $(grep -c 'dispatch-mode.sh prompt' "${HOOKS_DIR}/hooks.codex.json")"
+
+# Off: nothing printed, nothing refused.
+check "dispatch: off, session start prints nothing" "exit=0" "$(dm session "$(dm_start)")"
+check "dispatch: off, a prompt prints nothing" "exit=0" "$(dm prompt "$(dm_prompt 'hello')")"
+check "dispatch: off, ten direct calls all pass" "0 0 0 0 0 0 0 0 0 0" "$(dm_turn 10)"
+
+# On for the checkout: the rules are injected at start and after compaction; one nudge per owner turn.
+git -C "${DM_REPO}" config --local agents.dispatch first
+DM_OUT="$(dm session "$(dm_start)")"
+check "dispatch: on, session start injects the rules as SessionStart additionalContext" "SessionStart yes" \
+  "$(head -n1 <<< "${DM_OUT}" | jq -r '.hookSpecificOutput.hookEventName + " " + (if (.hookSpecificOutput.additionalContext | test("dispatch-first is on") and test("agents-core:ask") and test("Codex") and length < 10000) then "yes" else "no" end)')"
+check "dispatch: on, a prompt adds one line of context" "dispatch-first is on" \
+  "$(dm prompt "$(dm_prompt 'what broke')" | head -n1 | jq -r '.hookSpecificOutput.additionalContext' | cut -c1-20)"
+check "dispatch: on, the 7th direct call is refused once, later calls pass" "0 0 0 0 0 0 2 0 0 0" "$(dm_turn 10)"
+check "dispatch: the next owner turn resets the count" "0 0 0 0 0 0 2 0" "$(dm_turn 8 Read)"
+dm prompt "$(dm_prompt 'next')" >/dev/null
+for _ in 1 2 3 4 5 6; do dm tool "$(dm_tool Grep)" >/dev/null; done
+DM_OUT="$(dm tool "$(dm_tool Edit)")"
+check "dispatch: the refusal names the choice: dispatch the rest or continue directly" "exit=2 1 1" \
+  "$(tail -n1 <<< "${DM_OUT}") $(grep -c 'background subagent' <<< "${DM_OUT}") $(grep -c 'continue directly' <<< "${DM_OUT}")"
+for t in Agent SendMessage TaskStop AskUserQuestion Skill Task; do
+  check "dispatch: ${t} is never counted" "0 0 0 0 0 0 0 0" "$(dm_turn 8 "${t}")"
+done
+dm prompt "$(dm_prompt 'status')" >/dev/null
+DM_CODES=""; for _ in 1 2 3 4 5 6 7 8; do DM_CODES+="$(dm tool "$(dm_tool Bash dm1 'at task status')" | tail -n1) "; done
+check "dispatch: a plain at command is not counted" "exit=0 exit=0 exit=0 exit=0 exit=0 exit=0 exit=0 exit=0 " "${DM_CODES}"
+dm prompt "$(dm_prompt 'status')" >/dev/null
+DM_CODES=""; for _ in 1 2 3 4 5 6 7; do DM_CODES+="$(dm tool "$(dm_tool Bash dm1 'at task status; cat big.log')" | tail -n1) "; done
+check "dispatch: an at command chained with other work is counted" "exit=0 exit=0 exit=0 exit=0 exit=0 exit=0 exit=2 " "${DM_CODES}"
+
+# Skips: subagents, supervised and peer sessions, headless runs, an armed run guard.
+dm prompt "$(dm_prompt 'x' dm-sub)" >/dev/null
+DM_CODES=""; for _ in 1 2 3 4 5 6 7 8; do DM_CODES+="$(dm tool "$(dm_tool Bash dm-sub | jq -c '.agent_id="a1" | .agent_type="general-purpose"')" | tail -n1) "; done
+check "dispatch: a subagent's calls are neither counted nor refused" "exit=0 exit=0 exit=0 exit=0 exit=0 exit=0 exit=0 exit=0 no" \
+  "${DM_CODES}$([ -e "${DM_DIR}/dm-sub.count" ] && echo yes || echo no)"
+dm prompt "$(dm_prompt 'x' dm-nest)" >/dev/null
+DM_CODES=""; for _ in 1 2 3 4 5 6 7; do DM_CODES+="$(dm tool "$(dm_tool Bash dm-nest | jq -c '.tool_input.agent_id="a1" | .agent_type="x"')" | tail -n1) "; done
+check "dispatch: agent_type or a nested agent_id does not make a subagent" "exit=0 exit=0 exit=0 exit=0 exit=0 exit=0 exit=2 " "${DM_CODES}"
+check "dispatch: supervised session, no injection" "exit=0" "$(dm session "$(dm_start)" AGENTS_SUPERVISOR=p1)"
+check "dispatch: supervised session, no refusal" "0 0 0 0 0 0 0 0" "$(dm_turn 8 Bash dm1 AGENTS_SUPERVISOR=p1)"
+check "dispatch: peer session, no refusal" "0 0 0 0 0 0 0 0" "$(dm_turn 8 Bash dm1 AT_PEER_DEPTH=1)"
+check "dispatch: headless session, no injection" "exit=0" "$(dm session "$(dm_start)" CLAUDE_CODE_ENTRYPOINT=sdk-cli)"
+printf 'task\t%s\tDM-001\n' "${DM_REPO}" > "${DM_GUARD}/dm1"
+check "dispatch: an armed run guard silences the injection" "exit=0" "$(dm session "$(dm_start)")"
+check "dispatch: an armed run guard silences the nudge" "0 0 0 0 0 0 0 0" "$(dm_turn 8)"
+echo 'kind=DONE' > "${DM_GUARD}/dm1.status"
+check "dispatch: a finished run lets the nudge back" "0 0 0 0 0 0 2" "$(dm_turn 7)"
+rm -f "${DM_GUARD}/dm1" "${DM_GUARD}/dm1.status"
+
+# Typed phrases: whole prompt only; the session's choice wins over the checkout default.
+DM_OUT="$(dm prompt "$(dm_prompt 'dispatch off')")"
+check "dispatch: typed off is confirmed and recorded" "dispatch-first: off for this session off" \
+  "$(head -n1 <<< "${DM_OUT}" | jq -r .systemMessage) $(cat "${DM_DIR}/dm1")"
+check "dispatch: typed off wins over the checkout default at session start" "exit=0" "$(dm session "$(dm_start)")"
+check "dispatch: typed off wins over the checkout default for tools" "0 0 0 0 0 0 0 0" "$(dm_turn 8)"
+git -C "${DM_REPO}" config --local --unset agents.dispatch
+DM_OUT="$(dm prompt "$(dm_prompt $'  Dispatch   ON \n')")"
+check "dispatch: typed on (any case and spacing) is confirmed with the rules" "dispatch-first: on for this session yes on" \
+  "$(head -n1 <<< "${DM_OUT}" | jq -r '.systemMessage + " " + (if (.hookSpecificOutput.additionalContext | test("agents-core:dispatch-first")) then "yes" else "no" end)') $(cat "${DM_DIR}/dm1")"
+check "dispatch: typed on works in a checkout that is off" "0 0 0 0 0 0 2" "$(dm_turn 7)"
+for p in 'please dispatch on' $'dispatch on\nand fix it' '<task-notification>dispatch on' 'dispatch on now' 'dispatch'; do
+  rm -f "${DM_DIR}/dm-ph"
+  check "dispatch: '${p//$'\n'/\\n}' is not a phrase" "exit=0 no" \
+    "$(dm prompt "$(dm_prompt "${p}" dm-ph)") $([ -e "${DM_DIR}/dm-ph" ] && echo yes || echo no)"
+done
+check "dispatch: a supervised session records no phrase" "exit=0 on" \
+  "$(dm prompt "$(dm_prompt 'dispatch off')" AGENTS_SUPERVISOR=p1) $(cat "${DM_DIR}/dm1")"
+
+# Fail open.
+check "dispatch: a bad payload prints nothing" "exit=0" "$(dm tool 'not json')"
+check "dispatch: no session id prints nothing" "exit=0" "$(dm session '{"hook_event_name":"SessionStart"}')"
+check "dispatch: a session id with a path prints nothing" "exit=0" "$(dm session "$(dm_start '../x')")"
+check "dispatch: no jq prints nothing" "exit=0" "$(dm tool "$(dm_tool Bash)" PATH="${NONEXISTENT_PATH}")"
+check "dispatch: an unknown event prints nothing" "exit=0" "$(dm other "$(dm_tool Bash)")"
+git -C "${DM_REPO}" config --local agents.dispatch first
+chmod 500 "${DM_DIR}"
+check "dispatch: an unwritable state dir never refuses" "0 0 0 0 0 0 0 0" "$(dm_turn 8 Bash dm-ro)"
+chmod 700 "${DM_DIR}"
 
 # ---------------------------------------------------------------------------
 # Summary

@@ -946,8 +946,8 @@ class ScriptedProviders(unittest.TestCase):
                 receipt, = set(folder.glob("*.json")) - before
                 rec = json.loads(receipt.read_bytes())
                 self.assertEqual((rec["effective_model"], rec["effective_effort"], rec["cost_usd"]), (model, effort, cost))
-                self.assertEqual(rec["requested_model"], "opus" if mode == "single" and number != 2 else None)
-                self.assertIsNone(rec["requested_effort"])
+                policy = ("sonnet", "medium") if mode == "single" and number != 2 else (None, None)  # the reviewer role
+                self.assertEqual((rec["requested_model"], rec["requested_effort"]), policy)
                 self.assertEqual(self.log.read_text().count("claude -p reviewer"), number + 1)
 
     def test_peer_usage_excludes_uuid_in_reply_text(self):

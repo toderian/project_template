@@ -19,8 +19,8 @@ The phase loop, briefs, reviews, fix loop, run state and commit rules are those 
 `agents-core:execute-plan`. This skill decides only what runs together, where, and how it comes
 back together.
 
-Not for: a runtime without subagents (inline), a plan with fewer than two units runnable at once,
-or units whose files overlap. Those go to `agents-core:execute-plan` as they are.
+Not for: a runtime without subagents (inline), or a plan with fewer than two units runnable at once.
+Those go to `agents-core:execute-plan` as they are.
 
 The requesting thread dispatches and reconciles. Assign each checkout operation below to its
 execution worker. Implementers own scoped fixes and independent reviewers own verdicts. Only
@@ -34,21 +34,29 @@ and evidence. A missing worker reports its last checkpoint and parks the affecte
 A **unit** is a phase of one task, or a whole child task of a parent.
 
 - Phase edges: the `After:` line under the phase heading (`After: none`, `After: 1, 2`). A phase
-  without one depends on the phase before it.
+  without one depends on the phase before it. When a phase lacks `After:`, add the line to the task
+  file before the waves (execution mechanics, logged as in `agents-core:execute-plan` step 1):
+  `After: none` unless it needs an earlier phase's output to begin. `at task run` reads the same lines.
 - Child-task edges: `Blocked by`, plus the order the parent states.
-- Give each unit its scope fence (files and directories it may touch) from its checklist.
+- Give each unit its scope fence (files and directories it may touch) from its checklist. A fence
+  includes the generated files and seed copies its sources rebuild.
 
-Two units share a **wave** only when all three hold: neither depends on the other; their scope
-fences do not overlap; they do not need the same single-holder resource (a lab or device lock, a
-port, a database, a migration number, a lockfile or other generated file). When unsure, they do not.
+Compute the waves with `at task waves <TASK-ID>` (the parent's ID for children). Two units share a
+**wave** when neither needs the other's output to begin and they do not need the same single-holder
+resource (a lab or device lock, a port, a database, a migration number). Overlapping fences do not
+split a wave: they order the **merge** (step 4), lowest phase or task first. Record that order as
+`Note: merge order: phase 1 before phase 2 (both write <file>)`.
 
 At most **3 lanes per wave**: more lanes burn tokens in one burst and outrun your ability to
 adjudicate reviews. Extra units wait for the next wave. A child task with several phases is one lane
 that runs its phases in order.
 
-Record the result in the run state before any dispatch:
-`Note: wave 1: lane A = phase 2; lane B = phase 3; lane C = TASK-282`. If every wave has one lane,
-stop here and use `agents-core:execute-plan`.
+Record the result in the run state before any dispatch, and announce it to the owner in the
+same turn, without waiting for a reply: `Note: wave 1: lane A = phase 2; lane B = phase 3; lane C =
+TASK-282`. Each later status names the lanes running. If every wave has one lane, write
+`Note: wave plan: serial (<reason>)`, then stop here and use `agents-core:execute-plan`. Dispatch
+every unit of the current wave in one turn (step 3); a unit held back while a lane is free needs a
+`Decision: sequential — <reason>` line.
 
 ### 2. Open the run on the integration checkout
 
@@ -88,8 +96,8 @@ In the integration checkout, one lane at a time, lowest phase or task id first:
 
 1. `git merge --no-ff <lane branch>`. A merge, not a rebase or squash: the SHAs in the run state stay
    valid.
-2. On a conflict: have the integration worker resolve it only when both sides are additive (two entries in a list or
-   registry). Otherwise abort the merge and dispatch a fresh implementer in that lane to rebuild its
+2. On a conflict (expected for lanes whose fences overlap, merged in the recorded merge order): have
+   the integration worker resolve it only when both sides are additive (two entries in a list or registry). Otherwise abort the merge and dispatch a fresh implementer in that lane to rebuild its
    change on the integration branch's current commit; its diff is reviewed again.
 3. Run the full checks after **each** merge, so a failure names its lane. Fix it in that lane's
    scope before the next merge.
@@ -118,7 +126,8 @@ on the integration branch. For a parent task, each child closes out on its own, 
 
 ## Quality bar
 
-- Every unit in a wave passed all three independence tests, and the waves are in the run state.
+- Every unit in a wave passed both start tests, the waves and merge order are in the run state, and
+  every unit held back from a free lane has a `Decision: sequential` line.
 - Bookkeeping exists only in the integration checkout; lane commits hold code only.
 - The checks ran after each merge; the integrated diff of every wave was reviewed.
 - No lane worktree or branch outlives its merge, except a parked lane's, which is noted.

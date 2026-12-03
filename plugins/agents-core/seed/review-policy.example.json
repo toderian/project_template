@@ -1,7 +1,7 @@
 {
   "version": 1,
   "gates": {
-    "phase": {"fix_cap": 2},
+    "phase": {"fix_cap": 2, "repair_ceiling": 4},
     "final": {"perspectives": ["spec", "quality"], "providers": ["codex"], "separate_native": true},
     "closeout": {"perspectives": ["blind"]}
   },

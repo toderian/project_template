@@ -25,7 +25,10 @@ docs/tasks_manager/_runs/<TASK-ID>/
   phase-N/review-spec.md   large mode, a phase that is not small: reviewer reply, Stage: spec (reviewers are read-only)
   phase-N/review-quality.md large mode, a phase that is not small: reviewer reply, Stage: quality
   phase-N/review-security.md security-auditor reply, only when the phase touched auth, input parsing, secrets or an external boundary
-  phase-N/findings-R.md    numbered open findings handed to fix round R
+  phase-N/findings-R.md    numbered blocking findings handed to fix round R
+  phase-N/followups.md     findings that do not block (not critical, or origin adjacent / pre-existing); filed as
+                           tasks or inbox ideas at closeout, never fixed mid-run. final/followups.md: the same for
+                           the final review
   phase-N/re-review-R[-security].md scoped re-review reply after fix round R (findings and fix diff only)
   validation.md            optional spec-validator run over all acceptance criteria (step 6)
   size.md                  at task size <TASK-ID> --final: the whole run's size, the PR-size input
@@ -47,8 +50,8 @@ Written by `at task run-state init`, validated by `at task run-state check`, edi
 task: EGM-012
 task_file: docs/tasks_manager/_todos/EGM-012-F_example.md
 runtime: claude | codex | inline
-mode: small | large
-mode_reason: 3 phases
+mode: small | normal | risky
+mode_reason: Design section
 base_rev: a1b2c3d
 branch: master
 work_mode: default-branch | same-branch | task-branch | read-only | ask
@@ -76,12 +79,14 @@ Note: e2e is N/A for this repo (no browser harness); recorded in the task file
 Rules the validator enforces:
 
 - Frontmatter keys: `task`, `task_file`, `runtime`, `base_rev`, `branch`, `work_mode`, `autonomy`,
-  `current_phase`, `updated`. `runtime` is `claude`, `codex` or `inline`. `mode` (`small` | `large`)
-  and `mode_reason` are written by the execution worker; a file without them is a large run.
+  `current_phase`, `updated`. `runtime` is `claude`, `codex` or `inline`. `mode` (the review tier: `small` |
+  `normal` | `risky`; `large` is the old name of `risky`) and `mode_reason` are written by the execution
+  worker; a hand-run file without them is a large run.
 - `code_repo` (optional, path relative to this checkout or absolute) names the checkout that holds the
   code diff when it is not the one holding `_runs/`. `at task run-state check <TASK-ID> --final` (run at
   the end, before closeout) fails when a row is `committed`, `final-review-peer.md` is missing and
-  `git config agents.peerRequired` is true in that checkout. Without `--final` the check never asks for it.
+  `git config agents.peerRequired` is true in that checkout (`warn` and unset never fail it). Without
+  `--final` the check never asks for it.
 - One table row per `#### Phase` heading in the task file, numbered like the ledger's `n/m`.
 - `Status` is one of `pending | implementing | reviewing | fixing | committed | blocked | parked`.
 - `Spec`, `Quality`, `Security` cells are `—` (not run yet), `n/a`, `PASS` or `FAIL`. A `Stage: both`
@@ -90,11 +95,14 @@ Rules the validator enforces:
 - Free lines after the table start with `Phase N:`, `Ruling:`, `Decision:`, `Interface:`, `Note:`, or
   one of the merge lines below. Nothing else. `Ruling:` closes a review finding; `Decision:` records a choice you made where you
   would otherwise have asked the owner (`<question> — <chosen> — why: … — cost if wrong: …`).
+  A dropped step (step 5.12, [revalidate.md](revalidate.md)) uses the same shape:
+  `Decision: drop <step> — dropped — why: <outcome> covered by <evidence> — cost if wrong: …`.
 - Parked rows: a `Note: parked: <question>` (or the driver's `Note: parked phase N: <why>`) may carry its class
   as the first word after the colon: `Note: parked: decide: <question>` is a decision the run's autonomy level lets
   it take, `Note: parked: owner-only: <item>` one only the owner takes; the phase form is
   `Note: parked phase N: decide: <why>`. A phase parked at its repair cap is `decide` (the coordinator or the
-  supervisor can extend it). At level `decide` or `full` the run guard refuses `Run: BLOCKED owner-only: …` while a
+  supervisor can extend it) while its blocking findings shrink and the cap is under the repair ceiling, else
+  `owner-only`. At level `decide` or `full` the run guard refuses `Run: BLOCKED owner-only: …` while a
   `decide` park is open (its row, or with no phase any row, `parked` or `blocked`): decide those first. A note with
   no class reads as before.
 - Merge lines: `PR: <url>` (written when you open a PR, hub PRs included; `at pr merge` merges only a
@@ -248,7 +256,7 @@ For a coordinator-armed standalone plan, the execution worker appends the output
 
 ## Scripted driver
 
-`at task run <TASK-ID>... [--harness claude|codex] [--mode small|large|auto] [--phase N] [--check CMD]... [--security]
+`at task run <TASK-ID>... [--harness claude|codex|oc-glm] [--mode small|normal|risky|auto] [--phase N] [--check CMD]... [--security]
 [--model M] [--strong-model M] [--effort E] [--strong-effort E] [--max-rounds 3] [--timeout 1800] [--budget-usd 5] [--no-commit]
 [--no-final-review] [--lanes N] [--retry-blocked] [--at-review-cap park|continue] [--force-unlock] [--dry-run]` executes this loop without an orchestrating session: it writes the same files, one
 process per dispatch, and commits each phase (`feat: <ID> phase N — <title>`), leaving `state.md`
@@ -278,15 +286,28 @@ The binding applies to this driver's managed role dispatches for one serial task
 
 Differences from the skill:
 
-- `--mode auto` (default) picks large on ≥ 3 phases, `--security`, multiple repos, a Design section,
-  or orchestrated execution. Every phase uses an implementation worker. Small mode uses one combined
-  phase reviewer. Large mode uses spec and quality perspectives. Final uses an anchored reviewer
-  (the enabled peer when available) and, in large mode, a separate unanchored reviewer. Every scripted run includes a final review of all task-wide acceptance criteria. Project policy can add
+- `--mode` is the review tier. `auto` (default) picks `risky` on `--security`, a Design section or
+  `Execution: orchestrated`, else `normal`; `large` is the old name of `risky`. Every phase uses an
+  implementation worker. `small` and `normal` use one combined phase reviewer; `normal` adds the security
+  reviewer when a changed path looks security-relevant. `risky` uses spec and quality perspectives. A phase
+  diff over 40 paths gets a split-or-freeze note. Final uses an anchored reviewer
+  (the enabled peer when available) and, in the `risky` tier, a separate unanchored reviewer. A tier never
+  waives a perspective or provider the review policy requires. Every scripted run includes a final review of all task-wide acceptance criteria. Project policy can add
   security, simplicity, independent acceptance and provider requirements. Check effective policy
   and available evidence with `--dry-run`.
 - `--check` supplies required executable checks. The execution worker runs them. `--security` adds
   an initial security review. Repairs use outstanding findings and the actual repair diff, reopening
   affected perspectives. A larger mode preserves the consumed repair budget.
+- Only blocking findings reach a repair (`agents-core:subagent-protocol` §"Fix loop"). The rest are written to
+  `phase-N/followups.md` and `final/followups.md`, and a phase accepted after repairs or with follow-ups gets
+  `Decision: phase N accepted — blocking 4→1→0; follow-ups 2 in <run>/phase-N/followups.md` in `state.md`.
+- `--harness oc-glm` is an opt-in implementer backend (GLM through a local `oc-glm` OpenCode wrapper).
+  Implementers try it first; every review, and every other role, stays on the native harness (claude if on
+  `PATH`, else codex). A failed GLM dispatch falls back to the native implementer with a
+  `Decision: implementer falls back from oc-glm to <harness>: <reason>` line, and reruns of that dispatch go
+  native. A rate or quota error starts a one-hour cooldown for the repository, during which every GLM dispatch
+  falls back. A GLM reply never reviews a gate and never stamps. With the binary missing the run goes
+  native. Its brief names targeted checks only: a GLM implementer never runs the full test suite.
 - At the repair cap the worker preserves findings and edits. The objective ledger records consumed
   allowance across invocations and continuations (see “Scripted resume and objective budgets”). In an `Execution: unattended` task
   (a comma-separated cell: `orchestrated, unattended` counts, `not unattended` does not) pass
@@ -379,7 +400,8 @@ Differences from the skill:
   wins over `4`.
 - `--model` / `--effort` apply to implementers; `--strong-model` / `--strong-effort` to reviewers,
   final reviews and the fix round after two failed ones (each defaults to its routine value; the
-  routine model defaults to `opus` under Claude, never the owner's default, and to `gpt-6-sol` under Codex). Effort is passed as the harness names it. The execution-log
+  routine values default to `at models resolve implementer --provider <harness>`, the strong ones to
+  `at models resolve escalation --provider <harness>`, never the owner's default). Effort is passed as the harness names it. The execution-log
   headings record what was set: `(at task run, claude, model sonnet/opus, effort medium/high)`.
 - `driver.log` in the run directory records each dispatch’s CLI settings, exit status, recognized failure category and provider-reported cost. Prompts and raw subprocess stderr stay outside portable logs.
 - Every dispatch is bounded: `--timeout` kills a silent process and marks the row `blocked`;
@@ -438,8 +460,25 @@ extension for an already pinned run or a mixed-purpose repository.
 {"version":1,"gates":{"final":{"fix_cap":2}}}
 ```
 
-An exhausted retry reproduces its blocker. The execution worker can record a finite, authorized
-extension naming the gate, owner and reason, then run `at task run ID --retry-blocked`. For example:
+Each review round records its blocking-finding count in the objective record (`blocking_history` of the gate,
+beside its `ceiling`), so the trail survives resume: `4→1→0` reads "4 after the first review, then 1, then 0".
+The repair ceiling is how far a gate may be extended without the owner: 5 repairs for a phase and 3 for the
+final review, or the smallest `repair_ceiling` a committed review policy sets for the gate.
+
+At the cap the driver prints the next step. While the last round left strictly fewer blocking findings and
+the allowance is under the ceiling, the row is parked as `decide` and a supervisor at level `decide` or `full`
+extends it; the command refuses a supervisor at level `strict`, a count that is not shrinking and a total past
+the ceiling, and prints the `Decision:` line it records:
+
+```bash
+at task objective extend AUTH-007 --gate phase-2 --extra 1 --authorized-by supervisor:<profile> --reason 'blocking 4→1'
+# Decision: phase-2 extended by 1 repair(s) by supervisor:<profile> — blocking 4→1; ceiling 5
+```
+
+A coordinator without a supervisor applies the same two conditions itself, names itself in `--authorized-by`
+and writes the `Decision:` line in `state.md`. Otherwise the row is parked as `owner-only`: an exhausted retry
+reproduces its blocker, and only an owner-authorized, finite extension naming the gate, owner and reason funds
+another repair. Then run `at task run ID --retry-blocked`. For example:
 
 ```bash
 at task objective extend AUTH-007 --gate phase-2 --extra 1 --authorized-by owner --reason 'Changed parser design approved'

@@ -89,10 +89,16 @@ Add `## Completion harvest` (after the execution log) with every row filled:
 | Area updates | docs/areas/... or None |
 | Follow-ups | I-NNN... or None |
 | Notable decisions/deviations | short note or None, including spec status changes or skipped spec reconciliation |
+| Dropped steps | <step> — <evidence> (one per `[~] Dropped:` item), or None |
 ```
 
 Use explicit `None` rows when there is nothing to harvest. If a follow-up is needed, capture it with
-`agents-tasks:capture-idea` first and list the `I-NNN`.
+`agents-tasks:capture-idea` first and list the `I-NNN`. A run's non-blocking review findings wait in
+`_runs/<TASK-ID>/phase-N/followups.md` and `final/followups.md` (`at task report <TASK-ID>` counts them):
+file each one that still holds as a task (`agents-tasks:add-task`) or an inbox idea, drop one that no
+longer holds with a one-line reason in the execution log, and list the ids in `Follow-ups`. A dropped step listed there needs its
+`Decision: drop` line and a `dropped-covered` result from `agents-tasks:verify-task`; one without
+either is not dropped, and the task stays open until it runs.
 
 ### 6. Write the completion summary
 

@@ -22,8 +22,9 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
 
 1. Copy `assets/profile.json` and fill it: repos, resources (`name`, default `minutes`, `auto`, and `scripts`: the
    lab wrapper scripts of that resource as absolute paths), session `cap` and `land` mode, and `local` (below).
-   Cost keys: `worker_model` is passed as `--model` when a worker starts; unset means `opus` (standard window), and
-   `inherit` means claude's own default, which may be a top-tier or 1M-context model. Optional: `reviewer_model`
+   Cost keys: `worker_model` is passed as `--model` when a worker starts; unset means the `coordinator` model
+   of the plugin's model policy (`at models show`; a repo override does not apply here), and `inherit` means
+   claude's own default, which may be a top-tier or 1M-context model. Optional: `reviewer_model`
    (the worker's start prompt tells it to dispatch reviewers with it) and
    `token_budget_per_task` (input-equivalent tokens: input 1, cache write 1.25, cache read 0.1, output 5; past it the
    watcher tells the worker to park instead of starting more review rounds and notifies you once).
@@ -42,8 +43,9 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
    `/bin/bash <path>/sup-guard.sh` as its PreToolUse hook, and that `tables.json` holds only the operator's `at sup op`
    rule, `at lease list` and an empty adviser table: the supervisor's own commands are the guard's built-in table
    (`DEFAULT_MAIN` in `sup_guard.py`), which the file cannot override.
-4. Prepare the tasks with `agents-tasks:prepare-pack`. Then `at sup pack <name> <TASK>... [--parallel]
-   [--branch <slug>=<branch>]...` for each pack, `at sup ready --pack <name>` (prints `ready`, or one line per problem
+4. Prepare the tasks with `agents-tasks:prepare-pack`. Then `at sup pack <name> <TASK>... [--serial]
+   [--branch <slug>=<branch>]...` for each pack (parallel by default: the watcher starts every ready task up to the
+   cap; `--serial` runs one at a time), `at sup ready --pack <name>` (prints `ready`, or one line per problem
    and exits 3), then `at sup start-pack <name>`, which runs the same check and refuses on a problem.
    - A task with code in a sibling repo needs `--branch` for that repo's slug. `start-pack` makes the branch off the
      repo's integration branch and a pack worktree `<checkout>-<pack>`, and records its tip. Tasks that share a pack
@@ -133,7 +135,9 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
   original `maintenance final hold <identity>` question with `--blocking` and its question ID.
   Standing instructions and decision grants are separate. Repository permissions and required checks still apply.
 - Grant or deny a resource request (`at sup grant <TASK> <resource> [--minutes <n>]`, capped by config key
-  `grant_max_minutes`, default 120, and by `max_minutes`; `at sup deny <TASK> <resource> '<reason>'`). A grant of a resource another
+  `grant_max_minutes`, default 120, and by `max_minutes`; `at sup deny <TASK> <resource> '<reason>'`). Before a lab
+  grant it reads the step the lab serves: a `[~] Dropped:` step is denied, and a `Needed-if:` step is granted only when
+  the request's `--reason` says the condition holds. A grant of a resource another
   task holds is queued: the worker stays waiting and the watcher wakes it on the release (a busy resource is never a reason to deny; a deny reaches the worker at once);
   escalate a reserved decision with `at sup escalate '<text>' [--task <TASK>] [--blocking]` (with `--q <Q-id>` it marks
   that worker question for the owner instead of adding an entry: one entry per question). When every live worker waits on

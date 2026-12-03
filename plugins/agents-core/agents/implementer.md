@@ -1,7 +1,8 @@
 ---
 name: implementer
 description: Implements a single task slice from a plan. Use when dispatching focused implementation work to a subagent.
-model: opus
+model: sonnet
+effort: medium
 tools:
   - Read
   - Edit

@@ -735,18 +735,28 @@ def pack_warnings(profile: str, pack: dict, hub: Path | None) -> list[str]:
                 continue
             if not re.search(words, block, re.I):
                 missing.setdefault(label, []).append(t)
-    return [f"warning: {', '.join(ids)}: `Defaults:` has no line for {label}; ask it (agents-core:unattended-run step 3)"
-            for label, ids in missing.items()]
+    out = [f"warning: {', '.join(ids)}: `Defaults:` has no line for {label}; ask it (agents-core:unattended-run step 3)"
+           for label, ids in missing.items()]
+    _brief()  # puts the task-ledger scripts on sys.path
+    import task_waves  # the wave plan a multi-phase task states (todo-convention.md §"Planning parallel work")
+    for t in pack["tasks"] if hub else ():
+        found = sorted((hub / TODOS).glob(f"{t}-*.md"))
+        if found and not sw._landed(profile, t, hub):
+            try:
+                out += [f"warning: {t}: {w}" for w in task_waves.problems(found[0].read_text(encoding="utf-8"))]
+            except (OSError, ValueError):
+                continue
+    return out
 
 
 def pack_grants(profile: str, pack: dict, hub: Path | None) -> list[str]:
     """`grants:` lines for playback: the autonomy level and the merge grant the pack runs with (grants.effective, task
-    over pack over profile), then one line per task whose own grant differs. Nothing set prints nothing (strict, no
-    merge); unreadable reads strict, no merge."""
+    over pack over profile), then one line per task whose own grant differs. Nothing set prints nothing (the default:
+    decide, as grants.level() reads an open pack's tasks, and no merge); unreadable reads strict, no merge."""
     import grants
 
     def shown(eff: dict) -> tuple[str, str]:
-        lvl = eff["level"] if eff.get("level") in grants.LEVELS else "strict"
+        lvl = eff["level"] if eff.get("level") in grants.LEVELS else "decide"  # a pack's tasks are owner-started
         return lvl, "allowed" if eff.get("merge") is True else "not granted"
 
     def line(who: str, eff: dict) -> str:

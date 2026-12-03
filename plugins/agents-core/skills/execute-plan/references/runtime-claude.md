@@ -31,17 +31,19 @@ in a new session, ignore the stored id and dispatch fresh; `state.md` is the sou
 
 ## Model hints
 
-Set the model and the effort on the spawn itself; both outrank the card. The shipped Claude cards default to Opus,
-whatever model your own session runs. Never pass `inherit` and never pick "the strongest available": the
-orchestrating session may run a top-tier model (Fable) that is reserved for it.
+Set the model and the effort on the spawn itself; both outrank the card. Take both from the model policy:
+`at models show` lists every role, `at models resolve <role> [--variant V]` prints one (the plugin's
+`model-policy.json`, overridden by the repo's `.agents/model-policy.json`). The shipped Claude cards carry the
+policy's `model:` and `effort:` for their role, whatever model your own session runs. Never pass `inherit` and
+never pick "the strongest available": the orchestrating session may run a top-tier model that is reserved for it.
 
-| Dispatch | Model | Effort |
-|---|---|---|
-| implementer, rounds 1–2 | Opus (the card default) — the brief carries the decisions; Sonnet for a mechanical phase | medium |
-| implementer, round 3 and final fix wave | Opus | high |
-| phase reviewers, scoped re-review | Opus | high |
-| plan-critic, final reviewers, security-auditor | Opus | highest available |
-| a hard planning or architecture decision the plan left open | Fable, set explicitly on that one dispatch | highest available |
+| Dispatch | Role to resolve |
+|---|---|
+| implementer, rounds 1–2 | `implementer` (`--variant budget` for a mechanical phase, `--variant risky` for a risky one) |
+| implementer, round 3 and final fix wave | `escalation` |
+| phase reviewers, scoped re-review | `reviewer` |
+| final reviewers | `final-reviewer` |
+| plan-critic, security-auditor | `plan-critic`, `security-auditor` |
 
 ## Isolation
 

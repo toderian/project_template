@@ -6,7 +6,8 @@ blind spots; the peer does not. It adds to the native review, it never replaces 
 
 ## When
 
-Only when `at peer status` exits 0 (the checkout opted in and the other CLI is installed), and only:
+Only when `at peer status` exits 0 (the checkout opted in and the peer CLI is installed; `self-peer` on
+that line means the calling CLI is the only one listed, §"Setup and limits"), and only:
 
 - at the gates the workflow skills name: the final review of every run that ends with code commits,
   task verification (`agents-tasks:verify-task`) of every task, the architecture review of a large
@@ -29,7 +30,7 @@ For a standalone second opinion, the caller can run the same command under its o
 
    ```bash
    at peer run --from <claude|codex> --role <reviewer|plan-critic|security-auditor> \
-     --brief <brief file> --out <reply file> [--model <model>] [--effort <level>] [--rerun]
+     --brief <brief file> --out <reply file> [--model <model>] [--effort <level>] [--rerun] [--advisory]
    ```
 
    The worker keeps the peer process attached or tracks it with its harness until it exits. A
@@ -38,10 +39,9 @@ For a standalone second opinion, the caller can run the same command under its o
    unless the client demonstrates a wake that reaches the requesting session.
 
    `--from` is the CLI you run in. Claude Code is detected without it; Codex is not.
-   `--model` and `--effort` are yours to choose per call, by the same rule as any dispatch
-   (strongest model and high effort for architecture and final review, less for a narrow
-   question). Both use the peer CLI's own names; without them the checkout's defaults apply, then
-   the CLI's own.
+   `--model` and `--effort` are yours to choose per call, in the peer CLI's own names. Without
+   them the checkout's defaults apply, then the model policy for that role and CLI
+   (`at models resolve <role> --provider <cli>`).
 3. The worker returns the summary line and saved reply path:
    `peer codex (reviewer): FAIL, 3 finding(s), 1 critical -> <reply file>`.
    Findings count as `[C]`/`[I]`/`[M]` or `[P1]`/`[P2]`/`[P3]` (critical/important/minor) numbered lines.
@@ -58,7 +58,7 @@ file-only reviewer requests.
 | Code | Meaning | What you do |
 |---|---|---|
 | 0 | A reply was saved, whatever its verdict (the stamp rules are below the table) | Weigh it, below |
-| 3 | No peer available; one reason line on stdout | Not required: record `Note: peer check unavailable: <reason>`, name it in the report to the owner at a final or task-end review, and go on. Never wait or retry in a loop |
+| 3 | No peer available; the reason is the last line on stdout. In `warn` mode a `WARN:` line precedes it | Not required: record `Note: peer check unavailable: <reason>`, name it in the report to the owner at a final or task-end review, and go on. Never wait or retry in a loop |
 | 3, checkout is `required` (a `BLOCKED:` line follows) | Same, but the gate is BLOCKED | Stop at the gate. Fix the peer setup (CLI on PATH, login, `at peer enable` in the checkout that holds the code) and rerun; only the owner skips it, with `at peer disable` or a `Ruling:` in chat |
 | 4 | A reply was saved, but its `## Findings: N` header and the parsed finding lines disagree (`, count mismatch`) | Have the execution worker check the saved reply; no review stamp is written, so a required checkout cannot push until a clean run |
 | 5 | Required checkout: a `--rerun` after the push gate's first review and two re-runs; no peer was started | Stop and report to the owner (§"Push stamp in a required checkout") |
@@ -90,7 +90,7 @@ single final-review fix wave, decide what gets fixed. When the two disagree, the
   commit that lacks a confirmed fix. Only the owner unblocks it, with a `Ruling:` in chat and
   `at peer disable` for that push (a ruling writes no stamp).
 
-"Never blocks" holds only when the checkout did not opt into `--required`. A peer enabled in one
+"Never blocks" holds only when the checkout did not opt into `--required` (`warn` and `false` never block). A peer enabled in one
 checkout says nothing about another: the peer runs with cwd = the checkout that holds the code.
 
 ## Weighing the reply
@@ -131,7 +131,7 @@ choose it yourself, and never carry it to another run.
   edits), ask the owner whether to implement natively. Exit 6: the peer moved `HEAD`; stop, show the owner
   `git log <before>..<after>`, and change nothing until they rule.
 - Never start `codex exec` or `claude -p` by hand for this or any role: only `at peer run` applies the
-  model and Daybreak flags, the depth guard, the scope fence, the branch check and the cap.
+  model policy, the depth guard, the scope fence, the branch check and the cap.
 - Reviewers stay native, so the run gets two model families without a review peer. The usual review
   peer gates still apply when the checkout enabled them.
 
@@ -141,16 +141,25 @@ choose it yourself, and never carry it to another run.
   config); `at peer status` then prints `required`, and a pre-push hook denies a feature-branch push whose
   `HEAD` has no saved peer review (`at peer run --role reviewer` stamps the reviewed `HEAD` on exit 0).
   `at peer disable` clears both. Use it in every checkout that holds code a gate reviews.
+- **Modes:** `agents.peerRequired` is read as a string. `true` blocks, as above. `warn` reports a missing
+  peer review and refuses nothing: exit 3 prints a `WARN:` line and the push hook lets the push through.
+  `false`, `0`, `no` or `off` is silent. Unset means `warn` where the checkout lists a peer and off where
+  it lists none. Any other value blocks, so a typo never opens the gate.
+- **Self-peer:** when the calling CLI is the only one in `agents.peers`, a reviewer run uses a fresh
+  read-only session of that same CLI, and `at peer status` prints `self-peer`. It satisfies only the
+  generic `peer` provider; a provider a review policy names (`codex`, `claude`) still needs that CLI.
+- **Advisory peer:** `oc-glm` (GLM through OpenCode) may be listed in `agents.peers`, but a review never
+  picks it. `at peer run --advisory` runs it as an extra opinion on a read-only role: no gate, no stamp,
+  never `BLOCKED`. Its reply is saved with `advisory` on the `Peer:` line.
 - **Opt in per checkout:** `at peer enable codex` (or `claude`, or both). The setting is local git
   config (`agents.peers`), never committed. The peer's provider receives the brief and every file the
   peer reads, so enable it only where that is acceptable; `at peer disable` turns it off.
 - **Model and effort defaults:** `at peer enable codex:<model>:<effort>` stores them for that peer
   (`codex::high` sets an effort and no model); `--model` / `--effort` override them for one call.
-  A Codex peer runs on `gpt-6-sol` when no model is set, always under OpenAI's Daybreak Blue cyber
-  access program (`--cyber-access-program daybreak_blue`), so the account needs Daybreak access and
-  any model set must offer Blue: with `daybreak = true` in the Codex config, `gpt-6-astra` fails
-  before it starts. `at peer status` shows what a call would use, and the saved reply's `Peer:` line
-  records what was used.
+  What neither sets comes from the model policy (`at models resolve <role> --provider <cli>`; the plugin's
+  `model-policy.json`, overridden by the repo's `.agents/model-policy.json`). A Codex peer names a cyber
+  access program only when the policy sets `codex_cyber`; the shipped policy sets none. `at peer status`
+  shows what a call would use, and the saved reply's `Peer:` line records what was used.
 - **Calling from Codex:** the peer needs the network. A sandboxed shell command has none by default,
   so approve `at peer run` to run outside the sandbox, or set `network_access = true` under
   `[sandbox_workspace_write]` in the Codex config. Without it the call exits 3 with an API error.

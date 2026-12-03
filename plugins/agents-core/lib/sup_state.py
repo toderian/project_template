@@ -4,7 +4,7 @@ Directory: ${AGENTS_SUP_DIR:-${XDG_STATE_HOME:-~/.local/state}/agents-template/s
 
   config.json        {"cap": 3, "auto": ["full-suite"], "land": "auto"}   (all keys optional; also max_minutes,
                      grant_max_minutes (cap of `grant --minutes`, default 120), owner_remind_minutes (0 = off), grants)
-                     also, unset by default: worker_model (`--model` of a worker start; unset: opus, `inherit`: claude's default), reviewer_model (named in the
+                     also, unset by default: worker_model (`--model` of a worker start; unset: `at models resolve coordinator`, `inherit`: claude's default), reviewer_model (named in the
                      worker's start prompt), token_budget_per_task (ieq; the watcher's park note past it),
                      context_budget (tokens of context, default 150000, 0 = off; the watcher's handoff note past it),
                      max_handoffs (fresh sessions per task after a handoff, default 5), ask_busy_minutes (default 30, 0 = off;

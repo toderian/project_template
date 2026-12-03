@@ -124,6 +124,16 @@ class TaskSize(unittest.TestCase):
         self.assertEqual(task_size.measure(tmp, base).flagged(), [])
         (tmp / "src/e.py").write_text("e\n" * 80)           # code net +199 → 2x = 398 < 399: fires
         self.assertEqual(task_size.measure(tmp, base).flagged(), ["test+fixture net +399 > 2x code net +199"])
+    def test_non_ascii_paths_are_measured_not_binary(self):
+        tmp, base = repo()
+        (tmp / "src/café.py").write_text("\n".join(f"c{i}" for i in range(130)) + "\n")   # untracked, git would C-quote it
+        g = lambda *a: subprocess.run(["git", "-C", str(tmp), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        (tmp / "src/naïve.py").write_text("n\n"); g("add", "src/naïve.py"); g("commit", "-q", "-m", "tracked")
+        (tmp / "src/naïve.py").write_text("n\n" * 61)                                       # tracked, +60
+        files = {f.path: f for f in task_size.measure(tmp, base).files}
+        self.assertEqual((files["src/café.py"].kind, files["src/café.py"].net), ("code", 130))
+        self.assertEqual((files["src/naïve.py"].before, files["src/naïve.py"].after), (0, 61))
+        self.assertIn("café.py (new, 130)", task_size.measure(tmp, base).flagged())
     def test_colocated_tests_mocks_and_snapshots_are_classified(self):
         k = lambda path: task_size.FileSize(path, 0, 10, 10, 0).kind
         for path in ("src/foo.test.ts", "src/foo.spec.tsx", "pkg/test_x.py", "pkg/x_test.go", "src/__snapshots__/a.snap",

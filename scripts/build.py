@@ -7,6 +7,7 @@ Generated:         .claude-plugin/marketplace.json, .agents/plugins/marketplace.
                    plugins/*/.codex-plugin/plugin.json, plugins/*/hooks/hooks.codex.json,
                    plugins/*/codex/agents/*.toml,
                    plugins/*/skills/*/agents/openai.yaml for explicit-only skills
+Checked:           plugins/agents-core/agents/*.md `model:`/`effort:` against plugins/agents-core/model-policy.json
 Usage: python3 scripts/build.py [--check]
 """
 from __future__ import annotations
@@ -74,9 +75,10 @@ def render_codex_hooks(claude_hooks: dict) -> dict:
     hooks = json.loads(text)
     hooks["hooks"] = {k: v for k, v in hooks.get("hooks", {}).items() if k in CODEX_HOOK_EVENTS}
     # Claude supplies per-call agent_id; Codex workers may share their parent's
-    # session_id and do not have this actor contract.
+    # session_id and do not have this actor contract. Both main-thread-only checks stay Claude only.
+    claude_only = ('"${PLUGIN_ROOT}"/hooks/coordinator-tools.sh', '"${PLUGIN_ROOT}"/hooks/dispatch-mode.sh tool')
     for group in hooks["hooks"].get("PreToolUse", []):
-        group["hooks"] = [hook for hook in group["hooks"] if hook.get("command") != '"${PLUGIN_ROOT}"/hooks/coordinator-tools.sh']
+        group["hooks"] = [hook for hook in group["hooks"] if hook.get("command") not in claude_only]
     if "PreToolUse" in hooks["hooks"]:
         hooks["hooks"]["PreToolUse"] = [group for group in hooks["hooks"]["PreToolUse"] if group["hooks"]]
     for group in hooks["hooks"].get("Stop", []):
@@ -196,9 +198,36 @@ def targets(plugins: list[dict]) -> dict[Path, str]:
                 t[target] = render_codex_skill_policy(skill, metadata)
     return t
 
+def card_model_errors(core: Path = PLUGINS_DIR / "agents-core") -> list[str]:
+    """Each agent card's `model:` and `effort:` must equal the claude resolution of its role in the plugin's
+    model-policy.json (the policy is the source; a card is checked, never generated)."""
+    sys.path.insert(0, str(core / "lib"))
+    import model_policy
+    policy = model_policy.load(None, core / "model-policy.json")
+    errors = []
+    for md in sorted((core / "agents").glob("*.md")):
+        name = md.relative_to(ROOT) if md.is_relative_to(ROOT) else md
+        fm = re.match(r"---\n(.*?)\n---", md.read_text(), re.S).group(1)
+        try:
+            want = model_policy.resolve(md.stem, "claude", policy=policy)
+        except model_policy.PolicyError as exc:
+            errors.append(f"{name}: {exc}")
+            continue
+        for key in ("model", "effort"):
+            got = re.search(rf"^{key}:\s*(.+)$", fm, re.M)
+            if (got.group(1).strip() if got else None) != want[key]:
+                errors.append(f"{name}: {key}: {got.group(1).strip() if got else '(none)'}, "
+                              f"but model-policy.json resolves {md.stem} to {want[key]}")
+    return errors
+
 def main(argv: list[str]) -> int:
     check = "--check" in argv
     plugins = load_plugins()
+    card_errors = card_model_errors()
+    if card_errors:
+        for line in card_errors:
+            print(f"POLICY {line}", file=sys.stderr)
+        return 1
     generated = targets(plugins)
     expected_skill_policies = {
         path for path in generated if path.name == SKILL_POLICY_NAME and path.parent.name == "agents"

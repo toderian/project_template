@@ -254,7 +254,8 @@ COST_KEYS = ("worker_model", "reviewer_model", "token_budget_per_task", "context
 
 
 def _cost_keys(spec: dict) -> dict:
-    """The profile's model and budget keys for config, each None when absent (unset: workers run opus, no budget, a
+    """The profile's model and budget keys for config, each None when absent (unset: workers run the model policy's
+    coordinator model, `at models resolve coordinator`; no budget, a
     context budget of sup_watch.CONTEXT_BUDGET). ValueError on a model that is not a model name, a budget that is not a
     positive integer, or a context_budget that is not a non-negative integer (0 = off)."""
     import sup_workers

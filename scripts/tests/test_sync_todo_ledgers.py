@@ -124,7 +124,58 @@ class Ledger(unittest.TestCase):
         (tmp / "docs/tasks_manager/_runs/TST-099").mkdir()
         p = subprocess.run(["python3", str(SCRIPT), "--root", str(tmp), "--check"], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr); self.assertIn("_runs/TST-099 has no matching task", p.stderr)
+    def test_dropped_step_counts_as_resolved(self):
+        tmp = pathlib.Path(tempfile.mkdtemp()); shutil.copytree(FIX / "ledger-minimal", tmp, dirs_exist_ok=True)
+        f = tmp / "docs/tasks_manager/_todos/TST-001-F_minimal-metadata-task.md"
+        f.write_text(f.read_text().replace("- [ ] Nothing to do", "- [~] Dropped: Nothing to do"))
+        p = subprocess.run(["python3", str(SCRIPT), "--root", str(tmp)], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        row = [l for l in (tmp / "docs/tasks_manager/_active.md").read_text().splitlines() if "TST-001" in l][0]
+        self.assertIn("| 1/1 |", row)
     def test_sync_writes_ledgers(self):
         p, tmp = run("ledger-minimal"); self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("TST-001", (tmp / "docs/tasks_manager/_active.md").read_text())
+def phased(tmp, *phases, execution=""):
+    """Rewrite TST-001 of a ledger-minimal copy with one `#### ` phase per (files, after) pair (after None: no line)."""
+    f = tmp / "docs/tasks_manager/_todos/TST-001-F_minimal-metadata-task.md"
+    body = (execution + "\n\n" if execution else "") + "\n".join(
+        f"#### Phase {n}: p{n}\n\nFiles: {files}\n" + (f"After: {after}\n" if after is not None else "") + "\n- [ ] x\n"
+        for n, (files, after) in enumerate(phases, 1))
+    f.write_text(f.read_text().replace("#### Phase 1: Only phase\n\n- [ ] Nothing to do; this is fixture data\n", body))
+    return f.read_text()
+class Waves(unittest.TestCase):
+    def setUp(self):
+        import sys; sys.path.insert(0, str(SCRIPT.parent)); import task_waves; self.w = task_waves
+        self.tmp = pathlib.Path(tempfile.mkdtemp()); shutil.copytree(FIX / "ledger-minimal", self.tmp, dirs_exist_ok=True)
+    def check(self):
+        return subprocess.run(["python3", str(SCRIPT), "--root", str(self.tmp), "--check"], capture_output=True, text=True).stderr
+    def test_missing_execution_and_after_lines_warn(self):
+        phased(self.tmp, ("src/a.py", "none"), ("src/b.py", None))
+        err = self.check()
+        self.assertIn("phase(s) 2 have no `After:` line", err)
+        self.assertIn("no `Execution:` line under `### Phases` (computed: Execution: sequential", err)
+    def test_disjoint_fences_are_one_wave_and_a_matching_line_is_quiet(self):
+        line = "Execution: parallel (waves: 1: P1, P2, P3)"
+        text = phased(self.tmp, ("src/a.py", "none"), ("src/b.py", "none"), ("docs/c.md", "none"), execution=line)
+        self.assertEqual(self.w.phase_waves(text)["waves"], [[1, 2, 3]])
+        self.assertEqual(self.w.execution_line([[1, 2, 3]]), line)
+        self.assertNotIn("TST-001", self.check())
+        self.setUp(); phased(self.tmp, ("src/a.py", "none"), ("src/b.py", "1"), execution="Execution: parallel (waves: 1: P1, P2)")
+        self.assertIn("waves differ", self.check())
+    def test_a_shared_file_starts_in_the_same_wave_and_orders_the_merge(self):
+        text = phased(self.tmp, ("src/a.py, src/shared", "none"), ("src/shared/x.py", "none"), ("src/c.py", "2"))
+        info = self.w.phase_waves(text)
+        self.assertEqual(info["waves"], [[1, 2], [3]])
+        self.assertEqual(info["merge"], [(1, 2, "src/shared")])
+        out = subprocess.run(["python3", str(SCRIPT.parent / "task_brief.py"), "--root", str(self.tmp), "waves", "TST-001"],
+                             capture_output=True, text=True).stdout
+        self.assertIn("merge order: P1 before P2", out); self.assertIn("Execution: parallel (waves: 1: P1, P2; 2: P3)", out)
+    def test_a_parent_with_two_children_needs_the_line(self):
+        todos = self.tmp / "docs/tasks_manager/_todos"; src = (todos / "TST-001-F_minimal-metadata-task.md").read_text()
+        for n, blocked in ((5, ""), (6, "| Blocked by | TST-005 |\n")):
+            (todos / f"TST-00{n}-F_child.md").write_text(src.replace("TST-001", f"TST-00{n}").replace(
+                "| Source   | add-task             |\n", f"| Source   | add-task             |\n| Parent | TST-001 |\n{blocked}"))
+        err = self.check()
+        self.assertIn("TST-001-F_minimal-metadata-task.md': no `Execution:` line under `### Phases` (computed: Execution: sequential", err)
+        self.assertEqual(self.w.child_waves({"TST-005": [], "TST-006": ["TST-005"], "TST-007": []}), [["TST-005", "TST-007"], ["TST-006"]])
 if __name__ == "__main__": unittest.main()

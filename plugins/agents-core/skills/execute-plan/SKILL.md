@@ -19,15 +19,17 @@ The requesting thread coordinates every execute-task invocation, including a one
 resume, parallel run or closeout. It briefs workers, dispatches independent reviewers, reconciles
 their evidence, decides within the owner's grant and reports status. Pure questions can be answered directly.
 
-The steps below assign all repository actions to workers. An `implementer` edits and runs scoped
-checks. An `execution-worker` inspects the checkout, prepares briefs and diffs, persists reports,
-runs checks, updates state and performs authorized commits, integration and closeout. Give it
-one bounded assignment and one writable checkout at a time. Reviewers return their reports.
-Only the orchestrator dispatches another role. When an execution worker launches `at task run`,
-the driver owns its stages through completion or a documented stop. The parent waits for that
-worker and never also dispatches those stages. Workers report actions with their identity,
-checkout, gate, evidence paths and outstanding conditions. A missing worker returns one blocker
-and the last checkpoint. The parent never runs repository tools as a fallback.
+The steps below assign repository actions to workers, with one exception: the coordinator runs `at` itself,
+one plain command per call (no `;`, `|`, `&`, `$`, backtick, `<`, `>`, parenthesis, backslash or newline).
+Where a step has the execution worker run only an `at` command, you may run it; git, file reads and edits,
+tests and commits stay with workers. An `implementer` edits and runs scoped checks. An `execution-worker`
+inspects the checkout, prepares briefs and diffs, persists reports, runs checks, updates state and performs
+authorized commits, integration and closeout. Give it one bounded assignment and one writable checkout at a
+time. Reviewers return their reports. Only the orchestrator dispatches another role. When an execution worker
+launches `at task run`, the driver owns its stages through completion or a documented stop. The parent waits
+for that worker and never also dispatches those stages. Workers report actions with their identity, checkout,
+gate, evidence paths and outstanding conditions. A missing worker returns one blocker and the last
+checkpoint. The parent never runs other repository tools as a fallback.
 
 Resolve “execute this task”, “implement <TASK-ID>” and “go ahead” from the owner's request and
 the agreed work in context. The first dispatch goes to an execution worker to locate the task,
@@ -61,10 +63,11 @@ go on with the work that does not depend on it. Never loop on findings that do n
 ## Run to the end
 
 A run is finished when every row is `committed` and closeout is done, or when every row left is
-`parked` or `blocked`. Apply this across **all** accepted tasks. After dispatch, wait for the
-workers in the open turn. Match results to their gates and have the execution worker checkpoint
-the evidence. A worker can send a progress message with an artifact while it is still running.
-Before final closeout, collect its terminal result and verify every assigned action is closed.
+`parked` or `blocked`. Apply this across **all** accepted tasks. After dispatch, wait for the workers in the
+open turn: one blocking wait, never a poll ([references/context-budget.md](references/context-budget.md)
+§"Waiting and status reads"). Match results to their gates and have the execution worker checkpoint the
+evidence. A worker can send a progress message with an artifact while it is still running. Before final
+closeout, collect its terminal result and verify every assigned action is closed.
 At each phase handoff dispatch the next authorized worker before ending the turn. If the owner
 defers one item, park that item and its dependants and continue independent work. Reverting an
 existing change or undoing a commit needs authority for that action. Honor an explicit run-wide stop.
@@ -97,20 +100,24 @@ existing change or undoing a commit needs authority for that action. Honor an ex
 
 ### 0. Pick the rung
 
-When starting or revising a multi-part plan, check prerequisites, shared writes and exclusive resources.
-If independent work was listed in sequence, record its `Files:` scopes and `After:` or child `Blocked by` dependencies. Select the parallel rung unless serial execution was requested.
+At the start and on every resume of a multi-part task, run `at task waves <TASK-ID>` (by hand without `agents-tasks`:
+the start rule in `agents-tasks:task-ledger` references/todo-convention.md §"Planning parallel work") and print its
+wave plan. A wave with two or more units selects the parallel rung without asking, unless the owner asked for serial.
+Write the wave note (`agents-core:execute-parallel` step 1) even when every wave has one unit, name the running
+lanes in each status, and give a driver run `--lanes 3`. Dispatching one unit while another of the same wave sits
+idle needs a `Decision: sequential — <reason>` line.
 
 | Rung | When | What runs |
 |---|---|---|
 | trivial | a one-sentence diff, not a tracked task | one scoped implementer, independent review sized to the repository, execution worker for authorized checks and commit |
-| **small** | ≤ 2 phases, scope fence ≤ ~10 files, no large trigger | one scoped implementer per phase and reviewers sized to the effective policy (step 5.6) |
-| **large** | any large trigger | thin orchestrator: `plan-critic` architecture review, fresh `implementer` per phase, reviewers sized to the phase, `security-auditor` only on its surface; one unanchored final reviewer plus the peer |
-| parallel | phases carry `After:` lines or the task says `Execution: parallel`, or a parent task has ≥ 2 children that do not block each other | `agents-core:execute-parallel`: lanes in worktrees, each lane on its own rung, then integration |
+| **small** | scope fence ≤ ~10 files, no large trigger | one scoped implementer per phase and reviewers sized to the effective policy (step 5.6) |
+| **large** (tier `risky`) | any large trigger | thin orchestrator: `plan-critic` architecture review, fresh `implementer` per phase, reviewers sized to the phase, `security-auditor` only on its surface; one unanchored final reviewer plus the peer |
+| parallel | a wave holds ≥ 2 phases (`After:` lines and disjoint `Files:`), the task says `Execution: parallel`, or a parent task has ≥ 2 children that do not block each other | `agents-core:execute-parallel`: lanes in worktrees, each lane on its own rung, then integration |
 | program | too big for one task, way ahead unclear | `agents-tasks:wayfinder`; each resulting task runs its own rung |
 
 **Large triggers** — any one is enough; record which in `state.md` as `mode_reason:`:
 
-- ≥ 3 phases, or a phase whose scope fence exceeds ~10 files;
+- a phase whose scope fence exceeds ~10 files;
 - a security surface (auth or sessions, input parsing or deserialization, subprocess/shell/file-path
   handling, network or HTTP, secrets/config/env, permissions or ACLs, SQL or query building, crypto,
   CI or hook configuration, new dependencies, error handling and logging of user or target data,
@@ -119,16 +126,19 @@ If independent work was listed in sequence, record its `Files:` scopes and `Afte
 - a `### Design` section or `Spec refs` other than `self`;
 - `Execution: orchestrated` in the task metadata, or the user asks for full review;
 - a small run's phase blows its context or exhausts its fix loop → escalate mid-run: set
-  `mode: large`, retain its findings and consumed allowance. Resume only while that gate has budget.
+  `mode: risky`, retain its findings and consumed allowance. Resume only while that gate has budget.
 
 A run never de-escalates. Write `mode:` and `mode_reason:` into `state.md` when you open it (step 3).
+`mode:` holds the review tier, `small`, `normal` or `risky` (old name `large`, still read). "Large mode" below
+is `risky`; "small mode" covers `small` and `normal`. A tier never waives a review the policy requires.
 
 Detect the dispatch surface before requesting any repository action. Use
 [Claude](references/runtime-claude.md) or [Codex](references/runtime-codex.md). If this session
 cannot dispatch, follow [Unavailable dispatch](references/inline-execution.md). A worker may
-launch `at task run <TASK-ID> [--mode small|large|auto]` as the delegated driver.
-A pasted plan or a `docs/_plans/` file without `agents-tasks` uses the same loop with
-hand-written briefs (§"Without agents-tasks" there).
+launch `at task run <TASK-ID> [--mode small|normal|risky|auto]` as the delegated driver
+([references/run-state.md](references/run-state.md) §"Scripted driver", `--harness oc-glm` included). A pasted
+plan or a `docs/_plans/` file without `agents-tasks` uses the same loop with hand-written briefs
+(§"Without agents-tasks" there).
 
 ### Review gates and repairs
 
@@ -153,7 +163,8 @@ exists. A pasted plan is first written to a durable plan/task file with phases, 
 
 If phases, acceptance criteria, or checks are missing, normalize the plan before implementation. A
 normalization that changes scope or creates product decisions needs the user's approval; one that
-only clarifies execution mechanics is recorded in the execution log.
+only clarifies execution mechanics is recorded in the execution log. Rewording an activity criterion
+("run the soak test") as the outcome it proves, with a `Decision: drop` line for the step, is not a scope change.
 
 For task files, resolve the spec sources in the order given by the `agents-tasks:task-ledger` skill
 (references/spec-lifecycle.md) and record each source and its status in one execution-log line:
@@ -189,7 +200,7 @@ release; merges go only through `at pr merge <PR-URL> --task <ID>`, and a refuse
    §"Peer implementer"). For a provider request limited to one assignment, keep its scope in
    that brief. If an adapter requires a run-wide grant that the owner has not given, report
    that mismatch and ask before widening the grant or substituting a provider.
-4. Have the first execution worker arm the coordinator on start or resume:
+4. Arm the coordinator on start or resume, yourself or through the first execution worker:
    `at run-guard arm --coordinator <TASK-ID|state.md>...`. Include every task in the authorized
    chain, or the run-state path for a plan without a task ledger. Confirm the marker belongs
    to the requesting session. If the identity or hook is unavailable, record that and use the in-turn
@@ -261,7 +272,7 @@ phase: finish the current one, write the `Note: handoff:` line and end on `Run: 
      phase** (one concern, under ~150 changed lines in `size.md`, nothing that calls the security
      audit below) gets one `reviewer` `Stage: both`, prompt from briefs.md §"Single reviewer" →
      `review.md`, in either mode. So does a phase whose diff touches only docs, plans or run files,
-     whatever its size; a peer run joins it only when `agents.peerRequired` is set.
+     whatever its size; a peer run joins it only when `agents.peerRequired` is `true`.
    - Any other phase that is not docs-only, small mode, in parallel: that reviewer, and `reviewer` with briefs.md §"Second
      reviewer" (tests and failure paths) → `review-2.md`. Both must pass; together they fill `Spec`
      and `Quality`.
@@ -277,20 +288,21 @@ phase: finish the current one, write the `Note: handoff:` line and end on `Run: 
      shell, file paths from input); else `n/a`. The wider step 0 list makes a run large; it does not
      by itself call the audit.
    Record each `Verdict` and findings count in the row.
-7. **Fix loop.** Have the execution worker snapshot the complete pre-fix worktree, reserve the repair against its gate and group open items by invariant, failing behavior and affected path. While any verdict is `FAIL` or a critical finding is open: the fix loop from
-   `agents-core:subagent-protocol` (effective gate cap, default three rounds). Write the numbered open findings to
-   `phase-N/findings-R.md`; in either mode hand its path to the scoped
-   implementer with the round prompt; row → `fixing`; after the fix, `at task size <TASK-ID> --phase N
-   --fix R` → `phase-N/size-fix-R.md` and a `Note: Phase N fix R: code net +N (<files>)` line in
-   `state.md`; one re-review reads only `findings-R.md`, the fix diff and that size file, never the
+7. **Fix loop.** Have the execution worker snapshot the complete pre-fix worktree, reserve the repair against its gate and group open items by invariant, failing behavior and affected path. While any verdict is `FAIL` or a blocking finding is open: the fix loop from
+   `agents-core:subagent-protocol` (effective gate cap, default three rounds; §"Fix loop" there defines blocking:
+   `(diff)` origin only). Write the numbered blocking findings to `phase-N/findings-R.md` and every other finding
+   to `phase-N/followups.md`; in either mode hand the findings path to the scoped implementer with the round
+   prompt; row → `fixing`; after the fix, `at task size <TASK-ID> --phase N --fix R` →
+   `phase-N/size-fix-R.md` and a `Note: Phase N fix R: code net +N (<files>)` line in `state.md`; one re-review reads only `findings-R.md`, the fix diff and that size file, never the
    whole phase (`phase-N/re-review-R.md`; a security finding goes to the `security-auditor` →
    `re-review-R-security.md`). Reopen another perspective when the repair changes its boundary. Distinguish newly demonstrated critical regressions or unmet criteria from advisory suggestions and record each disposition.
    **Structural-round rule:** when rounds 1 and 2 each grew the same code file, round 3 is not a third
    guard: it uses the structural prompt from briefs.md §"Fix round" on the strongest model. If that
    round still grows the file, row → `blocked` with a note naming the shape problem, and ask the user;
    do not adjudicate it away with a `Ruling:`.
-8. **Adjudicate at the cap.** Decide each still-open finding and record a `Ruling:` line in
-   `state.md` through the execution worker. A remaining required failure stays blocking. A finding whose acceptance loses data or evidence
+8. **Adjudicate at the cap.** While the blocking count shrank in the last round and the gate is under its repair
+   ceiling, extend by one repair with a `Decision:` line (run-state.md §"Scripted resume and objective budgets").
+   Otherwise decide each still-open finding and record a `Ruling:` line in `state.md` through the execution worker. A remaining required failure stays blocking. A finding whose acceptance loses data or evidence
    needs the owner's ruling in chat (`agents-core:subagent-protocol` §"Fix loop"), not yours. If every path forward is a guess, row → `blocked`,
    preserve the failing input, worktree and smallest decision needed. Escalating mode retains the consumed allowance.
 9. **Verify and record.** After a repair, run the failing case first. The execution worker then
@@ -330,10 +342,13 @@ phase: finish the current one, write the `Note: handoff:` line and end on `Run: 
     unruled open finding, or a task file that does not reflect it.
 11. **Close the row.** The execution worker records the SHA, `committed`, `current_phase` and
     `updated`, then runs `at ledger check` and `at task run-state check <TASK-ID>`.
+12. **Re-validate the remaining plan.** After a row closes, after a scope change, and before any
+    `Cost: high` step: drop each remaining step that existing evidence covers or whose `Needed-if:`
+    is false, with a `Decision: drop` line, as in [references/revalidate.md](references/revalidate.md).
 
 ### 6. Final validation
 
-Run the final required checks; e2e only here unless a phase required it earlier (record why when
+Run step 5.12 first. Then run the final required checks; e2e only here unless a phase required it earlier (record why when
 e2e is `N/A`; do not invent a harness the plan did not ask for). Run `at task size <TASK-ID> --final`
 → `_runs/<TASK-ID>/size.md` and copy its `Total:` and `Flagged:` lines into the execution log; at
 code net ≥ 600 or ≥ 15 files add `Note: PR size <…>; split candidate: <yes|no, why>` to `state.md`
@@ -361,13 +376,14 @@ architecture pass runs only when the task or plan asks for it.
 **Peer at the final review of every rung that ends with code commits** (small mode too), not only
 large mode. Run it with cwd = the checkout that holds the code diff, because `at peer` is enabled and
 `--required` is set per checkout: a peer enabled only where `_runs/` lives never reviews the code. If it
-exits 3 and that checkout is `required`, the review is BLOCKED: fix the setup, do not skip it. Before
-closeout run `at task run-state check <TASK-ID> --final`: it fails when phases are committed,
-`final-review-peer.md` is missing and the `code_repo` checkout requires the peer.
+exits 3 and that checkout is `required`, the review is BLOCKED: fix the setup, do not skip it. In `warn` mode
+(the default where a peer is listed) exit 3 prints a `WARN` line: the anchored `reviewer` replaces the peer and
+the closeout report says so. Before closeout run `at task run-state check <TASK-ID> --final`: it fails when
+phases are committed, `final-review-peer.md` is missing and the `code_repo` checkout requires the peer.
 
-- All `PASS` with no critical finding: tick the task-wide acceptance criteria, record the result,
-  proceed to closeout. Non-critical findings are recorded as non-blocking.
-- For a failed check, critical finding or unmet criterion, have the execution worker save the failing
+- All `PASS` with no blocking finding: tick the task-wide acceptance criteria, record the result,
+  proceed to closeout. Non-blocking findings go to `final/followups.md`; closeout files them.
+- For a failed check, `(diff)` critical finding or unmet criterion, have the execution worker save the failing
   case in `final-findings.md` and reserve the native `final` gate before dispatch. The standard
   final defaults to one repair. Use remaining authorized waves for distinct, reproducible in-scope failures from independent re-review.
   At exhaustion preserve the example and working tree, continue independent work, and notify the owner when all paths are held.

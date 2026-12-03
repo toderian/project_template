@@ -15,3 +15,17 @@ Without a supervisor the owner is notified to clear the session and start
 Where the guard is not armed (`at run-guard arm` exited 3), keep the budget by hand: finish the
 phase, write the `Note: handoff:` line, commit, and end the turn on
 `Run: BLOCKED context budget: start a fresh session and run agents-core:execute-plan <ids>` so the owner sees it.
+
+## Waiting and status reads
+
+Every wake re-reads the whole context, so a wait costs tokens per wake, not per minute.
+
+- Wait for a subagent or a background job in one blocking wait, with the longest timeout the harness
+  allows (up to one hour). When it expires and the job still runs, wait again the same way.
+- Never poll a running job with short waits, and never re-read its log on a timer. Read the log once,
+  after the job ended or its wait expired.
+- Read state through the command that already summarises it, not by parsing files or calling `git
+  worktree` and `gh` by hand: `at task report --usage <TASK-ID>...` (verdicts, follow-ups, usage),
+  `at task status` (checkpoints), `at sup status --json` (a supervised pack), `at sup worktree <TASK-ID>`
+  and `at sup land <TASK-ID>` (a supervised task's worktree and landing), `at pr status|merge|stack`
+  (pull requests).

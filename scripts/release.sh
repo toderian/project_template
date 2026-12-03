@@ -2,11 +2,16 @@
 #
 # Cut a release of agents-template: one version for all four plugins.
 #
-#   scripts/release.sh <X.Y.Z> [--dry-run]
+#   scripts/release.sh <X.Y.Z> [--dry-run] [--push]
 #
 # Sets "version" in every plugins/*/.claude-plugin/plugin.json, regenerates the
 # derived files (codex manifests, both marketplaces), runs the test suite, then
-# commits and creates the annotated tag v<X.Y.Z>. It never pushes.
+# commits and creates the annotated tag v<X.Y.Z>. Without --push it never pushes.
+#
+# --push: push the current branch and the tag to origin in one atomic push, only
+# when the owner typed the line `release push <X.Y.Z>` in chat (recorded by the
+# agents-core owner-grant hook; read with grants.py). The push ends that grant.
+# With the tag already on HEAD, --push only pushes.
 
 set -euo pipefail
 
@@ -15,10 +20,12 @@ cd "$REPO"
 
 VERSION=""
 DRY_RUN=0
+PUSH=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
-    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --push) PUSH=1 ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "release: unknown option: $arg" >&2; exit 2 ;;
     *)
       if [[ -n "$VERSION" ]]; then echo "release: unexpected argument: $arg" >&2; exit 2; fi
@@ -27,7 +34,7 @@ for arg in "$@"; do
 done
 
 if [[ -z "$VERSION" ]]; then
-  echo "usage: scripts/release.sh <X.Y.Z> [--dry-run]" >&2
+  echo "usage: scripts/release.sh <X.Y.Z> [--dry-run] [--push]" >&2
   exit 2
 fi
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -39,11 +46,46 @@ TAG="v$VERSION"
 MANIFESTS=(plugins/*/.claude-plugin/plugin.json)
 say() { if [[ "$DRY_RUN" == 1 ]]; then echo "would: $*"; else echo "==> $*"; fi }
 
+# grant_call <function>: run grants.<function>(repo, version) from this checkout's agents-core lib;
+# exit 1 when it returns False.
+grant_call() {
+  python3 -I - "$REPO" "$VERSION" "$1" <<'PY'
+import sys
+repo, version, fn = sys.argv[1:4]
+sys.path.insert(0, repo + "/plugins/agents-core/lib")
+import grants
+sys.exit(1 if getattr(grants, fn)(repo, version) is False else 0)
+PY
+}
+
+# The push needs the owner's own go for this version, typed in chat. An agent never
+# pushes a protected branch itself and never adds a push override.
+if [[ "$PUSH" == 1 ]]; then
+  if ! grant_call release_push; then
+    echo "release: no owner go to push $VERSION. Ask the owner in chat and stop; the owner replies with the line 'release push $VERSION', then rerun this command." >&2
+    exit 1
+  fi
+  BRANCH="$(git symbolic-ref --quiet --short HEAD)" || { echo "release: HEAD is detached; check out the release branch" >&2; exit 1; }
+fi
+push_release() {
+  say "git push --atomic origin $BRANCH $TAG"
+  if [[ "$DRY_RUN" == 0 ]]; then
+    git push --atomic origin "refs/heads/$BRANCH:refs/heads/$BRANCH" "refs/tags/$TAG:refs/tags/$TAG" \
+      || { echo "release: push failed; the release commit and $TAG stay local. Rerun: scripts/release.sh $VERSION --push" >&2; exit 1; }
+    grant_call end_release || echo "release: pushed; the grant for $VERSION could not be removed" >&2
+  fi
+}
+
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "release: working tree is not clean; commit or stash first" >&2
   exit 1
 fi
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+  if [[ "$PUSH" == 1 && "$(git rev-parse "$TAG^{commit}")" == "$(git rev-parse HEAD)" ]]; then
+    push_release
+    if [[ "$DRY_RUN" == 1 ]]; then echo "dry run: nothing changed"; else echo "pushed $VERSION"; fi
+    exit 0
+  fi
   echo "release: tag $TAG already exists" >&2
   exit 1
 fi
@@ -99,14 +141,21 @@ if [[ -n "${AT_RELEASE_TEST:-}" ]]; then
   REQUIRE_CODEX_LIVE="${AT_REQUIRE_CODEX_LIVE:-0}"
   EXPECT_CODEX_VERSION="${AT_EXPECT_CODEX_VERSION:-}"
 fi
-say "AT_REQUIRE_CODEX_LIVE=$REQUIRE_CODEX_LIVE AT_EXPECT_CODEX_VERSION=${EXPECT_CODEX_VERSION:-none} bash scripts/tests/run-all.sh"
-if [[ "$DRY_RUN" == 0 ]]; then
-  # AT_RELEASE_TEST_FULL=1: a release always runs the full release test, which an
-  # ordinary commit skips while the release files are unchanged (see run-all.sh).
-  AT_REQUIRE_CODEX_LIVE="$REQUIRE_CODEX_LIVE" \
-    AT_EXPECT_CODEX_VERSION="$EXPECT_CODEX_VERSION" \
-    AT_RELEASE_TEST_FULL=1 \
-    bash scripts/tests/run-all.sh
+# AT_RELEASE_TEST_FULL=1: a release always runs the full release test, which an
+# ordinary commit skips while the release files are unchanged (see run-all.sh).
+# Git hooks inherit this environment, so when the pre-commit gate is installed the
+# commit below runs the suite with these settings and the release runs it once,
+# not twice. Without the gate the release runs it here, before the commit.
+export AT_REQUIRE_CODEX_LIVE="$REQUIRE_CODEX_LIVE" AT_EXPECT_CODEX_VERSION="$EXPECT_CODEX_VERSION" AT_RELEASE_TEST_FULL=1
+HOOK="$(git rev-parse --git-path hooks)/pre-commit"
+if [[ -x "$HOOK" ]] && grep -q "scripts/tests/run-all.sh" "$HOOK"; then
+  SUITE_WHERE="in the pre-commit hook"
+else
+  SUITE_WHERE="before the commit"
+fi
+say "AT_REQUIRE_CODEX_LIVE=$REQUIRE_CODEX_LIVE AT_EXPECT_CODEX_VERSION=${EXPECT_CODEX_VERSION:-none} bash scripts/tests/run-all.sh ($SUITE_WHERE)"
+if [[ "$DRY_RUN" == 0 && "$SUITE_WHERE" == "before the commit" ]]; then
+  bash scripts/tests/run-all.sh
 fi
 
 say "git commit -m 'chore: release $VERSION'"
@@ -128,8 +177,12 @@ fi
 say "git tag -a $TAG -m 'agents-template $VERSION'"
 if [[ "$DRY_RUN" == 0 ]]; then git tag -a "$TAG" -m "agents-template $VERSION"; fi
 
+if [[ "$PUSH" == 1 ]]; then push_release; fi
+
 if [[ "$DRY_RUN" == 1 ]]; then
   echo "dry run: nothing changed"
+elif [[ "$PUSH" == 1 ]]; then
+  echo "released and pushed $VERSION"
 else
-  echo "released $VERSION; push with: git push && git push --tags"
+  echo "released $VERSION; to push, ask the owner for the line 'release push $VERSION', then run: scripts/release.sh $VERSION --push"
 fi

@@ -9,6 +9,7 @@ codex: `exec ... -o FILE -` with the prompt on stdin). Behaviour comes from the 
   no-status  the implementer never emits a status block
   status-retry  the implementer emits the block only when reminded (second call)
   hang       every call sleeps 5 s (use with --timeout 1)
+  adjacent   phase 1 reviewers PASS with an (adjacent) critical and a (diff) important finding: follow-ups, no repair
   grow       every quality review FAILs; each fix round appends 50 lines to src/phase<N>.py, so the
              driver's structural-round rule fires on round 3 and blocks the phase when it still grows
 Lane tests: FAKE_BARRIER=<dir>:<k>:<phases, comma-separated> makes those phases' implementers drop a marker in <dir> and wait up to 10 s until k markers
@@ -101,6 +102,9 @@ elif scenario == "late-regression" and stage == "security" and pathlib.Path("src
     reply = "## Status: DONE\n## Verdict: FAIL\n## Findings: 1 (C:1 I:0 M:0)\n1. [C] src/result.py:1 — real new regression: repair returns incorrect permission"
 elif role == "reviewer" and stage == "quality" and scenario == "grow":
     reply = "## Status: DONE_WITH_CONCERNS\n## Verdict: FAIL\n## Findings: 1 (C:1 I:0 M:0)\n1. [C] src/phase.py:1 — still racy\n## Report: r.md"
+elif role == "reviewer" and scenario == "adjacent" and phase == "1":
+    reply = ("## Status: DONE\n## Verdict: PASS\n## Findings: 2 (C:1 I:1 M:0)\n1. [C] (adjacent) src/other.py:4 — neighbour races\n"
+             "2. [I] (diff) src/phase.py:1 — vague name\n## Report: r.md")
 elif role == "reviewer" and stage == "spec" and scenario == "fail-once" and seen == 1:
     reply = "## Status: DONE_WITH_CONCERNS\n## Verdict: FAIL\n## Findings: 1 (C:1 I:0 M:0)\n1. [C] src/phase.py:1 — missing newline\n## Report: r.md"
 else:

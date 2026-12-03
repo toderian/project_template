@@ -113,6 +113,14 @@ class TaskRun(unittest.TestCase):
         self.assertTrue((tmp / "docs/tasks_manager/_runs/TST-003/phase-1/findings-1.md").exists())
         calls = (tmp.parent / (tmp.name + ".calls")).read_text()
         self.assertIn("implementer||1|claude|resume=True", calls); self.assertIn("fix round 1/3", (tmp / STATE).read_text())
+        self.assertIn("Decision: phase 1 accepted — blocking 1→0; follow-ups 0", (tmp / STATE).read_text())
+    def test_adjacent_critical_and_important_findings_become_follow_ups_without_a_repair(self):
+        tmp = repo(); p = run(tmp, "--phase", "1", scenario="adjacent"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        pdir = tmp / "docs/tasks_manager/_runs/TST-003/phase-1"; s = (tmp / STATE).read_text()
+        self.assertIn("| 1 | committed |", s); self.assertFalse((pdir / "findings-1.md").exists())
+        follow = (pdir / "followups.md").read_text()
+        self.assertIn("[C] (adjacent) src/other.py:4 — neighbour races", follow); self.assertIn("[I] (diff) src/phase.py:1 — vague name", follow)
+        self.assertIn("Decision: phase 1 accepted — blocking 0; follow-ups 2 in docs/tasks_manager/_runs/TST-003/phase-1/followups.md", s)
     def test_two_growing_fix_rounds_trigger_a_structural_round_then_block(self):
         tmp = repo(); p = run(tmp, "--phase", "1", "--mode", "large", scenario="grow"); self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         calls = (tmp.parent / (tmp.name + ".calls")).read_text().splitlines(); impl = [c for c in calls if c.startswith("implementer|")]
@@ -166,12 +174,13 @@ class TaskRun(unittest.TestCase):
             self.assertTrue(all(c.endswith("|effort=medium") for c in implementers), implementers)
             self.assertTrue(all(c.endswith("|effort=high") for c in reviewers), reviewers)
             task = next((tmp / "docs/tasks_manager/_todos").glob("TST-003-*.md")).read_text()
-            label = {"claude": "claude, model opus/big, effort medium/high",
-                     "codex": "codex, model gpt-6-sol/big, effort medium/high, cyber daybreak_blue"}[harness]
+            label = {"claude": "claude, model sonnet/big, effort medium/high",
+                     "codex": "codex, model gpt-6.1-terra/big, effort medium/high"}[harness]
             self.assertIn(f"(at task run, {label})", task)
         tmp = repo(); p = run(tmp, "--phase", "1"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertNotIn("effort=", (tmp.parent / (tmp.name + ".calls")).read_text())
-        self.assertIn("(at task run, claude, model opus)",  # never the owner's default model
+        calls = (tmp.parent / (tmp.name + ".calls")).read_text().splitlines()  # unset: the model policy's efforts
+        self.assertTrue(calls and all(c.endswith("|effort=medium") for c in calls), calls)
+        self.assertIn("(at task run, claude, model sonnet/opus, effort medium)",  # never the owner's default model
                       next((tmp / "docs/tasks_manager/_todos").glob("TST-003-*.md")).read_text())
     def test_missing_status_blocks_the_phase(self):
         tmp = repo(); p = run(tmp, scenario="no-status"); self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
@@ -233,7 +242,7 @@ class TaskRun(unittest.TestCase):
         lock.write_text(f"999999 {os.uname().nodename} earlier\n")
         p = run(tmp, "--phase", "1"); self.assertEqual(p.returncode, 0, p.stderr); self.assertIn("stale lock", p.stdout)
         self.assertFalse(lock.exists())
-    def test_auto_mode_counts_repos_in_the_repos_row(self):
+    def test_auto_mode_ignores_the_repos_row_and_phase_count(self):
         def mode(value):
             # Drop the other large triggers (Design section, a third phase) so only the Repos row decides.
             t = repo(); f = next((t / "docs/tasks_manager/_todos").glob("TST-003-*.md")); text = f.read_text()
@@ -243,9 +252,9 @@ class TaskRun(unittest.TestCase):
             subprocess.run(["git", "-C", str(t), "commit", "-qam", "repos"], check=True)
             p = run(t, "--phase", "1", "--dry-run"); self.assertEqual(p.returncode, 0, p.stderr)
             return p.stdout.split("[mode ")[1].split("]")[0]
-        self.assertEqual(mode("demo-service"), "small: no large trigger")
-        self.assertEqual(mode("N/A"), "small: no large trigger")
-        self.assertEqual(mode("demo-service, edge-node"), "large: 2 repos")
+        self.assertEqual(mode("demo-service"), "normal: no risky trigger")
+        self.assertEqual(mode("N/A"), "normal: no risky trigger")
+        self.assertEqual(mode("demo-service, edge-node"), "normal: no risky trigger")  # several repos: normal, never small
     def test_small_mode_uses_one_reviewer_per_phase_and_one_final(self):
         tmp = repo(); p = run(tmp, "--mode", "small"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         calls = (tmp.parent / (tmp.name + ".calls")).read_text()
@@ -253,7 +262,7 @@ class TaskRun(unittest.TestCase):
         self.assertIn("reviewer|final-1|0|claude", calls); self.assertNotIn("reviewer|final-2|", calls)
         self.assertTrue((tmp / "docs/tasks_manager/_runs/TST-003/phase-2/review.md").exists())
         s = (tmp / STATE).read_text(); self.assertIn("mode: small", s); self.assertEqual(s.count("| committed |"), 3)
-        self.assertIn("mode: large", (lambda t: (run(t, "--dry-run"), (t / STATE).read_text())[1])(repo()))  # auto: 3 phases
+        self.assertIn("mode: risky", (lambda t: (run(t, "--dry-run"), (t / STATE).read_text())[1])(repo()))  # auto: Design section
     def test_codex_uses_role_specific_filesystem_sandboxes(self):
         tmp = repo(); p = run(tmp, "--phase", "1", harness="codex"); self.assertEqual(p.returncode, 0, p.stderr)
         calls = (tmp.parent / (tmp.name + ".calls")).read_text()
@@ -349,15 +358,21 @@ class TaskRun(unittest.TestCase):
                 self.assertEqual(saved["tests"], tests)
                 self.assertEqual(saved["execution"]["exit_code"], expected, saved["execution"])
                 self.assertEqual(task_run.parse_verdict(reply), "PASS" if expected == 0 else "FAIL")
-    def test_codex_runs_on_gpt_6_sol_under_daybreak_blue_with_resolved_cards(self):
+    def test_codex_runs_on_policy_models_and_a_repo_cyber_program_with_resolved_cards(self):
         import sys; sys.path.insert(0, str(ROOT / "plugins/agents-core/lib")); import task_run
         tmp = repo(); p = run(tmp, "--phase", "1", harness="codex"); self.assertEqual(p.returncode, 0, p.stderr)
         log = (tmp / "docs/tasks_manager/_runs/TST-003/driver.log").read_text()
-        self.assertIn("-m gpt-6-sol --cyber-access-program daybreak_blue -", log)
+        self.assertIn('-m gpt-6.1-terra -c model_reasoning_effort="medium" -\n', log)  # implementer; no cyber program
+        self.assertIn('-m gpt-6.2-sol -c model_reasoning_effort="medium" -\n', log)    # reviewers: the escalation role
+        self.assertNotIn("--cyber-access-program", log)
         self.assertIn("--sandbox read-only", log)
         self.assertNotIn("--dangerously-bypass-hook-trust", log)
         h = task_run.Harness("codex", tmp, ROOT / "plugins/agents-core", None, None, None, tmp / "x.log", 1, None)
-        self.assertEqual(h.label(), "codex, model gpt-6-sol, cyber daybreak_blue")
+        self.assertEqual(h.label(), "codex, model gpt-6.1-terra/gpt-6.2-sol, effort medium")
+        (tmp / ".agents").mkdir(exist_ok=True)  # a repo override: its own Codex model and a cyber program
+        (tmp / ".agents/model-policy.json").write_text('{"tiers": {"codex": {"standard": "gpt-6-sol"}}, "codex_cyber": "daybreak_blue"}')
+        h = task_run.Harness("codex", tmp, ROOT / "plugins/agents-core", None, None, None, tmp / "x.log", 1, None)
+        self.assertEqual(h.label(), "codex, model gpt-6-sol/gpt-6.2-sol, effort medium, cyber daybreak_blue")
         card = task_run.card_body(ROOT / "plugins/agents-core", "security-auditor")
         self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", card); self.assertIn(str(ROOT / "plugins/agents-core/skills/security-review-owasp/SKILL.md"), card)
     def test_run_prompts_carry_the_same_test_rules_as_the_briefs(self):
@@ -509,6 +524,10 @@ class Marks(unittest.TestCase):
         for flag, sev, line, edit, code, status in ((None, "I", "", None, 4, "parked"), ("park", "I", "", None, 4, "parked"), (None, "I", "At review cap: continue", None, 4, "parked"),
                                                     ("continue", "C", "", None, 4, "parked"), ("continue", "I", "", lambda t: t.replace("| unattended |", "| not unattended |"), 1, "blocked")):
             tmp, p = self.cap(flag, sev, line, edit); self.assertEqual((p.returncode, rows(tmp)[0]), (code, status), (flag, sev, line, p.stdout + p.stderr))
+    def test_a_row_parked_at_the_repair_cap_names_who_decides(self):
+        tmp, p = self.cap(None); self.assertEqual((p.returncode, rows(tmp)[0]), (4, "parked"), p.stdout + p.stderr)
+        # the same finding every round: the blocking set does not shrink, so only the owner can extend
+        self.assertIn("Note: parked phase 1: owner-only: phase-1 at its repair cap; blocking 1→1→1;", state(tmp))
     def test_an_implementer_rewriting_the_task_file_to_continue_does_not_change_the_rule(self):  # 1
         tmp, p = self.cap(None, line="At review cap: park", WRAP_EDIT_CAP="1"); self.assertEqual((p.returncode, rows(tmp)[0]), (4, "parked"), p.stdout + p.stderr)
     def test_a_chain_applies_the_flag_to_every_task(self):  # 1

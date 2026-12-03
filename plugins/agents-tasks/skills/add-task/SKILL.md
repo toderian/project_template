@@ -60,7 +60,12 @@ under 50 characters). Then fill the reserved path with the core shape from `todo
 - phases with checklists — **one phase is the default**; add a second only when it is separately
   committable and reviewable; a phase whose goal is a size (dedup, extraction, slimming) carries a
   `Shape:` line under its heading so execution can measure it
-- acceptance criteria: observable, testable, each one traceable to a phase item
+- with two or more phases, a `Files:` line and an `After:` line under every phase heading, and the
+  wave line under `### Phases` (below)
+- a step that holds a lab, a device or a deploy, or runs over ~10 minutes, ends with
+  `— Cost: high; Needed-if: <condition>`, so a run can drop it when the condition is false
+- acceptance criteria: observable, testable, each one traceable to a phase item, and phrased as an
+  outcome ("jobs finish under their deadline at peak load"), never an activity ("run the soak test")
 
 Optional rows and sections (`Source ref`, `Related tests`, `Follow-ups`, `Spec refs`, dates, …) go in
 only when they carry a real value now. Do not write an execution log, completion harvest, or
@@ -75,7 +80,12 @@ that absorbed three reports ships as one review-proof PR.
 
 When shaping or revising multiple phases, creating a parent, or adding a child to an existing
 parent, check which work can start together. Read the sibling scopes and apply “Planning parallel
-work” in `todo-convention.md`. Record the dependencies before saving the tasks.
+work” in `todo-convention.md`, its start rule above all: only a phase that needs an earlier
+phase's output to begin lists it in `After:`; sharing files orders the merge, not the start. Every
+other phase gets `After: none`. Then run `at task waves <TASK-ID>` and copy the `Execution:` line it
+prints under `### Phases` (`Execution: parallel (waves: 1: P1, P2; 2: P3)`), or write
+`Execution: sequential — <reason>` when no wave holds two phases. Do the same on a parent with two or
+more children. Never leave a line out: no line is not a default, and `at ledger check` warns.
 
 ### 4b. Spec and design sections, when the criteria alone would lose intent
 
@@ -101,15 +111,18 @@ heading inside the horizon. Run sync and check again afterwards.
 ### 6. Report
 
 Return the task ID and path; area, type, priority; whether it was placed on the roadmap; any area row
-created; and whether spec/design sections were added. For multi-part work, name what can start
-together or the concrete dependency that requires serial execution.
+created; and whether spec/design sections were added. For multi-part work, quote the `Execution:`
+wave line.
 
 ## Quality bar
 
 - The filename passes `block-bad-todo-name.sh`; the ID uses the area's prefix and the next counter.
 - The task has the core shape and no placeholder sections; optional rows carry real values or are
   absent.
-- Acceptance criteria are testable and each maps to a phase item.
+- Acceptance criteria are testable outcomes and each maps to a phase item.
+- Every phase of a multi-phase task has `Files:` and `After:` lines, the task (or a parent with two or
+  more children) has its `Execution:` wave line, and `at ledger check` prints no wave warning for it;
+  every `Cost: high` step has a `Needed-if:` condition.
 - Optional `Repos` / `Autonomy` / `Spec refs` / date rows follow the rules in `todo-convention.md`.
 - New area rows are user-approved and include a page path.
 - `at ledger check` (and `at repos-check` when relevant) pass; roadmap placement is explicit, never

@@ -19,6 +19,8 @@ Subcommands:
   lease        `take <res> --ttl MIN [--for ID] [--restore]` | `release` | `list [--json]` | `clear <res> --restored` | `run <res> -- CMD`: host-wide single-holder leases
   sup          `worktree|land|ready <TASK_ID>` and the supervisor commands (`at sup --help`): one worktree per task, a squash
                landing on the default branch, the readiness check, packs, workers, questions, the watcher
+  models       `show` | `resolve <role> [--provider P] [--variant V]`: the provider, model and effort a role runs on
+  dispatch     `enable` | `disable` | `status`: dispatch-first mode as this checkout's default (hooks/dispatch-mode.sh)
   addon        `list` | `status` | `enable <name>...` | `disable <name>...`: optional tools per repo
   reserve      wrapper: reserve an inbox idea or task filename
   repos-check  wrapper: validate `.config/repos.project.md`
@@ -762,6 +764,9 @@ def _repo_doctor_findings(repo: Path) -> list[tuple[str, str]]:
     findings.extend(peer.doctor_findings(repo))  # nothing unless this checkout enabled peer checks
     import addons  # lib/addons.py, next to this file
     findings.extend(addons.doctor_findings(repo))  # nothing unless the repo enabled an add-on
+    import model_policy  # lib/model_policy.py: policy parses, no global effort override, Codex models listed
+    findings.extend(model_policy.doctor_findings(repo, extra_codex=[m for cli, m, _ in peer.configured(repo)
+                                                                     if cli == "codex" and m]))
 
     # a run that stops on an owner question tells the owner only through this command (see `at notify`)
     run_dirs = (repo / "docs" / "tasks_manager" / "_runs", repo / "docs" / "_plans" / "_runs")
@@ -1904,9 +1909,14 @@ def cmd_grant(args: argparse.Namespace) -> int:
             return 0
         elif rest[:1] == ["show"] and len(rest) <= 2:
             if len(rest) == 2:
-                eff = grants.effective(Path.cwd(), grants.parse_scope(rest[1:2])[1])
+                name = grants.parse_scope(rest[1:2])[1]
+                eff = grants.effective(Path.cwd(), name)
+                # no level record: say what the run uses (`decide` for an owner-started run). The run guard reads
+                # `level <name>` as a record and `runs as <name>` as the default, so keep both shapes.
+                runs = "" if eff["level"] or grants.level(Path.cwd(), name) == "strict" else \
+                    f", runs as {grants.level(Path.cwd(), name)} (owner-started run)"
                 print(f"grant {rest[1].upper()}: merge {'allowed' if eff['merge'] else 'not granted'}; "
-                      f"level {eff['level'] or 'unset'}" + (f" ({', '.join(eff['from'])})" if eff["from"] else ""))
+                      f"level {eff['level'] or 'unset'}{runs}" + (f" ({', '.join(eff['from'])})" if eff["from"] else ""))
             for line in grants.status_lines(Path.cwd()) if len(rest) == 1 else []:
                 print(line)
             return 0
@@ -1953,11 +1963,71 @@ def cmd_migrate(args: argparse.Namespace) -> int:
     return migrate.cmd_migrate(args, sys.modules[__name__])
 
 
+def cmd_models(args: argparse.Namespace) -> int:
+    import model_policy  # lib/model_policy.py, next to this file
+    return model_policy.main(list(args.rest), repo_root())
+
+
 def cmd_peer(args: argparse.Namespace) -> int:
     import peer  # lib/peer.py, next to this file
     found = find_tasks_root()  # only --role implementer needs it; peer.py reports a missing one
     scripts = found / "skills" / "task-ledger" / "scripts" if found else None
     return peer.main(list(args.rest), repo_root(), core_root(), scripts)
+
+
+def dispatch_dir() -> Path:
+    base = os.environ.get("AGENTS_DISPATCH_DIR")
+    if base:
+        return Path(base)
+    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(state) / "agents-template" / "dispatch"
+
+
+def cmd_dispatch(args: argparse.Namespace) -> int:
+    """`at dispatch enable|disable|status`: the checkout default of dispatch-first mode. hooks/dispatch-mode.sh reads
+    `git config --local agents.dispatch first`; a session's typed `dispatch on|off` (its session file) wins over it."""
+    usage = "usage: at dispatch enable | disable | status"
+    rest = list(args.rest)
+    if rest in (["-h"], ["--help"]):
+        print(usage)
+        return 0
+    if len(rest) != 1 or rest[0] not in ("enable", "disable", "status"):
+        die(usage, code=2)
+    repo = repo_root()
+
+    def git(*a: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(repo), "config", "--local", *a], capture_output=True, text=True, check=False)
+
+    if rest[0] == "enable":
+        proc = git("agents.dispatch", "first")
+        if proc.returncode != 0:
+            die(f"dispatch: git config failed: {proc.stderr.strip()}")
+        print("dispatch-first: on by default in this checkout (local git config agents.dispatch=first). "
+              "New and compacted sessions get the rules; type `dispatch off` to turn it off for one session.")
+        return 0
+    if rest[0] == "disable":
+        git("--unset-all", "agents.dispatch")  # exit 5 when it was not set: already off
+        print("dispatch-first: off by default in this checkout")
+        return 0
+    from lease import session_id
+    session = session_id()
+    typed = ""
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", session):
+        with contextlib.suppress(OSError):
+            typed = (dispatch_dir() / session).read_text(errors="replace")[:8].strip()
+    if typed in ("on", "off"):
+        mode, source = typed, f"this session, typed `dispatch {typed}`"
+    elif git("--get", "agents.dispatch").stdout.strip() == "first":
+        mode, source = "on", "this checkout, git config --local agents.dispatch first"
+    else:
+        mode, source = "off", "default"
+    print(f"dispatch-first: {mode} ({source})")
+    if mode == "on" and session and typed != "off":
+        count = ""
+        with contextlib.suppress(OSError):
+            count = "".join(c for c in (dispatch_dir() / f"{session}.count").read_text()[:12] if c.isdigit())
+        print(f"dispatch-first: {count or 0} direct work call(s) in this owner turn")
+    return 0
 
 
 def _enable_extras(repo: Path) -> str:
@@ -2123,6 +2193,15 @@ def build_parser() -> argparse.ArgumentParser:
                                          "implementer when the owner asked (--role implementer --state)")
     p_peer.add_argument("rest", nargs=argparse.REMAINDER)
     p_peer.set_defaults(func=cmd_peer)
+
+    p_models = sub.add_parser("models", help="show | resolve <role> [--provider P] [--variant V]: the provider, model and "
+                                             "effort a role runs on (model-policy.json, overridden by .agents/model-policy.json)")
+    p_models.add_argument("rest", nargs=argparse.REMAINDER)
+    p_models.set_defaults(func=cmd_models)
+    p_dispatch = sub.add_parser("dispatch", help="enable | disable | status: dispatch-first mode as this checkout's "
+                                                 "default (local git config); `dispatch on|off` typed in a session wins")
+    p_dispatch.add_argument("rest", nargs=argparse.REMAINDER)
+    p_dispatch.set_defaults(func=cmd_dispatch)
 
     p_addon = sub.add_parser("addon", help="list | status | enable <name>... | disable <name>...: optional "
                                            "tools (browser, shadcn) a repository switches on for itself")

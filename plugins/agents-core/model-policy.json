@@ -1,0 +1,43 @@
+{
+  "_comment": [
+    "Which model and effort each role runs on. `tiers` is the only place concrete model ids live; `roles` name a tier.",
+    "A repo overrides any key in .agents/model-policy.json (merged per provider and per role); a CLI flag outranks both.",
+    "Resolve with `at models resolve <role> [--provider P] [--variant V]`. The agent cards' `model:`/`effort:` must match",
+    "the claude resolution of their role (scripts/build.py --check). Defaults come from the 2026-12-03 model lab:",
+    "small slices pass on Sonnet medium, high effort bought nothing over medium, Opus is for hard or round-3 work."
+  ],
+  "tiers": {
+    "claude": {"top": "opus", "strong": "opus", "standard": "sonnet", "cheap": "haiku"},
+    "codex": {"top": "gpt-6.2-astra", "strong": "gpt-6.2-sol", "standard": "gpt-6.1-terra", "cheap": "gpt-6.1-terra"},
+    "glm": {"standard": "glm-5.3", "cheap": "glm-5.3"}
+  },
+  "roles": {
+    "coordinator": {"provider": "claude", "tier": "top", "effort": "medium",
+                    "about": "the session that plans and dispatches a run; a supervisor worker"},
+    "planner": {"provider": "claude", "tier": "top", "effort": "high"},
+    "plan-critic": {"provider": "claude", "tier": "top", "effort": "high"},
+    "debugger": {"provider": "claude", "tier": "top", "effort": "high", "about": "hard debugging"},
+    "researcher": {"provider": "claude", "tier": "standard", "effort": "medium"},
+    "implementer": {"provider": "claude", "tier": "standard", "effort": "medium",
+                    "variants": {"budget": {"tier": "cheap"}, "risky": {"tier": "strong"},
+                                 "cross": {"provider": "codex"}}},
+    "execution-worker": {"provider": "claude", "tier": "standard", "effort": "low"},
+    "spec-validator": {"provider": "claude", "tier": "standard", "effort": "medium"},
+    "reviewer": {"provider": "claude", "tier": "standard", "effort": "medium",
+                 "providers": {"codex": {"tier": "strong"}},
+                 "variants": {"budget": {"tier": "cheap"}, "cross": {"provider": "codex"}},
+                 "about": "phase reviewer; pair it with a cross-family second reviewer"},
+    "escalation": {"provider": "claude", "tier": "strong", "effort": "medium",
+                   "about": "the strong slot of `at task run`: phase and final reviewers, fix round 3"},
+    "final-reviewer": {"provider": "claude", "tier": "top", "effort": "high",
+                       "variants": {"cross": {"provider": "codex"}}},
+    "security-auditor": {"provider": "claude", "tier": "top", "effort": "high"},
+    "offensive-security": {"provider": "claude", "tier": "top", "effort": "high", "only": ["claude"],
+                           "about": "authenticated probing and scanners: Codex refused this work"},
+    "status": {"provider": "claude", "tier": "cheap", "effort": "low"},
+    "background": {"provider": "glm", "tier": "standard", "effort": null,
+                   "about": "quota-funded background work; never review of its own code"}
+  },
+  "escalation": {"after_rounds": 2, "to": "strong"},
+  "codex_cyber": null
+}

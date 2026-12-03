@@ -10,8 +10,8 @@ import review_policy
 import task_provider_profile
 import task_objective as objective
 import task_run_evidence as evidence
-from task_run import (CONSEQUENCES, RunError, final_prompt, last_output_line, now_iso, open_findings,
-                      parse_status, review_result, sh, tick_acceptance)
+from task_run import (CONSEQUENCES, RunError, blocking_findings, final_prompt, finding_id, followup_findings,
+                      last_output_line, now_iso, parse_status, review_result, sh, tick_acceptance)
 import task_size
 
 
@@ -79,7 +79,7 @@ def final_jobs(r, decision):
         jobs.append("peer")
     elif not {"spec", "quality"} <= dedicated:
         jobs.append("1")
-    if r.mode == "large" or "unanchored" in required:
+    if r.mode == "risky" or "unanchored" in required:
         jobs.append("2")
     jobs.extend(k for k in decision["perspectives"] if k in ("security", "simplicity", "blind"))
     return jobs
@@ -172,9 +172,37 @@ def failed_reviews(results):
     return failed
 
 
+def note_blocking(r, decision, wave, failed):
+    """The final gate's convergence record: blocking findings left after the review at `wave`."""
+    objective.note_blocking(r.objective_repo, r.task.taskid, "final", repair_limit(r, decision), wave,
+                            len(blocking_findings(failed)), decision["repair_ceiling"])
+
+
+def extension_hint(r, decision):
+    history = objective.blocking_history(r.objective_repo, r.task.taskid, "final")
+    cap, _ = objective.allowance(r.objective_repo, r.task.taskid, "final", repair_limit(r, decision))
+    trail = "→".join(map(str, history)) or "unknown"
+    if objective.converging(history) and cap < decision["repair_ceiling"]:
+        return (f"Blocking {trail} is converging: a supervisor at level decide may run `at task objective extend "
+                f"{r.task.taskid} --gate final --extra 1 --authorized-by supervisor:<profile> --reason <why>` up to "
+                f"the repair ceiling {decision['repair_ceiling']}.")
+    return f"Blocking {trail}; record a scoped owner decision."
+
+
+def write_followups(r, results):
+    """Non-blocking findings of the final reviews, filed as tasks at closeout, never mid-run."""
+    verdicts = {k: review_result(path.read_text(), path.name) for k, path in results.items()}
+    items = followup_findings(verdicts)
+    if items:
+        r.write_output(r.runs / "final" / "followups.md", "# Follow-ups — final review\n\nNot blocking. At closeout, "
+                       "file each one that still holds as a task.\n\n"
+                       + "".join(f"{i}. [{sev}] {t}  (from {k})\n" for i, (sev, t, k) in enumerate(items, 1)))
+
+
 def prepare_repair(r, failed, wave, identity, decision, directory, jobs, *, followup=False, continued_hold=None):
     # Publish intent before charging the objective. Recovery repeats the same reservation key.
-    items = [f"{i}. [{sev}] {t} (from {k})" for i, (sev, t, k) in enumerate(open_findings(failed), 1)]
+    # Only blocking findings reach the repair; the rest are follow-ups.
+    items = [f"{i}. [{sev}] {t} (from {k})" for i, (sev, t, k) in enumerate(blocking_findings(failed), 1)]
     r.write_output(r.runs / "final-findings.md", "\n".join(items) + "\n")
     r.write_output(directory / f"findings-{wave}.md", "\n".join(items) + "\n")
     key = [identity, wave]
@@ -182,7 +210,7 @@ def prepare_repair(r, failed, wave, identity, decision, directory, jobs, *, foll
     record = {"wave": wave, "before": r.head(), "identity": identity, "status": "reserved",
               "key": key, "receipt": receipt, "failed": sorted(failed), "jobs": jobs,
               "fix_cap": repair_limit(r, decision), "policy": decision["fingerprint"],
-              "finding_ids": sorted(evidence.finding_id(t) for _, t, _ in open_findings(failed))}
+              "finding_ids": sorted(finding_id(t) for _, t, _ in blocking_findings(failed))}
     if continued_hold:
         record["continued_hold"] = continued_hold
     if followup:
@@ -372,7 +400,7 @@ def finish(r, state):
             return False
         pending = prepare_repair(r, failed, used + 1, covered, decision, directory, jobs, continued_hold=prior_hold_id)
     elif not continuing and previous.get("identity") == covered and previous.get("status") == "exhausted" and used >= cap:
-        r.say(f"final exhausted ({used}/{cap}); inspect {final} and record a scoped owner decision")
+        r.say(f"final exhausted ({used}/{cap}); inspect {final}. " + extension_hint(r, decision))
         return False
     check_commands(r)
     size_path, report = task_size.write_final(r.repo, r.runs, r.task.taskid, base)
@@ -398,6 +426,7 @@ def finish(r, state):
         if scope(r, decision, jobs)[0] != covered:
             raise RunError("reviewed inputs changed during final review; preserve work and validate the new revision")
         failed = failed_reviews(results)
+        note_blocking(r, decision, used, failed)
         if failed and used < cap and initial_clean:
             pending = prepare_repair(r, failed, used + 1, covered, decision, directory, jobs)
             results, covered, before_review, decision, record_stages = repair_final(r, state, pending, directory)
@@ -407,7 +436,7 @@ def finish(r, state):
         limit = repair_limit(r, decision)
         cap, used = objective.allowance(r.objective_repo, r.task.taskid, "final", limit)
         failed = failed_reviews(results)
-        current = {evidence.finding_id(t) for result in failed.values() for _, t in result["findings"]}
+        current = {finding_id(t) for result in failed.values() for _, t in result["findings"]}
         prior = pending.get("finding_ids", [])
         if (min(cap, limit) >= 2 and r.args.budget_usd > 0 and prior and current and current.isdisjoint(prior)
                 and pending["identity"] != covered and used == 1 and r.head() == pending["before"]
@@ -429,6 +458,9 @@ def finish(r, state):
     missing = review_policy.missing(decision, r.runs, r.task.path, heads=heads)
     ok = not missing and all(review_policy.passed(path) for path in results.values())
     cap, used = objective.allowance(r.objective_repo, r.task.taskid, "final", repair_limit(r, decision))
+    note_blocking(r, decision, used, {k: review_result(path.read_text(), path.name)
+                                      for k, path in results.items() if not review_policy.passed(path)})
+    write_followups(r, results)
     status = "passed" if ok else "exhausted" if used >= cap else "blocked"
     outcome = {"status": status, "identity": covered, "base": base, "head": r.head(), "criteria": r.criteria_digest(),
                "policy": decision["fingerprint"], "checks": r.args.check, "missing": missing,

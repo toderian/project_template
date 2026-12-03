@@ -9,6 +9,7 @@
 #
 # `--dry-run` must leave the copy untouched; the real run must bump all four
 # plugin manifests, both generated marketplaces, tag v<version> and end clean.
+# `--push` reaches a local bare repo only, and only under the owner's grant.
 # Set AT_RELEASE_TEST_FULL=0 to check only the dry run.
 #
 # Run from any cwd: bash scripts/tests/test-release.sh
@@ -107,6 +108,44 @@ OUT="$(AT_CODEX_BIN=codex-does-not-exist AT_REQUIRE_CODEX_LIVE=1 \
        bash scripts/tests/test-codex-live.sh 2>&1)"; RC=$?
 assert_eq "$RC" "1" "required live Codex gate fails when the CLI is absent"
 
+# --- --push: only with the owner's `release push <X.Y.Z>` grant ------------------
+# A local bare repo stands in for origin; the grant store lives in this test's own state dir.
+export XDG_STATE_HOME="$WORKDIR/state"
+REMOTE="$WORKDIR/remote.git"
+git init -q --bare "$REMOTE"
+git remote add origin "$REMOTE"
+BRANCH="$(git symbolic-ref --short HEAD)"
+git tag -a "v$OLD_VERSION" -m "push test"
+owner_says() { # owner_says <line>: the owner-grant hook's path for a line the owner typed in chat
+  printf '%s\n' "$1" | env -u AGENTS_NO_OWNER_INPUT -u AGENTS_SUPERVISOR -u AGENTS_SUP_TASK -u CLAUDE_CODE_ENTRYPOINT \
+    python3 plugins/agents-core/lib/grants.py prompt "$COPY" >/dev/null
+}
+remote_refs() { git ls-remote "$REMOTE" | wc -l | tr -d ' '; }
+
+OUT="$(bash scripts/release.sh "$OLD_VERSION" --push 2>&1)"; RC=$?
+assert_eq "$RC" "1" "release --push without the owner's grant is refused"
+if grep -q "Ask the owner in chat and stop; the owner replies with the line 'release push $OLD_VERSION'" <<<"$OUT"; then pass; else fail "the refusal tells the agent to ask the owner in chat: $OUT"; fi
+assert_eq "$(remote_refs)" "0" "a refused push sends nothing"
+
+owner_says "release push $NEW_VERSION"
+OUT="$(bash scripts/release.sh "$OLD_VERSION" --push 2>&1)"; RC=$?
+assert_eq "$RC" "1" "a grant for another version does not push this one"
+assert_eq "$(remote_refs)" "0" "a wrong-version grant sends nothing"
+
+owner_says "release push $OLD_VERSION"
+OUT="$(bash scripts/release.sh "$OLD_VERSION" --push --dry-run 2>&1)"; RC=$?
+assert_eq "$RC" "0" "release --push --dry-run with the grant exits 0: $OUT"
+if grep -q "would: git push --atomic origin $BRANCH v$OLD_VERSION" <<<"$OUT"; then pass; else fail "the dry run names the push: $OUT"; fi
+assert_eq "$(remote_refs)" "0" "a dry run sends nothing"
+
+OUT="$(bash scripts/release.sh "$OLD_VERSION" --push 2>&1)"; RC=$?
+assert_eq "$RC" "0" "release --push with the owner's grant pushes the existing tag: $OUT"
+assert_eq "$(git -C "$REMOTE" rev-parse "refs/heads/$BRANCH")" "$(git rev-parse HEAD)" "the branch reached the remote"
+assert_eq "$(git -C "$REMOTE" rev-parse "v$OLD_VERSION^{commit}")" "$(git rev-parse HEAD)" "the tag reached the remote"
+OUT="$(bash scripts/release.sh "$OLD_VERSION" --push 2>&1)"; RC=$?
+assert_eq "$RC" "1" "the push used up the grant: one owner go, one push"
+git tag -d "v$OLD_VERSION" >/dev/null
+
 # --- the real thing ---------------------------------------------------------
 if [[ "$FULL" != "0" ]]; then
   # The outer release/run-all invocation has already run the live gate. Nested
@@ -122,9 +161,17 @@ if [[ "$FULL" != "0" ]]; then
   assert_eq "$(git cat-file -t "v$NEW_VERSION")" "tag" "the tag is annotated"
   assert_eq "$(git log -1 --format=%s)" "chore: release $NEW_VERSION" "the release commit is on top"
   assert_eq "$(git status --porcelain | wc -l | tr -d ' ')" "0" "the release leaves a clean tree"
-  if grep -q "git push && git push --tags" <<<"$REAL_OUT"; then pass; else fail "release prints the push hint"; fi
+  if grep -q "ask the owner for the line 'release push $NEW_VERSION', then run: scripts/release.sh $NEW_VERSION --push" <<<"$REAL_OUT"; then pass; else fail "release prints the push hint"; fi
   OUT="$(AT_RELEASE_TEST=1 bash scripts/release.sh "$NEW_VERSION" 2>&1)"; RC=$?
   assert_eq "$RC" "1" "release refuses an existing tag"
+
+  # with the repo's own pre-commit gate installed, the suite runs once: in the hook.
+  bash scripts/install-pre-commit.sh >/dev/null
+  OUT="$(AT_RELEASE_TEST=1 bash scripts/release.sh "$FOLLOWUP1_VERSION" 2>&1)"; RC=$?
+  rm -f .git/hooks/pre-commit
+  assert_eq "$RC" "0" "release with the pre-commit gate exits 0: $OUT"
+  assert_eq "$(grep -c "run-all: ok (release test: build check only)" <<<"$OUT")" "1" "with the gate installed the release runs the suite once"
+  git reset -q --hard "v$NEW_VERSION" && git tag -d "v$FOLLOWUP1_VERSION" >/dev/null
 
   # a failing COMMIT (the stage past `git add -A`) must leave neither the worktree
   # nor the index bumped.

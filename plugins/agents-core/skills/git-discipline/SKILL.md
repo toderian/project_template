@@ -91,14 +91,16 @@ autonomy level allows it. The `block-dangerous-git` hook enforces the rest at ev
 - The hook also refuses `reset --hard`, `clean -f*`, `branch -D`, `checkout .` / `restore .`, forced
   `git add`, and staging `.creds/` or `.venv/` paths.
 
-A push to a protected branch needs two confirmations from the user:
+An agent never pushes a protected branch, and the hook takes no override for one: under a bypass
+permission mode no harness prompt would stop an override the agent added itself. Instead:
 
-1. Ask in chat, naming the branch and the commits. Continue only on an explicit yes for that push.
-2. Run `git -c agents.allowProtectedPush=<branch> push <remote> <branch>`. The hook accepts the
-   marker only for that branch, and the seed `settings.json` `ask` rule on the marker makes the harness
-   prompt the user again, even in auto mode.
+1. Ask the owner in chat, naming the branch and the commits, and stop.
+2. The owner pushes it themselves, or, for a release, types the line `release push <X.Y.Z>`. That line is
+   recorded as a grant for that version alone, and a release command that checks it pushes the branch
+   and the tag in one atomic push, then ends the grant. In the agents-template repo the command is
+   `scripts/release.sh <X.Y.Z> --push`.
 
-Never add the marker without step 1. A refusal is a guardrail: ask, do not route around it.
+A refusal is a guardrail: ask, do not route around it.
 
 Merges: a run merges only through `at pr merge <PR-URL> --task <ID>` (hub PRs merge with no grant; a
 code PR needs the owner's merge grant and its gates, else it waits as `Merge pending:` and the work
@@ -128,6 +130,6 @@ task, and user autonomy signals conflict.
 
 - Branch/work-mode decisions are recorded before edits, not assumed.
 - Commits are conventional, sliced, and carry a What changed / Why / Checks body.
-- No force-op or history rewrite is attempted, and no push reaches a protected branch without both
-  user confirmations.
+- No force-op or history rewrite is attempted, and no agent push reaches a protected branch except a
+  release command under the owner's `release push <X.Y.Z>` grant.
 - Squashes go through `agents-core:squash-workspace-commits`; ad hoc history rewrites do not.

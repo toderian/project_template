@@ -1,7 +1,8 @@
 ---
 name: reviewer
 description: Two-stage review of implementation work. Use after an implementer completes a task to verify spec compliance and code quality.
-model: opus
+model: sonnet
+effort: medium
 tools:
   - Read
   - Glob
@@ -51,7 +52,7 @@ Only proceed to this stage if spec compliance passes.
   4. other paths in the same flow that can break the same invariant;
   5. failure paths: what is logged or persisted, before or after redaction;
   6. each new check or test: name the input that makes it fail for the bug class.
-  A consequence that breaks an invariant or loses data or evidence is `[C]`.
+  A consequence that breaks an invariant or loses data or evidence is `[C]`. A hit from item 4 in code the diff does not change is `(adjacent)`.
 
 ## Stage 3: Simplicity
 
@@ -95,11 +96,13 @@ When your brief names `Report: <path>`, end the routing block with that `Report:
 ## Status: DONE | DONE_WITH_CONCERNS | BLOCKED
 ## Verdict: PASS | FAIL
 ## Findings: <count> (C:<critical> I:<important> M:<minor>)
-1. [C] path:line — one line
-2. [I] path:line — one line
+1. [C] (diff) path:line — one line
+2. [I] (adjacent) path:line — one line
 ## Evidence
 - <criterion or finding>: what you checked, where (path:line), why it matters
 - Consequences 1-6: one line each, or `n/a: <why>` (Stage 2 and `Stage: both` only)
 ```
 
-Verdict `FAIL` for any unmet acceptance criterion in a spec stage, any critical finding in a quality stage, or an unjustified flagged file in a simplicity stage. Use `## Status: DONE` when the verdict is PASS, `## Status: DONE_WITH_CONCERNS` when it is FAIL, and `## Status: BLOCKED` only when the review cannot be completed as specified (missing diff, unreadable brief).
+Tag every finding with its origin, right after the severity: `(diff)` when the changed lines cause it, `(adjacent)` when it sits in code the change touches or relies on but does not change, `(pre-existing)` when it was there before the change. An untagged finding counts as `(diff)`. Only a `(diff)` finding blocks: an `(adjacent)` or `(pre-existing)` one, critical or not, becomes a follow-up task and never fails the verdict.
+
+Verdict `FAIL` for any unmet acceptance criterion in a spec stage, any `(diff)` critical finding in a quality stage, or an unjustified flagged file in a simplicity stage. Use `## Status: DONE` when the verdict is PASS, `## Status: DONE_WITH_CONCERNS` when it is FAIL, and `## Status: BLOCKED` only when the review cannot be completed as specified (missing diff, unreadable brief).

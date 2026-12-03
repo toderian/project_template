@@ -700,6 +700,17 @@ class PackReady(Base):
         p = self.pack()
         self.assertIn("warning: TST-1: ", p.stderr); self.assertNotIn("TST-2", p.stderr)  # a landed task is skipped
 
+    def test_a_multi_phase_task_without_its_wave_plan_warns_and_the_pack_stays_ready(self):
+        two = READY.replace("- [ ] do it\n", "- [ ] do it\n\n#### Phase 2: Docs\n\nFiles: `docs/a.md`\n- Checks: `true`\n- [ ] write it\n")
+        p = self.pack(tasks=("TST-1",), **{"TST-1": two})
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, "ready"), p.stdout + p.stderr)
+        self.assertIn("warning: TST-1: phase(s) 1, 2 have no `After:` line", p.stderr)
+        self.assertIn("warning: TST-1: no `Execution:` line", p.stderr)
+        planned = two.replace("#### Phase 1: Build\n", "Execution: parallel (waves: 1: P1, P2)\n\n#### Phase 1: Build\n\nAfter: none\n")
+        planned = planned.replace("#### Phase 2: Docs\n", "#### Phase 2: Docs\n\nAfter: none\n")
+        p = self.pack(tasks=("TST-1",), **{"TST-1": planned})
+        self.assertNotIn("`After:`", p.stderr); self.assertNotIn("`Execution:`", p.stderr)
+
     def test_a_resource_the_profile_lacks_is_named_and_a_listed_one_passes(self):
         t = {"TST-1": READY.replace("Resources: none", "Resources: lab 20m")}
         out = self.lines(self.pack(tasks=("TST-1",), **t)); self.assertEqual(len(out), 1); self.assertIn("TST-1: Resources: lab is not a resource of the profile", out[0])

@@ -132,15 +132,16 @@ def measure(repo: Path, base: str, exclude: str = RUNS_DIR) -> Report:
     pathspec = [".", f":(exclude){exclude}", ":(exclude)docs/tasks_manager/_objectives"]
     files: list[FileSize] = []
     # --no-renames: a renamed file is a delete plus a new file, so its size is measured on the new path
-    numstat = _git(repo, "diff", "--numstat", "--no-renames", base, "--", *pathspec).stdout
-    for line in numstat.splitlines():
+    # -z everywhere: without it git C-quotes a non-ASCII path ("caf\303\251.py"), which then reads as missing or binary
+    numstat = _git(repo, "diff", "--numstat", "-z", "--no-renames", base, "--", *pathspec).stdout
+    for line in filter(None, numstat.split("\0")):
         added, deleted, path = line.split("\t", 2)
         if added == "-":  # binary
             files.append(FileSize(path, None, None, 0, 0))
             continue
         files.append(FileSize(path, _lines_at(repo, base, path), _lines_now(repo, path), int(added), int(deleted)))
-    untracked = _git(repo, "ls-files", "--others", "--exclude-standard", "--", *pathspec).stdout
-    for path in untracked.splitlines():
+    untracked = _git(repo, "ls-files", "-z", "--others", "--exclude-standard", "--", *pathspec).stdout
+    for path in untracked.split("\0"):
         if not path or any(f.path == path for f in files):
             continue
         try:

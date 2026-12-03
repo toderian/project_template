@@ -19,7 +19,7 @@ IFS= read -r -d '' INPUT || true  # read first: an unread payload breaks the wri
 command -v jq >/dev/null || exit 0
 command -v python3 >/dev/null || exit 0
 PROMPT=$(printf '%s' "${INPUT}" | jq -r '.prompt // ""' 2>/dev/null) || exit 0
-case "${PROMPT}" in *[Aa][Ll][Ll][Oo][Ww]*|*[Rr][Ee][Vv][Oo][Kk][Ee]*|*[Aa][Uu][Tt][Oo][Nn][Oo][Mm][Yy]*) ;; *) exit 0 ;; esac
+case "${PROMPT}" in *[Aa][Ll][Ll][Oo][Ww]*|*[Rr][Ee][Vv][Oo][Kk][Ee]*|*[Aa][Uu][Tt][Oo][Nn][Oo][Mm][Yy]*|*[Dd][Ee][Cc][Ii][Dd][Ee]*|*[Rr][Ee][Ll][Ee][Aa][Ss][Ee]*) ;; *) exit 0 ;; esac
 CWD=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""' 2>/dev/null) || exit 0
 [ -d "${CWD}" ] || exit 0
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || exit 0

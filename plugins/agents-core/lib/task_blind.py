@@ -146,7 +146,7 @@ def _verify_reply(harness, directory, executable, original, reply, tests):
 
 
 def validate(harness, criteria, public_interface):
-    from task_run import CODEX_MODEL, DispatchError
+    from task_run import DispatchError
     blocker = preflight(harness, public_interface)
     if blocker:
         raise DispatchError(blocker)
@@ -178,7 +178,7 @@ def validate(harness, criteria, public_interface):
                "--ephemeral", "--skip-git-repo-check", "--json", "--disable", "apps", "--disable", "plugins",
                "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "memories",
                "-c", 'web_search="disabled"', *_profile(executable, workspace, harness.repo),
-               "-o", str(out), "-m", harness.strong or CODEX_MODEL]
+               "-o", str(out), *(["-m", harness.strong] if harness.strong else [])]
         if harness.strong_effort:
             cmd.extend(["-c", "model_reasoning_effort=" + json.dumps(harness.strong_effort)])
         prompt = ("You are an independent spec-validator. The exported public CLI is ./public-cli. "

@@ -5,15 +5,22 @@ opted in: `git config agents.peers "<cli>[:<model>[:<effort>]] ..."` (local git 
 committed — the peer's provider receives the brief and every file the peer reads). The peer never
 edits: Codex runs inside its read-only sandbox, Claude receives only file-inspection
 tools. The dispatch itself is `task_run.Harness`, the same code `at task run` uses;
-Codex runs on gpt-6-sol unless a model is set, under the Daybreak Blue cyber access program.
+A model or effort that neither the call nor `agents.peers` sets comes from the model policy
+(`at models resolve <role> --provider <cli>`).
 
 Exit codes of `at peer run` / `at peer status`: 0 a reply was saved (whatever its verdict) or a peer
 is available; 3 no peer available, with one reason line; 2 usage error. A caller treats 3 as "go on
-without the peer", never as a failed review, unless this checkout set `agents.peerRequired`
+without the peer", never as a failed review, unless this checkout set `agents.peerRequired=true`
 (`at peer enable <cli> --required`): then 3 is also followed by a `BLOCKED` line and a gate must stop.
+`agents.peerRequired=warn` (the default where a peer is listed) prints a `WARN` line instead. When the
+calling CLI is the only one listed, a reviewer run uses a fresh read-only session of that CLI (self-peer).
 4 a reply was saved but its findings count disagrees with its lines (no stamp). In a required checkout a
 reviewer run counts toward its push gate (<git-common-dir>/agents/peer-gates/<branch>): the first
 review and two further attempts consume its budget across retries, including failed dispatches.
+
+`oc-glm` (GLM through OpenCode) may be listed too, but it is advisory only: a plain review never picks it, it
+never satisfies a review gate or provider, and it never stamps. `at peer run --advisory` runs the listed advisory
+peer as an extra opinion, outside every gate.
 
 `--role implementer` is the one writable role. It ignores `agents.peers`: it runs only when the run
 state named by `--state` carries `implementer: <cli>`, a line the orchestrator writes when the owner
@@ -38,13 +45,15 @@ import sys
 import tempfile
 from pathlib import Path
 
+import model_policy  # lib/model_policy.py, next to this file
 import task_run  # lib/task_run.py, next to this file
 
-CLIS = ("claude", "codex")
+CLIS = ("claude", "codex", task_run.GLM_CLI)
+GATE_CLIS = ("claude", "codex")  # may review a gate, satisfy a provider and stamp; any other CLI is an advisory extra
 IMPLEMENTER = "implementer"  # the writable role; gated by the run state, not by agents.peers
 ROLES = ("reviewer", "plan-critic", "security-auditor", IMPLEMENTER)
 CONFIG_KEY = "agents.peers"
-REQUIRED_KEY = "agents.peerRequired"  # "true": a gate needs the peer; unavailable means BLOCKED
+REQUIRED_KEY = "agents.peerRequired"  # true|false|warn, read as a string: see mode()
 DEPTH_ENV = "AT_PEER_DEPTH"  # set on the peer process; a peer never starts a peer of its own
 UNAVAILABLE = 3
 MISMATCH = 4  # reply saved, but its findings header and the parsed lines disagree: no stamp
@@ -91,8 +100,22 @@ def checkout_config(repo: Path, key: str, *options: str) -> str:
     return value if proc.returncode == 0 and scope in ("local", "worktree") else ""
 
 
+def mode(repo: Path) -> str:
+    """`block` (a gate needs the peer), `warn` (a missing peer review is reported, never refused) or `off`.
+
+    `agents.peerRequired` is read as a string, never `--type=bool`, which rejects `warn`. Unset means `warn`
+    where this checkout lists a peer and `off` where it lists none. A value nobody wrote on purpose reads as
+    `block`: a typo must not open the gate."""
+    value = checkout_config(repo, REQUIRED_KEY).strip().lower()
+    if not value:
+        return "warn" if configured(repo) else "off"
+    if value in ("false", "0", "no", "off"):
+        return "off"
+    return "warn" if value == "warn" else "block"
+
+
 def required(repo: Path) -> bool:
-    return checkout_config(repo, REQUIRED_KEY, "--type=bool") == "true"
+    return mode(repo) == "block"
 
 
 def _git_out(repo: Path, *a: str) -> str | None:
@@ -236,16 +259,27 @@ def caller(from_arg: str | None) -> str | None:
     return from_arg or ("claude" if os.environ.get("CLAUDECODE") else None)
 
 
-def pick(repo: Path, from_arg: str | None) -> tuple[tuple[str, str | None, str | None] | None, str]:
-    """((cli, model, effort), "") for the peer to use, or (None, reason)."""
+def pick(repo: Path, from_arg: str | None, allow_self: bool = False,
+         advisory: bool = False) -> tuple[tuple[str, str | None, str | None] | None, str]:
+    """((cli, model, effort), "") for the peer to use, or (None, reason). A gate-capable CLI (GATE_CLIS) unless
+    `advisory`, which picks only an advisory one: the two never stand in for each other.
+
+    allow_self: when the caller is the only CLI listed, a fresh read-only session of that same CLI stands in
+    (self-peer). It satisfies only the generic `peer` provider, never a provider named in a review policy."""
     if os.environ.get(DEPTH_ENV):
         return None, "this session is itself a peer check"
     entries = configured(repo)
     if not entries:
         return None, f"not enabled for this checkout; run: at peer enable <{'|'.join(CLIS)}>"
     who = caller(from_arg)
-    others = [e for e in entries if e[0] != who]
+    # filter by kind first: an advisory CLI in the list is not "another reviewer", so it must not hide the self-peer
+    pool = [e for e in entries if (e[0] not in GATE_CLIS) == advisory]
+    others = [e for e in pool if e[0] != who] or (pool[:1] if allow_self and not advisory else [])
     if not others:
+        if advisory:
+            return None, f"{CONFIG_KEY} lists no advisory peer (oc-glm)"
+        if not pool:
+            return None, f"{CONFIG_KEY} lists no review peer (claude or codex); oc-glm is advisory only"
         return None, f"{CONFIG_KEY} lists only {who}, the calling CLI"
     if not shutil.which(others[0][0]):
         return None, f"{others[0][0]} is not on PATH"
@@ -256,11 +290,13 @@ def describe(model: str | None, effort: str | None, cyber: str | None = None) ->
     return f"model {model or 'default'}, effort {effort or 'default'}" + (f", cyber {cyber}" if cyber else "")
 
 
-def _codex_defaults(cli: str, model: str | None, effort: str | None) -> tuple[str | None, str | None, str | None]:
-    """(model, effort, cyber program) as the dispatch will run them: Codex fills in its model and program."""
-    if cli == "codex":
-        return model or task_run.CODEX_MODEL, effort, task_run.CODEX_CYBER
-    return model, effort, None
+def _defaults(repo: Path, role: str, cli: str, model: str | None,
+              effort: str | None) -> tuple[str | None, str | None, str | None]:
+    """(model, effort, cyber program) as the dispatch will run them: the model policy fills what the call and the
+    peer setting leave unset; Codex names a cyber program only when the policy sets `codex_cyber`."""
+    policy = model_policy.load(repo)
+    got = model_policy.resolve(role, cli, policy=policy)
+    return model or got["model"], effort or got["effort"], model_policy.codex_cyber(policy=policy) if cli == "codex" else None
 
 
 def doctor_findings(repo: Path) -> list[tuple[str, str]]:
@@ -271,9 +307,12 @@ def doctor_findings(repo: Path) -> list[tuple[str, str]]:
             for cli, _, _ in configured(repo)]
 
 
-def _unavailable(reason: str, repo: Path) -> int:
+def _unavailable(reason: str, repo: Path, advisory: bool = False) -> int:
+    if mode(repo) == "warn" and not advisory:  # before the reason line: callers read the last line as the reason
+        print(f"WARN: no peer review ({REQUIRED_KEY}=warn); a feature-branch push goes through. Say "
+              "`peer review: skipped (<reason>)` in the PR description.")
     print(f"peer: unavailable ({' '.join(reason.split())})")
-    if required(repo):
+    if required(repo) and not advisory:  # an advisory peer is never a gate
         print(f"BLOCKED: peer review is required in this checkout ({REQUIRED_KEY}); fix the peer setup, "
               "or turn it off on purpose with `at peer disable`. Do not skip the gate.")
     return UNAVAILABLE
@@ -315,10 +354,12 @@ def cmd_disable(args: argparse.Namespace, repo: Path) -> int:
 
 
 def cmd_status(args: argparse.Namespace, repo: Path) -> int:
-    peer, reason = pick(repo, args.from_cli)
+    peer, reason = pick(repo, args.from_cli, allow_self=True)
     if not peer:
         return _unavailable(reason, repo)
-    print(f"peer: {peer[0]} ({describe(*_codex_defaults(*peer))})" + (", required" if required(repo) else ""))
+    who = caller(args.from_cli)
+    print(f"peer: {peer[0]} ({describe(*_defaults(repo, 'reviewer', *peer))})" + (", self-peer" if peer[0] == who else "")
+          + {"block": ", required", "warn": ", warn"}.get(mode(repo), ""))
     return 0
 
 
@@ -398,7 +439,8 @@ def run_implementer(args: argparse.Namespace, repo: Path, core_root: Path, brief
         return CAPPED
     brief = f"Code checkout: {checkout}, branch {branch}. Work only there.\n\n{brief}"
     repo = checkout  # the harness runs and HEAD is checked in the code checkout; model defaults came from the caller
-    cli, model, effort = peer[0], args.model or peer[1], args.effort or peer[2]
+    cli = peer[0]
+    model, effort, _ = _defaults(repo, IMPLEMENTER, cli, args.model or peer[1], args.effort or peer[2])
     env = {DEPTH_ENV: "1"}
     before, failure = head_sha(repo), ""
     with tempfile.TemporaryDirectory() as tmp:
@@ -421,7 +463,7 @@ def run_implementer(args: argparse.Namespace, repo: Path, core_root: Path, brief
         return MOVED_HEAD if _moved(repo, before) else UNAVAILABLE
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(f"Peer: {cli} ({describe(*_codex_defaults(cli, model, effort))}), role {IMPLEMENTER}, "
+    out.write_text(f"Peer: {cli} ({describe(*_defaults(repo, IMPLEMENTER, cli, model, effort))}), role {IMPLEMENTER}, "
                    f"{task_run.now_iso()}\n\n{message.rstrip()}\n", encoding="utf-8")
     status = task_run.parse_status(message)
     print(f"peer {cli} ({IMPLEMENTER}): {status} -> {out}")
@@ -449,6 +491,9 @@ def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts
         print("at peer run: cannot tell which CLI is calling; pass --from claude|codex", file=sys.stderr)
         return 2
     if args.role == IMPLEMENTER:
+        if args.advisory:
+            print("at peer run: --advisory is for read-only roles", file=sys.stderr)
+            return 2
         try:
             brief = Path(args.brief).read_text(encoding="utf-8")
         except OSError as exc:
@@ -461,7 +506,7 @@ def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts
         print(f"at peer run: cannot read --brief: {exc}", file=sys.stderr)
         return 2
     import push_policy
-    push_review = args.role == "reviewer" and args.gate in ("push", "final")
+    push_review = args.role == "reviewer" and args.gate in ("push", "final") and not args.advisory
     try:
         target = args.target or _git_out(repo, "symbolic-ref", "--short", "-q", "HEAD")
         gate = push_policy.resolve(repo, "HEAD", target or "", args.remote, caller(args.from_cli)) if push_review else None
@@ -474,10 +519,12 @@ def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts
             brief += (f"\nProject push gate. Review the committed range {gate['base']}..{gate['sha']} for "
                       f"{gate['remote']}/{target}. Required perspectives: {', '.join(gate['perspectives']) or 'peer review'}. "
                       "Inspect that entire range and return a single PASS or FAIL verdict.")
-        peer, reason = pick(repo, args.from_cli)
+        peer, reason = pick(repo, args.from_cli, allow_self=not args.advisory, advisory=args.advisory)
         if not peer:
-            return _unavailable(reason, repo)
+            return _unavailable(reason, repo, args.advisory)
         cli, model, effort = peer[0], args.model or peer[1], args.effort or peer[2]
+        if cli in GATE_CLIS:  # the model policy fills what the call and the peer setting leave unset
+            model, effort, _ = _defaults(repo, args.role, cli, model, effort)
         guarded = push_review and (bool(gate) or required(repo))
         with push_reservation(repo, args, gate["fix_cap"] if gate else GATE_RERUNS) if guarded else contextlib.nullcontext():
             return run_review(args, repo, core_root, brief, cli, model, effort, gate)
@@ -525,12 +572,15 @@ def run_review(args, repo, core_root, brief, cli, model, effort, gate):
                         with contextlib.suppress(OSError):
                             os.write(args.usage_fd, data)
         except task_run.RunError as exc:
-            return _unavailable(str(exc), repo)
+            return _unavailable(str(exc), repo, args.advisory)
     if not message.strip():
-        return _unavailable(f"{cli} returned an empty reply", repo)
+        return _unavailable(f"{cli} returned an empty reply", repo, args.advisory)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(f"Peer: {cli} ({describe(*_codex_defaults(cli, model, effort))}), role {args.role}, {task_run.now_iso()}\n\n"
+    advisory = ", advisory" if args.advisory else ""
+    shown = _defaults(repo, args.role, cli, model, effort) if cli in GATE_CLIS else (model, effort, None)
+    out.write_text(f"Peer: {cli} ({describe(*shown)}), role {args.role}{advisory}, "
+                   f"{task_run.now_iso()}\n\n"
                    f"{message.rstrip()}\n", encoding="utf-8")
     verdicts = ANY_VERDICT_RE.findall(message)
     found = list(dict.fromkeys(task_run.findings(message)))  # a reply may list a finding twice
@@ -543,7 +593,9 @@ def run_review(args, repo, core_root, brief, cli, model, effort, gate):
     status = "" if task_run.parse_status(message) != "MISSING" else ", no status line"
     print(f"peer {cli} ({args.role}): {verdicts[-1] if verdicts else 'no verdict'}, {count} finding(s), "
           f"{critical} critical{mismatch}{status} -> {out}")
-    if args.role == "reviewer":
+    if args.advisory or cli not in GATE_CLIS:
+        print("peer: advisory reply, no review stamp")
+    elif args.role == "reviewer":
         if mismatch:
             print("peer: findings count mismatch, no review stamp; read the saved reply and rerun if needed")
             return MISMATCH
@@ -587,6 +639,8 @@ def build_parser() -> argparse.ArgumentParser:
                                       "high); default is the one in agents.peers, else the CLI's own")
     run.add_argument("--timeout", type=int, help="seconds before the peer is killed "
                                                  f"(default 900; {IMPLEMENTER_TIMEOUT} for --role implementer)")
+    run.add_argument("--advisory", action="store_true",
+                     help="run the listed advisory peer (oc-glm) as an extra opinion: no gate, no stamp, never BLOCKED")
     run.add_argument("--gate", choices=("phase", "final", "push"), default="push",
                      help="only whole-range final/push reviews participate in the push gate")
     run.add_argument("--remote", help="destination remote for a push review (default: branch remote or origin)")
@@ -599,6 +653,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str], repo: Path, core_root: Path, tasks_scripts: Path | None = None) -> int:
+    try:
+        return _main(argv, repo, core_root, tasks_scripts)
+    except model_policy.PolicyError as exc:  # an invalid .agents/model-policy.json: never guess a model
+        print(f"at peer: {exc}", file=sys.stderr)
+        return 2
+
+
+def _main(argv: list[str], repo: Path, core_root: Path, tasks_scripts: Path | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.action == "run":
         if args.usage_fd is not None:

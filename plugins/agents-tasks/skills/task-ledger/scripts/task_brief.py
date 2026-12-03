@@ -8,6 +8,7 @@ Vendored under the `task-ledger` skill; invoked via `at task brief <TASK-ID> --p
              subagent: docs/tasks_manager/_runs/<TASK-ID>/phase-N/brief.md
   run-state  init  — write the resume map docs/tasks_manager/_runs/<TASK-ID>/state.md
              check — validate a state.md the orchestrator has been editing by hand
+  waves      `at task waves <TASK-ID>`: start waves, merge order and the `Execution:` line (task_waves.py)
 
 Phase N is the Nth `#### ` heading in the task file — the same counting rule `sync_todo_ledgers.py`
 uses for the `Phase` ledger column, so `--phase 2` here is the `2` in the ledger's `1/2`.
@@ -503,6 +504,11 @@ def cmd_run_state(args: argparse.Namespace, root: Path) -> int:
     return 0
 
 
+def cmd_waves(args: argparse.Namespace, root: Path) -> int:
+    import task_waves  # next to this file
+    return task_waves.main([args.task_id], root)
+
+
 def cmd_restore(args: argparse.Namespace, root: Path) -> int:
     import maintenance_restore
     return maintenance_restore.cmd_restore(args, root)
@@ -519,6 +525,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_brief.add_argument("--out", help="output path, or - for stdout (default: _runs/<ID>/phase-N/brief.md)")
     p_brief.add_argument("--force", action="store_true", help="overwrite an existing brief")
     p_brief.set_defaults(func=cmd_brief)
+
+    p_waves = sub.add_parser("waves", help="print a task's start waves, merge order and the Execution: line it should carry")
+    p_waves.add_argument("task_id")
+    p_waves.set_defaults(func=cmd_waves)
 
     p_restore = sub.add_parser("restore", help="read one local maintenance checkpoint (8 KiB maximum)")
     p_restore.add_argument("task_id")

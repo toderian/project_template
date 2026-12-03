@@ -49,7 +49,9 @@ or reworded there; a commit that only ticks a box yields the same text twice and
 The creation commit lists every item once. Classify each current criterion `unchanged | changed-during-task | added-during-task`, with the
 commit that changed it, and list any criterion that was **removed** during the task. Cross-check
 against the execution log: a change the log explains (a `Ruling:`, a user decision) is a decision;
-one it does not explain is a finding.
+one it does not explain is a finding. An item rewritten as `- [~] Dropped: <step> — <evidence>`
+is explained when `state.md` (or the completion summary, after archive) has a matching
+`Decision: drop <step>` line; check it in step 3b.
 
 ### 3. Goal-backward check per criterion
 
@@ -63,6 +65,14 @@ For each acceptance criterion, in three steps, stopping at the first that fails:
    exercises it through the public interface.
 
 Record the evidence as one `path:line` per step.
+
+### 3b. Dropped steps
+
+For each `[~] Dropped:` item, find its `Decision: drop` line and open the evidence it names (a test,
+a commit, a check output). The step is `dropped-covered` when the evidence exists and proves the
+outcome the step was for, or its `Needed-if:` condition is false against `<base>..<head>`. It is
+`NOT MET` when the line is missing, the evidence is not there, or the step was `Required`, a
+security or data-migration check, or the only evidence for a criterion.
 
 ### 4. Re-run the tests
 
@@ -97,6 +107,7 @@ A missing independent reviewer leaves the gate open. Record each returned PASS w
 |---|-----------|-------|--------|-------------|-------|-------|--------|
 | 1 | … | unchanged | path:line | path:line | path:line | cmd rc=0 | MET |
 | 2 | … | changed-during-task (abc1234, no ruling) | … | … | — | — | NOT MET |
+| D1 | Dropped: soak test on the lab rig | Decision: drop | tests/x_test.py:12 | — | — | cmd rc=0 | dropped-covered |
 
 Scope: <n> files changed; outside any phase: <list or none>.
 Size: <Total: line of size.md>; flagged: <files or none>.
@@ -107,10 +118,11 @@ Removed during task: <criteria or none>.
 ## Recommendation: accept | reopen (<criteria numbers>) | follow-up (<what>)
 ```
 
-Rules: no partial results — a criterion is `MET`, `NOT MET`, or `UNVERIFIABLE`; `HUMAN_NEEDED`
-when any criterion is `UNVERIFIABLE` or a drift has no recorded decision; `GAPS` when any is
-`NOT MET`; `PASS` only when every criterion is `MET` and both independent passes passed. Ruled
-findings from `state.md` are decisions, not gaps.
+Rules: no partial results — a criterion is `MET`, `NOT MET`, or `UNVERIFIABLE`, and a dropped step
+(`D<n>` rows) is `dropped-covered` or `NOT MET`; `HUMAN_NEEDED` when any criterion is `UNVERIFIABLE`
+or a drift has no recorded decision; `GAPS` when any row is `NOT MET`; `PASS` only when every
+criterion is `MET`, every dropped step is `dropped-covered`, and both independent passes passed.
+Ruled findings and `Decision: drop` lines from `state.md` are decisions, not gaps.
 
 Append the verdict line, the recommendation and the table's `Result` column as one ≤ 10-line
 `### <timestamp> - Verification` entry to the task's execution log (archived tasks included; the
@@ -119,6 +131,7 @@ log is append-only). Nothing else is written; do not tick or untick checkboxes.
 ## Quality bar
 
 - Every `MET` has three evidence locations and a fresh test result or an explicit `no test`.
+- Every `dropped-covered` names its `Decision: drop` line and evidence that exists at `<head>`.
 - Every drift is classified with a commit, and each unexplained one is in the report.
 - Both independent passes ran, or the report says they were self-passes.
 - The task file changed by exactly one execution-log entry.

@@ -87,7 +87,8 @@ class Flow(unittest.TestCase):
         (self.tmp / "profile.json").write_text(json.dumps({"repos": [], "resources": [], "cap": 2, "land": "auto", "operators": []}))
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("AGENTS_", "CLAUDE_CODE_", "CODEX_", "FAKE_")) and k != "AT_TASK_ROLE"}
         self.env.update(AGENTS_SUP_DIR=str(self.tmp / "sup"), AGENTS_LEASE_DIR=str(self.tmp / "leases"), AGENTS_CLAUDE_BIN=str(self.tmp / "claude"),
-                        AGENTS_AT_BIN=str(self.tmp / "at"), FAKE_DIR=str(self.tmp))
+                        AGENTS_AT_BIN=str(self.tmp / "at"), FAKE_DIR=str(self.tmp),
+                        XDG_STATE_HOME=str(self.tmp / "xdg-state"))  # the grant store: never the real one
         os.environ.update(AGENTS_SUP_DIR=self.env["AGENTS_SUP_DIR"], AGENTS_LEASE_DIR=self.env["AGENTS_LEASE_DIR"])
         self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("AGENTS_SUP_DIR", "AGENTS_LEASE_DIR")])
 
@@ -201,6 +202,10 @@ class Flow(unittest.TestCase):
             git(hub, "add", "-A")
             git(hub, "commit", "-qm", "Prepare guide and catalog tasks")
             self.at("init", "--hub", str(hub), "--from", str(self.tmp / "profile.json"), profile=profile)
+            # The accepted set models an owner who answers the questions: say so, or the tasks of an open pack read
+            # `decide` and a plain owner question is refused.
+            subprocess.run([sys.executable, str(LIB / "at.py"), "grant", "level", "strict", "profile", profile], cwd=hub,
+                           env=self.env, check=True, capture_output=True, timeout=60)
 
         for pack, tasks in (("wording", ["DOC-001"]), ("guide", ["DOC-002", "DOC-004"]),
                             ("catalog", ["LOC-003"])):

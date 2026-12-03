@@ -25,13 +25,20 @@ case "${tool}" in
       and (if has("args") then (.args | type == "string") else true end)' <<< "${input}" >/dev/null && exit 0
     ;;
   Bash)
-    # Read-only supervisor status: `at sup status|queue|level|inbox` with plain word arguments (no shell syntax can
-    # pass the character class), never `inbox --ack`, which closes an entry.
+    # The coordinator manages the run with `at`: any one `at` command. One command only: no newline and none of
+    # the characters that chain, substitute or redirect, so nothing else rides along. Quoted text may hold spaces.
     cmd=$(jq -er '.tool_input.command | strings' <<< "${input}") || cmd=""
-    sup_read='^ *at +sup +(status|queue|level|inbox)( +[A-Za-z0-9._/=@+-]+)* *$'  # spaces only: no newline passes
-    if [[ "${cmd}" =~ ${sup_read} && ! "${cmd}" =~ (^| )--ack(=| |$) ]]; then
+    # Quoted text is taken out before the check (single quotes whole; double quotes with no $, ` or backslash), so a
+    # question or a reason may hold punctuation. `at lease run -- <cmd>` and `--driver-cmd` run another program, so
+    # they stay with a worker.
+    bare=$(sed -E "s/'[^']*'/Q/g; s/\"[^\"\$\`\\\\]*\"/Q/g" <<< "${cmd}")
+    at_cmd="^[[:blank:]]*at([[:blank:]]+[^;|&\$\`<>()\\\\'\"]+)?[[:blank:]]*\$"
+    runs_other='^[[:blank:]]*at[[:blank:]]+lease[[:blank:]]+run([[:blank:]]|$)|[[:blank:]]--driver-cmd([[:blank:]=]|$)'
+    if [[ "${cmd}" != *$'\n'* && "${bare}" =~ ${at_cmd} && ! "${bare}" =~ ${runs_other} ]]; then
       exit 0
-    fi ;;
+    fi
+    echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) or newline outside quotes; not \`at lease run\` or --driver-cmd). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2
+    exit 2 ;;
   Read)
     # A coordinator can consult the installed plugin's own skill instructions, and a background task's output file
     # (`.../tasks/<id>.output`, the harness's own record of a worker). Resolve symlinks before deciding whether this is
@@ -46,7 +53,8 @@ case "${tool}" in
         && root=$(realpath -- "${root}" 2>/dev/null) || root=""
       case "${path}" in
         "${root:-/nonexistent}"/*) ;;
-        /*/tasks/[A-Za-z0-9]*.output) exit 0 ;;
+        /*/tasks/*.output)  # directly under a tasks/ directory: `*` in a case pattern also spans `/`
+          [[ "${path##*/}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*\.output$ && "${path%/*}" == */tasks ]] && exit 0 ;;
       esac
     fi ;;
 esac

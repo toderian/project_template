@@ -4,8 +4,12 @@ Every prompt below is self-contained: the subagent inherits nothing from your se
 repo-relative. Replace `<…>`; delete lines that do not apply. Keep the prompt short — the brief file
 carries the requirements, the prompt carries the contract. Every prompt names `Report: <path>`: the
 reply is the full report, its status block ends with that line, and the stop hook saves it there.
-Model hints follow [runtime-claude.md](runtime-claude.md) §"Model hints": Opus by default, never `inherit` or
-"the strongest available"; Fable only on a dispatch for a hard planning decision.
+Model hints name a role of the model policy: `at models resolve <role> [--variant V]` prints the provider, model
+and effort (the plugin's `model-policy.json`, overridden by the repo's `.agents/model-policy.json`). Never `inherit`
+or "the strongest available"; Fable only on a dispatch for a hard planning decision. A small slice runs on the
+standard tier (Sonnet, medium effort); the top tier (Opus) is for planning, plan critique, final review, hard
+debugging and fix round 3. Offensive-security work (authenticated probing, scanners) runs on Claude only:
+`at models resolve offensive-security`.
 
 ## Architecture review (step 4, `plan-critic`, read-only)
 
@@ -17,9 +21,11 @@ Acceptance criteria:
 - Test strategy is sufficient for the stated acceptance criteria.
 - Resolved specs are classified as planned intent vs implemented evidence before code edits.
 - Risks, migrations, rollout concerns, and compatibility constraints are identified.
+- Acceptance criteria state outcomes, not activities; each `Cost: high` step has a `Needed-if:`, and
+  a costly step whose outcome cheaper evidence already covers is flagged.
 Scope fence: read-only; do not edit files.
 Context files: <plan/task file>, affected source files, relevant tests, component docs if present.
-Model hint: Opus, highest effort. Reply in at most 40 lines ending in this block:
+Model hint: `at models resolve plan-critic`. Reply in at most 40 lines ending in this block:
 ## Status: DONE | DONE_WITH_CONCERNS | BLOCKED
 ## Architecture verdict: PROCEED | REVISE | BLOCKED
 ## Blocking findings: <count>, one line each
@@ -36,9 +42,15 @@ Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/report.md
 Scope fence: <files/dirs you may touch>. Nothing else. Do not commit or stage. Do not spawn subagents.
 Do not read AGENTS.md, CLAUDE.md, or other skills.
 Interfaces and rulings from earlier phases are in the brief's orchestrator notes; honour them.
+Tests: <the failing tests to write first: input or state -> expected, in <test file>; see them fail, then implement>.
+Examples: <input -> `<exact expected output line>`, one per observable behaviour. Give the exact output, not a description: in the model lab it decided pass or fail.>
+Risk: <small | normal | risky>: <the trap: set -e, quoting, a caller that breaks, what must NOT change>.
+Check: `<targeted test command>` (~<N> s) and `<build/lint check>`. Never the full suite.
+A decision this brief doesn't make: stop and report NEEDS_CONTEXT instead of guessing.
 Start the report with a ## Test plan before writing code: one row per behaviour in the phase checklist -> the single lowest layer that proves it -> test name(s); a test outside the plan needs a one-line reason; fixtures listed with expected size, one of 500 lines or more needs a reason.
 Run the checks named in the brief and the tests of the files you touched, and record real output in the report. Do not run the whole test suite: the execution worker runs it once, before the commit. Do not start a command you expect to run longer than two minutes: name it in your reply and the execution worker runs it.
-Model hint: <Opus (the card default; Sonnet for a mechanical phase), medium effort | Opus, high effort for round 3>.
+Model hint: `at models resolve implementer` (Sonnet, medium); `--variant risky` for Risk: risky, `--variant budget` for a
+mechanical phase with exact Examples:, `--variant cross` for a cross-family implementer; round 3: `at models resolve escalation`.
 End with the ## Status: block (DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED) and the Report: line.
 ```
 
@@ -56,7 +68,7 @@ Size: docs/tasks_manager/_runs/<TASK-ID>/phase-N/size.md — each flagged file, 
 Implementer report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/report.md — treat its claims as unverified.
 Scope fence: read-only; do not edit files. Run tests only to check a specific doubt.
 Global constraints: <work mode, autonomy, anything the phase must not break>
-Model hint: Opus, high effort.
+Model hint: `at models resolve reviewer`.
 Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/review-<spec|quality>.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
@@ -74,7 +86,7 @@ spec; task-wide acceptance criteria are context, verified after the last phase.
 Diff: docs/tasks_manager/_runs/<TASK-ID>/phase-N/diff.patch (BASE <rev> → working tree)
 Size: docs/tasks_manager/_runs/<TASK-ID>/phase-N/size.md — each flagged file, fixture or test-ratio flag needs a reason in the checklist, a finding or the report; unexplained growth is a finding, and a file that grew in a phase meant to shrink it is critical. An unjustified fixture or test-ratio flag is critical (FAIL), stricter than a code flag: bulk data growth has no logic to review. Also flag tests asserting one behaviour at several layers, and fixtures holding derived or copied data; every new or changed test must map to a Test plan row.
 Scope fence: read-only; do not edit files. Run tests only to check a specific doubt.
-Model hint: Opus, high effort.
+Model hint: `at models resolve reviewer`.
 Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/review.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
@@ -93,7 +105,7 @@ Focus:
   one instance of a bad pattern is found, sweep the tree for the same pattern;
 - every caller of a changed function and every path the change makes newly reachable.
 Scope fence: read-only; do not edit files. Run tests only to check a specific doubt.
-Model hint: Opus, high effort.
+Model hint: `at models resolve reviewer --variant cross` (a cross-family second reviewer), else `at models resolve reviewer`.
 Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/review-2.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
@@ -112,7 +124,7 @@ the ## Status / ## Verdict / ## Findings block first, each finding as a numbered
 ## Fix round R (step 5.7)
 
 Rounds 1–2 go to the same implementer (resumed where the runtime allows, otherwise a fresh dispatch
-with the same prompt); round 3 is a fresh implementer on Opus at high effort.
+with the same prompt); round 3 is a fresh implementer on `at models resolve escalation` (Opus).
 
 ```text
 Fix round <R> of 3 for phase N.
@@ -182,7 +194,7 @@ Consequence checklist: each item is answered in `## Evidence` as one line, or `n
 6. each new check or test: name the input that makes it fail for the bug class.
 A consequence that breaks an invariant or loses data or evidence is critical.
 Scope fence: read-only; do not edit files.
-Model hint: Opus, highest effort.
+Model hint: `at models resolve final-reviewer`.
 Report: docs/tasks_manager/_runs/<TASK-ID>/final-review-1.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
@@ -206,7 +218,7 @@ Consequence checklist: each item is answered in `## Evidence` as one line, or `n
 6. each new check or test: name the input that makes it fail for the bug class.
 A consequence that breaks an invariant or loses data or evidence is critical.
 Scope fence: read-only; do not edit files.
-Model hint: Opus, highest effort.
+Model hint: `at models resolve final-reviewer --variant cross` (cross-family), else `at models resolve final-reviewer`.
 Report: docs/tasks_manager/_runs/<TASK-ID>/final-review-2.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```
@@ -220,7 +232,7 @@ Judge only avoidable complexity: duplicated wiring, guards coordinating other gu
 Context: <plan/task file>, docs/tasks_manager/_runs/<TASK-ID>/state.md, docs/tasks_manager/_runs/<TASK-ID>/final/diff.patch (range <base_rev>..HEAD).
 Size: docs/tasks_manager/_runs/<TASK-ID>/size.md
 Scope fence: read-only; do not edit files.
-Model hint: Opus, highest effort.
+Model hint: `at models resolve final-reviewer`.
 Report: docs/tasks_manager/_runs/<TASK-ID>/final-review-simplicity.md
 the ## Status / ## Verdict / ## Findings block first, then ## Evidence; at most 40 lines.
 ```

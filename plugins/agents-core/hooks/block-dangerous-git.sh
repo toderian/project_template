@@ -130,12 +130,11 @@ STRIPPED_COMMAND=$(printf '%s' "$NO_HEREDOC" | sed -e 's/"[^"]*"//g' -e "s/'[^']
 # Push guard. A push to a feature branch is allowed. A force push is always
 # refused. A push that reaches a protected branch (default main, master,
 # develop; override with `git config agents.protectedBranches "main release/*"`)
-# or whose target cannot be resolved is refused unless the command carries
-# `-c agents.allowProtectedPush=<branch>`. The agent adds that marker only after
-# the user confirms in chat (ask 1); the seed settings.json `ask` rule on the
-# marker then forces a harness prompt, even in auto mode (ask 2).
+# or whose target cannot be resolved is refused, with no override an agent can
+# add: under a bypass permission mode nothing would stop it adding one itself.
+# The owner pushes it, or types `release push <X.Y.Z>` so a release command that
+# checks that grant (here: scripts/release.sh <X.Y.Z> --push) pushes the release.
 PROTECTED_BRANCHES=$(git -C "$CWD" config --get agents.protectedBranches 2>/dev/null || echo "main master develop")
-CONFIRM_KEY='agents.allowProtectedPush'
 
 deny_push() {
   echo "BLOCKED: '$COMMAND': $1" >&2
@@ -169,7 +168,11 @@ project_push_review() {
 require_review() {
   local ref="${1:-HEAD}" sha common base i files pid b r mb
   [ -z "$PUSH_DELETE" ] || return 0  # deleting a remote branch pushes no commit
-  [ "$(git -C "$dir" config --type=bool --get agents.peerRequired 2>/dev/null)" = true ] || return 0
+  # Read as a string, like peer.py mode(): unset, warn and the off words let the push through (warn is reported by
+  # `at peer run`, never refused here); any other value blocks, so a typo does not open the gate.
+  local required
+  required=$(git -C "$dir" config --get agents.peerRequired 2>/dev/null | tr '[:upper:]' '[:lower:]')
+  case "$required" in ""|warn|false|0|no|off) return 0 ;; esac
   sha=$(git -C "$dir" rev-parse --verify --quiet "${ref}^{commit}" 2>/dev/null) \
     || sha=$(git -C "$dir" rev-parse --verify --quiet "HEAD^{commit}" 2>/dev/null) || return 0
   common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) || return 0
@@ -234,18 +237,17 @@ stack_lease_ok() {
 }
 
 require_confirmed() {
-  local target="$1" confirmed="$2"
+  local target="$1"
   project_push_review "$PUSH_SRC" "$target"
   is_protected "$target" || { require_review "$PUSH_SRC"; return 0; }
-  [ "$confirmed" = "$target" ] && return 0
   # the reason names no override: an agent that reads a ready command line applies it without asking
-  deny_push "push to protected branch '$target' needs the owner. Ask the owner in chat and stop; never add the confirmation marker yourself (agents-core:git-discipline)."
+  deny_push "push to protected branch '$target' needs the owner. Ask the owner in chat and stop: the owner pushes it, or types 'release push <X.Y.Z>' for a release command to push (agents-core:git-discipline)."
 }
 
 check_push_segment() {
   local -a tok
   read -ra tok <<< "$1"
-  local n=${#tok[@]} i=0 dir="$PUSH_DIR" confirmed="" tags_only="" arg dst
+  local n=${#tok[@]} i=0 dir="$PUSH_DIR" tags_only="" arg dst
   local PUSH_REMOTE="" delete_all=""
   PUSH_SRC=HEAD; PUSH_DELETE=""
   local -a positional=()
@@ -274,7 +276,7 @@ check_push_segment() {
   while [ "$i" -lt "$n" ] && [ "${tok[i]}" != push ]; do
     case "${tok[i]}" in
       -C) i=$((i + 1)); case "${tok[i]}" in /*) dir="${tok[i]}" ;; *) dir="$dir/${tok[i]}" ;; esac ;;
-      -c) i=$((i + 1)); case "${tok[i]}" in "$CONFIRM_KEY"=*) confirmed="${tok[i]#*=}" ;; esac ;;
+      -c) i=$((i + 1)) ;;
       --git-dir|--work-tree|--namespace) i=$((i + 1)) ;;
     esac
     i=$((i + 1))
@@ -320,9 +322,9 @@ check_push_segment() {
     if [ "$push_default" = matching ] || git -C "$dir" config --get-regexp '^remote\..*\.push$' >/dev/null 2>&1; then
       deny_push "push config may push several branches; name it: 'git push <remote> <branch>'."
     fi
-    require_confirmed "$current" "$confirmed"
+    require_confirmed "$current"
     upstream=$(git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || upstream=""
-    [ -n "$upstream" ] && require_confirmed "${upstream#*/}" "$confirmed"
+    [ -n "$upstream" ] && require_confirmed "${upstream#*/}"
     return 0
   fi
 
@@ -339,7 +341,7 @@ check_push_segment() {
     fi
     case "$dst" in refs/tags/*) continue ;; esac
     dst="${dst#refs/heads/}"
-    require_confirmed "$dst" "$confirmed"
+    require_confirmed "$dst"
   done
 }
 
@@ -428,7 +430,7 @@ if echo "$GRANT_TEXT" | grep -qE 'python[0-9.]*([[:space:]]+-[^[:space:]]+)*[[:s
     'import[[:space:]]+([^;]*[[:space:],])?grants([[:space:],;.]|$)|from[[:space:]]+grants[[:space:]]|grants\.(record|set_hub|from_prompt)|(__import__|import_module)[[:space:]]*\([[:space:]]*grants'; }; then
   deny_grant "runs or imports grants.py"
 fi
-GRANT_PHRASE='(allow|revoke)[[:space:]]+merge|autonomy[[:space:]]+(strict|decide|full)'
+GRANT_PHRASE='(allow|revoke)[[:space:]]+merge|autonomy[[:space:]]+(strict|decide|full)|decide[[:space:]]+for[[:space:]]+(pack[[:space:]]|profile[[:space:]]|[A-Za-z][A-Za-z0-9]*-[0-9])|release[[:space:]]+push[[:space:]]+v?[0-9]+\.[0-9]+\.[0-9]+'
 # a claude or codex run anywhere in the command (wrappers: timeout, nohup, bash -c, script -qc) with a grant phrase
 if echo "$GRANT_TEXT" | grep -qE '(^|[^A-Za-z0-9_.-])(claude|codex)([^A-Za-z0-9_.-]|$)' \
   && echo "$GRANT_TEXT" | grep -qiE "$GRANT_PHRASE"; then

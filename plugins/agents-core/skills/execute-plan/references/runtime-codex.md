@@ -32,7 +32,8 @@ regression. Ephemeral leaf processes are suitable when they need no children.
 | Review changed trust boundary | security-auditor, read-only | high |
 | Test public behavior from criteria | spec-validator, fresh isolated workspace | medium to high |
 
-Use owner-selected models and the harness's supported efforts. A cheaper routine model is an
+Use owner-selected models and the harness's supported efforts; where the owner selected none, take the
+model policy's Codex values (`at models resolve <role> --provider codex`, `at models show`). A cheaper routine model is an
 option for mechanical tasks. Keep the stronger selected model for ambiguous designs and
 consequence-heavy reviews. Record requested and effective role, model, effort and fresh/resumed
 status when exposed. Leave unavailable fields unknown. A named role and a different model have
@@ -146,6 +147,8 @@ and continue any already authorized work.
 
 The delegated execution worker may run `at task run <TASK-ID> --harness codex`. Each reviewer uses
 `--sandbox read-only`. Implementers use `workspace-write`. The driver persists returned reports.
+Models and efforts default to the model policy. A Codex dispatch names a cyber access program only when
+the policy sets `codex_cyber`; the shipped policy sets none.
 The runtime keeps its ordinary hook-trust rules. Review new hook definitions through `/hooks`
 when updating installed plugins. Expired trust must be resolved before depending on those hooks.
 
@@ -159,8 +162,9 @@ the selected surface cannot supply that capability.
 ## Peer and resume
 
 Use the code checkout and `--from codex` to resolve the peer. Required-provider preflight runs
-before model dispatch. If the only locally enabled peer is Codex, a Codex parent cannot supply
-the opposite provider. Preserve that blocker and the checkpoint. After compaction or a hard
+before model dispatch. If the only locally enabled peer is Codex, a fresh read-only Codex session
+stands in as a self-peer. It satisfies the generic `peer` provider only: a policy that names `claude`
+stays blocked. Preserve that blocker and the checkpoint. After compaction or a hard
 interruption such as a credit limit, have an execution worker reconcile every accepted task
 against its existing rows, dispatch identities, returned reports and consumed reservations.
 Collect any finished result once and continue from the first outstanding action. Resume with

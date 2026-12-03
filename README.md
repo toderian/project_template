@@ -94,6 +94,7 @@ at lease run full-suite -- make test  # one holder per shared resource on this h
 at sup status                        # supervisor: packs, workers, questions, leases (setup: agents-tasks:supervise)
 at notify "title" < body.txt         # run your notify command (git config agents.notifyCommand "<cmd>", or AGENTS_NOTIFY_CMD); the run guard uses it
 at peer enable codex          # opt in, this checkout only: large reviews also ask the other agent CLI
+at dispatch enable            # opt in, this checkout: the main session dispatches work to background threads
 at addon enable browser       # opt in, this repo: UI skills plus a browser the agent can look through
 ```
 
@@ -235,7 +236,7 @@ commit — without stashing or committing them first; `--commit` never sweeps th
 
 | Plugin | What's inside | Enable it when |
 |---|---|---|
-| `agents-core` | 21 skills (plan execution in order or in parallel lanes, unattended runs, structured questions to the user, TDD, diagnose, spec + planning workflows, grilling, codebase design, handoff, subagent protocol, security review, git discipline, project setup), 9 hooks (5 safety guards, a subagent report-contract check, a run guard that keeps a session from ending a turn mid-run, a reminder of the open run after a compaction or resume, a seed-drift notice at session start), 7 subagent roles, the `at` CLI | Always — it is the contract |
+| `agents-core` | 22 skills (plan execution in order or in parallel lanes, unattended runs, dispatch-first mode, structured questions to the user, TDD, diagnose, spec + planning workflows, grilling, codebase design, handoff, subagent protocol, security review, git discipline, project setup), 10 hooks (5 safety guards, a subagent report-contract check, a run guard that keeps a session from ending a turn mid-run, a reminder of the open run after a compaction or resume, a seed-drift notice at session start, the opt-in dispatch-first mode), 7 subagent roles, the `at` CLI | Always — it is the contract |
 | `agents-tasks` | 28 skills: the `docs/tasks_manager/` task ledger and its tooling, task simplification and verification, wayfinder decision maps, knowledge base, design trees (`at design`), exploratory testing against them (`at explore`), workbooks, artifact registry, cross-repo workflows | The repo tracks work as task files, or wants durable notes/registries |
 | `agents-extras` | 19 skills: architecture review, domain modeling, GitHub triage and PRDs, UI/frontend review, migration safety, pre-commit setup, skill and agent-doc authoring, repository memory sync | You want the wider review/GitHub/UI toolkit |
 | `agents-personal` | 8 skills: writing, editing, Obsidian, teaching, niche migrations | Personal repos; not useful in most codebases |

@@ -2,6 +2,84 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.25.0 — 2026-12-03
+
+- **Decide by default.** An owner-started run (armed by `agents-core:execute-plan`, or a task in an open pack)
+  reads autonomy level `decide` unless the owner set another. The owner sets one with a whole-line message such
+  as `decide for <TASK-ID>` or `autonomy strict <TASK-ID>`.
+  - Every coordinator applies two decision classes: it decides and logs a `Decision:` line for a decide-class
+    item, and parks an owner-only item and keeps working. Another repair round is never an owner question.
+  - Parked notes carry their class: `Note: parked: decide: …` or `Note: parked: owner-only: …`. At level
+    `decide` or `full` the run guard refuses an owner-only stop while a `decide` park is open.
+  - A coordinator re-validates the remaining plan after each phase and drops a step that existing evidence
+    covers or whose `Needed-if:` is false, with a `Decision: drop` line and a `[~] Dropped:` item.
+    `agents-tasks:verify-task` checks each drop. A supervisor denies a lab request for a dropped step.
+  - An ask whose text is already open for the task is re-surfaced, never queued twice.
+- **Review convergence.** Reviewers tag each finding `(diff)`, `(adjacent)` or `(pre-existing)`; an untagged
+  finding counts as `(diff)`.
+  - Only a `(diff)` finding that is critical, an unmet acceptance criterion or a failed check blocks. Every
+    other finding goes to `phase-N/followups.md` or `final/followups.md`, and closeout files it as a task or
+    an inbox idea.
+  - Review tiers are `small`, `normal` and `risky` (`large` is the old name of `risky`). `at task run --mode
+    auto` picks `risky` on `--security`, a Design section or `Execution: orchestrated`, else `normal`; the phase
+    count no longer selects a tier. `normal` adds the security reviewer on a security-relevant path.
+  - Each review round records its blocking count. While it shrinks, a supervisor at level `decide` or `full`
+    extends a gate up to its repair ceiling (5 for a phase, 3 for the final review, or `repair_ceiling` in
+    `.agents/review-policy.json`) with `at task objective extend … --authorized-by supervisor:<profile>`.
+  - `agents.peerRequired` takes `true`, `warn` or `false`. Unset means `warn` where a peer is listed: a missing
+    peer review is reported and nothing is refused. When the calling CLI is the only one listed, a fresh
+    read-only session of it reviews as a self-peer, which satisfies only the generic `peer` provider.
+- **Parallel by default.** `at task waves <TASK-ID>` prints the wave plan of a multi-part task from its
+  `After:` and `Files:` lines. A wave with two or more units selects the parallel rung without asking.
+  `at sup pack` is parallel by default, with `--serial` to run one task at a time, and `at sup ready --pack`
+  warns about a task whose wave plan has problems.
+- **Fewer hook false positives.** The dangerous-git hook splits command segments outside quotes, so plain
+  greps, test runs and quoted text no longer trip the grant and merge fences. The run guard accepts a
+  coordinator `Run: WAITING` line when any word on it is a live task or timer ID, or when exactly one
+  subagent is in flight.
+- **Model policy.** `plugins/agents-core/model-policy.json` names the provider, model and effort of each
+  role; a repo overrides any key in `.agents/model-policy.json`. `at models show` prints the merged policy and
+  `at models resolve <role> [--provider P] [--variant V]` one role.
+  - `at task run`, `at peer run` and supervisor workers take their defaults from it. A CLI flag still wins.
+  - The agent cards' `model:` and `effort:` must match it; `build.py --check` fails when they do not. The
+    implementer, reviewer, researcher, spec-validator and execution-worker cards moved from Opus to Sonnet.
+  - A Codex dispatch passes a cyber access program only when the policy sets `codex_cyber`. The shipped
+    policy sets none, so Codex no longer runs under Daybreak Blue by default.
+- **`oc-glm`, an opt-in implementer backend.** `at task run --harness oc-glm` runs implementers on GLM
+  through a local OpenCode wrapper and falls back to the native harness with a `Decision:` line. A quota
+  error starts a one-hour cooldown. GLM never reviews a gate: `at peer run --advisory` runs it as an extra
+  opinion with no stamp.
+- **Release push.** An agent never pushes a protected branch, and the `agents.allowProtectedPush` override is
+  gone from the hook and the seed settings. The owner pushes, or types `release push <X.Y.Z>`; then
+  `scripts/release.sh <X.Y.Z> --push` pushes the branch and the tag in one atomic push and ends the grant.
+- **The coordinator runs `at`.** A coordinator session may run any single plain `at` command itself (no
+  shell syntax), and read a background task's output file. Git, edits, tests and commits stay with workers.
+- **A release runs the suite once.** With the pre-commit gate installed, `scripts/release.sh` lets the hook
+  run the full suite at the release commit instead of running it before the commit as well.
+- **Model bench and model matrix.** `workbooks/model-bench/` holds a rerunnable headless-agent benchmark
+  (claude, codex and oc-glm providers). `docs/resources/models/model-matrix.md` records the dated model
+  lineup and the lab results behind the policy defaults.
+- `at task size` reads non-ASCII paths correctly.
+- Passive maintenance status reads an accepted set of tasks from one local checkpoint
+  (`at sup status --maintenance-snapshot FILE`) and verifies closeout against the checkout it names.
+- Dispatch-first mode (opt-in): type `dispatch on` / `dispatch off` in a session, or run `at dispatch enable|disable|status` for a checkout. While on, the main session dispatches work to background subagents, ends its turn so the owner can keep talking, and relays results. The rules are re-injected at session start and after compaction; in Claude Code the seventh direct work call of an owner turn is refused once, then the turn continues. Skill: `agents-core:dispatch-first`. Codex gets the rules without the per-tool nudge.
+
+## 1.24.1 — 2026-12-03
+
+- Translation and documentation maintenance runs keep their declared provider through the final review, and
+  bind the final approval, usage and archive evidence to the reviewed content.
+- A resumed maintenance session reads a bounded local checkpoint, and reuses local check results and handoff
+  receipts instead of another model call.
+- Usage reports attribute scripted and native maintenance sessions per task. `at doctor` can show context
+  settings on request.
+- A maintenance task held at its repair limit names the next authorized action while other work continues.
+
+## 1.24.0 — 2026-12-02
+
+- `at task report --usage` reports Codex usage by role, linked to dispatch receipts.
+- `at run-guard disarm` validates its arguments before it touches the guard, so a help request no longer
+  disarms a running watcher. Phase commits recorded for another checkout are verified in that checkout.
+
 ## 1.23.5 — 2026-12-02
 
 - Task authors and coordinators identify phases and child tasks that can start together and record their dependencies.

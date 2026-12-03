@@ -1,7 +1,8 @@
 ---
 name: execution-worker
 description: Perform authorized checkout preparation, checks, evidence recording, integration, commits and closeout for an orchestrated task.
-model: opus
+model: sonnet
+effort: low
 tools:
   - Read
   - Glob

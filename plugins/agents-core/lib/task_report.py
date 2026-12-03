@@ -390,6 +390,11 @@ def activity(run, with_usage=False, repo=None, state=None, group=None):
                      f"effective {model}/{effort}.")
     if dispositions:
         lines.append(f"Review findings: {pairs(dispositions)} (observations across repair waves).")
+    followups = [p for p in sorted(Path(run).glob("*/followups.md")) if not p.is_symlink() and not p.parent.is_symlink()]
+    if followups:
+        count = sum(len(re.findall(r"^\d+\. ", p.read_text(encoding="utf-8"), re.M)) for p in followups)
+        lines.append(f"Follow-ups: {count} non-blocking finding(s) in "
+                     f"{', '.join(p.parent.name + '/followups.md' for p in followups)}; file them as tasks at closeout.")
     return lines + usage
 
 

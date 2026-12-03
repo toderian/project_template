@@ -1,8 +1,11 @@
 """Packs and worker sessions of `at sup`: pack commands, start-worker, stop-worker, and the helpers other lanes call.
 
 Commands (all take --profile, default $AGENTS_SUPERVISOR; exit 0 ok, 2 usage, 3 refused):
-  pack <name> <TASK-ID>... [--parallel] [--branch <slug>=<branch>]...   create, or replace while the pack is `new`;
-                                          without --branch a replaced pack keeps its recorded branches
+  pack <name> <TASK-ID>... [--serial] [--branch <slug>=<branch>]...   create, or replace while the pack is `new`;
+                                          without --branch a replaced pack keeps its recorded branches. A pack is
+                                          parallel by default (every ready task up to the cap; `Blocked by` and a
+                                          shared pack repo still order them); --serial runs one task at a time;
+                                          --parallel is accepted and changes nothing
   packs | start-pack | pause-pack | close-pack <name> | order <name> <TASK-ID>... | cap <n>
   start-worker <TASK-ID> [--headless] [--hub <path>] [--handoff] | stop-worker <TASK-ID> | reap [--dry-run]
                                           --handoff (the watcher's, after a `stopped (status HANDOFF)`): the start
@@ -37,7 +40,8 @@ before every `at` or `claude` subprocess. The helpers below never take it and ne
                                              the reason in WAKE_SAID. A stopped bg session gets up to GONE_WAIT seconds
                                              to exit (wait_gone) before the resume
   session_flags() -> list[str]               the permission mode of a start and of a headless wake, in one place
-  model_flags(profile) -> list[str]          `--model <config worker_model>` for the same calls (unset: opus;
+  model_flags(profile) -> list[str]          `--model <config worker_model>` for the same calls (unset: the model
+                                             policy's coordinator model, `at models resolve coordinator`;
                                              `inherit`: none); a bg resume passes none, so the model is fixed at launch
   worker_prompt(profile, task, handoff=False) -> str  the start prompt; config `reviewer_model` adds "dispatch reviewers
                                              with it"; `handoff` adds HANDOFF_TEXT (a fresh session after a context handoff);
@@ -156,16 +160,20 @@ def _model(profile: str, key: str) -> str | None:
     return v if isinstance(v, str) and MODEL.match(v) else None
 
 
-DEFAULT_WORKER_MODEL = "opus"  # a worker never inherits the owner's default, which may be a top-tier or 1M-context model
+def default_worker_model() -> str:
+    """The plugin policy's claude model for the coordinator role (opus). A worker never inherits the owner's default,
+    which may be a top-tier or 1M-context model. The plugin policy, not a repo's: one profile spans many repos."""
+    import model_policy  # lib/model_policy.py, next to this file
+    return model_policy.resolve("coordinator", "claude")["model"]
 
 
 def model_flags(profile: str) -> list[str]:
-    """`--model <worker_model>` for a start and a headless wake: config `worker_model`, else DEFAULT_WORKER_MODEL;
+    """`--model <worker_model>` for a start and a headless wake: config `worker_model`, else default_worker_model();
     `inherit` passes none (claude's own default). A bg resume passes no flag (resume_bg): the session keeps the model
     it was launched with."""
     if st.config(profile).get("worker_model") == "inherit":
         return []
-    return ["--model", _model(profile, "worker_model") or DEFAULT_WORKER_MODEL]
+    return ["--model", _model(profile, "worker_model") or default_worker_model()]
 
 
 def worker_prompt(profile: str, task: str, handoff: bool = False) -> str:
@@ -852,7 +860,10 @@ def cmd_pack(profile: str, args) -> int:
         other = st.pack_of(profile, task)
         if other and other["name"] != args.name:
             raise Refused(f"{task} is already in pack {other['name']!r}")
-    _edges(profile, {"name": args.name, "tasks": args.tasks, "parallel": args.parallel}, _hub_or_none(profile))
+    if args.serial and args.parallel:
+        raise ValueError("--serial and --parallel exclude each other")
+    parallel = not args.serial
+    _edges(profile, {"name": args.name, "tasks": args.tasks, "parallel": parallel}, _hub_or_none(profile))
     branches = (old or {}).get("branches") or {}
     if args.branch:
         reg, mp = _repos(st.hub(profile))
@@ -870,11 +881,11 @@ def cmd_pack(profile: str, args) -> int:
             if branch in reg[slug]:
                 raise Refused(f"{branch!r} is the default or integration branch of {slug!r}; name a feature branch")
             branches[slug] = branch
-    st.write_pack(profile, {"name": args.name, "tasks": args.tasks, "parallel": args.parallel, "state": "new", "branches": branches,
+    st.write_pack(profile, {"name": args.name, "tasks": args.tasks, "parallel": parallel, "state": "new", "branches": branches,
                             "tips": (old or {}).get("tips") or {}})
-    st.touch(profile, f"pack {args.name} {' '.join(args.tasks)}{' --parallel' if args.parallel else ''}"
+    st.touch(profile, f"pack {args.name} {' '.join(args.tasks)}{'' if parallel else ' --serial'}"
                       + "".join(f" --branch {s}={b}" for s, b in branches.items()))
-    print(f"pack {args.name}: {len(args.tasks)} tasks, {'parallel' if args.parallel else 'serial'}, new")
+    print(f"pack {args.name}: {len(args.tasks)} tasks, {'parallel' if parallel else 'serial'}, new")
     return 0
 
 
@@ -1528,7 +1539,7 @@ def register(sup_sub) -> None:
 
     name = ("name", {})
     tasks = ("tasks", {"nargs": "+", "metavar": "TASK-ID"})
-    add("pack", cmd_pack, name, tasks, flags=[("--parallel", {"action": "store_true"}),
+    add("pack", cmd_pack, name, tasks, flags=[("--parallel", {"action": "store_true"}), ("--serial", {"action": "store_true"}),
                                               ("--branch", {"action": "append", "metavar": "SLUG=BRANCH"})])
     add("packs", cmd_packs)
     for cmd, fn in (("start-pack", cmd_start_pack), ("pause-pack", cmd_pause_pack), ("close-pack", cmd_close_pack)):

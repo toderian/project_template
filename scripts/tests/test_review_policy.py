@@ -303,5 +303,119 @@ class ReviewPolicy(unittest.TestCase):
         self.assertEqual(policy.archive_missing(self.hub, dest.read_text(), decision, heads=heads), ["quality"])
 
 
+class ConvergingReview(unittest.TestCase):
+    """Origin tags, the blocking set, supervisor extensions, peerRequired modes and the self-peer (plan W2/W3)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        subprocess.run(["git", "init", "-qb", "main", str(self.repo)], check=True)
+        which = patch("peer.shutil.which", return_value="/fake/bin")
+        which.start()
+        self.addCleanup(which.stop)
+
+    def config(self, key, value=None):
+        args = [key, value] if value is not None else ["--unset-all", key]
+        subprocess.run(["git", "-C", str(self.repo), "config", *args], check=False)
+
+    def test_origin_tag_keeps_ids_and_only_a_diff_critical_fails_a_pass(self):
+        import task_run
+        tagged = "1. [C] (adjacent) src/a.py:3 — racy\n2. [C] (pre-existing) src/b.py:1 — old\n3. [I] (diff) src/c.py:2 — name"
+        self.assertEqual([task_run.origin(t) for _, t in task_run.findings(tagged)], ["adjacent", "pre-existing", "diff"])
+        self.assertEqual(task_run.origin("src/a.py:3 — racy"), "diff")  # untagged fails safe
+        self.assertEqual(task_run.finding_id("(adjacent) src/a.py:3 — racy"), task_run.finding_id("src/a.py:9 — racy"))
+        self.assertEqual(task_run.origin("{F-0123456789ab} (adjacent) x"), "adjacent")
+        head = "## Status: DONE\n## Verdict: PASS\n## Findings: 1 (C:1 I:0 M:0)\n"
+        self.assertTrue(policy.passed_text(head + "1. [C] (adjacent) src/a.py:3 — racy"))
+        self.assertTrue(policy.passed_text(head + "1. [C] (pre-existing) src/a.py:3 — racy"))
+        self.assertFalse(policy.passed_text(head + "1. [C] (diff) src/a.py:3 — racy"))
+        self.assertFalse(policy.passed_text(head + "1. [C] src/a.py:3 — racy"))
+
+    def test_blocking_set_follow_ups_and_a_fail_without_a_blocking_line(self):
+        import task_run
+        result = lambda verdict, *items: {"verdict": verdict, "findings": list(items)}
+        clean = {"both": result("PASS", ("C", "(adjacent) src/a.py:1 — racy"), ("I", "src/b.py:2 — name"))}
+        self.assertTrue(task_run.verdicts_pass(clean))
+        self.assertEqual([t for _, t, _ in task_run.followup_findings(clean)], ["(adjacent) src/a.py:1 — racy", "src/b.py:2 — name"])
+        self.assertFalse(task_run.verdicts_pass({"both": result("PASS", ("C", "src/a.py:1 — racy"))}))
+        unmet = {"spec": result("FAIL", ("I", "unmet criterion: no error"), ("M", "typo"))}
+        self.assertEqual([t for _, t, _ in task_run.blocking_findings(unmet)], ["unmet criterion: no error"])
+        self.assertEqual([t for _, t, _ in task_run.followup_findings(unmet)], ["typo"])
+        odd = task_run.blocking_findings({"quality": result("FAIL", ("I", "(adjacent) src/a.py:1 — slow"))})
+        self.assertEqual(odd, [("I", "(adjacent) src/a.py:1 — slow", "quality")])  # the FAIL verdict wins
+
+    def run_objective(self, *argv):
+        import contextlib, io, task_objective
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = task_objective.main(list(argv), self.repo)
+        return code, out.getvalue()
+
+    def test_supervisor_extension_needs_level_convergence_and_room_under_the_ceiling(self):
+        import task_objective
+        note = lambda wave, count: task_objective.note_blocking(self.repo, "X-001", "phase-1", 3, wave, count, 5)
+        note(0, 4)
+        note(1, 4)
+        extend = lambda extra, by, why: self.run_objective("extend", "X-001", "--gate", "phase-1", "--extra", str(extra),
+                                                           "--authorized-by", by, "--reason", why)
+        with patch("grants.level", return_value="decide"):
+            self.assertEqual(extend(1, "supervisor:hub", "a")[0], 1, "a stalled set is the owner's call")
+            note(1, 2)
+            note(1, 2)  # a resumed review of the same wave replaces its entry
+            self.assertEqual(task_objective.blocking_history(self.repo, "X-001", "phase-1"), [4, 2])
+            code, out = extend(1, "supervisor:hub", "a")
+            self.assertEqual(code, 0, out)
+            self.assertIn("Decision: phase-1 extended by 1 repair(s) by supervisor:hub — blocking 4→2; ceiling 5", out)
+            self.assertEqual(extend(1, "supervisor:hub", "a")[0], 0)  # repeating the same call is a no-op
+            code, out = extend(2, "supervisor:hub", "b")
+            self.assertEqual(code, 1)
+            self.assertIn("past its repair ceiling 5", out)
+            self.assertEqual(extend(2, "owner", "b")[0], 0, "the ceiling binds a supervisor, not the owner")
+        with patch("grants.level", return_value="strict"):
+            self.assertIn("needs level decide", extend(1, "supervisor:hub", "c")[1])
+        self.assertEqual(task_objective.allowance(self.repo, "X-001", "phase-1", 3)[0], 6)
+
+    def test_a_cap_park_is_decide_only_while_a_supervisor_extension_is_open(self):
+        import types, task_objective, task_run
+        runner = types.SimpleNamespace(objective_repo=self.repo, task=types.SimpleNamespace(taskid="X-001"),
+                                       extension_hint=lambda *a: "hint")
+        ask = lambda: task_run.Runner.cap_question(runner, "phase-1", 3, {"repair_ceiling": 5})
+        task_objective.note_blocking(self.repo, "X-001", "phase-1", 3, 0, 4, 5)
+        task_objective.note_blocking(self.repo, "X-001", "phase-1", 3, 1, 2, 5)
+        self.assertEqual(ask(), ("phase-1 at its repair cap; hint", "decide"))
+        task_objective.note_blocking(self.repo, "X-001", "phase-1", 3, 2, 2, 5)
+        self.assertEqual(ask()[1], "owner-only")  # stalled
+
+    def test_peer_required_is_read_as_a_string_and_unset_warns_only_where_a_peer_is_listed(self):
+        self.assertEqual(peer.mode(self.repo), "off")
+        self.config(peer.CONFIG_KEY, "claude")
+        self.assertEqual(peer.mode(self.repo), "warn")
+        for value, expected in (("true", "block"), ("1", "block"), ("warn", "warn"), ("WARN", "warn"),
+                                ("false", "off"), ("0", "off"), ("treu", "block")):
+            self.config(peer.REQUIRED_KEY, value)
+            self.assertEqual((value, peer.mode(self.repo)), (value, expected))
+            self.assertEqual(peer.required(self.repo), expected == "block")
+
+    def test_self_peer_satisfies_only_the_generic_peer_provider(self):
+        import push_policy
+        self.config(peer.CONFIG_KEY, "claude")
+        self.assertIsNone(peer.pick(self.repo, "claude")[0])
+        self.assertEqual(peer.pick(self.repo, "claude", allow_self=True)[0][0], "claude")
+        rec = {"peer": True, "provider": "claude"}
+        self.assertEqual(policy.credited(rec, {"caller": "claude", "selected_peer": "claude"}), {"peer"})
+        self.assertEqual(policy.credited(rec, {"caller": "claude", "selected_peer": "codex"}), set())
+        self.assertEqual(policy.credited({"peer": True, "provider": "codex"}, {"caller": "claude"}), {"peer", "codex"})
+        gate = {"remote": "origin", "target": "feature", "base": "b", "content": "c", "fingerprint": "f",
+                "perspectives": [], "providers": ["peer"], "mandatory": True}
+        path = push_policy.receipt_path(self.repo, gate)
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"verdict": "PASS", "provider": "claude", "caller": "claude", "perspectives": []}))
+        self.assertTrue(push_policy.receipt_valid(self.repo, gate))
+        self.assertFalse(push_policy.receipt_valid(self.repo, dict(gate, providers=["claude"])))
+        self.config(peer.CONFIG_KEY, "claude codex")
+        self.assertFalse(push_policy.receipt_valid(self.repo, gate), "with another CLI listed, a self review is not a peer")
+
+
 if __name__ == "__main__":
     unittest.main()

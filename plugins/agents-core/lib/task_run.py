@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+import model_policy  # lib/model_policy.py: the provider, model and effort of each role
 import task_objective
 import task_run_evidence as evidence
 
@@ -38,8 +39,19 @@ VERDICT_RE = re.compile(r"^\s*(?:#+\s*)?Verdict:\s*(PASS|FAIL)\b", re.M)
 # `1. [C] text`, and the P-tag form some reviewers use: `1. **[P1]** text` (P1 critical, P2 important, P3 minor)
 FINDING_RE = re.compile(r"^\s*\d+\.\s*(?:\*\*)?\[(C|I|M|P[123])\](?:\*\*)?\s*(.+?)\s*$", re.M)
 P_SEVERITY = {"P1": "C", "P2": "I", "P3": "M"}
+# `[C] (adjacent) path:line — text`: where the finding lives. An untagged finding counts as `diff`, so a reply
+# without tags fails safe; only a `diff` finding can block (plan W2).
+ORIGIN_RE = re.compile(r"^(?:\{F-[0-9a-f]{12}\}\s*)?\((diff|adjacent|pre-existing)\)\s*", re.I)
+# Text that makes a non-critical finding blocking: an unmet acceptance criterion or a failed required check.
+BLOCKING_RE = re.compile(r"unmet (?:acceptance )?criterion|criterion(?: absent| not met|:)|acceptance criterion"
+                         r"|fail(?:ed|s|ing) (?:required )?check", re.I)
 # `## Findings: 5 (C:3 I:2 M:0)`
 FINDINGS_HEADER_RE = re.compile(r"^\s*#+\s*Findings:\s*(\d+)(?:\s*\(([^)]*)\))?(.*)$", re.M)
+PHASE_REVIEW_PATHS = 40  # a phase diff past this many paths gets a split-or-freeze note (plan W2, phase-size cap)
+TIERS = ("small", "normal", "risky")  # review tiers, lowest first
+TIER_ALIASES = {"large": "risky"}  # state.md of runs started before the tiers
+SECURITY_PATH_RE = re.compile(r"auth|credential|secret|token|password|permission|crypt|session|login|security|"
+                              r"(^|/)(hooks?|policy|policies)(/|\.|$)", re.I)
 DONE = ("committed",)  # `--no-commit` also counts `reviewing` (Runner.done_rows): the only run whose rows stay reviewed, uncommitted
 CARD_ROLES = ("implementer", "reviewer", "security-auditor")
 STATUS_REMINDER = ("Your previous reply was missing the report block. Finish with, last and exactly:\n"
@@ -106,12 +118,86 @@ def card_body(core_root: Path, role: str) -> str:
     return text.strip().replace("${CLAUDE_PLUGIN_ROOT}", str(core_root))
 
 
-# Every Codex dispatch runs under OpenAI's Daybreak Blue cyber access program, on a model that
-# offers it: with `daybreak = true` in the Codex config a model without Blue (gpt-6-astra) fails
-# before it starts. The account must hold Daybreak access. --model replaces the model.
-CODEX_MODEL = "gpt-6-sol"
-CLAUDE_MODEL = "opus"  # claude dispatches run Opus unless --model says otherwise
-CODEX_CYBER = "daybreak_blue"
+# Models and efforts come from the model policy (`at models resolve <role>`): the implementer role for
+# routine dispatches, the escalation role for reviewers and fix round 3; --model/--effort outrank it. A
+# claude dispatch never runs the owner's default, which may be a top-tier model reserved for the
+# orchestrator. A Codex dispatch passes --cyber-access-program only when the policy sets `codex_cyber`:
+# the server refuses Daybreak Blue with 403 on a model that does not offer it (gpt-6.2-sol, gpt-6.1-terra).
+
+# GLM through OpenCode: `oc-glm` is a local OpenCode wrapper bound to the Z.ai coding plan, whose provider reads
+# the API key from its own config (the key is never in the environment of its tools). Opt-in only: `--harness
+# oc-glm` runs implementers on it and every other role on the native harness; a GLM reply never stamps or
+# satisfies a review gate (peer.GATE_CLIS). The synced `implementer` and `reviewer` agents carry the role cards.
+GLM_CLI = "oc-glm"
+GLM_PROVIDER = "zai-coding-plan"
+# simplicity: one default worker model; revisit when lib/model_policy.py names the repo's GLM model.
+GLM_MODEL = "glm-5.3"
+GLM_COOLDOWN_SECONDS = 3600  # Z.ai plan windows are hours long; one hour keeps a run off a spent quota
+GLM_KEY_ENV = ("ZHIPU_API_KEY", "ZAI_API_KEY", "Z_AI_API_KEY")  # never handed to a GLM session's tools
+GLM_QUOTA_HINTS = ("rate limit", "quota", "429", "usage limit", "too many requests")
+GLM_SESSION = re.compile(r"ses_[A-Za-z0-9]{8,64}")
+# Per-role tool permissions, layered over the wrapper's config. Implementers keep a shell but never commit,
+# push, reset or stash, never print the environment, never browse, and stay inside --dir.
+GLM_PERMISSION = {
+    True: {"edit": "allow", "webfetch": "deny", "websearch": "deny", "task": "deny", "external_directory": "deny",
+           "bash": {"*": "allow", "git commit*": "deny", "git push*": "deny", "git reset*": "deny",
+                    "git stash*": "deny", "env": "deny", "env *": "deny", "printenv*": "deny"}},
+    False: {"edit": "deny", "bash": "deny", "webfetch": "deny", "websearch": "deny", "task": "deny",
+            "external_directory": "deny"},
+}
+GLM_FALLBACK = ("\nAn earlier implementer attempt on another model failed and may have left partial edits in the "
+                "working tree: check `git status` and `git diff` first and keep only what the brief needs.")
+
+
+def glm_cooldown_file(repo: Path) -> Path | None:
+    proc = sh(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], repo)
+    return Path(proc.stdout.strip()) / "agents" / "oc-glm-cooldown" if proc.returncode == 0 and proc.stdout.strip() else None
+
+
+def glm_cooling(repo: Path) -> str | None:
+    """The ISO time a quota cooldown ends, while one is active in this repository; else None."""
+    marker = glm_cooldown_file(repo)
+    try:
+        until = datetime.fromisoformat(marker.read_text(encoding="utf-8").strip()) if marker else None
+    except (OSError, ValueError):
+        return None
+    return until.isoformat() if until and until > datetime.now() else None
+
+
+def glm_events(stdout: str) -> tuple[str, dict[str, int], str | None, list[str]]:
+    """(final text, summed step_finish tokens, session id, error event texts) from `oc-glm run --format json`.
+
+    The final text is the text of the last step: earlier steps narrate tool calls, and a session that stops
+    after a step with no text (a silent stop) has an empty final text."""
+    step: list[str] = []
+    tokens: dict[str, int] = {}
+    session, errors = None, []
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        part = event.get("part") if isinstance(event.get("part"), dict) else {}
+        if isinstance(event.get("sessionID"), str) and GLM_SESSION.fullmatch(event["sessionID"]):
+            session = event["sessionID"]
+        kind = event.get("type")
+        if kind == "step_start":
+            step = []
+        elif kind == "text" and isinstance(part.get("text"), str) and part["text"].strip():
+            step.append(part["text"])
+        elif kind == "step_finish" and isinstance(part.get("tokens"), dict):
+            raw = part["tokens"]
+            cache = raw.get("cache") if isinstance(raw.get("cache"), dict) else {}
+            for name, value in (("input", raw.get("input")), ("output", raw.get("output")),
+                                ("reasoning", raw.get("reasoning")), ("cache_read", cache.get("read")),
+                                ("cache_write", cache.get("write"))):
+                if type(value) is int and value >= 0:
+                    tokens[name] = tokens.get(name, 0) + value
+        elif kind == "error":
+            errors.append(json.dumps(event.get("error"))[:2000])
+    return "\n".join(step), tokens, session, errors
 
 
 # ---- state.md ------------------------------------------------------------------
@@ -176,9 +262,17 @@ class Harness:
         self.name, self.repo, self.core_root = name, repo, core_root
         # Reasoning effort, as the CLI names it; None leaves the CLI's own default. Like the model,
         # the strong one applies to reviewers and the fix round that follows two failed rounds.
+        # An explicit --model/--effort also sets the strong slot unless --strong-* names its own.
+        self.cyber = None
+        if name in ("claude", "codex"):
+            policy = model_policy.load(repo)
+            routine, escalation = (model_policy.resolve(role, name, policy=policy) for role in ("implementer", "escalation"))
+            strong, strong_effort = strong or model or escalation["model"], strong_effort or effort or escalation["effort"]
+            model, effort = model or routine["model"], effort or routine["effort"]
+            self.cyber = model_policy.codex_cyber(policy=policy) if name == "codex" else None
         self.effort, self.strong_effort = effort, strong_effort or effort
-        if name == "claude":  # never the owner's default, which may be a top-tier model reserved for the orchestrator
-            model = model or CLAUDE_MODEL
+        if name == GLM_CLI:
+            model = model or GLM_MODEL
         self.model, self.strong = model, strong or model
         self.driver_cmd = driver_cmd
         self.log = log
@@ -280,6 +374,8 @@ class Harness:
             other_session_env = SESSION_ENV
         for key in other_session_env:
             run_env.pop(key, None)
+        if self.name == GLM_CLI:
+            return self._run_glm(role, prompt, writable, model, run_env)
         if self.name == "claude":
             # The prompt sits right after -p: --allowedTools/--disallowedTools are variadic and would
             # swallow a trailing positional as another tool name.
@@ -362,10 +458,11 @@ class Harness:
         cmd = [self.driver_cmd or "codex", "exec", "-C", dispatch_cwd,
                "--sandbox", "workspace-write" if writable else "read-only", "-c", 'approval_policy="never"',
                "--ignore-rules", "--disable", "apps", "--disable", "multi_agent", "--disable", "multi_agent_v2",
-               "-c", "sandbox_workspace_write.writable_roots=[]", *self._codex_tools(run_env), "-o", str(out_file), "-m", model or CODEX_MODEL]
+               "-c", "sandbox_workspace_write.writable_roots=[]", *self._codex_tools(run_env), "-o", str(out_file)]
+        cmd += ["-m", model] if model else []
         if effort:
             cmd += ["-c", f'model_reasoning_effort="{effort}"']
-        cmd += ["--cyber-access-program", CODEX_CYBER, "-"]
+        cmd += ["--cyber-access-program", self.cyber, "-"] if self.cyber else ["-"]
         proc = self._sh(role, cmd, input=system + "\n\n---\n\n" + prompt, env=run_env)
         self._log(role, cmd, proc)
         # Only the delimited startup banner identifies the provider thread. A response
@@ -388,21 +485,60 @@ class Harness:
             out_file.unlink()
         return message, None
 
+    def _run_glm(self, role: str, prompt: str, writable: bool, model: str | None,
+                 env: dict[str, str]) -> tuple[str, None]:
+        """One `oc-glm run`. Failure is a non-zero exit, a denied tool call (`auto-rejecting` on stderr: the
+        session went on without that step) or an empty final text; a rate or quota limit also starts a cooldown."""
+        if until := glm_cooling(self.repo):
+            raise DispatchError(f"{role}: {GLM_CLI} is cooling down after a rate or quota limit until {until}")
+        for key in GLM_KEY_ENV:
+            env.pop(key, None)
+        env.update(OPENCODE_DISABLE_PROJECT_CONFIG="1", OPENCODE_PERMISSION=json.dumps(GLM_PERMISSION[writable]))
+        agent = "implementer" if writable else "reviewer"
+        if role != agent:  # only these two agents are synced; another read-only role sends its card in the prompt
+            prompt = card_body(self.core_root, role) + "\n\n---\n\n" + prompt
+        dispatch_cwd = str(self.repo.resolve())
+        cmd = [self.driver_cmd or GLM_CLI, "run", "--format", "json", "--dir", dispatch_cwd,
+               "-m", f"{GLM_PROVIDER}/{model or GLM_MODEL}", "--agent", agent, prompt]
+        proc = self._sh(role, cmd, env=env, stdin=subprocess.DEVNULL)
+        self._log(role, [*cmd[:-1], "<omitted>"], proc)
+        text, tokens, session, errors = glm_events(proc.stdout or "")
+        if session:
+            self._last.usage.update(opencode_session_id=session, dispatch_cwd=dispatch_cwd)
+        if tokens:
+            self._last.usage["tokens"] = tokens
+        stderr = proc.stderr or ""
+        if proc.returncode != 0 or not text.strip():
+            if any(hint in (stderr + "\n".join(errors)).casefold() for hint in GLM_QUOTA_HINTS):
+                until = datetime.fromtimestamp(datetime.now().timestamp() + GLM_COOLDOWN_SECONDS).replace(microsecond=0)
+                if marker := glm_cooldown_file(self.repo):
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.write_text(until.isoformat() + "\n", encoding="utf-8")
+                self.append_log(f"{GLM_CLI}: rate or quota limit; cooldown until {until.isoformat()}\n")
+                raise DispatchError(f"{role}: {GLM_CLI} hit a rate or quota limit; cooling down until {until.isoformat()}")
+            if proc.returncode != 0:
+                raise DispatchError(f"{role}: {GLM_CLI} exited {proc.returncode}: {self._failure_reason(stderr)}")
+        if any("auto-rejecting" in line for line in stderr.splitlines()):
+            self.append_log(f"{GLM_CLI}: a tool call was denied (auto-rejecting)\n")
+            raise DispatchError(f"{role}: {GLM_CLI} had a tool call denied; its result is incomplete")
+        if not text.strip():
+            raise DispatchError(f"{role}: {GLM_CLI} returned an empty reply")
+        return text, None
+
     def label(self) -> str:
         """`claude`, or `claude, model sonnet/opus, effort low/high` when the run set any (routine/strong).
 
-        Codex always names its model (gpt-6-sol unless set) and its cyber access program."""
+        Models and efforts default to the model policy; Codex names its cyber access program when one is set."""
         def pair(routine: str | None, strong: str | None) -> str:
             return routine or "default" if routine == strong else f"{routine or 'default'}/{strong or 'default'}"
-        codex = self.name == "codex"
-        model, strong = (self.model or CODEX_MODEL, self.strong or CODEX_MODEL) if codex else (self.model, self.strong)
+        model, strong = self.model, self.strong
         parts = [self.name]
         if model or strong:
             parts.append(f"model {pair(model, strong)}")
         if self.effort or self.strong_effort:
             parts.append(f"effort {pair(self.effort, self.strong_effort)}")
-        if codex:
-            parts.append(f"cyber {CODEX_CYBER}")
+        if self.cyber:
+            parts.append(f"cyber {self.cyber}")
         return ", ".join(parts)
 
     @staticmethod
@@ -490,7 +626,7 @@ def reviewer_prompt(runs_rel: str, n: int, stage: str, base_rev: str, round_no: 
                 "criterion or invariant, failing behavior and affected path. Admit a new blocking finding "
                 "only for a critical regression on a realistic input or an unmet acceptance criterion (name it). "
                 "List unrelated suggestions separately as advisory. Scope fence: read-only.\n"
-                f"Your reply is saved to {report}: ## Status / ## Verdict / ## Findings, numbered [C|I|M] findings and evidence.")
+                f"Your reply is saved to {report}: ## Status / ## Verdict / ## Findings, numbered [C|I|M] (diff|adjacent|pre-existing) findings and evidence.")
     scope = ""
     if stage == "both":
         scope += ("You are the only reviewer of this phase: give a verdict per item of the phase checklist first "
@@ -511,7 +647,7 @@ def reviewer_prompt(runs_rel: str, n: int, stage: str, base_rev: str, round_no: 
             f"Implementer report: {base}/report.md — treat its claims as unverified.\n"
             "Scope fence: read-only; do not edit files. Run tests only to check a specific doubt.\n"
             f"Your reply is the report (it is saved to {report}): the ## Status / ## Verdict / ## Findings block first, "
-            "each finding as a numbered line '[C|I|M] path:line — one line', then ## Evidence; at most 40 lines.")
+            "each finding as a numbered line '[C|I|M] (diff|adjacent|pre-existing) path:line — one line', then ## Evidence; at most 40 lines.")
 
 
 def security_prompt(runs_rel: str, n: int, base_rev: str) -> str:
@@ -520,7 +656,7 @@ def security_prompt(runs_rel: str, n: int, base_rev: str) -> str:
             f"Brief: {base}/brief.md\nDiff: {base}/diff.patch (BASE {base_rev} → working tree)\n"
             "Scope fence: read-only; do not edit files.\n"
             f"Your reply is the audit (it is saved to {base}/review-security.md): the ## Status / ## Verdict / ## Findings "
-            "block first, each finding as a numbered line '[C|I|M] path:line — one line', then the detail; at most 40 lines.")
+            "block first, each finding as a numbered line '[C|I|M] (diff|adjacent|pre-existing) path:line — one line', then the detail; at most 40 lines.")
 
 
 SIMPLICITY_SCOPE = ("Judge only avoidable complexity: duplicated wiring, guards coordinating other guards, abstractions "
@@ -573,6 +709,23 @@ def parse_verdict(message: str) -> str:
 def findings(message: str) -> list[tuple[str, str]]:
     """(C|I|M, text) per numbered finding line; `[P1]`..`[P3]` map to C, I, M."""
     return [(P_SEVERITY.get(tag, tag), text) for tag, text in FINDING_RE.findall(message)]
+
+
+def origin(text: str) -> str:
+    """`diff`, `adjacent` or `pre-existing` from one finding's text (as `findings()` returns it); untagged is `diff`."""
+    m = ORIGIN_RE.match(text)
+    return m[1].lower() if m else "diff"
+
+
+def finding_id(text: str) -> str:
+    """The stable `F-` id of a finding; the origin tag is dropped first, so retagging a finding keeps its id."""
+    m = re.match(r"(\{F-[0-9a-f]{12}\}\s*)?\((?:diff|adjacent|pre-existing)\)\s*", text, re.I)
+    return evidence.finding_id((m[1] or "") + text[m.end():] if m else text)
+
+
+def is_blocking(severity: str, text: str) -> bool:
+    """Blocking = (critical | unmet acceptance criterion | failed check) AND origin `diff`; the rest is a follow-up."""
+    return origin(text) == "diff" and (severity == "C" or bool(BLOCKING_RE.search(text)))
 
 
 def findings_header(message: str) -> tuple[int, dict[str, int]] | None:
@@ -648,6 +801,7 @@ class Runner:
         self.tb = task_brief
         self.args, self.repo, self.core_root = args, repo, core_root
         self.objective_repo = repo
+        self.park_questions: dict[int, tuple[str, str]] = {}  # phase -> (question, decide|owner-only) for set_aside
         self.task = task_brief.load_task(repo, args.task_id)
         self.runs = repo / task_brief.RUNS_DIR / self.task.taskid
         self.runs_rel = self.runs.relative_to(repo).as_posix()
@@ -661,6 +815,15 @@ class Runner:
         self.harness = Harness(native, repo, core_root, args.model, args.strong_model,
                                args.driver_cmd, self.runs / "driver.log", args.timeout, args.budget_usd,
                                args.check, effort=args.effort, strong_effort=args.strong_effort)
+        # Opt-in implementer backend (`--harness oc-glm`): implementers try it first and fall back to the native
+        # harness, which keeps every review. An absent binary only skips it.
+        self.worker = None
+        if getattr(args, "worker", None):
+            if shutil.which(args.worker):
+                self.worker = Harness(args.worker, repo, core_root, None, None, None, self.runs / "driver.log",
+                                      args.timeout, None)
+            else:
+                self.say(f"{args.worker} is not on PATH; implementers run on {native}")
         self.project = args.project or f"{repo.name}; checks: {', '.join(args.check) or 'none configured'}"
         self.lock = self.runs / "lock"
         self.done_rows = DONE + (("reviewing",) if args.no_commit else ())  # what satisfies an `After:` line
@@ -766,6 +929,12 @@ class Runner:
                 if report.is_file():
                     self.record_output(report)
             return reply
+        if role == "implementer" and self.worker and not peer_cli:
+            done = self.worker_dispatch(directory, key, prompt, stage, phase)
+            if done:
+                return done
+            prompt += GLM_FALLBACK
+
         def recorded(attempt):
             if self.provider_profile:
                 import task_provider_profile
@@ -787,6 +956,32 @@ class Runner:
             return reply, returned
         except ValueError as exc:
             raise RunError(str(exc)) from exc
+
+    def worker_dispatch(self, directory, key, prompt, stage, phase):
+        """The implementer reply from the opt-in worker, or None after a `Decision:` to use the native harness.
+
+        Its receipt is its own (provider oc-glm); a failed one makes every rerun of that dispatch go native."""
+        identity = [key, "implementer", stage, phase, self.worker.name]
+        old = task_objective.read_json(directory / (evidence.digest(identity) + ".json"))
+        if old and old.get("status") == "failed":
+            return None
+        try:
+            return evidence.dispatch(
+                directory, identity,
+                lambda: self.worker.run("implementer", prompt, writable=True,
+                                        env={"AT_TASK_STAGE": stage, "AT_TASK_PHASE": str(phase)}),
+                role="implementer", provider=self.worker.name, stage=stage or "implementation", phase=phase,
+                model=self.worker.model, metadata=self.worker.dispatch_metadata, save=self.write_record)
+        except DispatchError as exc:
+            line = f"Decision: implementer falls back from {self.worker.name} to {self.harness.name}: {exc}"
+            self.say(line)
+            self.harness.append_log(line + "\n")
+            return None
+        except ValueError as exc:
+            raise RunError(str(exc)) from exc
+
+    def implementer_label(self) -> str:
+        return f"{self.worker.name}, fallback {self.harness.name}" if self.worker else self.harness.name
 
     def peer_review(self, prompt, directory, key, gate, usage=None):
         brief = directory / f"peer-{evidence.digest(key)}.md"
@@ -849,7 +1044,7 @@ class Runner:
         import task_provider_profile
         existing = path.exists()
         self.provider_profile = task_provider_profile.bind(self, self.tb.state_front(path), existing)
-        if self.provider_profile and self.harness.name != "codex":
+        if self.provider_profile and (self.harness.name != "codex" or self.worker):
             raise RunError("--harness conflicts with maintenance providers")
         if self.provider_profile:
             import review_policy
@@ -936,11 +1131,12 @@ class Runner:
                 raise RunError(f"could not stage maintenance outputs: {last_output_line(staged)}")
             self.run_outputs.verify_staged()
 
-    def park(self, state: State, n: int, why: str) -> None:
-        """A row that cannot go on: `parked` in an unattended run (nobody answers a blocked row), else `blocked`."""
+    def park(self, state: State, n: int, why: str, who: str | None = None) -> None:
+        """A row that cannot go on: `parked` in an unattended run (nobody answers a blocked row), else `blocked`.
+        who: `decide` (the supervisor may rule) or `owner-only`, written as `Note: parked phase N: decide: <question>`."""
         status = "parked" if self.unattended else "blocked"
         state.set(n, status=status)
-        state.note(f"Note: {status} phase {n}: {why}")
+        state.note(f"Note: {status} phase {n}: " + (f"{who}: " if who else "") + why)
 
     def phase(self, state: State, n: int) -> bool:
         pdir = self.runs / f"phase-{n}"
@@ -956,7 +1152,10 @@ class Runner:
         changed_candidate = (gate.get("exhausted") and gate.get("outside_identity")
                              and review_policy.coverage(initial_policy, self.task.path) != gate["outside_identity"])
         if gate.get("exhausted") and not changed_candidate and (used >= cap or gate.get("stopped_at_cap", -1) >= cap):
-            state.set(n, status="parked" if self.unattended else "blocked")
+            if self.unattended:
+                self.park(state, n, *self.cap_question(gate_name, limit, initial_policy))
+            else:
+                state.set(n, status="blocked")
             state.save()
             self.say(f"{gate_name} exhausted ({used}/{cap}); review evidence and authorize a scoped extension if needed")
             return False
@@ -1051,6 +1250,7 @@ class Runner:
 
             verdicts = self.review_round(state, n, pdir, base, round_no=0, generation=gate["id"])
             gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree, session=session, policy=initial_policy["fingerprint"])
+            self.note_review(gate_name, gate, verdicts, limit, initial_policy)
             self.write_record(checkpoint_path, gate)
         else:
             verdicts, self.reviewed_tree, session = gate["verdicts"], gate["reviewed_tree"], gate.get("session")
@@ -1059,6 +1259,7 @@ class Runner:
             # Evidence changed outside the model loop. Revalidate it once without replenishing the repair allowance.
             verdicts = self.review_round(state, n, pdir, base, 0, generation=[gate["id"], "changed", self.criteria_digest()])
             gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree)
+            self.note_review(gate_name, gate, verdicts, limit, initial_policy)
             self.write_record(checkpoint_path, gate)
         round_no = gate["wave"]
         grew: list[set[str]] = []  # code files each fix round grew, in round order
@@ -1077,8 +1278,9 @@ class Runner:
                 gate.update(pending_wave=round_no, exhausted=False)
                 self.write_record(checkpoint_path, gate)
             previous_tree = gate["reviewed_tree"]
-            items = [f"{i}. [{sev}] {{{evidence.finding_id(text)}}} {text}  (from {stage})" for i, (sev, text, stage)
-                     in enumerate(open_findings(verdicts), 1)]
+            # Only blocking findings reach the repair; the rest wait in phase-N/followups.md for closeout.
+            items = [f"{i}. [{sev}] {{{finding_id(text)}}} {text}  (from {stage})" for i, (sev, text, stage)
+                     in enumerate(blocking_findings(verdicts), 1)]
             self.write_output(pdir / f"findings-{round_no}.md",
                 f"# Open findings — phase {n}, round {round_no}\n\n" + "\n".join(items) + "\n")
             attempt = gate.get("initial_attempt", 1) + round_no - gate.get("starting_wave", 0)
@@ -1109,6 +1311,7 @@ class Runner:
                                          before=previous_tree, generation=gate["id"])
             gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree, wave=round_no, session=session)
             gate.pop("pending_wave")
+            self.note_review(gate_name, gate, verdicts, limit, initial_policy)
             self.write_record(checkpoint_path, gate)
             if self.reviewed_tree == previous_tree and not verdicts_pass(verdicts):
                 gate.update(exhausted=True, stopped_at_cap=cap, blocker="repair left reviewed contents and failing criteria unchanged")
@@ -1144,7 +1347,9 @@ class Runner:
                 gate.update(exhausted=True, blocker="fix-loop cap", open_findings=open_items)
                 self.write_record(checkpoint_path, gate)
                 state.note(f"Phase {n}: fix-loop cap reached with {len(open_items)} open finding(s); "
-                           f"see phase-{n}/gate.json for open findings; a further fix requires a recorded objective extension")
+                           f"see phase-{n}/gate.json for open findings; "
+                           + self.extension_hint(gate_name, limit, initial_policy))
+                self.park_questions[n] = self.cap_question(gate_name, limit, initial_policy)
                 state.save()
                 self.say(f"phase {n}: did not converge; row set to blocked")
                 return False
@@ -1170,6 +1375,16 @@ class Runner:
             self.say(f"phase {n}: {why}; not committed")
             return False
 
+        followups = gate.get("followups", {})
+        if followups:
+            self.write_output(pdir / "followups.md", f"# Follow-ups — phase {n}\n\nNot blocking this phase. At closeout, "
+                              "file each one that still holds as a task.\n\n"
+                              + "".join(f"{i}. {line}\n" for i, line in enumerate(followups.values(), 1)))
+        history = task_objective.blocking_history(self.objective_repo, self.task.taskid, gate_name)
+        if not decision and (len(history) > 1 or followups):
+            decision = (f"Decision: phase {n} accepted — blocking {'→'.join(map(str, history))}; follow-ups {len(followups)}"
+                        + (f" in {self.runs_rel}/phase-{n}/followups.md" if followups else ""))
+            state.note(decision)
         checks = self.args.check
         proof = "staged-tree-v1"
         scope = self.task.meta.get("Maintenance scope")
@@ -1237,6 +1452,34 @@ class Runner:
         self.say(f"phase {n}: committed {sha}")
         return True if self.lane else self.post_phase_checks(state, n)  # a lane's checks run once, on the merged result
 
+    def note_review(self, gate_name: str, gate: dict, verdicts: dict, limit: int, policy: dict) -> None:
+        """Record this round's blocking count (the convergence a supervisor extension needs) and keep its
+        non-blocking findings as follow-ups; the caller writes gate.json."""
+        task_objective.note_blocking(self.objective_repo, self.task.taskid, gate_name, limit, gate["wave"],
+                                     len(blocking_findings(verdicts)), policy["repair_ceiling"])
+        kept = gate.setdefault("followups", {})
+        for sev, text, stage in followup_findings(verdicts):
+            kept.setdefault(finding_id(text), f"[{sev}] {text}  (from {stage})")
+
+    def cap_question(self, gate_name: str, limit: int, policy: dict) -> tuple[str, str]:
+        """(question, class) for a row parked at the repair cap: `decide` while a supervisor extension is open to
+        it (blocking set shrinking, room under the ceiling), else `owner-only`."""
+        history = task_objective.blocking_history(self.objective_repo, self.task.taskid, gate_name)
+        cap, _ = task_objective.allowance(self.objective_repo, self.task.taskid, gate_name, limit)
+        who = "decide" if task_objective.converging(history) and cap < policy["repair_ceiling"] else "owner-only"
+        return f"{gate_name} at its repair cap; {self.extension_hint(gate_name, limit, policy)}", who
+
+    def extension_hint(self, gate_name: str, limit: int, policy: dict) -> str:
+        """The next step at the cap: a supervisor extension while the blocking set shrinks, else an owner decision."""
+        history = task_objective.blocking_history(self.objective_repo, self.task.taskid, gate_name)
+        cap, _ = task_objective.allowance(self.objective_repo, self.task.taskid, gate_name, limit)
+        trail = "→".join(map(str, history)) or "unknown"
+        if task_objective.converging(history) and cap < policy["repair_ceiling"]:
+            return (f"blocking {trail} is converging: a supervisor at level decide may run `at task objective extend "
+                    f"{self.task.taskid} --gate {gate_name} --extra 1 --authorized-by supervisor:<profile> --reason <why>` "
+                    f"up to the repair ceiling {policy['repair_ceiling']}")
+        return f"blocking {trail}; a further fix requires an owner-recorded objective extension"
+
     def sync_ledgers(self) -> None:
         """Regenerate the ledgers; a script that fails is an error, not a silent no-op."""
         if self.ledger_script.exists():
@@ -1297,8 +1540,11 @@ class Runner:
         paths = self.git("diff", "--name-only", "-z", left, self.reviewed_tree, *diff_args).stdout.split("\0")
         decision = self.policy(state, "phase", paths)
         changed_paths = [path for path in paths if path]
+        if not round_no and len(changed_paths) > PHASE_REVIEW_PATHS:
+            state.note(f"Note: phase {n} diff touches {len(changed_paths)} paths (over {PHASE_REVIEW_PATHS}): split the phase, or "
+                       "review it once and file a defect class found late as a follow-up, not another round")
         docs_only = bool(changed_paths) and all(Path(path).suffix.lower() in (".md", ".rst", ".txt") for path in changed_paths)
-        combined = self.mode == "small" or (docs_only and self.args.mode != "large")
+        combined = self.mode != "risky" or (docs_only and self.args.mode not in ("risky", "large"))
         if previous is not None:
             combined = "both" in previous
         stages = {"both"} if combined else {"spec", "quality"}
@@ -1306,7 +1552,10 @@ class Runner:
         if decision.get("separate_native") and required & {"spec", "quality"}:
             stages.discard("both")
             stages.update(["spec", "quality"])
-        if self.args.security or "security" in required:
+        # Tier normal adds the security reviewer when a changed path looks security-relevant; tiers only add
+        # reviews here, the policy's perspectives and providers above are never waived.
+        if self.args.security or "security" in required or (
+                self.mode == "normal" and any(SECURITY_PATH_RE.search(path) for path in changed_paths)):
             stages.add("security")
         if decision["providers"]:
             stages.add("peer")
@@ -1345,12 +1594,11 @@ class Runner:
             self.write_output(pdir / name, reply)
             out[k] = review_result(reply, name)
             if round_no and not out[k]["operational"]:
-                known = {evidence.finding_id(text) for _, text, _ in open_findings(previous)}
+                known = {finding_id(text) for _, text, _ in blocking_findings(previous)}
                 admitted = []
                 advisories = []
                 for severity, text in out[k]["findings"]:
-                    if severity == "C" or evidence.finding_id(text) in known or re.search(
-                            r"unmet (?:acceptance )?criterion|criterion(?: absent| not met|:)|acceptance criterion", text, re.I):
+                    if is_blocking(severity, text) or finding_id(text) in known:
                         admitted.append((severity, text))
                     else:
                         advisories.append(text)
@@ -1372,9 +1620,9 @@ class Runner:
         if verdicts_pass(out) and (missing := review_policy.missing(decision, pdir, self.task.path)):
             raise RunError(f"phase {n} missing required evidence: {', '.join(missing)}")
         if round_no:
-            outstanding = {evidence.finding_id(t) for _, t, _ in open_findings(out)}
-            disposition = [{"finding": t, "source": st, "status": "open" if evidence.finding_id(t) in outstanding else "resolved"}
-                           for _, t, st in open_findings(previous)]
+            outstanding = {finding_id(t) for _, t, _ in blocking_findings(out)}
+            disposition = [{"finding": t, "source": st, "status": "open" if finding_id(t) in outstanding else "resolved"}
+                           for _, t, st in blocking_findings(previous)]
             self.write_record(pdir / f"disposition-{round_no}.json", disposition)
         state.save()
         return out
@@ -1409,35 +1657,33 @@ class Runner:
             self.release_lock()
 
     def decide_mode(self, state: State) -> None:
-        """Small uses a combined phase reviewer and a whole-task review. Large adds distinct perspectives. `--mode auto` picks large on any large trigger the driver
-        can see; it cannot count files, so the skill's ~10-file rule is not applied here."""
+        """The review tier. small and normal use one combined phase reviewer and one whole-task review; normal adds
+        the security reviewer on a security path. risky (`--mode large` is its old name) adds distinct
+        perspectives. `--mode auto` picks risky on any risky trigger the driver can see, else normal. A tier never
+        waives a perspective or provider the review policy requires: review_policy.missing() stays authoritative."""
         text = self.task.path.read_text(encoding="utf-8")
         reasons = []
-        if self.args.mode == "large":
-            reasons.append("--mode large")
+        if self.args.mode in ("risky", "large"):
+            reasons.append(f"--mode {self.args.mode}")
         elif self.args.mode == "auto":
-            if len(state.rows) >= 3:
-                reasons.append(f"{len(state.rows)} phases")
             if self.args.security:
                 reasons.append("--security")
-            repos = re.search(r"^\|\s*Repos\s*\|([^|\n]*)\|", text, re.M)
-            names = [r for r in re.split(r"[,\s]+", repos.group(1) if repos else "")
-                     if r and r.lower() not in ("n/a", "none", "-")]
-            if len(names) > 1:  # the skill's trigger is work across repos, not the row itself
-                reasons.append(f"{len(names)} repos")
             if re.search(r"^\|\s*Execution\s*\|[^|\n]*\borchestrated\b", text, re.M | re.I):
                 reasons.append("Execution: orchestrated")
             if re.search(r"^### Design\b", text, re.M):
                 reasons.append("Design section")
-        self.mode = "large" if reasons else "small"
-        if state.front.get("mode") in ("small", "large") and state.front["mode"] != self.mode:
-            if state.front["mode"] == "large":  # a run never de-escalates
-                self.mode, reasons = "large", ["state.md"]
+        self.mode = "risky" if reasons else self.args.mode if self.args.mode in ("small", "normal") else "normal"
+        recorded = TIER_ALIASES.get(state.front.get("mode", ""), state.front.get("mode"))
+        if recorded in TIERS and recorded != self.mode:
+            if TIERS.index(recorded) > TIERS.index(self.mode):  # a run never de-escalates
+                self.mode, reasons = recorded, ["state.md"]
             else:
-                state.note(f"Note: escalated from small to large ({', '.join(reasons)})")
-        if self.provider_profile and self.mode != "small":
-            raise RunError("maintenance final requires additional native review jobs in large mode")
-        state.save(mode=self.mode, mode_reason=", ".join(reasons) or "no large trigger")
+                state.note(f"Note: escalated from {recorded} to {self.mode} ({', '.join(reasons) or '--mode'})")
+        if self.provider_profile and self.mode == "risky":
+            raise RunError("maintenance final requires additional native review jobs in the risky tier")
+        if self.provider_profile:
+            self.mode = "small"  # a maintenance profile fixes its reviewers; normal would add a security job
+        state.save(mode=self.mode, mode_reason=", ".join(reasons) or "no risky trigger")
 
     def runnable(self, state: State, pending: list[int]) -> list[int]:
         """Pending phases whose `After:` dependencies are all done, lowest first (`--phase N` waives the gate)."""
@@ -1465,7 +1711,7 @@ class Runner:
             state.note(f'Note: phase {n}: its edits are in `git stash` as "{name}" (`git stash list`); pop it to fix by hand')
             self.say(f"phase {n}: its edits are kept in `git stash` ({name})")
         if self.unattended:  # a blocked row stays blocked otherwise; its notes say why
-            self.park(state, n, f"it did not finish; see the notes above and {self.runs_rel}/phase-{n}/")
+            self.park(state, n, *self.park_questions.pop(n, (f"it did not finish; see the notes above and {self.runs_rel}/phase-{n}/",)))
         state.save()
 
     def _run(self, state: State) -> int:
@@ -1517,8 +1763,8 @@ class Runner:
             for line in task_lanes.planned_waves(self, state, todo) if self.lanes > 1 else []:
                 self.say(f"[dry-run] {line}")
             for n in todo:
-                reviews = "one reviewer (Stage: both)" if self.mode == "small" else "reviews spec, quality"
-                self.say(f"[dry-run] phase {n}: implementer ({self.harness.name}) -> {reviews}"
+                reviews = "one reviewer (Stage: both)" if self.mode != "risky" else "reviews spec, quality"
+                self.say(f"[dry-run] phase {n}: implementer ({self.implementer_label()}) -> {reviews}"
                          + (", security" if self.args.security else "") + f" -> up to {self.args.max_rounds} fix rounds -> commit"
                          + f"  [mode {self.mode}: {state.front.get('mode_reason')}]")
             return 0
@@ -1634,7 +1880,39 @@ def review_result(reply, name):
 
 
 def verdicts_pass(v: dict[str, dict]) -> bool:
-    return bool(v) and all(x["verdict"] == "PASS" and not any(s == "C" for s, _ in x["findings"]) for x in v.values())
+    """Every review passed: no blocking finding (an `adjacent`/`pre-existing` critical does not block)."""
+    return bool(v) and not blocking_findings(v)
+
+
+def blocking_findings(v: dict[str, dict]) -> list[tuple[str, str, str]]:
+    """(severity, text, stage) a repair must fix. A PASS review blocks only on a `diff` critical, like
+    review_policy.passed_text; a FAIL review also on an unmet criterion or failed check. A FAIL review with no
+    blocking line disagrees with its own verdict: the verdict wins and all its findings block (fail safe)."""
+    out = []
+    for stage, x in v.items():
+        failed = x["verdict"] == "FAIL"
+        items = [(s, t, stage) for s, t in x["findings"] if is_blocking(s, t) and (failed or s == "C")]
+        if failed and not items:
+            items = [(s, t, stage) for s, t in x["findings"]] or [("C", f"{stage} review returned FAIL without findings", stage)]
+        out += items
+    return _unique(out)
+
+
+def followup_findings(v: dict[str, dict]) -> list[tuple[str, str, str]]:
+    """Findings that do not block (non-critical, or outside the diff) plus parked advisories: phase-N/followups.md."""
+    blocking = {finding_id(t) for _, t, _ in blocking_findings(v)}
+    out = [(s, t, stage) for stage, x in v.items() for s, t in x["findings"] if finding_id(t) not in blocking]
+    out += [("I", t, stage) for stage, x in v.items() for t in x.get("advisories", [])]
+    return _unique(out)
+
+
+def _unique(items: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    seen, unique = set(), []
+    for item in items:
+        if (key := finding_id(item[1])) not in seen:
+            unique.append(item)
+            seen.add(key)
+    return unique
 
 
 def open_findings(v: dict[str, dict]) -> list[tuple[str, str, str]]:
@@ -1642,14 +1920,7 @@ def open_findings(v: dict[str, dict]) -> list[tuple[str, str, str]]:
     for stage in v:
         if stage in v and (v[stage]["verdict"] == "FAIL" or any(s == "C" for s, _ in v[stage]["findings"])):
             out += [(s, t, stage) for s, t in v[stage]["findings"]] or [("C", f"{stage} review returned FAIL without findings", stage)]
-    seen = set()
-    unique = []
-    for item in out:
-        key = evidence.finding_id(item[1])
-        if key not in seen:
-            unique.append(item)
-            seen.add(key)
-    return unique
+    return _unique(out)
 
 
 def lanes_arg(v: str) -> int:
@@ -1662,19 +1933,25 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="at task run", description=__doc__.split("\n\n")[0])
     p.add_argument("task_ids", nargs="+", metavar="TASK_ID",
                    help="more than one runs a chain in this order, skipping a task whose `Blocked by` is not done")
-    p.add_argument("--harness", choices=("claude", "codex"), help="default: claude if on PATH, else codex")
+    p.add_argument("--harness", choices=("claude", "codex", GLM_CLI),
+                   help=f"default: claude if on PATH, else codex; {GLM_CLI} runs implementers on GLM (opt-in) and "
+                        "falls back to, and reviews with, claude if on PATH, else codex")
     p.add_argument("--phase", type=int, help="run only this phase")
-    p.add_argument("--model", help="model for implementers (claude: opus when omitted; codex: its default)")
-    p.add_argument("--strong-model", help="model for reviewers and fix round 3 (defaults to --model)")
+    p.add_argument("--model", help="model for implementers (default: `at models resolve implementer --provider <harness>`)")
+    p.add_argument("--strong-model", help="model for reviewers and fix round 3 (defaults to --model, "
+                                         "else `at models resolve escalation --provider <harness>`)")
     p.add_argument("--effort", help="reasoning effort for every dispatch, as the harness names it "
-                                    "(e.g. low, medium, high; harness default when omitted)")
-    p.add_argument("--strong-effort", help="reasoning effort for reviewers and fix round 3 (defaults to --effort)")
+                                    "(e.g. low, medium, high; the model policy's when omitted)")
+    p.add_argument("--strong-effort", help="reasoning effort for reviewers and fix round 3 (defaults to --effort, "
+                                           "else the model policy's)")
     p.add_argument("--check", action="append", default=[], metavar="CMD",
                    help="shell command run before and after each phase; repeatable")
     p.add_argument("--security", action="store_true", help="also run security-auditor on every phase")
-    p.add_argument("--mode", choices=("small", "large", "auto"), default="auto",
-                   help="small: one reviewer per phase, one final reviewer; large: the full pipeline; "
-                        "auto (default): large on >=3 phases, --security, a Repos row naming 2+ repos, a Design section or Execution: orchestrated")
+    p.add_argument("--mode", choices=("small", "normal", "risky", "large", "auto"), default="auto",
+                   help="review tier. small: one reviewer per phase, one final reviewer; normal: small plus a security "
+                        "reviewer when a changed path looks security-relevant; risky (old name: large): the full pipeline; "
+                        "auto (default): risky on --security, a Design section or Execution: orchestrated, else normal. "
+                        "A tier never waives a review the review policy requires")
     p.add_argument("--public-interface", help="public endpoint or interface descriptor for a separate blind acceptance worker")
     p.add_argument("--max-rounds", type=int, default=3)
     p.add_argument("--project", help="one-line project context for the implementer prompt")
@@ -1697,6 +1974,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str], repo: Path, core_root: Path, tasks_scripts: Path) -> int:
     args = build_parser().parse_args(argv)
+    args.worker = None
+    if args.harness == GLM_CLI:  # an implementer backend only: the native harness is resolved below
+        args.worker, args.harness = GLM_CLI, None
     args.explicit_harness = bool(args.harness)
     if not args.harness:
         args.harness = "claude" if shutil.which(args.driver_cmd or "claude") else "codex" if shutil.which("codex") else None
@@ -1738,7 +2018,7 @@ def run_chain(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scrip
             codes.append(runner.run())
             if codes[-1] == 0 and runner.done:  # `--phase N` or `--no-commit` exit 0 without finishing the task
                 finished.add(tid)
-        except RunError as exc:
+        except (RunError, model_policy.PolicyError) as exc:  # an invalid repo model policy is a message, not a traceback
             print(f"at task run: {exc}", file=sys.stderr)
             codes.append(1)
     # 0 only when every row of every task is committed; 1 beats 4 (a blocked row needs a person, a parked one a decision)

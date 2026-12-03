@@ -14,8 +14,11 @@ Edit only the sources. Everything else is written by `python3 scripts/build.py`.
 | `plugins/*/hooks/hooks.json` | `plugins/*/hooks/hooks.codex.json` |
 | `plugins/agents-core/agents/*.md` | `plugins/agents-core/codex/agents/*.toml` (copied into the seed) |
 | `plugins/*/skills/*/SKILL.md` with `disable-model-invocation: true` | that skill's `agents/openai.yaml` Codex policy |
+| `plugins/agents-core/model-policy.json` | nothing; it is the source for each agent card's `model:` / `effort:`, which `build.py --check` compares with it |
 
-Generated files carry a GENERATED banner: never hand-edit one, build and commit instead.
+Generated files carry a GENERATED banner: never hand-edit one, build and commit instead. Change a role's
+model or effort in `model-policy.json` and its card together; `at models show` prints the result. A
+downstream repo overrides the policy in its own `.agents/model-policy.json`.
 
 ## Before every commit
 
@@ -62,7 +65,7 @@ All four plugins share one version. Bump them together:
 
 ```bash
 scripts/release.sh <X.Y.Z>        # edits the four plugin.json, builds, tests, commits, tags v<X.Y.Z>
-git push && git push --tags
+scripts/release.sh <X.Y.Z> --push # pushes the branch and the tag, only after the owner typed `release push <X.Y.Z>`
 ```
 
 Never edit a version by hand — `build.py --check` will fail on a marketplace that
