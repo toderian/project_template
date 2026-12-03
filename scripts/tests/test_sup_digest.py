@@ -409,6 +409,45 @@ class MaintenanceStatus(unittest.TestCase):
         self.assertEqual(status["rows"][1]["state"], "unknown")
         self.assertTrue(status["rows"][1]["external"])
 
+    def test_explicit_hub_accepts_equivalent_lexical_paths(self):
+        self.member("DOC-001", "closed", "landed", "none")
+        self.path.write_text(json.dumps(self.data))
+        checkout = Path(self.scope["checkout"])
+        checkout.mkdir()
+        original = Path.cwd()
+        self.addCleanup(os.chdir, original)
+        os.chdir(checkout)
+        for hub in (".", str(checkout) + "/"):
+            with self.subTest(hub=hub):
+                result = json.loads(self.status("--hub", hub, "--json"))
+                self.assertEqual((result["state"], len(result["rows"])), ("complete", 1))
+
+    def test_parent_components_cannot_establish_checkout_identity(self):
+        checkout = Path(self.scope["checkout"])
+        alternate = checkout.parent / "alternate"
+        other_checkout = alternate / checkout.name
+        for repo in (checkout, other_checkout):
+            subprocess.run([*GIT, "init", "-q", str(repo)], check=True)
+        child = alternate / "child"
+        child.mkdir()
+        link = checkout.parent / "link"
+        link.symlink_to(child)
+        ambiguous = str(link / ".." / checkout.name)
+        self.assertTrue(other_checkout.samefile(ambiguous))
+        self.assertFalse(checkout.samefile(ambiguous))
+        self.member("DOC-001", "closed", "landed", "none")
+        self.path.write_text(json.dumps(self.data))
+        with self.subTest(source="explicit hub"):
+            self.assertEqual(json.loads(self.status("--hub", ambiguous, "--json"))["state"], "unknown")
+        with self.subTest(source="checkpoint scope"), contextlib.ExitStack() as stack:
+            for identity in (self.data, self.data["accepted"][0], self.data["rows"][0]):
+                stack.enter_context(mock.patch.dict(identity, checkout=ambiguous))
+            self.path.write_text(json.dumps(self.data))
+            self.assertEqual(json.loads(self.status("--hub", str(checkout), "--json"))["state"], "unknown")
+        self.member("DOC-002", "unknown", "externally owned", "unknown", checkout=ambiguous)
+        with self.subTest(source="accepted and observed identity"):
+            self.assertEqual(self.save_status()["state"], "unknown")
+
     def test_wrong_profile_hub_and_malformed_checkpoints(self):
         self.member("DOC-001", "closed", "landed", "none")
         self.path.write_text(json.dumps(self.data))

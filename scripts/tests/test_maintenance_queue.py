@@ -33,6 +33,22 @@ class FixtureObservation:
         receipt = grant.parent / "launched.json"
         self.launch = json.loads(receipt.read_text()) if receipt.exists() else {}
 
+    def owner_hold(self, task):
+        open_rows = {q["id"]: q for q in state.queue("p") if q["task"] == task}
+        questions = {}
+        for row in state.owner_waiting("p"):
+            if row["task"] != task:
+                continue
+            # Older escalations may have a separate row pointing to the same open worker question.
+            linked = open_rows.get(row.get("q"))
+            question = linked if linked and linked["source"] == "worker" else row
+            qid = question["id"]
+            text = "".join(ch if ch.isprintable() else " " for ch in question["question"])
+            questions[qid] = " ".join(text.split()) or "Owner question " + qid
+        if questions:
+            return ("held", " | ".join(questions.values()),
+                    " | ".join("owner answer " + qid for qid in questions))
+
     def observe(self, identity):
         """Read only the two known content fixtures. No command from a task file is executed."""
         task = identity["task"]
@@ -40,15 +56,33 @@ class FixtureObservation:
             return "unknown", "externally owned", "unknown"
 
         path = Path("docs/tasks_manager/_todos", task + "-F_x.md")
+        mode, accepted = review_policy.file_content(self.hub, str(path), self.base)
+        if mode != "100644" or not accepted:
+            return "unknown", "accepted task declaration missing", "unknown"
+        task_path = self.hub / path
+        spec = accepted.decode().splitlines()
+        parsed = sup._brief().parse_task(task, task_path, lines=spec)
+        doc = parsed.meta.get("Maintenance scope") == "documentation"
+        target = "docs/guides/quick-start.md" if doc else "locales/fr.json"
+        if (parsed.meta.get("Maintenance scope") not in ("translation", "documentation")
+                or len(parsed.phases) != 1 or task_lanes.fence(parsed, 1) != [target]
+                or [line for line in spec if "Checks:" in line] != [f"- Checks: `test -s {target}`"]
+                or not task_provider_profile.eligible_content(doc, *review_policy.file_content(self.hub, target, self.base))):
+            return "unknown", "fixture admission refused", "unknown"
+
         worker = state.worker_for("p", task=task)
         if state.landed("p", task, self.hub):
             archived = sup.archived_file(self.hub, task, "main")
-            # This synthetic task's only permitted closeout edit ticks its original checklist.
-            mode, accepted = review_policy.file_content(self.hub, str(path), self.base)
             evidence = review_policy.file_content(self.hub, archived, "main") if archived else (None, None)
-            if (mode == "100644" and b"- [ ]" in accepted
-                    and evidence == ("100644", accepted.replace(b"- [ ]", b"- [x]"))
-                    and not any(w["task"] == task for w in state.live_workers("p"))
+            landing = fixture.git(self.hub, "log", "main", "--format=%H", f"--grep=^Archive: refs/archive/task/{task}$").splitlines()
+            # Check the merged blob at the fixture's unique landing, even after another task edits it.
+            if (len(landing) != 1 or not task_provider_profile.eligible_content(
+                    doc, *review_policy.file_content(self.hub, target, landing[0]))
+                    or b"- [ ]" not in accepted or evidence != ("100644", accepted.replace(b"- [ ]", b"- [x]"))):
+                return "unknown", "closeout evidence incomplete", "unknown"
+            if hold := self.owner_hold(task):
+                return hold
+            if (not any(w["task"] == task for w in state.live_workers("p"))
                     and not any(q["task"] == task for q in state.queue("p"))):
                 return "closed", "archived and landed", "none"
             return "unknown", "closeout evidence incomplete", "unknown"
@@ -56,25 +90,13 @@ class FixtureObservation:
         if self.launch.get("identity") == identity and (
                 not worker or worker["session"] not in (self.launch["reservation"], self.launch["session"])):
             return "unknown", "unacknowledged reservation " + self.launch["reservation"], "unknown"
-        spec = fixture.git(self.hub, "show", self.base + ":" + str(path))
-        task_path = self.hub / path
-        if not task_path.is_file() or task_path.read_text().rstrip("\n") != spec:
+        if not task_path.is_file() or task_path.read_bytes() != accepted:
             return "unknown", "accepted task declaration changed or missing", "unknown"
-        parsed = sup._brief().parse_task(task, task_path)
-        doc = parsed.meta.get("Maintenance scope") == "documentation"
-        target = "docs/guides/quick-start.md" if doc else "locales/fr.json"
-        if (parsed.meta.get("Maintenance scope") not in ("translation", "documentation")
-                or len(parsed.phases) != 1 or task_lanes.fence(parsed, 1) != [target]
-                or [line for line in spec.splitlines() if "Checks:" in line] != [f"- Checks: `test -s {target}`"]
-                or not all(task_provider_profile.eligible_content(doc, *review_policy.file_content(self.hub, target, rev))
-                           for rev in (self.base, None))
+        if (not task_provider_profile.eligible_content(doc, *review_policy.file_content(self.hub, target, None))
                 or sup.readiness(parsed, task_path)):
             return "unknown", "fixture admission refused", "unknown"
-
-        questions = [q for q in state.queue("p") if q["task"] == task and q.get("for_owner") and q["blocking"]]
-        if questions:
-            q, = questions
-            return "held", q["question"], "owner answer " + q["id"]
+        if hold := self.owner_hold(task):
+            return hold
         if worker:
             if worker["state"] == "starting":
                 return "unknown", "unacknowledged reservation " + worker["session"], "unknown"
@@ -188,6 +210,62 @@ class MaintenanceReturn(unittest.TestCase):
         archive.write_text(original)
         fixture.git(self.hub, "commit", "-qam", "Restore accepted checklist")
         self.assertEqual(self.record()[1]["state"], "closed")
+
+    def public_status(self):
+        record_fixture(self.grant, self.checkpoint, datetime.now(timezone.utc) - timedelta(seconds=1))
+        return json.loads(self.flow.at("status", "--maintenance-snapshot", str(self.checkpoint), "--json").stdout)
+
+    def test_empty_landed_catalog_cannot_complete_accepted_set(self):
+        catalog = self.accepted[2]
+        self.watch()
+        target = "locales/fr.json"
+        worker = state.worker_for("p", task=catalog["task"])
+        (Path(worker["cwd"]) / target).write_bytes(b"")
+        self.finish(catalog["task"])
+        self.watch()
+        self.assertEqual(review_policy.file_content(self.hub, target, "main"), ("100644", b""))
+        grant = json.loads(self.grant.read_text())
+        state.write_json(self.grant, dict(grant, accepted=[catalog]))
+        for repaired_later in (False, True):
+            with self.subTest(repaired_later=repaired_later):
+                if repaired_later:
+                    (self.hub / target).write_text('{"save":"Enregistrer"}\n')
+                    fixture.git(self.hub, "commit", "-qam", "Later unrelated catalog correction")
+                result = self.public_status()
+                self.assertEqual((result["state"], result["rows"][0]["state"]), ("unknown", "unknown"))
+
+    def test_standalone_and_multiple_linked_owner_questions(self):
+        a, b, c, d, _ = self.accepted
+        self.flow.at("land", b["task"])
+        text = "Approve wording?\nUse Save\tor Keep."
+        for _ in range(2):
+            self.assertEqual(self.flow.at("escalate", text, "--task", c["task"], "--blocking").stdout.strip(), "Q2")
+        with self.subTest(standalone=True):
+            rows = self.public_status()["rows"]
+            self.assertEqual((rows[2]["state"], rows[2]["reason"], rows[2]["wake"]),
+                             ("held", "Approve wording? Use Save or Keep.", "owner answer Q2"))
+            self.assertEqual(rows[3]["state"], "ready")
+        second = "Choose\x07guide heading"
+        worker = state.worker_for("p", task=a["task"])
+        self.flow.at("ask", second, env={"AGENTS_SUP_TASK": a["task"], "CLAUDE_CODE_SESSION_ID": worker["session"]})
+        self.flow.at("escalate", second, "--task", a["task"], "--q", "Q3", "--blocking")
+        # A legacy escalation points to the same worker question and accepts the same answer.
+        with state.locked("p"):
+            state.queue_add("p", a["task"], "Escalation of guide heading", source="sup", q="Q3")
+        result = self.public_status()
+        self.assertEqual([r["state"] for r in result["rows"]], ["held", "closed", "held", "ready", "unknown"])
+        self.assertEqual(result["state"], "active")
+        held = result["rows"][0]
+        self.assertEqual(held["wake"].split(" | "), ["owner answer Q1", "owner answer Q3"])
+        self.assertEqual(held["reason"].split(" | "), ["Choose published wording", "Choose guide heading"])
+        self.assertEqual(result["rows"][3]["task"], d["task"])
+        # A question without printable text still has a specific answer ID.
+        qid = self.flow.at("escalate", "\x07", "--task", c["task"], "--blocking").stdout.strip()
+        result = self.public_status()
+        self.assertEqual(result["state"], "active")
+        held = result["rows"][2]
+        self.assertEqual(held["reason"].split(" | "), ["Approve wording? Use Save or Keep.", "Owner question " + qid])
+        self.assertEqual(held["wake"].split(" | "), ["owner answer Q2", "owner answer " + qid])
 
     def test_changed_command_and_owner_collision_stay_out_of_eligibility(self):
         a, b, c, d, e = self.accepted

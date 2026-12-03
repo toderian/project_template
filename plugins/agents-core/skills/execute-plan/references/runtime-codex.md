@@ -126,7 +126,7 @@ identities from the original owner grant. Use this JSON format.
 | Field | Observation |
 |---|---|
 | `schema_version` | Integer `1`. |
-| `profile`, `owner`, `checkout` | Identity of the coordinating profile, owner and absolute checkout. |
+| `profile`, `owner`, `checkout` | Identity of the coordinating profile, owner and absolute checkout. Use checkout paths without `..` components throughout the observation. |
 | `observed_at`, `valid_until` | ISO 8601 instants with offsets. Stamp the actual reconciliation and its freshness deadline. An expiration proves no wake. |
 | `accepted` | One object per original identity, each with `profile`, `owner`, `checkout` and `task`. |
 | `rows` | Every accepted identity with `state` (`ready`, `running`, `closed`, `held` or `unknown`), `reason` and `wake` strings. For external work retain its true identity, `unknown`, `externally owned`, `unknown`. |
@@ -134,9 +134,10 @@ identities from the original owner grant. Use this JSON format.
 For each hold give the specific dependency, owner question ID, repair limit, capacity,
 resource or verified external wait. Include the responsible worker, timer or event and when
 it will wake the coordinator. Record missing evidence or a missing wake explicitly. Surface
-an existing owner question once per distinct hold. Complete only when every owned task has
-verified closeout. When every remaining owned task has a specific hold, report waiting and
-resumable. For unknown evidence keep the set open. Stay in the active wait when supported.
+each blocking owner question once per answer ID. Render its text on one printable line,
+using the question ID as its label when no visible text remains. Keep the answer ID in the
+wake. Complete only when every owned task has verified closeout. When every remaining owned
+task has a specific hold, report waiting and resumable. For unknown evidence keep the set open. Stay in the active wait when supported.
 Answer status from the saved observation using
 `at sup status --profile PROFILE --maintenance-snapshot FILE`; preserve its observation time
 and continue any already authorized work.

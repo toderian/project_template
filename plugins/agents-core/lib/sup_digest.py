@@ -646,7 +646,8 @@ def _fields(row, names):
 
 def _maintenance_identity(row, header=False):
     fields = _fields(row, MAINTENANCE_ID[:3] if header else MAINTENANCE_ID)
-    if not fields or not sup_state.NAME.fullmatch(fields[0]) or not os.path.isabs(fields[2]):
+    if (not fields or not sup_state.NAME.fullmatch(fields[0]) or not os.path.isabs(fields[2])
+            or ".." in Path(fields[2]).parts):
         return None
     if not header and not sup_state.TASK.fullmatch(fields[3]):
         return None
@@ -699,7 +700,9 @@ def maintenance_status(profile, path, hub=None):
     if not scope or type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         result["reason"] = "invalid maintenance checkpoint header"
         return result
-    if profile != scope[0] or (hub is not None and str(hub) != scope[2]):
+    # Collapsing a parent component can change checkouts when a preceding directory is a symlink.
+    if profile != scope[0] or (hub is not None and (
+            ".." in Path(hub).parts or os.path.abspath(hub) != os.path.normpath(scope[2]))):
         result["reason"] = "checkpoint scope mismatch"
         return result
 
