@@ -2,6 +2,16 @@
 
 Proposed base-template work, December 2, 2026. Target ordinary repository maintenance such as translations, documentation and UI accessibility checks. The user wants Codex to do the work and Claude to review at the end. Provider selection, measurement and context controls belong in the template. The maintenance profile and task-specific review decisions belong in the adopting repo. This plan adds cost controls to the [Codex maintenance supervisor plan](codex-maintenance-supervisor.md). Workers, permissions, review caps and deployment authority remain governed by their existing contracts.
 
+## Offline delivery and live acceptance
+
+The local maintenance fixtures exercised receipt-linked usage, bounded restore, reusable handoffs, the committed provider profile, final-review currentness and context diagnostics. The profile applies to explicitly declared translation or ordinary documentation in the existing serial, single-checkout driver. The independent final-review and staged-content checks remain part of the accepted path. The current [run ledger](_runs/maintenance-token-usage/state.md) identifies the implementation commits and their review evidence.
+
+The provider implementation landed locally in `54a402da367b0a76d37932a1a70c66f74f81f419`. Its complete repository gate passed 747 hook, 670 CLI and 33 release checks. Seven optional downstream migration fixtures were unavailable. The preceding passive waits and receipts landed in `91870d579b0fad790e374e8dee7574755a99ae10`.
+
+The matched replay compared historical commit `3a65f90a6025c28d98a5010419adea87985823d2` and routed commit `54a402da367b0a76d37932a1a70c66f74f81f419` on 33-byte and 140,213-byte French catalogs. Two repetitions in each of eight cells produced 16 accepted results. Each used five fake role calls. The historical driver used Claude for all five. The routed driver used Codex four times and Claude for final review. The current observer reported unknown for a historical task without the required typed receipt. Its final approval was independently verified. An interrupted repair of a missing placeholder resumed from its existing receipts. A separate invalid staged-catalog control stopped after the implementer and before review. The [manual replay](../../scripts/tests/manual/maintenance-replay/README.md) records exact fingerprints, ranges, the two excluded incomplete attempts and three planned interventions without a full matched measurement.
+
+The owner set the live pilot ceiling to **$0**. Matched live token and cost comparisons, compaction headroom with a real provider response, elapsed time per accepted live task and downstream adoption remain open. The hub worker cap stays at three. The [remaining acceptance checkpoint](_runs/maintenance-token-usage/phase-10/held-acceptance.md) records the conditions for any later trial.
+
 ## What happened
 
 The local five-hour window started around 11:50 UTC, inferred from the reported 16:50 reset. The first recorded refusal was at 14:42:12. Counting completed responses through 14:43:32 captures in-flight work. The sample covers this machine's Claude transcripts. Deduplicating content blocks and transcript copies yielded 4,450 distinct response IDs and 4,450 distinct request IDs from 9,003 usage-bearing rows.

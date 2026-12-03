@@ -1,0 +1,66 @@
+{
+  "archived_evidence_sha256": "c1061c019d160b92300bf40bf5ab9288f9c5c0133fc3ef3b9d5107ec67235be0",
+  "candidate_commit": "54a402da367b0a76d37932a1a70c66f74f81f419",
+  "candidate_tree": "12db39b2a15d50b6248a589521a22247126a4510",
+  "final_policy": "4cdf0f737e7ed20458566e13656995bf21ff092fc06226a139436dda9e5fedd7",
+  "fixtures": {
+    "long": {
+      "final_catalog_sha256": "8bc0d960f6e185a4d2d8e84c91de47bceb8d77fd68c27b8892c9b2209eab48a4",
+      "fixture_base": "c853b8e4591f49eb02b3f8b148a1d030ca81edf2",
+      "fixture_source_bytes": 140213,
+      "policy_blob": "ee6fb7f5260c3952bec90b09e38208a3db1bed58",
+      "reviewed_tree": "00634259f2461ac02875c9405f41ff2fd081947f"
+    },
+    "short": {
+      "final_catalog_sha256": "ab7f87745211d12ffe73a2dbf560595e635e3264be235a140a21892d4eaaccb8",
+      "fixture_base": "7a414714af9c07c1c1c5a770f810c3b3ccf6dfe1",
+      "fixture_source_bytes": 33,
+      "policy_blob": "ee6fb7f5260c3952bec90b09e38208a3db1bed58",
+      "reviewed_tree": "d0d231395141610215285c7235d36ffeeadeee57"
+    }
+  },
+  "harness_matrix_patch_sha256": "4be359b9a40910e5e3b29f8d866a146b8203af3eec1a93d00d23fd82d3b89547",
+  "harness_recovery_script_sha256": "29f8b5a173b60310c88eabe04bcfed776212425c646cea038b5dca942694fb9c",
+  "harness_runtime_delta_sha256": "843beab7f8c8e1d401e738e2eeba5895d0bdd0e2805e04a203dd93c3ea17d935",
+  "historical_commit": "3a65f90a6025c28d98a5010419adea87985823d2",
+  "historical_tree": "7821127eb6839063ecf3933d2f5724a9ace53c72",
+  "incomplete_attempts": [
+    "a",
+    "b"
+  ],
+  "result_sha256": {
+    "negative": "0c8407f5bee1d0aa38e008824dd4b7fb608b143d12067714e6ce29fba56ec530",
+    "retry-a": "fb56fc8478295702ab9e54f755398074140c3c7731fc8cd1bb224baf1e9c5286",
+    "retry-b": "3bba7ca1766022ca26bf40867774c6e53606fcb7701985dd4b1879a5e8504310",
+    "semantic-restart": "4f4fae88ae24ae24f6927d3a3c0aabc23eb2fa2efaafbcb06cd9f5e3cfae5dce"
+  },
+  "selection_rows": {
+    "negative": 1,
+    "retry-a": 8,
+    "retry-b": 8,
+    "semantic-restart": 1
+  },
+  "source_fingerprints": {
+    "integrated": "834d99d5530e2b86793266a3343b443aa445552b88553b4294858dfd6d052ff9",
+    "legacy": "794048fe1b44a6defcd7ae78576ab027646c13fe6ab2d0e4ff23d8101553848e",
+    "task_definition": "4baf7125df27b1a03404c77cbfdfff73d29b9e7a4e72d021379e35b24c2a268c"
+  },
+  "wall_clock_seconds": {
+    "negative": 2.888,
+    "retry-a": 78.906,
+    "retry-b": 78.916,
+    "semantic-restart": 21.491
+  },
+  "case_runs": [
+    {"arm": "legacy", "case": "short", "dispatches": {"claude": 5}, "elapsed_seconds": [5.913, 6.002], "final_review_commits": ["12f313c6503f8fe0cdd8e71de590e394d24007b3", "107d708492da90830ad53e231f68ad366aaa0161"], "verified_receipts": [5, 5], "wait_status": []},
+    {"arm": "routing", "case": "short", "dispatches": {"claude": 1, "codex": 4}, "elapsed_seconds": [7.294, 7.41], "final_review_commits": ["c1e3eb43214ec676223a43b120f7e04795802123", "77483f68491d640b382a2034b5141a7e585eca35"], "verified_receipts": [5, 5], "wait_status": []},
+    {"arm": "observers", "case": "short", "dispatches": {"claude": 5}, "elapsed_seconds": [10.535, 10.462], "final_review_commits": ["661f17f954e26d848323dcf12cf397a83fe3c35e", "832f8e037c06c2cbce5b7e337dd01f868c89b71c"], "verified_receipts": [5, 5], "wait_status": ["unknown", "unknown"]},
+    {"arm": "integrated", "case": "short", "dispatches": {"claude": 1, "codex": 4}, "elapsed_seconds": [13.419, 13.407], "final_review_commits": ["269ce64ca94e63863c56eb69be229c00670a2ea3", "5d5472947ee9fa0e3e4f647a443acc93340aaaee"], "verified_receipts": [5, 5], "wait_status": ["new_observation", "already_observed"]},
+    {"arm": "legacy", "case": "long", "dispatches": {"claude": 5}, "elapsed_seconds": [6.183, 6.193], "final_review_commits": ["d3b4b7788993bec89f269481d3862ce1019a4aa0", "dffdbe72adcee833013fdb39da2f6e1a7eb8fe1a"], "verified_receipts": [5, 5], "wait_status": []},
+    {"arm": "routing", "case": "long", "dispatches": {"claude": 1, "codex": 4}, "elapsed_seconds": [6.48, 6.39], "final_review_commits": ["1bf3c569fcced38b539e2e47e875cde6475cde76", "b481412b7a7c9b24d432bcdc7ea18a0516f63e0b"], "verified_receipts": [5, 5], "wait_status": []},
+    {"arm": "observers", "case": "long", "dispatches": {"claude": 5}, "elapsed_seconds": [13.703, 13.781], "final_review_commits": ["681994374107093006d052e1e9aff26d99084604", "1c2bea2669ec744e3394d7f126ae499e6f7cc8c2"], "verified_receipts": [5, 5], "wait_status": ["unknown", "unknown"]},
+    {"arm": "integrated", "case": "long", "dispatches": {"claude": 1, "codex": 4}, "elapsed_seconds": [14.802, 14.893], "final_review_commits": ["663ecd32343b04c8a3affd20681e7b91b79f0509", "68e13f3b0f092745a1da607b56e0454e0c34f933"], "verified_receipts": [5, 5], "wait_status": ["new_observation", "already_observed"]}
+  ],
+  "restart": {"dispatch_counts": {"claude": 1, "codex": 4}, "final_outcome_status": "passed", "final_review_commit": "bd6d85b98ecfcc2fbd4906095ecc364e9e27dac3", "finding_id": "F-0ccafc2b4f8f", "receipt_count": 5, "repair_receipt_reused_after_fault": true, "waiting_before_commit": ["unknown", "unknown", "unknown", "unknown"]},
+  "staged_refusal": {"arm": "staged-refusal", "case": "short", "check_kind": "translation-catalog-v1", "dispatch_counts": {"codex": 1}, "elapsed_seconds": 2.595, "final_outcome_status": null, "fixture_base": "7a414714af9c07c1c1c5a770f810c3b3ccf6dfe1", "observed": "rejected_before_review", "receipt_count": 1, "rejected_tree": "c91ff1b81f4450474af6064f99dcb7eee3b77299"}
+}

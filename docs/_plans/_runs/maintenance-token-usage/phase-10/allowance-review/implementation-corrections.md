@@ -1,0 +1,5 @@
+# Corrections after the initial combined integration review
+
+The existing supervisor implementation now uses a recorded finite owner extension on the original final objective, starting from the same verified held repair. The two-file delta `a0e60ea232393428c672d64641d2283890506c2d1cdc5e96ca215d67170d7b7d` covers the positive 1/1 to 1/2 retry and denial cases. The closeout correction `6b67b8f2b75914d3ee117e4fa3997296720a4d8ab028818a6eb74c292f659709` detects unrelated changes in the index, including staged-only README content when the worktree matches HEAD. It preserves the approved conversion and required peer evidence. Each corrective delta belongs to its original owner. The objective history retains the original final wave and the single explicitly authorized extension without any further authorization record.
+
+Both deltas merged into `6d6c6241bded438c7b48a7bdf6399ee837920000`. Build and whitespace passed. Supplemental public passive-status tests after explicit closeout verification confirmed that status left the index bytes and fake-provider calls unchanged without executing the Git clean filter.

@@ -167,6 +167,16 @@ def _ask(profile: str, task: str, a) -> int:
         return _no_row(task)
     blocking = not a.no_block
     worker = st.helper_session() == "a worker"  # a worker's --source is evidence, never an origin that makes it owner-only
+    if worker and re.fullmatch(r"maintenance final hold [a-f0-9]{64}", a.question):
+        old = next((q for q in st.queue(profile, open_only=False) if q.get("source") == "worker"
+                    and q.get("task") == task and q.get("question") == a.question), None)
+        if old:
+            print(old["id"])
+            if old.get("answer") is not None:
+                print("This hold has an answer. Read it with: at sup inbox")
+            elif old.get("blocking"):
+                print(f"WAITING supervisor: {old['id']}")
+            return 0
     qid = st.queue_add(profile, task, a.question, a.option or [], a.recommend,
                        "worker" if worker else (a.source or "worker"), blocking)
     if worker and a.source:
@@ -484,6 +494,39 @@ def _level(a) -> int:
     return 0
 
 
+def maintenance_hold(profile, link, text):
+    """Recognize the driver's committed final hold for the registered worker's original question."""
+    match = re.fullmatch(r"maintenance final hold ([a-f0-9]{64})", text)
+    if not match or not link or link.get("question") != text:
+        return None
+    task = link["task"]
+    worker = st.worker_for(profile, task=task)
+    if not st.TASK.fullmatch(task) or not worker or not worker.get("cwd"):
+        return None
+    import grants
+    import review_policy
+    checkout = Path(worker["cwd"])
+    key = grants.repo_key(checkout)
+    if not key or key != grants.repo_key(st.hub(profile)):
+        return None
+    run = f"docs/tasks_manager/_runs/{task}"
+    try:
+        # Read both committed blobs at one revision. A stale or edited question cannot set the disposition.
+        head = review_policy.revision(checkout, "HEAD")
+        outcome = json.loads(review_policy.git(checkout, "show", f"{head}:{run}/final-outcome.json"))
+        state = review_policy.git(checkout, "show", f"{head}:{run}/state.md").decode().splitlines()
+        if (f"task: {task}" not in state or not any(f"maintenance_providers: {scope} codex/claude" in state
+                for scope in ("translation", "documentation")) or not isinstance(outcome, dict)
+                or outcome.get("hold_id", outcome.get("identity")) != match[1]
+                or outcome.get("status") not in ("blocked", "exhausted")
+                or not outcome.get("maintenance_hold")):
+            return None
+    except (OSError, ValueError):
+        return None
+    return (f"{task} recorded final repair {outcome['status']}. Review {run}/final-review-peer.md and choose a "
+            "bounded change of approach or defer the task.")
+
+
 def _escalate(profile: str, _task, a) -> int:
     """With `--q`: no new entry; the worker question is marked for the owner (a second call keeps the first note) and
     its id printed. Without it: one open entry per task and identical text; a second call prints the first one's id.
@@ -491,6 +534,7 @@ def _escalate(profile: str, _task, a) -> int:
     full an escalation outside the level's list is refused (escalation_refused)."""
     rows = st.queue(profile, open_only=False)
     task = a.task
+    link = None
     if a.q:
         link = next((r for r in rows if r.get("id") == a.q and r.get("source") == "worker"), None)
         if link is None:
@@ -500,7 +544,9 @@ def _escalate(profile: str, _task, a) -> int:
         if link.get("answer") is not None:
             return _err(f"{a.q} is already answered")
         task = link.get("task")
-    if why := escalation_refused(profile, task, a.text):
+    if held := maintenance_hold(profile, link, a.text):
+        a.text = held
+    elif why := escalation_refused(profile, task, a.text):
         return _err(f"refused: {why}")
     if a.q:
         print(a.q)

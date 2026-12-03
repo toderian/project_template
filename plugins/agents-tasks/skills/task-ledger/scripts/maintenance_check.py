@@ -1,4 +1,4 @@
-"""Observe the checks a scripted maintenance phase recorded in Git. All Git operations are local reads."""
+"""Observe recorded maintenance checks and rebuild scoped Git packages for explicit closeout."""
 from contextlib import contextmanager
 import hashlib
 import json
@@ -61,8 +61,28 @@ def content_entries(root, revision, names):
     return entries
 
 
+def plain_package_inputs(root, names):
+    """Prove raw bytes describe Git's package without ever invoking a conversion driver."""
+    import maintenance_restore as restore
+
+    if not names:
+        return True
+    # Match the user's effective config and attributes, including .git/info/attributes. Git's attr
+    # pathspec distinguishes an unspecified attribute from a driver literally named "unspecified".
+    if restore.git(root, "config", "--default", "false", "--get", "core.autocrlf").lower() not in ("false", "no", "off", "0"):
+        return False
+    neutral = ":(literal,attr:!filter !text !crlf !eol !ident !working-tree-encoding)"
+    listed = restore.git(root, "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others",
+                         "--exclude-standard", "--", *(neutral + name for name in sorted(names)))
+    return {entry for entry in listed.split("\0") if entry} == names
+
+
 def final_status(root, state):
-    """Check a recorded maintenance final against the declared files with bounded local reads."""
+    return verify_final(root, state.path, state.front, rebuild=False)[0]
+
+
+def verify_final(root, state_path, front, *, rebuild):
+    """Explicit closeout may run Git conversions. Passive status reads plain content only."""
     import maintenance_restore as restore
     import review_policy
     import task_lanes
@@ -71,12 +91,14 @@ def final_status(root, state):
     import task_run_final
     from task_brief import parse_task
 
-    rid = state.path.parent.name
-    task_file = state.front.get("task_file", "")
+    rid = state_path.parent.name
+    task_file = front.get("task_file", "")
     match = re.fullmatch(TASK_FILE, task_file)
-    base = state.front.get("code_policy_rev", "")
-    start = state.front.get("base_rev", "")
-    restore.require(match and match[1] == rid and re.fullmatch(OID, base) and
+    base = front.get("code_policy_rev", "")
+    start = front.get("base_rev", "")
+    restore.require(state_path == root / "docs/tasks_manager/_runs" / rid / "state.md"
+                    and front.get("task") == rid and front.get("runtime") == "codex"
+                    and match and match[1] == rid and re.fullmatch(OID, base) and
                     re.fullmatch(restore.SHA, start) and base.startswith(start))
     inputs = restore.Inputs(root)
     task = Path(task_file)
@@ -84,18 +106,20 @@ def final_status(root, state):
     archived = inputs.names(task.parent.with_name("_todos_archived")) or []
     restore.require(not any(name.startswith(rid + "-") and name.endswith(".md") for name in archived))
     original = blob(root, base, task_file)
-    selected = state.front["maintenance_providers"]
+    selected = front["maintenance_providers"]
     try:
         restore.require(original and selected in profile.PROFILES and profile.declaration(original) == selected)
     except profile.RunError as exc:
         raise ValueError("invalid provider declaration") from exc
-    run = state.path.parent.relative_to(root)
+    run = state_path.parent.relative_to(root)
     outcome_path = run / "final-outcome.json"
     rec = inputs.record(outcome_path, optional=True)
     if rec is None:
-        return "final pending (Claude review required)"
+        return "final pending (Claude review required)", None
     if rec.get("status") in ("blocked", "failed", "exhausted"):
-        return "final " + rec["status"]
+        if rec.get("maintenance_hold") and re.fullmatch(restore.DIGEST, str(rec.get("identity", ""))):
+            return f"final {rec['status']} (recorded maintenance hold; see {run}/final-review-peer.md)", None
+        return "final " + rec["status"], None
     restore.require(rec.get("status") == "passed" and rec.get("base") == start and rec.get("checks") == []
                     and rec.get("missing") == [] and all(isinstance(rec.get(k), str) and
                     re.fullmatch(restore.DIGEST, rec[k]) for k in ("policy", "criteria", "identity")))
@@ -114,7 +138,7 @@ def final_status(root, state):
                     == review_policy._criterion_text(working_task))
     report = "final-review-peer.md"
     restore.require(isinstance(rec.get("reports"), dict) and list(rec["reports"]) == [report])
-    recorded = restore.final_review(inputs, run, history, base, committed_task.splitlines(), record=rec)
+    recorded = restore.final_review(inputs, run, history, base, committed_task.splitlines(), record=rec, packaged=True)
     restore.require(recorded.get("recorded_status") == "passed" and recorded["recorded_base"] == base)
     reviewed = recorded["recorded_head"]
 
@@ -132,17 +156,34 @@ def final_status(root, state):
     old = content_entries(root, base, names)
     current = content_entries(root, head, names)
     reviewed_files = content_entries(root, reviewed, names)
+    tree = None
+    if rebuild:
+        # Validate the worktree operands before asking Git to apply repository conversions.
+        for name in sorted(names):
+            try:
+                raw = inputs.read(Path(name), plain=True)
+            except FileNotFoundError:
+                continue
+            restore.require(profile.eligible_content(selected.startswith("documentation"), "100644", raw))
+        tree = task_run_final.maintenance_tree(root, head, sorted(names))
     check_index = names | {task_file}
+    present = set()
     changed = current != reviewed_files
     items = []
     algo = "sha1" if len(head) == 40 else "sha256"
     for name in sorted(names):
-        try:
-            data = inputs.read(Path(name), plain=True)
-        except FileNotFoundError:
-            data = None
+        if tree:
+            entry = bounded_blob(root, tree, name)
+            restore.require(not entry or profile.eligible_content(selected.startswith("documentation"), *entry))
+            data = entry[1] if entry else None
+        else:
+            try:
+                data = inputs.read(Path(name), plain=True)
+            except FileNotFoundError:
+                data = None
         obj = None
         if data is not None:
+            present.add(name)
             obj = hashlib.new(algo, f"blob {len(data)}\0".encode() + data).hexdigest()
         if obj != current.get(name):
             changed = True
@@ -158,15 +199,35 @@ def final_status(root, state):
                     check_index.remove(name)
         if obj != old.get(name):
             items.append((name, "absent", "") if obj is None else (name, "100644", hashlib.sha256(data).hexdigest()))
+    if not rebuild and not plain_package_inputs(root, present):
+        return "final unknown", None
+    # The private index starts at HEAD. Refuse a different staged fallback .gitattributes.
+    check_index.update((parent / ".gitattributes").as_posix() for name in present for parent in Path(name).parents)
     git(root, "-c", "core.fsmonitor=false", "diff-index", "--cached", "--quiet", "--no-ext-diff",
         "--no-textconv", "--no-renames", "--ignore-submodules=none", head, "--", *sorted(check_index))
     coverage = review_policy.coverage_digest([("code", ".", base, items)], task.name, working_task)
     criteria = evidence.criteria_digest(parse_task(rid, task, lines=working_task.splitlines()))
-    identity = task_run_final.identity(coverage, criteria, rec["policy"], [], ["peer"], "codex", "claude", None)
+    identity = task_run_final.identity(coverage, criteria, rec["policy"], [], ["peer"], "codex", "claude", None,
+                                       packaged=True)
     restore.require(criteria == rec["criteria"] and head == git(root, "rev-parse", "--verify", "HEAD"))
-    if identity != rec["identity"]:
-        return "final pending (reviewed inputs changed)" if changed else "final unknown"
-    return ""
+    if identity != rec["identity"] or coverage != rec.get("package_coverage"):
+        return ("final pending (reviewed inputs changed)" if changed else "final unknown"), None
+    if tree:
+        # A scoped private index omits other live edits. Never close over an unreviewed
+        # product change merely because it was left outside that index.
+        bookkeeping = {task_file, f"docs/tasks_manager/_reports/{rid}-review-evidence.json"}
+        # Porcelain reports the index and worktree separately, including a staged edit
+        # whose worktree bytes have already been restored to HEAD. Disabling renames
+        # gives one NUL-delimited entry per path on either side of a move.
+        status = review_policy.git(root, "--no-optional-locks", "-c", "core.fsmonitor=false", "status",
+                                   "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
+                                   "--ignore-submodules=none")
+        for entry in status.split(b"\0")[:-1]:
+            path = os.fsdecode(entry[3:])
+            if path not in names and path not in bookkeeping and not path.startswith(str(run) + "/"):
+                raise ValueError(f"changes outside declared maintenance files: {path}")
+        return "", (tree, rec["policy"], coverage)
+    return "", None
 
 
 def scope(root, commit, args, task, common):

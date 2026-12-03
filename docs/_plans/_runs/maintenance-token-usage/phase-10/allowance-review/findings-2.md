@@ -1,0 +1,3 @@
+# Review of distinct maintenance hold notifications
+
+On source `6d6c6241bded438c7b48a7bdf6399ee837920000`, both reviewers confirmed the earlier owner-extension retry and package-coverage regressions. A further notice defect keeps the combined integration open. A newly granted wave that is independently consumed can produce the same package and hold identifier. An already answered first question suppresses the distinct second decision. Derive a stable per-held-wave question identity using verifiable recorded evidence, preserve idempotence for repeated views of one unchanged hold and test both directions without real providers, grant changes or additional supervisor permissions.

@@ -129,6 +129,8 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
   from its authorization and defaults. At `decide`, choose within scope and reserve declared owner decisions
   and potential data or evidence loss. At `full`, reserve potential data or evidence loss. Record the choice
   and reason under the supervisor's identity. Continue other ready work while an owner decision is pending.
+  For a recorded maintenance final hold, continue ready tasks. If all work is held, escalate the
+  original `maintenance final hold <identity>` question with `--blocking` and its question ID.
   Standing instructions and decision grants are separate. Repository permissions and required checks still apply.
 - Grant or deny a resource request (`at sup grant <TASK> <resource> [--minutes <n>]`, capped by config key
   `grant_max_minutes`, default 120, and by `max_minutes`; `at sup deny <TASK> <resource> '<reason>'`). A grant of a resource another

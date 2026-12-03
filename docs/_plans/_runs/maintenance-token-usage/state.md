@@ -3,13 +3,13 @@ task: maintenance-token-usage
 task_file: docs/_plans/maintenance-token-usage.md
 runtime: codex
 mode: large
-mode_reason: Phase 9 records bounded context settings and a local compaction calibration.
+mode_reason: The offline comparison is delivered; its live acceptance remains parked at the owner’s zero-dollar ceiling.
 base_rev: 825f1d120081a3651afd208701a11a5479068f7a
 branch: master
 work_mode: default-branch
 autonomy: L1
-current_phase: 9
-updated: 2026-12-03T00:49:57Z
+current_phase: 10
+updated: 2026-12-03T08:44:03Z
 ---
 # Run ledger — maintenance-token-usage
 
@@ -23,7 +23,8 @@ updated: 2026-12-03T00:49:57Z
 | 6 | committed | 4 | PASS | — | — | 0 | 658dbec | — |
 | 7 | committed | 1 | PASS | — | — | 0 | 91870d5 | — |
 | 8 | committed | 2 | PASS | — | — | 0 | 54a402d | — |
-| 9 | reviewing | 2 | PASS | — | — | 0 | — | — |
+| 9 | committed | 2 | PASS | — | — | 0 | f697f71 | — |
+| 10 | parked | 3 | PASS | PASS | — | 1 | — | — |
 
 Phase 1: Regressions at 825f1d1 covered watcher guard help and typo behavior, qualified phase commits and a 32-token context sample. Four stale-history and linked-checkout cases closed the validator findings. All 47 run-watch and 24 digest tests passed.
 Phase 2: Shared supervisor decision guidance and scripted approval, evidence and owner-reserved paths passed independent review. The live Codex supervisor transport remains unverified.
@@ -54,3 +55,8 @@ Phase 8: Combined review of tree 87ad1746 found two gaps. Required final review 
 Phase 8: Both final waves met their structural limits. Independent combined review passed the public final-package and historical-proof checks on source d786f411. Subchecks 8, 11, 12, 13, 16 and 17 preserve the individual evidence.
 Phase 8: Commit 54a402d contains the verified 2A source and its original subcheck evidence. The installed bounded full repository gate passed.
 Phase 9: The context doctor and armed guard share a bounded file reader. Both numeric parsing and the additional FIFO, symlink and oversized settings findings were resolved in subcheck 14. Independent review passed integrated source 1aa8828b. Manual local calibration remains separate from a real provider response.
+Phase 9: Commit f697f71 contains the independently reviewed 2B source. Its installed bounded full repository gate passed.
+Phase 10: Offline publication uses 3a65f90 and 54a402d. Two repetitions yielded 16 accepted fixture results, with one verified interrupted repair and a separate invalid staged-catalog refusal. Two incomplete attempts were excluded. See phase-10/integration-review.md and phase-10/held-acceptance.md.
+Note: Whole-range reviews cover the offline changes. Final review and measured file growth are recorded in final-review-1.md, final-review-2.md and phase-10/size.md. Split candidate: yes; local commits retain separate provenance, observation, routing and context boundaries.
+Note: parked phase 10: the owner chose $0 for live benchmarking. Live equivalence, quota and savings targets remain open. Identify the offline publication commit with `git log -1 --diff-filter=A -- scripts/tests/manual/maintenance-replay/sample.json`.
+Decision: The owner authorized one additional scoped final repair after the first re-review failed on required-peer closeout and archive identity. The objective preserves both spent reservations.

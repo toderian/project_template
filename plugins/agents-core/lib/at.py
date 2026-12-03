@@ -1519,6 +1519,8 @@ def cmd_task(args: argparse.Namespace) -> int:
         import task_report
         if len(args.rest) != 2 or not task_report.ID_RE.fullmatch(args.rest[1]):
             die("usage: at task archive-evidence TASK-ID", code=2)
+        if tasks := find_tasks_root():
+            sys.path.append(str(tasks / "skills" / "task-ledger" / "scripts"))
         try:
             task_report.archive_evidence(repo_root(), args.rest[1])
         except (OSError, ValueError, task_report.ReportError) as exc:

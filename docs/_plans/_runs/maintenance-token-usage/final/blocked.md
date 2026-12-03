@@ -1,0 +1,5 @@
+# Owner decision required for further offline repair
+
+The final allowance is one. Reservation `final-findings-1-ebdefb21` finished DONE. The terminal independent unanchored re-review still failed on required-peer closeout and archive identity. The anchored re-review passed in its stated scope. No extension is recorded, and the original local execution grant does not increase this cap. The frozen candidate remains uncommitted. The full commit gate for it has not run.
+
+A new explicit owner decision can grant **one additional offline final repair** for the proven package-identity mismatch in run-state and archive evidence, with the same $0 live ceiling, review requirements and session cap. The existing per-objective `at task objective extend` command records the gate, finite increment, granting owner and precise reason. The execution worker must preserve the existing one-wave objective and apply the authorization to it before reserving another repair. A successor linked to the same objective inherits its consumption. Ordinary resume or review failure provides no such authority.

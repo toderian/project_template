@@ -435,16 +435,17 @@ closeout run `at task run-state check <TASK-ID> --final`: it fails when phases a
   proceed to closeout. Non-critical findings are recorded as non-blocking.
 - For a failed check, critical finding or unmet criterion, have the execution worker save the failing
   case in `final-findings.md` and reserve the native `final` gate before dispatch. The standard
-  final allowance is one repair. A stricter policy or previously consumed wave can leave zero.
-  At exhaustion preserve the findings and working tree for disposition. An unavailable reviewer
+  final defaults to one repair. Use remaining authorized waves for distinct, reproducible in-scope failures from independent re-review.
+  At exhaustion preserve the example and working tree, continue independent work, and notify the owner when all paths are held.
+  Name the task, gate, consumed waves, evidence and smallest decision needed. An unavailable reviewer
   or peer is a capability blocker and consumes no repair.
 - A fresh implementer makes the authorized repair and returns its findings report. The execution
   worker records `finish` and snapshots the complete repaired tree, including staged, unstaged
   and new files. Re-resolve the final policy at the trusted bases with the entire repaired path
   set. Capture coverage before re-review and check every newly applicable provider, security,
   acceptance and integration obligation. Run affected required checks and independent re-reviews.
-  If a required provider is unavailable, an independent review fails, or covered inputs change,
-  preserve the uncommitted repair and report the blocker.
+  Preserve the uncommitted repair when a required provider is unavailable, coverage changes or
+  the same failure persists. Carry a newly demonstrated failure back through the bounded repair step.
 - Only after checks and independent review pass for the current inputs may the execution worker
   commit the reviewed repair, recheck its coverage and continue closeout.
 

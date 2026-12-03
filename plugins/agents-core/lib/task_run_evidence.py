@@ -1,6 +1,7 @@
 """Driver receipts and validated evidence. The run owner records the result of each actual dispatch."""
 import hashlib
 import json
+import math
 import re
 import time
 import uuid
@@ -17,6 +18,15 @@ def stamp():
     return datetime.now(timezone.utc).isoformat()
 
 
+def reported_cost(value):
+    if type(value) not in (int, float) or value < 0:
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:
+        return None
+
+
 def peer_usage(record, repo, started, finished):
     """Select transport observations safe to persist for this checkout."""
     from task_usage import THREAD, timestamp
@@ -25,11 +35,19 @@ def peer_usage(record, repo, started, finished):
     if (not isinstance(session, str) or not THREAD.fullmatch(session) or
             record.get("dispatch_cwd") != str(repo.resolve()) or start is None or end is None or start > end):
         return {}
-    model = record.get("effective_model")
     clean = {"claude_session_id": session, "dispatch_cwd": str(repo.resolve()),
              "provider_started": start.isoformat(), "provider_finished": end.isoformat()}
-    if isinstance(model, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", model):
-        clean["effective_model"] = model
+    for field in ("requested_model", "effective_model"):
+        model = record.get(field)
+        if isinstance(model, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", model):
+            clean[field] = model
+    for field in ("requested_effort", "effective_effort"):
+        effort = record.get(field)
+        if effort in ("low", "medium", "high", "xhigh", "max"):
+            clean[field] = effort
+    cost = reported_cost(record.get("cost_usd"))
+    if cost is not None:
+        clean["cost_usd"] = cost
     return clean
 
 
@@ -38,8 +56,12 @@ def read_peer_usage(channel, repo):
     raw = channel.read(8193)
     if not raw or len(raw) > 8192:
         return {}
+    def unique(pairs):
+        if len(pairs) != len(dict(pairs)):
+            raise ValueError("ambiguous peer observation")
+        return dict(pairs)
     try:
-        record = json.loads(raw)
+        record = json.loads(raw, object_pairs_hook=unique)
     except (ValueError, RecursionError):
         return {}
     if not isinstance(record, dict):
@@ -84,6 +106,9 @@ def dispatch(directory, identity, invoke, *, role, provider, stage, phase, sessi
         raise
     if metadata:
         reported = observations()
+        for field in ("requested_model", "requested_effort"):
+            if field in reported:
+                event[field] = reported[field]
         for field in ("effective_model", "effective_effort", "cost_usd"):
             event[field] = reported.get(field)
     event.update(status="completed", reply=reply, session=new_session, elapsed_seconds=time.monotonic() - start, finished=stamp())

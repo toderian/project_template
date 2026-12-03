@@ -1,6 +1,40 @@
 {
   "active": "maintenance-token-usage",
   "gates": {
+    "final": {
+      "extensions": [
+        {
+          "by": "owner",
+          "extra": 1,
+          "reason": "Owner directed correction of the required-peer closeout and archive mismatch for a reviewed translation or documentation Git package."
+        }
+      ],
+      "limit": 1,
+      "native": {
+        "final-findings-1-ebdefb21": {
+          "key": "final-findings-1-ebdefb21",
+          "policy": "2ebb3fe19920a070a66d1767081a775f1318bc7049b2bc29248c004b41a4f0e3",
+          "report": "docs/_plans/_runs/maintenance-token-usage/final/report-fix-1.md",
+          "sha256": "92b53e0d086721fd8281d29d6166f3ee20215b385d6a456bf62fd23019204910",
+          "status": "DONE",
+          "task": "maintenance-token-usage",
+          "wave": 1
+        },
+        "final-findings-2-5331920a": {
+          "key": "final-findings-2-5331920a",
+          "policy": "2ebb3fe19920a070a66d1767081a775f1318bc7049b2bc29248c004b41a4f0e3",
+          "report": "docs/_plans/_runs/maintenance-token-usage/final/report-fix-2.md",
+          "sha256": "81e5cc1ea09d529ef324bcdaea4e8e6ac9bf78758a2852544ced5334a85dd66c",
+          "status": "DONE",
+          "task": "maintenance-token-usage",
+          "wave": 2
+        }
+      },
+      "waves": [
+        "native/final-findings-1-ebdefb21",
+        "native/final-findings-2-5331920a"
+      ]
+    },
     "phase-4": {
       "limit": 3,
       "native": {

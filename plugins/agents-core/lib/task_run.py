@@ -306,14 +306,29 @@ class Harness:
                 cmd += ["--resume", session]
             proc = self._sh(role, cmd, env=run_env, stdin=subprocess.DEVNULL)  # -p waits 3 s on an open stdin
             self._log(role, cmd, proc)
+            ambiguous = False
+
+            def result_object(pairs):
+                nonlocal ambiguous
+                obj = dict(pairs)
+                ambiguous |= len(obj) != len(pairs)
+                return obj
+
+            def result_float(raw):
+                number = float(raw)
+                if number == 0 and re.search(r"[1-9]", raw.lower().partition("e")[0]):
+                    return None  # An unrepresentable price is distinct from a reported zero.
+                return number
+
             try:
-                data = json.loads(proc.stdout)
-            except json.JSONDecodeError:
+                data = json.loads(proc.stdout, object_pairs_hook=result_object,
+                                  parse_int=lambda s: int(s) if len(s) <= 309 else None, parse_float=result_float)
+            except (ValueError, RecursionError):
                 data = None
-            unique_result = True
+            unique_result = not ambiguous
             if isinstance(data, list):
                 results = [d for d in data if isinstance(d, dict) and d.get("type") == "result"]
-                unique_result = len(results) == 1
+                unique_result &= len(results) == 1
                 data = results[-1] if results else (data[-1] if data else {})
             if unique_result and isinstance(data, dict) and data.get("type") == "result":
                 from task_usage import THREAD
@@ -326,12 +341,14 @@ class Harness:
                 return proc.stdout, None
             models = data.get("modelUsage")
             if isinstance(models, dict) and len(models) == 1:
-                self._last.usage["effective_model"] = next(iter(models))
+                effective, details = next(iter(models.items()))
+                if isinstance(details, dict) and data.get("model", effective) == effective:
+                    self._last.usage["effective_model"] = effective
             if isinstance(data.get("effort"), str):
                 self._last.usage["effective_effort"] = data["effort"]
-            cost = data.get("total_cost_usd")
-            if isinstance(cost, (int, float)):
-                self._last.usage["cost_usd"] = float(cost)
+            cost = evidence.reported_cost(data.get("total_cost_usd")) if unique_result else None
+            if cost is not None:
+                self._last.usage["cost_usd"] = cost
                 with self._usage_lock:
                     self.cost_usd += float(cost)
                     with self.log.open("a", encoding="utf-8") as fh:

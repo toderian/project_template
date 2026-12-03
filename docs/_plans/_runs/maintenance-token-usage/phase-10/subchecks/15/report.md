@@ -1,0 +1,3 @@
+# Offline matched translation replay
+
+The study worker recorded two successful repetitions in each of eight cells, four executable paths at two catalog sizes. All 16 completed the seeded repair and required review. The historical scripted baseline used five fake Claude role calls, and the historical routing-only path used four fake Codex calls and one fake Claude call per accepted case. Three full comparison arms lack equivalent observations. Source patch SHA-256 7d9d406a1d023548541010ad1d1cd4fa8b25714721c4c11cf948ec1d9f5edeab. The committed reproducibility material consists of five manual files.

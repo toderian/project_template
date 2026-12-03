@@ -38,6 +38,7 @@ from pathlib import Path
 from task_report_inputs import activity_inputs, directory, read_text, task_state
 from task_run import State
 from task_usage import THREAD, timestamp
+from task_run_evidence import reported_cost
 
 TASKS = "docs/tasks_manager"
 REPORTS = f"{TASKS}/_reports"
@@ -356,8 +357,8 @@ def activity(run, with_usage=False, repo=None, state=None, group=None):
         if start is not None and end is not None and start <= end:
             starts.append(start)
             ends.append(end)
-        price = data.get("cost_usd")
-        if type(price) in (int, float) and price >= 0 and math.isfinite(price):
+        price = reported_cost(data.get("cost_usd"))
+        if price is not None:
             costs.append(price)
         provider = data.get("provider")
         link = {"codex": "codex_thread_id", "claude": "claude_session_id"}.get(provider)
@@ -374,7 +375,8 @@ def activity(run, with_usage=False, repo=None, state=None, group=None):
     for role, count in sorted(roles.items()):
         timed_count = f"{timed[role]} verified" if coverage_unknown else f"{timed[role]}/{count}"
         lines.append(f"Agent time: {role}: {seconds[role]:.1f}s over {timed_count} measured dispatches.")
-    cost = f"${sum(costs):.4f}" if costs else "unknown"
+    total = reported_cost(sum(map(float, costs))) if costs else None
+    cost = f"${total:.4f}" if total is not None else "unknown"
     if coverage_unknown:
         lines.append(f"Provider-reported cost: total unknown; verified subtotal {cost} across {len(costs)} priced dispatch(es).")
     elif with_usage and 0 < len(costs) < len(events):
@@ -404,6 +406,43 @@ def budget(repo, taskid):
     return limits
 
 
+def closeout_decisions(root, checkout, base, hub_rev, state_path, front, criterion, gates):
+    """Resolve explicit closeout checks against the same package the final reviewer saw."""
+    import review_policy
+    import task_provider_profile as profile
+    from task_run import RunError
+
+    heads = None
+    touched = review_policy.changed_paths(checkout, base)
+    try:
+        selected = profile.declaration(criterion.read_text())
+        if selected or front.get("maintenance_providers"):
+            from maintenance_check import verify_final
+
+            if (not selected or selected != front.get("maintenance_providers") or checkout != root
+                    or front.get("task_file") != criterion.relative_to(root).as_posix()
+                    or review_policy.revision(checkout, base) != front.get("code_policy_rev")):
+                raise ValueError("maintenance closeout does not match the recorded task and checkout")
+            disposition, package = verify_final(root, state_path, front, rebuild=True)
+            if disposition or not package:
+                raise ValueError(f"maintenance closeout lacks current final approval: {disposition}")
+            tree, approved_policy, approved_coverage = package
+            heads = {str(checkout): tree}
+            touched = sorted(set(touched) | set(review_policy.changed_paths(checkout, base, tree)))
+    except (ImportError, RunError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"cannot verify maintenance closeout: {exc}") from exc
+    decisions = [review_policy.resolve(checkout, root, gate=gate, paths=touched, code_rev=base,
+                                       hub_rev=hub_rev, caller=front.get("runtime")) for gate in gates]
+    if heads:
+        # A profiled run requires the independent final even when checkout policy makes peers optional.
+        final = decisions[0]
+        if (final["fingerprint"] != approved_policy or
+                review_policy.coverage(final, criterion, heads=heads) != approved_coverage):
+            raise ValueError("maintenance closeout policy or package differs from the approved final")
+        final["providers"] = sorted(set(final["providers"]) | {"peer"})
+    return decisions, heads
+
+
 def archive_evidence(repo, taskid):
     """Save compact attestations and commit references before closeout removes the live run."""
     import review_policy
@@ -427,16 +466,14 @@ def archive_evidence(repo, taskid):
     for label, (code, base) in targets.items():
         code_rev = resolve(code, base if base not in ("unknown", "", None) else "HEAD", f"{label} base")
         refs.append(f"Review base: {label} {code_rev}")
-        touched = review_policy.changed_paths(code, code_rev)
-        decisions = [review_policy.resolve(code, repo, gate=gate, paths=touched, code_rev=code_rev,
-                                           hub_rev=hub_rev, caller=st.front.get("runtime"))
-                     for gate in ("final", "closeout", "integration")]
+        decisions, heads = closeout_decisions(repo, code, code_rev, hub_rev, st.path, st.front, path,
+                                              ("final", "closeout", "integration"))
         for decision in decisions:
-            missing = review_policy.missing(decision, run, path)
+            missing = review_policy.missing(decision, run, path, heads=heads)
             drift = [b for b in decision["blockers"] if "changed after" in b]
             if missing or drift:
                 raise ReportError(f"{taskid}: {label} {decision['gate']} lacks reconciled evidence: {missing + drift}")
-        expected = review_policy.coverage(decisions[0], path)
+        expected = review_policy.coverage(decisions[0], path, heads=heads)
         for rec in entries:
             if rec["coverage"] != expected or rec.get("repo", label) != label:
                 continue

@@ -1,4 +1,5 @@
 """Offline role/spend checks through the existing scripted task and consented peer commands."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -59,6 +60,8 @@ if provider == "claude":
         time.sleep(3)
     if os.environ.get("PROVIDER_FIXTURE_DURING_PEER"):
         (phase / "findings-999.md").write_text("unexpected final gate artifact")
+    if "PROVIDER_FIXTURE_SET_ATTRIBUTES" in os.environ:
+        (root / ".git/info/attributes").write_text(os.environ["PROVIDER_FIXTURE_SET_ATTRIBUTES"])
     if not (phase / "review.md").exists() or "committed" not in (phase.parent / "state.md").read_text():
         sys.exit("Claude called before the final gate")
     from datetime import datetime, timezone
@@ -70,6 +73,10 @@ if provider == "claude":
         reply = "Missing status"
     if os.environ.get("PROVIDER_FIXTURE_FINAL_FILE") and not (phase.parent / "final-findings.md").exists():
         reply = "## Status: DONE\\n## Verdict: FAIL\\n## Findings: 1 (C:1 I:0 M:0)\\n1. [C] Missing final content."
+    if mode in ("two-waves", "no-progress") and (phase.parent / "final/findings-1.md").exists():
+        if mode == "no-progress" or not (phase.parent / "final/findings-2.md").exists():
+            finding = "Missing final content." if mode == "no-progress" else "Final translation still lacks punctuation."
+            reply = "## Status: DONE\\n## Verdict: FAIL\\n## Findings: 1 (C:1 I:0 M:0)\\n1. [C] " + finding
     result = {"result": reply}
     if mode:
         for fd in range(3, 256):
@@ -79,6 +86,7 @@ if provider == "claude":
                 continue
             sys.exit("provider inherited extra descriptor")
         result.update(type="result", session_id=session, modelUsage={"fixture-claude": {}})
+        result.update(json.loads(os.environ.get("PROVIDER_FIXTURE_METADATA", "{}")))
         directory = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "projects" / re.sub("[^a-zA-Z0-9]", "-", str(root))
         directory.mkdir(parents=True, exist_ok=True)
         record = {"type": "assistant", "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -89,6 +97,11 @@ if provider == "claude":
         (directory / (session + ".jsonl")).write_text(json.dumps(record) + "\\n")
         if mode == "spoof":
             result = {"result": reply + "\\n" + json.dumps({"session_id": session})}
+        elif mode == "conflict":
+            result = [result, dict(result, session_id=str(uuid.uuid4()))]
+        elif mode == "duplicate":
+            print(json.dumps(result)[:-1] + ', "total_cost_usd": 123}')
+            sys.exit(0)
     print(json.dumps(result))
     sys.exit(0)
 prompt = sys.stdin.read()
@@ -110,7 +123,10 @@ if os.environ["AT_TASK_ROLE"] == "implementer":
     if os.environ.get("AT_TASK_STAGE") == "final-fix":
         extra = root / os.environ["PROVIDER_FIXTURE_FINAL_FILE"]
         extra.parent.mkdir(parents=True, exist_ok=True)
-        extra.write_text('# Final\\n' if extra.suffix == ".md" else '{"label":"{name}"}')
+        if (phase.parent / "final/findings-2.md").exists() and os.environ.get("PROVIDER_FIXTURE_CLAUDE_RESULT") != "no-progress":
+            extra.write_text(json.dumps({"greeting":"Salut {name}!"}))
+        else:
+            extra.write_text('# Final\\n' if extra.suffix == ".md" else '{"label":"{name}"}')
     out.write_text("## Status: DONE\\n## Summary: Translated greeting.")
 else:
     good = "{name}" in target.read_text()
@@ -346,6 +362,21 @@ class ScriptedProviders(unittest.TestCase):
     def test_wait_check_profiled_translation(self):
         self.assert_profile_check("translation", "locales/fr.json", "translation-catalog-v1")
 
+    def test_l10n_checkpoint_through_restore_and_handoff(self):
+        name = "l10n/fr.json"
+        self.declare_observer_scope("translation", name)
+        phase = self.invoke("--phase", "1", PROVIDER_FIXTURE_TARGET=name)
+        self.assertEqual(phase.returncode, 0, phase.stderr)
+        calls = self.log.read_bytes()
+        restore = self.cli("task", "restore", "TST-003")
+        handoff = self.cli("task", "handoff", "--task", "TST-003", str(self.checkout),
+                           XDG_STATE_HOME=str(self.bin / "observations"))
+        self.assertEqual((restore.returncode, handoff.returncode), (0, 0), (restore.stdout, handoff.stdout))
+        self.assertEqual(json.loads(restore.stdout)["task"], "TST-003")
+        self.assertEqual(json.loads(handoff.stdout)[0]["disposition"], "refreshed")
+        self.assertNotIn("Salut", restore.stdout + handoff.stdout)
+        self.assertEqual(self.log.read_bytes(), calls)
+
     def test_wait_check_profiled_documentation(self):
         self.assert_profile_check("documentation", "docs/guides/greeting.md", "documentation-guide-v1")
 
@@ -407,6 +438,171 @@ class ScriptedProviders(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["reason"], "no_committed_result")
         self.assertFalse((self.bin / "observer").exists())
 
+    def maintenance_final(self, *, grant=True, cap=None, mode="two-waves", options=()):
+        if cap is not None:
+            policy = self.checkout / ".agents/review-policy.json"
+            policy.parent.mkdir(exist_ok=True)
+            policy.write_text(json.dumps({"version": 1, "gates": {"final": {"fix_cap": cap}}}))
+            self.git("add", str(policy))
+            self.git("commit", "-qm", "select final repair allowance")
+        state_dir = self.bin / "owner-state"
+        if grant:
+            import sys
+            from unittest.mock import patch
+            with patch.object(sys, "path", [str(ROOT / "plugins/agents-core/lib"), *sys.path]):
+                import grants
+            store = state_dir / "agents-template/grants" / grants.repo_key(self.checkout)
+            store.mkdir(parents=True)
+            (store / "task-TST-003.json").write_text(json.dumps({"by": "owner", "level": "decide"}))
+        fixture = {"PROVIDER_FIXTURE_CLAUDE_RESULT": mode, "PROVIDER_FIXTURE_FINAL_FILE": "locales/fr.json",
+                   "XDG_STATE_HOME": str(state_dir)}
+        first = self.invoke(*options, **fixture)
+        outcome = json.loads(self.state.with_name("final-outcome.json").read_text())
+        charged = json.loads(self.cli("task", "objective", "status", "TST-003").stdout)["gates"]["final"]
+        calls = self.log.read_bytes()
+        again = self.invoke(*options, **fixture)
+        self.assertEqual(again.returncode, first.returncode, again.stdout + again.stderr)
+        self.assertEqual(self.log.read_bytes(), calls)
+        return first, outcome, len(charged["waves"])
+
+    def test_delegated_final_resolves_new_regression_in_one_run(self):
+        run, final, waves = self.maintenance_final()
+        self.assertEqual((run.returncode, final["status"], waves), (0, "passed", 2), run.stdout + run.stderr)
+        self.assertEqual(self.log.read_text().count("claude -p reviewer"), 3)
+        self.assertIn("!", (self.checkout / "locales/fr.json").read_text())
+
+    def test_explicit_smaller_final_cap_wins_over_decision_grant(self):
+        run, final, waves = self.maintenance_final(cap=1)
+        self.assertEqual((run.returncode, final["status"], waves), (1, "exhausted", 1))
+        self.assertIn("notify the owner", run.stdout)
+        self.assertIn("recorded maintenance hold", self.cli("task", "status", "TST-003").stdout)
+
+    def test_owner_extension_retries_only_the_verified_held_repair(self):
+        _, hold, _ = self.maintenance_final(cap=1)
+        fixture = {"PROVIDER_FIXTURE_CLAUDE_RESULT": "two-waves", "PROVIDER_FIXTURE_FINAL_FILE": "locales/fr.json",
+                   "XDG_STATE_HOME": str(self.bin / "owner-state")}
+        calls = self.log.read_text().splitlines()
+        def retry(*options):
+            return self.invoke("--retry-blocked", *options, **fixture)
+        def held():
+            self.assertEqual(self.log.read_text().splitlines(), calls)
+            self.assertEqual(json.loads(self.state.with_name("final-outcome.json").read_text()), hold)
+        self.assertNotEqual(retry().returncode, 0)
+        held()
+        result = self.cli("task", "objective", "extend", "TST-003", "--gate", "final", "--extra", "1",
+                          "--authorized-by", "fixture owner", "--reason", "authorize punctuation correction")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotEqual(retry("--budget-usd", "0").returncode, 0)
+        held()
+        # Independently changed working or staged content belongs to its author.
+        catalog = self.checkout / "locales/fr.json"
+        reviewed = catalog.read_bytes()
+        catalog.write_text('{"label":"unreviewed"}')
+        stale = retry()
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn("maintenance final hold " + hold["identity"], stale.stdout)
+        held()
+        self.git("add", "--", str(catalog))
+        catalog.write_bytes(reviewed)
+        self.assertNotEqual(retry().returncode, 0)
+        held()
+        self.git("add", "--", str(catalog))
+        checkpoint = self.state.parent / "final/repair.json"
+        record = checkpoint.read_bytes()
+        checkpoint.unlink()
+        self.assertNotEqual(retry().returncode, 0)
+        held()
+        checkpoint.write_bytes(record)
+        result = retry()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        after = self.log.read_text().splitlines()
+        self.assertEqual(after[len(calls):], ["codex mcp capability-check", "codex exec implementer", "claude -p reviewer"])
+        self.assertEqual(json.loads(self.state.with_name("final-outcome.json").read_text())["status"], "passed")
+        self.assertEqual(len(json.loads(self.cli("task", "objective", "status", "TST-003").stdout)["gates"]["final"]["waves"]), 2)
+        self.assertEqual(retry().returncode, 0)
+        self.assertEqual(self.log.read_text().splitlines(), after)
+
+    def supervisor_queue(self):
+        directory = self.bin / "owner-state/agents-template/sup/maintenance"
+        directory.mkdir(parents=True)
+        (directory / "config.json").write_text(json.dumps({"hub": str(self.checkout)}))
+        (directory / "workers.json").write_text(json.dumps([{"task": "TST-003", "session": "synthetic-worker",
+                "state": "running", "cwd": str(self.checkout)}]))
+        notices = self.bin / "notices"
+        fake = self.bin / "notifier"
+        fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + str(notices) + "\n")
+        fake.chmod(0o755)
+        env = dict(XDG_STATE_HOME=str(self.bin / "owner-state"), AGENTS_AT_BIN=str(fake),
+                   AGENTS_SUP_DIR=str(directory.parent))
+        def sup(*args, worker=False):
+            who = {"AGENTS_SUP_TASK": "TST-003"} if worker else {}
+            return self.cli("sup", *args, "--profile", "maintenance", **env, **who)
+        return sup, notices
+
+    def test_supervisor_notifies_once_for_the_verified_original_hold(self):
+        _, final, _ = self.maintenance_final(cap=1)
+        label = "maintenance final hold " + final["identity"]
+        sup, notices = self.supervisor_queue()
+        stale = "maintenance final hold " + "0" * 64
+        self.assertIn("Q1", sup("ask", stale, worker=True).stdout)
+        self.assertNotEqual(sup("escalate", stale, "--q", "Q1", "--blocking").returncode, 0)
+        self.assertNotEqual(sup("escalate", label, "--q", "Q1", "--blocking").returncode, 0)
+        for _ in range(2):
+            self.assertIn("Q2", sup("ask", label, worker=True).stdout)
+            result = sup("escalate", label, "--q", "Q2", "--blocking")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(notices.read_text().splitlines()), 1)
+        self.assertIn("needs you", notices.read_text())
+        self.assertIn("final-review-peer.md", notices.read_text())
+
+    def test_answered_hold_does_not_hide_a_new_charge_on_identical_contents(self):
+        before, first, _ = self.maintenance_final(cap=1, mode="no-progress")
+        sup, notices = self.supervisor_queue()
+        def label(run):
+            return next(line.split("Supervisor question: ", 1)[1] for line in run.stdout.splitlines()
+                        if "Supervisor question: maintenance final hold " in line)
+        def notify_once(question, qid):
+            for _ in range(2):
+                self.assertEqual(sup("ask", question, worker=True).stdout.splitlines()[0], qid)
+                notice = sup("escalate", question, "--q", qid, "--blocking")
+                self.assertEqual(notice.returncode, 0, notice.stdout + notice.stderr)
+
+        original = label(before)
+        notify_once(original, "Q1")
+        self.assertEqual(len(notices.read_text().splitlines()), 1)
+        self.assertEqual(sup("answer", "Q1", "Authorize one scoped retry", "--owner").returncode, 0)
+        self.assertIn("This hold has an answer", sup("ask", original, worker=True).stdout)
+        result = self.cli("task", "objective", "extend", "TST-003", "--gate", "final", "--extra", "1",
+                          "--authorized-by", "fixture owner", "--reason", "one changed approach")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        fixture = {"PROVIDER_FIXTURE_CLAUDE_RESULT": "no-progress", "PROVIDER_FIXTURE_FINAL_FILE": "locales/fr.json",
+                   "XDG_STATE_HOME": str(self.bin / "owner-state")}
+        second_run = self.invoke("--retry-blocked", **fixture)
+        second = json.loads(self.state.with_name("final-outcome.json").read_text())
+        self.assertEqual((second_run.returncode, second["status"], second["held_wave"]), (1, "exhausted", 2))
+        self.assertEqual(second["identity"], first["identity"])
+        self.assertEqual(second["package_coverage"], first["package_coverage"])
+        new = label(second_run)
+        self.assertNotEqual(new, original)
+        calls = self.log.read_bytes()
+        notify_once(new, "Q2")
+        self.assertNotEqual(sup("escalate", original, "--q", "Q2", "--blocking").returncode, 0)
+        self.assertEqual(label(self.invoke("--retry-blocked", **fixture)), new)
+        self.assertEqual(self.log.read_bytes(), calls)
+        self.assertEqual(len(notices.read_text().splitlines()), 2)
+
+    def test_ordinary_final_has_one_wave(self):
+        run, final, waves = self.maintenance_final(grant=False)
+        self.assertEqual((run.returncode, final["status"], waves), (1, "exhausted", 1))
+
+    def test_unchanged_finding_holds_delegated_wave(self):
+        run, final, waves = self.maintenance_final(mode="no-progress")
+        self.assertEqual((run.returncode, final["status"], waves), (1, "blocked", 1))
+
+    def test_zero_budget_adds_no_followup_dispatch(self):
+        run, final, waves = self.maintenance_final(options=("--budget-usd", "0"))
+        self.assertEqual((run.returncode, final["status"], waves), (1, "blocked", 1))
+
     def test_final_peer_inherits_driver_budget(self):
         result = self.invoke("--budget-usd", "0.37")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -461,6 +657,159 @@ class ScriptedProviders(unittest.TestCase):
 
     def test_final_package_checks_catalog_before_dispatch_and_reuse(self):
         self.check_final_package("locales/fr.json", "translation-catalog-v1")
+
+    def test_valid_clean_conversion_changes_final_approval(self):
+        name = "locales/fr.json"
+        phase = self.invoke("--phase", "1")
+        self.assertEqual(phase.returncode, 0, phase.stderr)
+        path = self.checkout / name
+        path.write_bytes(path.read_bytes().replace(b"Salut", b"Bonjour"))
+        original = path.read_bytes()
+        final = self.state.with_name("final-outcome.json")
+        attributes = self.checkout / ".git/info/attributes"
+        marker = self.bin / "filter-called"
+        self.git("config", "filter.content.clean", f"touch '{marker}' && sed 's/Bonjour/Bonsoir/'")
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first = json.loads(final.read_text())["identity"]
+        attributes.write_text(f"{name} filter=content\n")
+        status = self.cli("task", "status", "TST-003")
+        self.assertFalse(marker.exists())
+        self.assertRegex(status.stdout, r"1/1 committed · final (pending|unknown)")
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(marker.exists())
+        second = json.loads(final.read_text())["identity"]
+        self.assertNotEqual(first, second)
+        self.assertIn("Bonsoir", (self.state.parent / "final/diff.patch").read_text())
+        self.assertEqual(self.log.read_text().count("claude -p reviewer"), 2)
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertEqual(self.log.read_text().count("claude -p reviewer"), 2)
+        self.assertEqual(path.read_bytes(), original)
+        coverage = json.loads(final.read_text())["package_coverage"]
+        report_bytes = (self.state.parent / "final-review-peer.md").read_bytes()
+        records = [json.loads(p.read_bytes()) for p in (self.state.parent / "review-evidence").glob("*.json")]
+        self.assertEqual({r["perspective"] for r in records if r["coverage"] == coverage
+                          and r["sha256"] == hashlib.sha256(report_bytes).hexdigest()}, {"spec", "quality"})
+        # A filter may change between calls while the path and its raw contents stay identical.
+        self.git("config", "filter.content.clean", "sed 's/Bonjour/Adieu/'")
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertIn("Adieu", (self.state.parent / "final/diff.patch").read_text())
+        self.assertEqual(self.log.read_text().count("claude -p reviewer"), 3)
+
+    def test_required_closeout_rejects_changed_git_conversion(self):
+        self.check_required_closeout(approve_conversion=False)
+
+    def test_required_closeout_archives_approved_git_conversion(self):
+        self.check_required_closeout(approve_conversion=True)
+
+    def check_required_closeout(self, approve_conversion):
+        self.git("config", "agents.peerRequired", "true")
+        readme = self.checkout / "README.md"
+        if approve_conversion:
+            readme.write_text("first\n")
+            self.git("add", "README.md")
+            self.git("commit", "-qm", "add baseline readme")
+        phase = self.invoke("--phase", "1")
+        self.assertEqual(phase.returncode, 0, phase.stderr)
+        path = self.checkout / "locales/fr.json"
+        original = path.read_bytes().replace(b"Salut", b"Bonjour")
+        path.write_bytes(original)
+        marker = self.bin / "converted"
+        self.git("config", "filter.content.clean", f"touch '{marker}' && sed 's/Bonjour/Bonsoir/'")
+        attributes = self.checkout / ".git/info/attributes"
+        rule = "locales/fr.json filter=content\n"
+        if approve_conversion:
+            attributes.write_text(rule)
+        final = self.invoke()
+        self.assertEqual(final.returncode, 0, final.stderr)
+        if not approve_conversion:
+            attributes.write_text(rule)
+        calls = self.log.read_bytes()
+        marker.unlink(missing_ok=True)
+        self.assertIn("final unknown", self.cli("task", "status", "TST-003").stdout)
+        self.assertFalse(marker.exists())
+        summary = self.task.read_text() + "\n## Completion summary\n\nTranslated greeting.\n"
+        self.task.write_text(summary)
+        index = self.checkout / ".git/index"
+        if approve_conversion:
+            with (self.checkout / ".git/info/exclude").open("a") as exclude:
+                exclude.write("\n/locales/preview.json\n")
+            (self.checkout / "locales/preview.json").write_text('{"greeting":"Preview"}')
+        original_index = index.read_bytes()
+        bundle = self.checkout / "docs/tasks_manager/_reports/TST-003-review-evidence.json"
+        commands = (("run-state", "check", "TST-003", "--final"), ("archive-evidence", "TST-003"))
+        for command in commands:
+            result = self.cli("task", *command)
+            self.assertEqual(result.returncode == 0, approve_conversion, result.stdout + result.stderr)
+            self.assertEqual(index.read_bytes(), original_index)
+            self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(self.log.read_bytes(), calls)
+        if approve_conversion:
+            coverage = json.loads(self.state.with_name("final-outcome.json").read_bytes())["package_coverage"]
+            records = json.loads(bundle.read_bytes())
+            self.assertEqual({(r["perspective"], r["provider"], r["peer"], r["coverage"]) for r in records},
+                             {(view, "claude", True, coverage) for view in ("spec", "quality")})
+            self.assertIn(hashlib.sha256(bundle.read_bytes()).hexdigest(), self.task.read_text())
+            # The private index only adds declared content. Unreviewed changes outside that
+            # scope must still block both commands, leaving the published bundle intact.
+            archived = bundle.read_bytes()
+            published_summary = self.task.read_bytes()
+            extra = self.checkout / "locales/es.json"
+            for change in ("untracked", "worktree", "staged"):
+                with self.subTest(change=change):
+                    if change == "untracked":
+                        extra.write_text('{"greeting":"Hola {name}"}')
+                    else:
+                        readme.write_text("second\n")
+                        if change == "staged":
+                            self.git("add", "README.md")
+                            readme.write_text("first\n")
+                    saved_index = index.read_bytes()
+                    saved_readme = readme.read_bytes()
+                    for command in commands:
+                        result = self.cli("task", *command)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("outside declared maintenance files", result.stderr)
+                        self.assertEqual(index.read_bytes(), saved_index)
+                        self.assertEqual(readme.read_bytes(), saved_readme)
+                        self.assertEqual(bundle.read_bytes(), archived)
+                        self.assertEqual(self.task.read_bytes(), published_summary)
+                    if change == "untracked":
+                        extra.unlink()
+        else:
+            self.assertFalse(bundle.exists())
+            self.assertEqual(self.task.read_text(), summary)
+
+    def test_package_changes_during_final_call(self):
+        name = "locales/fr.json"
+        self.assertEqual(self.invoke("--phase", "1").returncode, 0)
+        path = self.checkout / name
+        path.write_bytes(path.read_bytes().replace(b"Salut", b"Bonjour"))
+        self.git("config", "filter.content.clean", "sed 's/Bonjour/Adieu/'")
+        result = self.invoke(PROVIDER_FIXTURE_SET_ATTRIBUTES=f"{name} filter=content\n")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("changed during final review", result.stderr)
+        self.assertFalse(self.state.with_name("final-outcome.json").exists())
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertEqual(self.log.read_text().count("claude -p reviewer"), 2)
+
+    def test_final_repair_coverage_matches_the_converted_package(self):
+        name, extra = "locales/fr.json", "locales/es.json"
+        self.task.write_text(TASK.replace(name, f"{name}, {extra}"))
+        self.git("commit", "-qam", "select both catalogs")
+        self.git("config", "filter.final.clean", "sed 's/{name}/Saludos/'")
+        (self.checkout / ".git/info/attributes").write_text(f"{extra} filter=final\n")
+        result = self.invoke(PROVIDER_FIXTURE_FINAL_FILE=extra)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        final = json.loads(self.state.with_name("final-outcome.json").read_text())
+        repair = json.loads((self.state.parent / "final/repair.json").read_text())
+        self.assertEqual((repair["reviewed_identity"], repair["coverage"]), (final["identity"], final["package_coverage"]))
+        self.assertIn(b"Saludos", self.git("show", f"HEAD:{extra}").stdout)
+        self.assertIn("Saludos", (self.state.parent / "final/diff.patch").read_text())
+        calls = self.log.read_bytes()
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertEqual(self.log.read_bytes(), calls)
 
     def test_final_package_checks_guide_before_dispatch_and_reuse(self):
         name = "docs/guides/greeting.md"
@@ -554,10 +903,52 @@ class ScriptedProviders(unittest.TestCase):
                 self.assertIn("Observed Claude usage (reviewer): responses unknown", text)
 
     def test_peer_usage_excludes_format_retry(self):
-        p = self.invoke(PROVIDER_FIXTURE_CLAUDE_RESULT="retry")
+        p = self.invoke(PROVIDER_FIXTURE_CLAUDE_RESULT="retry", PROVIDER_FIXTURE_METADATA='{"total_cost_usd":0.0123}')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.log.read_text().splitlines().count("claude -p reviewer"), 2)
         self.assert_peer_usage(0)
+        receipt, = (self.state.parent / "final/dispatches").glob("*.json")
+        event = json.loads(receipt.read_bytes())
+        for field in ("requested_model", "requested_effort", "effective_model", "effective_effort", "cost_usd"):
+            self.assertIsNone(event[field])
+
+    def test_peer_usage_keeps_single_call_routing_and_cost(self):
+        self.git("config", "agents.peers", "claude:sonnet:high")
+        result = self.invoke(PROVIDER_FIXTURE_CLAUDE_RESULT="single",
+                             PROVIDER_FIXTURE_METADATA='{"effort":"medium","total_cost_usd":0.0123}')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt, = (self.state.parent / "final/dispatches").glob("*.json")
+        fields = ("requested_model", "requested_effort", "effective_model", "effective_effort", "cost_usd")
+        event = json.loads(receipt.read_text())
+        self.assertEqual(tuple(event[k] for k in fields), ("sonnet", "high", "fixture-claude", "medium", 0.0123))
+        doctor = self.cli("doctor", "--usage", "TST-003")
+        self.assertIn("requested sonnet/high, effective fixture-claude/medium", doctor.stdout)
+        self.assertIn("verified subtotal $0.0123", doctor.stdout)
+
+    def test_missing_unsafe_and_conflicting_peer_fields(self):
+        self.assertEqual(self.invoke("--phase", "1").returncode, 0)
+        for number, (mode, metadata, model, effort, cost) in enumerate((
+                ("single", '{"total_cost_usd":0}', "fixture-claude", None, 0),
+                ("single", '{}', "fixture-claude", None, None),
+                ("single", '{"model":"other","effort":"bad/route","total_cost_usd":true}', None, None, None),
+                ("single", '{"modelUsage":{"bad/model":{}},"effort":[],"total_cost_usd":-3}', None, None, None),
+                ("single", '{"modelUsage":{"a":{},"b":{}},"total_cost_usd":1e999}', None, None, None),
+                ("single", '{"modelUsage":{"bad":false},"total_cost_usd":' + "9"*320 + '}', None, None, None),
+                ("conflict", '{"effort":"medium","total_cost_usd":123}', None, None, None),
+                ("duplicate", '{"effort":"medium","total_cost_usd":0}', None, None, None))):
+            with self.subTest(mode=mode, metadata=metadata):
+                self.git("config", "agents.peers", "claude:bad/model:bad/effort" if number == 2 else "claude")
+                (self.checkout / "locales/fr.json").write_text(json.dumps({"greeting": f"Salut {number} {{name}}"}))
+                folder = self.state.parent / "final/dispatches"
+                before = set(folder.glob("*.json"))
+                result = self.invoke(PROVIDER_FIXTURE_CLAUDE_RESULT=mode, PROVIDER_FIXTURE_METADATA=metadata)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                receipt, = set(folder.glob("*.json")) - before
+                rec = json.loads(receipt.read_bytes())
+                self.assertEqual((rec["effective_model"], rec["effective_effort"], rec["cost_usd"]), (model, effort, cost))
+                self.assertEqual(rec["requested_model"], "opus" if mode == "single" and number != 2 else None)
+                self.assertIsNone(rec["requested_effort"])
+                self.assertEqual(self.log.read_text().count("claude -p reviewer"), number + 1)
 
     def test_peer_usage_excludes_uuid_in_reply_text(self):
         p = self.invoke(PROVIDER_FIXTURE_CLAUDE_RESULT="spoof")

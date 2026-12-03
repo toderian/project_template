@@ -518,6 +518,7 @@ def run_review(args, repo, core_root, brief, cli, model, effort, gate):
                 # One receipt cannot account for both sides of a format retry.
                 observed = harness.dispatch_metadata()
                 if session and observed.get("claude_session_id") == session:
+                    observed.update(requested_model=harness.model, requested_effort=harness.effort)
                     metadata = task_run.evidence.peer_usage(observed, repo, started, finished)
                     data = json.dumps(metadata).encode()
                     if len(data) <= 8192:

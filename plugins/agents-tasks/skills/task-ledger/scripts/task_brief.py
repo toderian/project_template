@@ -284,13 +284,12 @@ def is_ancestor(checkout, earlier, later):
 def final_review_errors(path, task, root, front, ledger, code, phases, checkouts):
     """Check each phase at its recorded commit and each checkout's final evidence at its live inputs."""
     import review_policy
+    import task_report
 
     primary_rev = front.get("code_policy_rev") or front.get("base_rev")
     hub_rev = front.get("hub_policy_rev") or ("HEAD" if front.get("code_repo") else primary_rev)
     hub_rev = hub_rev if hub_rev not in ("unknown", "", None) else "HEAD"
     if checkouts:
-        import task_report
-
         paths = {checkout: slug for slug, checkout in checkouts.items() if checkout in phases}
         paths.setdefault(code, code.name)
         receipts = [json.loads(p.read_text()) for p in (path.parent / "review-evidence").glob("*.json")]
@@ -325,11 +324,11 @@ def final_review_errors(path, task, root, front, ledger, code, phases, checkouts
             if missing:
                 errors.append(f"phase {n} lacks current evidence for {', '.join(missing)}")
             previous = commit
-        touched = review_policy.changed_paths(checkout, code_rev)
-        for gate in ("final", "closeout"):
-            decision = review_policy.resolve(checkout, root, code_rev=code_rev, hub_rev=hub_rev,
-                                             gate=gate, caller=front.get("runtime"), paths=touched)
-            obligations = review_policy.missing(decision, path.parent, task.path)
+        decisions, heads = task_report.closeout_decisions(root, checkout, code_rev, hub_rev, path, front,
+                                                          task.path, ("final", "closeout"))
+        for decision in decisions:
+            gate = decision["gate"]
+            obligations = review_policy.missing(decision, path.parent, task.path, heads=heads)
             if obligations:
                 errors.append(f"{label} {gate} lacks current passing evidence for {', '.join(obligations)}; "
                               "use at review-policy --record after the independent review")

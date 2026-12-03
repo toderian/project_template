@@ -129,7 +129,8 @@ def _criterion_text(text):
 
 def changed_paths(repo, rev, end=None):
     """Include renames as delete/add, staged, unstaged and untracked paths."""
-    changed = git(repo, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", rev, *([end] if end else []), "--")
+    changed = git(repo, "--no-optional-locks", "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z",
+                  rev, *([end] if end else []), "--")
     others = b"" if end else git(repo, "ls-files", "-z", "--others", "--exclude-standard")
     return sorted(os.fsdecode(raw) for raw in set((changed + others).split(b"\0")) if raw)
 
@@ -233,7 +234,8 @@ def passed_text(text):
                                            for k in ("C", "I", "M"))))))
 
 
-def record(decision, directory, perspective, provider, report, criterion, *, before=None, blind=False, dedicated=False):
+def record(decision, directory, perspective, provider, report, criterion, *, before=None, blind=False, dedicated=False,
+           heads=None):
     """Worker records the report after checking independence and the dispatch's actual inputs."""
     directory, report = Path(directory).resolve(), Path(report).resolve()
     if not report.is_relative_to(directory) or not report.is_file():
@@ -245,7 +247,7 @@ def record(decision, directory, perspective, provider, report, criterion, *, bef
     text = report.read_text(encoding="utf-8")
     if perspective == "blind" and not (blind and re.search(r"^## Spec satisfied:\s*yes\b", text, re.M | re.I)):
         raise PolicyError("blind evidence requires a separate fresh spec-validator PASS with Spec satisfied: yes")
-    observed = coverage(decision, criterion)
+    observed = coverage(decision, criterion, heads=heads)
     if before is not None and before != observed:
         raise PolicyError("reviewed inputs changed during dispatch; inspect changed inputs and revalidate")
     for previous in (directory / "review-evidence").glob("*.json"):

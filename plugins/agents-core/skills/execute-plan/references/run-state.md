@@ -263,6 +263,10 @@ Run `at task run <TASK-ID>` to use Codex for implementation, repairs and phase r
 
 The driver records the path and content digest of each run output at its producing step. The receipt lives under `at-maintenance-outputs/` in this worktree's Git directory, keyed by task and starting commit. Resuming requires that receipt and its matching outputs, including ignored diff packages. An extra, missing, independently staged or edited output stops dispatch and commit.
 
+The maintenance final binds the peer report and dispatch to the content Git packaged for review, including clean conversions. Resuming, explicit `at task run-state check <ID> --final`, and `at task archive-evidence <ID>` rebuild the declared files in a private index with Git’s configured conversions. Closeout checks the resulting coverage against the approved peer evidence before creating the archive bundle. Earlier approvals without packaged coverage require a new review. Passive `at task status` checks bounded plain content. It leaves the final unknown when Git attributes specify a conversion or automatic line-ending conversion is enabled.
+
+For a single identifiable Claude final call, its dispatch receipt records the requested model and effort, the effective settings Claude reported, and its reported dollar cost when available. A format retry leaves these peer measurements unknown.
+
 The binding applies to this driver's managed role dispatches for one serial task, including `--phase` and `--retry-blocked`. Dispatch receipts identify what the controller launched. Agent tool calls, Git hooks, other local commands, chat sessions and supervisor processes have separate execution paths. A worker report cannot establish provider-wide usage or approve the final gate. Execution authorization and peer consent are separate prerequisites.
 
 Differences from the skill:
@@ -407,6 +411,25 @@ when a blocked phase was set aside. Each repair has its own `findings-R.md`, `fi
 current contents, criteria, command list, perspectives and checksums of the referenced reports.
 Local provider consent is evaluated in the code checkout. A changed input reopens coverage.
 Spec-blind acceptance requires a separately isolated validator and an owner-supplied public interface.
+
+For a scripted translation or documentation task bound to maintenance providers, an owner-recorded
+`decide` or `full` grant includes a second final repair when no committed policy specifies the cap.
+An explicit final `fix_cap` wins. The second repair requires changed, independently reviewed contents
+and new findings. Both repairs share the objective ledger. A repeated finding, unchanged contents or
+a zero per-call budget holds the follow-up. At a recorded maintenance hold, continue other ready work.
+If all work waits, a supervised worker asks its supervisor the exact printed `maintenance final hold`
+question and supplies the failing criterion and recommended disposition in the options and recommendation.
+An interactive coordinator gives the owner the same decision directly. A new paid pilot requires its own authority.
+
+For native supervised maintenance in a dedicated translation or documentation checkout, the owner
+can authorize two final repairs in advance. Before the run pins its base, commit the following
+setting in `.agents/review-policy.json`. Merge it with any existing rules and preserve stricter
+requirements. This gate setting applies across the checkout. Use a task-specific, finite owner
+extension for an already pinned run or a mixed-purpose repository.
+
+```json
+{"version":1,"gates":{"final":{"fix_cap":2}}}
+```
 
 An exhausted retry reproduces its blocker. The execution worker can record a finite, authorized
 extension naming the gate, owner and reason, then run `at task run ID --retry-blocked`. For example:

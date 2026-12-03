@@ -1,0 +1,3 @@
+# Stable question identity per held repair
+
+The earlier public fixture reproduced an answered first question suppressing the next distinct owner decision on the same package. The correction ties that next question to the verified newly consumed repair. The same first hold remains Q1 across repeated observations. A separately consumed subsequent wave on identical packaged contents produces Q2. Repeating Q2 adds no model calls or notification. The worker reported three targeted public provider-replay tests and 30 supervisor tests passing, plus build and whitespace checks. The delta SHA-256 is `4b0405ca946137fb2621c5b730fb97ffb8ac6c0b754af6bdbd60a6c0e1ccf408`.

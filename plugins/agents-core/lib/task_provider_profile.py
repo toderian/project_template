@@ -89,6 +89,11 @@ def eligible_content(doc, mode, data):
     return True
 
 
+def declared_files(r, phase=None):
+    phases = (phase,) if phase is not None else range(1, len(r.task.phases) + 1)
+    return {path for n in phases for path in task_lanes.fence(r.task, n)}
+
+
 def check_reviewed_content(r, tree, phase=None):
     """Check the blobs in the actual reviewed tree, including any Git clean conversion."""
     doc = r.provider_profile.startswith("documentation")
@@ -96,9 +101,7 @@ def check_reviewed_content(r, tree, phase=None):
     passed = []
     if not tree:
         raise RunError("missing reviewed maintenance tree")
-    phases = (phase,) if phase is not None else range(1, len(r.task.phases) + 1)
-    paths = {path for n in phases for path in task_lanes.fence(r.task, n)}
-    for path in sorted(paths):
+    for path in sorted(declared_files(r, phase)):
         mode, data = review_policy.file_content(r.repo, path, tree)
         if mode == "absent":
             continue
@@ -248,7 +251,7 @@ class RunOutputs:
 
 def check_scope(r, phase, fresh_ledgers=None):
     r.run_outputs.verify()
-    all_files = {name for n in range(1, len(r.task.phases) + 1) for name in task_lanes.fence(r.task, n)}
+    all_files = declared_files(r)
     # Earlier committed phases can change other declared files; the active phase cannot.
     dirty = set(review_policy.changed_paths(r.repo, "HEAD"))
     changed = dirty | set(review_policy.changed_paths(r.repo, r.provider_base))

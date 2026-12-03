@@ -240,7 +240,7 @@ def dispatches(inputs, run, stage, phase):
     return outstanding
 
 
-def final_review(inputs, run, history, base, task_lines, *, record=None):
+def final_review(inputs, run, history, base, task_lines, *, record=None, packaged=False):
     from review_policy import passed_text
     from task_run_evidence import digest
 
@@ -263,6 +263,13 @@ def final_review(inputs, run, history, base, task_lines, *, record=None):
                                or not all(isinstance(check, str) for check in rec["checks"])
                                or "Final evidence: " + rec["identity"] not in task_lines):
         return result
+    if status == "passed" and packaged:
+        from task_run_final import identity
+        coverage = rec.get("package_coverage")
+        if (not isinstance(coverage, str) or not re.fullmatch(DIGEST, coverage) or rec["checks"] != [] or
+                identity(coverage, rec["criteria"], rec["policy"], [], ["peer"], "codex", "claude", None,
+                         packaged=True) != rec["identity"]):
+            return result
     reports = []
     for name, expected in rec["reports"].items():
         if not re.fullmatch(r"final-review-(?:1|2|spec|quality|security|simplicity|peer|blind)\.md", name):
@@ -292,6 +299,7 @@ def checkout_revision(root, *, env=None):
 
 def checkpoint(root, task, *, inputs=None, revision_info=None):
     import task_lanes
+    import task_provider_profile
     from task_report import clean
     from task_brief import mdtables, parse_task, state_front, STATUSES, VERDICTS
 
@@ -331,8 +339,9 @@ def checkpoint(root, task, *, inputs=None, revision_info=None):
             entries = [item.strip().strip("`").rstrip("/") for item in line.split(":", 1)[1].split(",")]
             require(all(task_lanes.entry_ok(item) and ":" not in item and (
                 item == "README.md" or item.startswith("docs/") and Path(item).suffix in ("", ".md", ".rst", ".txt")
-                or kind == "translation" and item.startswith(("locales/", "translations/", "i18n/"))
-                and Path(item).suffix in ("", ".po", ".json", ".yaml", ".yml", ".ftl", ".ts")
+                or kind == "translation" and (task_provider_profile.eligible_name(False, item) or
+                    item.startswith(("locales/", "translations/", "i18n/"))
+                    and Path(item).suffix in ("", ".po", ".json", ".yaml", ".yml", ".ftl", ".ts"))
             ) for item in entries))
     # Duplicate metadata can contradict the declaration even though the normal task reader keeps the last row.
     title_at = next((i for i, line in enumerate(task_lines, 1) if line.startswith("## ")), len(task_lines) + 1)
@@ -432,7 +441,7 @@ def checkpoint(root, task, *, inputs=None, revision_info=None):
             if mark[1] == " ":
                 checkboxes.append(i)
     budget = objective(inputs, task, stages)
-    final = final_review(inputs, run, history, base, task_lines)
+    final = final_review(inputs, run, history, base, task_lines, packaged=bool(front.get("maintenance_providers")))
     return dict(task=task, maintenance_scope=kind, checkout=str(root), head=head, branch=branch, recorded_base=base,
                 dirty_outside_checkpoint=UNKNOWN, task_file=str(todo), state=str(path), current_phase=int(active),
                 current_phase_task_line=phase_lines[int(active)-1], restriction_task_lines=restrictions,

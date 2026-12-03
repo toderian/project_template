@@ -1,0 +1,5 @@
+# Review of the combined supervisor and closeout changes
+
+On source tree `e5136cb43ebd51da8f7ad99d71c55a9f659cdd99`, the unanchored review passed nine focused and two additional tests. The anchored reviewer confirmed the prior package-identity defect was fixed, and found one newly introduced supervisor regression. Retry after an explicit 1/1 to 1/2 extension calls a reviewer without consuming the available repair or advancing the task. This finding kept the combined candidate uncommitted. The supervisor implementation returned to its original owner for correction, with the original closeout objective and its two terminal entries unchanged.
+
+The same anchored review also found that the newly added closeout fence compares only working-tree and HEAD bytes for an unrelated file. A staged-only README difference can therefore escape the policy input check. The closeout implementer is correcting this newly introduced regression and adding its public counterexample. Both corrective deltas require independent scrutiny on their exact merged tree.

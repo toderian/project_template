@@ -1,0 +1,3 @@
+# Review of the new supervisor allowance behavior
+
+An explicit, already recorded extension from one of one final repairs to one of two does not cause the supported retry to use its remaining allowance. It consumes an extra reviewer call without advancing the task. Correct the existing supervisor implementation and add a real public retry regression. Preserve the actual objective identity and waves, explicit policy, model-spend limit, verified current inputs, required peer, one-time escalation and unrelated tasks. The maintenance closeout consumption record is historical; this is a correction to the concurrently developed supervisor change. Do not invent a new objective or alter a cap.

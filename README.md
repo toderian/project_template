@@ -105,7 +105,9 @@ commit and final staged tree (`phase_tree`), which includes subsequent bookkeepi
 The driver records the staged tree in a commit trailer to bind the exact check list and gate to that
 commit. For a matching committed `Maintenance providers` profile, `check_kind` identifies the
 built-in catalog or guide format check. Each counted file passed that check in the reviewed Git
-tree before bookkeeping. A failed check that stops the phase before commit yields `unknown`. Verification checks local Git consistency. It supplies neither a signature nor authorization
+tree before bookkeeping. A fresh clone or Git garbage collection can omit an unreferenced reviewed
+tree. Missing trees and checks that stopped the phase before commit yield `unknown`.
+Verification checks local Git consistency. It supplies neither a signature nor authorization
 to advance a run. Older commits support one unambiguous `grep -qx WORD FILE` with a literal
 relative path and identical regular file in both trees. Other legacy checks remain unknown. The first observer records the result under the user's
 XDG state directory. Linked worktrees of the same repository share the receipt for that task,

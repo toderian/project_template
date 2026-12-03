@@ -1,0 +1,5 @@
+# Owner-authorized follow-up on final evidence consumers
+
+The owner directed correction of the required-peer closeout and archive defect and requested progress when repair allowance is exhausted. This final repair is limited to the approval-identity mismatch on declared translation/docs, supported local evidence consumers, and the directly relevant tests. The supervisor exhaustion behavior is tracked separately against the existing authority model. Preserve one finite additional final repair, required peer and final review, sourced evidence, zero live pilot spend, existing session capacity and human-only decisions.
+
+Through public commands on separate disposable fixtures verify both directions in `final-review-2.md`: an approved Bonjour that now packages Bonsoir must stay open in status, required final validation and archive evidence; an approved converted Bonsoir must remain valid while the packaged bytes still agree. Use the same signed approval identity consistently; preserve supported legacy evidence and conservative unknowns. Run the existing public coverage, surfaced archive behavior and required independent final reviews.

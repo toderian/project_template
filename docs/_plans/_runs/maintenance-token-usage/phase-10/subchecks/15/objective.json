@@ -1,0 +1,19 @@
+{
+  "phase-15": {
+    "limit": 3,
+    "native": {
+      "phase-15-findings-1-7d9d406a": {
+        "key": "phase-15-findings-1-7d9d406a",
+        "policy": "a6e442d497d36e77274482a6680004174e6d2e425134cccd5beede3e65bec1de",
+        "report": "docs/_plans/_runs/maintenance-token-usage/phase-15/report-fix-1.md",
+        "sha256": "c760153ba7332f6d2f99c238f857461a3bc4589d0e7fe2a31fe1336270d0daf9",
+        "status": "DONE",
+        "task": "maintenance-token-usage",
+        "wave": 1
+      }
+    },
+    "waves": [
+      "native/phase-15-findings-1-7d9d406a"
+    ]
+  }
+}
