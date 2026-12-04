@@ -23,6 +23,7 @@ import task_run
 from task_run import PhaseCtx, RunError
 
 REFUSED = 3
+KNOWN_JOBS = {"both", "spec", "quality", "security", "peer"}
 MAX_LINES = 8
 CHECKS_LINE = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?Checks?:(?:\*\*)?\s*(.+)$", re.I)
 
@@ -62,7 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--fix", type=int, default=0, metavar="R", help="the fix round to package (the one `verdicts` opened)")
     s = step("verdicts", "read the reviewer reports, update the row, open the next fix round when findings block")
     s.add_argument("--round", type=int, metavar="R", help="default: the round `package` last packed")
-    s = step("commit", "run the checks, tick the phase, commit the reviewed tree and the bookkeeping, close the row")
+    s = step("commit", "run the checks, tick the phase, commit the reviewed tree and the bookkeeping, close the row. "
+                       "Without --check it runs the commands on the phase's `Checks:` line in the task file")
     checks(s)
     s.add_argument("--type", dest="kind", required=True, type=commit_type, metavar="T", help="commit type, like feat")
     s.add_argument("--summary", required=True, type=one_line, metavar="TEXT", help="subject text after `phase N -`")
@@ -145,6 +147,8 @@ def start(s: Step, a: argparse.Namespace, checks: list[str]) -> None:
             s.refuse(f"--fence {path!r} must be a relative path inside the repository")
     r.decide_mode(state)
     c = PhaseCtx(n)
+    old = task_objective.read_json(r.runs / f"phase-{n}" / "gate.json", {})
+    resumed = bool(old) and bool(old.get("exhausted") or state.row(n)[1] == "implementing")  # precheck skips the baseline then
     if (done := r.phase_precheck(state, c)) is not None:  # exhausted, or a committed review recovered from HEAD
         s.refuse(f"phase {n} is {state.row(n)[1]}; see its notes in {r.runs_rel}/state.md" if not done else f"phase {n} is already committed")
     if c.gate.get("verdicts"):
@@ -153,7 +157,8 @@ def start(s: Step, a: argparse.Namespace, checks: list[str]) -> None:
     r.write_brief(state, c, fence, [f"Note: {t}" for t in a.note])
     r.open_attempt(state, c)
     prompt = s.prompt(c, "prompt-implementer.md", task_run.implementer_prompt(r.runs_rel, n, r.project))
-    s.out += [f"phase {n} started: BASE {c.base[:12]}, {len(checks)} baseline check(s) passed",
+    ran = "resumed, baseline checks not rerun" if resumed else f"{len(checks)} baseline check(s) passed"
+    s.out += [f"phase {n} started: BASE {c.base[:12]}, {ran}",
               f"brief: {s.rel}/brief.md", f"implementer prompt: {prompt} (report: {s.rel}/report.md)",
               f"next: at task phase package {r.task.taskid} {n}"]
 
@@ -165,6 +170,7 @@ def package(s: Step, a: argparse.Namespace) -> None:
     if round_no != pending:
         s.refuse(f"phase {n} needs " + (f"--fix {pending}" if pending else "no --fix") + " here")
     s.want("fixing" if round_no else "implementing")
+    r.must_not_have_committed(n, c.base)  # the driver's rule, after each implementer dispatch
     r.decide_mode(state)
     previous = c.gate["verdicts"] if round_no else None
     before = c.gate["reviewed_tree"] if round_no else None
@@ -201,19 +207,34 @@ def verdicts(s: Step, a: argparse.Namespace) -> None:
     pack = task_objective.read_json(c.pdir / "review-pack.json", {})
     if not pack:
         s.refuse(f"phase {n} has no review pack; run: at task phase package {r.task.taskid} {n}")
-    round_no = pack["round"]
+    # review-pack.json sits in a directory the implementer can write: trust nothing in it but the round, and check
+    # that against the gate; the tree, the paths and the stages are recomputed here.
+    round_no, tree = pack.get("round"), pack.get("tree")
+    if type(round_no) is not int or round_no != c.gate.get("pending_wave", 0):
+        s.refuse(f"phase {n}: the review pack names round {round_no!r}, not the open round; package it again")
     if a.round is not None and a.round != round_no:
         s.refuse(f"phase {n} packed round {round_no}, not {a.round}")
+    if not isinstance(tree, str) or not re.fullmatch(r"[0-9a-f]{40}", tree):
+        s.refuse(f"phase {n}: the review pack has no tree id; package it again")
+    before = c.gate["reviewed_tree"] if round_no else None
+    diff, paths, _ = task_run.tree_patch(r.repo, tree, before or c.base, r.runs_rel, r.objective_path().relative_to(r.repo),
+                                         None if round_no else state.front.get("base_rev", c.base))
+    decision = r.policy(state, "phase", paths)
+    r.decide_mode(state)
+    notes = list(state.ledger)
+    jobs = r.review_jobs(state, n, decision, paths, diff, round_no, c.gate["verdicts"] if round_no else None)
+    state.ledger = notes  # `package` wrote the path-count note already
+    if sorted(pack.get("jobs") or []) != jobs or not set(jobs) <= KNOWN_JOBS:
+        s.refuse(f"phase {n}: the review pack's stages {pack.get('jobs')!r} differ from the expected {jobs}; package it again")
     replies, missing = {}, []
-    for k in pack["jobs"]:
+    for k in jobs:
         name = f"re-review-{round_no}{'' if k == 'both' else '-' + k}.md" if round_no else f"review{'' if k == 'both' else '-' + k}.md"
         (replies.__setitem__(k, (c.pdir / name).read_text(encoding="utf-8")) if (c.pdir / name).is_file() else missing.append(name))
     if missing:
         s.refuse(f"missing reviewer report(s) in {s.rel}: {', '.join(missing)}")
-    decision = r.policy(state, "phase", pack["paths"])
     out = r.review_results(state, n, c.pdir, round_no, c.gate["verdicts"] if round_no else None, decision, replies,
                            r.coverage_before(decision))
-    c.gate.update(verdicts=out, reviewed_tree=pack["tree"], policy=c.initial_policy["fingerprint"], session=c.gate.get("session"),
+    c.gate.update(verdicts=out, reviewed_tree=tree, policy=c.initial_policy["fingerprint"], session=c.gate.get("session"),
                   wave=round_no or c.gate["wave"])
     c.gate.pop("pending_wave", None)
     c.verdicts = out
@@ -276,13 +297,29 @@ def commit(s: Step, a: argparse.Namespace, checks: list[str]) -> None:
         s.refuse(f"phase {n} has no finished review round; run: at task phase verdicts {r.task.taskid} {n}")
     r.reviewed_tree = c.gate["reviewed_tree"]
     r.phase_size = task_run.task_size.measure(r.repo, c.base)
-    run_checks(s, c, checks) if task_run.verdicts_pass(c.verdicts) else None
-    r.args.check = []  # run above, so the driver's converge step does not run them again
-    if r.phase_converge(state, c) is False:  # blocked: findings still open, or the tree changed since the last review
-        s.refuse(f"phase {n} not committed: {next((x[len(f'Phase {n}: '):] for x in reversed(state.ledger) if x.startswith(f'Phase {n}:')), 'see state.md')}")
-    r.args.check = checks
     c.kind, c.title, c.why = a.kind, a.summary, a.why or ""
-    r.phase_package(state, c)
+    if c.gate.get("status") == "accepted":
+        # An earlier commit got as far as the accepted gate and the ticked task file, then git refused (a hook). The
+        # checks and the review are done; the ticked task file and the ledgers are the only change since, so check the rest and commit.
+        now = r.stage_code()
+        bookkeeping = [Path(r.runs_rel).parent.as_posix(), r.reports_rel, r.task_rel,
+                       *(p.relative_to(r.repo).as_posix() for p in [*r.objective_paths(), *r.ledger_outputs])]
+        changed = r.git("diff", "--name-only", r.reviewed_tree, now, "--", ".", *(f":(exclude){x}" for x in bookkeeping)).stdout.split()
+        if changed:
+            state.set(n, status="blocked")
+            state.note(f"Phase {n}: the tree changed after review ({', '.join(changed[:5])}); nothing committed")
+            state.save()
+            s.refuse(f"phase {n}: the tree changed after review ({', '.join(changed[:5])})")
+        c.checks, c.decision, c.record_checks = c.gate.get("checks", []), c.gate.get("decision", ""), False
+        c.summary = ", ".join(f"{k} {v['verdict']}" for k, v in c.verdicts.items())
+        c.size = r.size_line(r.phase_size)
+    else:
+        run_checks(s, c, checks) if task_run.verdicts_pass(c.verdicts) else None
+        r.args.check = []  # run above, so the driver's converge step does not run them again
+        if r.phase_converge(state, c) is False:  # blocked: findings still open, or the tree changed since the last review
+            s.refuse(f"phase {n} not committed: {next((x[len(f'Phase {n}: '):] for x in reversed(state.ledger) if x.startswith(f'Phase {n}:')), 'see state.md')}")
+        r.args.check = checks
+        r.phase_package(state, c)
     ok = r.phase_commit(state, c)
     row = state.row(n)
     s.out += [f"phase {n} committed {row[7]}: {a.kind}: {a.summary}", f"checks: {', '.join(checks) + ': pass' if checks else 'none configured'}; "

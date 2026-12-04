@@ -180,14 +180,7 @@ End with a concise report:
 - follow-up inbox ideas for unresolved architecture questions
 - commands or checks run
 
-Use the shared status vocabulary:
-
-```md
-## Status: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED
-## Summary: ...
-## Concerns: ...
-## Files changed: ...
-```
+End with the status block of `agents-core:subagent-protocol` ("Report format").
 
 ## Quality Bar
 

@@ -53,7 +53,7 @@ uncommitted dump.
 
 When asked to commit:
 
-- use a concise conventional summary line with a prefix such as `feat:`, `fix:`, or `chore:`
+- use a concise conventional summary line with a prefix such as `feat:`, `fix:`, `chore:`, `docs:`, `test:` or `refactor:`
 - always include a commit body, not only a one-line summary
 - structure the body as What changed / Why / Checks, each a few high-signal lines
 - stage only files that belong to the completed slice; never sweep in unrelated dirty changes
@@ -74,6 +74,11 @@ Checks:
 - npm test: pass
 - manual retry simulation: pass
 ```
+
+This is the one definition of the commit format; other skills point here. A phase commit of
+`agents-core:execute-plan` (made by `at task phase commit`) adds two lines under `Checks:`:
+`- reviews: spec <PASS|FAIL>, quality <PASS|FAIL>, security <PASS|FAIL|n/a>; rulings: <n>` and
+`- size: +<A>/−<D>, code net <±N>, test net <±M>; flagged: <files or none>`.
 
 Task progress files are part of the work. When implementing a tracked task, update phase checkboxes,
 `Updated`, `Last executed`, and the append-only execution log as work progresses.

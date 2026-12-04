@@ -33,12 +33,19 @@ case "${tool}" in
     # `--driver-cmd`) run command text the caller supplies, so they stay with a worker. The verb is read from plain
     # words only: the word after `at`, and the word after `lease`, `task` or `job`, may not be quoted or start with a dash
     # (`at 'lease' run`, `at task -- run`). `at task phase start|commit` takes `--check <cmd>` too: the coordinator may
-    # run them only without it (the checks then come from the task file), so any word starting `--c` after `phase` is refused.
+    # run them only without it (the checks then come from the task file), so any word starting `--c` after `phase` is refused, and so is a quote outside a flag value (below).
     bare=$(sed -E "s/'[^']*'/Q/g; s/\"[^\"\$\`\\\\]*\"/Q/g" <<< "${cmd}")
     at_cmd="^[[:blank:]]*at([[:blank:]]+[a-z][a-z-]*([[:blank:]]+[^;|&\$\`<>()\\\\'\"]+)?)?[[:blank:]]*\$"
     runs_other='^[[:blank:]]*at[[:blank:]]+(lease|task|job)[[:blank:]]+(run([[:blank:]]|$)|[^a-z])'
-    phase_check='^[[:blank:]]*at[[:blank:]]+task[[:blank:]]+phase[[:blank:]].*--c'
-    if [[ "${cmd}" != *$'\n'* && "${bare}" =~ ${at_cmd} && ! "${bare}" =~ ${runs_other} && ! "${bare}" =~ ${phase_check} ]]; then
+    # In `at task phase` a quoted word is allowed only as the value right after --summary, --why, --note or --fence;
+    # any other quote could hide `--check` (`"--check"`, `--'c'heck`), so it is refused.
+    phase_check='^[[:blank:]]*at[[:blank:]]+task[[:blank:]]+phase[[:blank:]]'
+    phase_bad=""
+    if [[ "${cmd}" =~ ${phase_check} ]]; then
+      phase_text=$(sed -E "s/(--(summary|why|note|fence)[[:blank:]]+)('[^']*'|\"[^\"\$\`\\\\]*\")/\1Q/g" <<< "${cmd}")
+      if [[ "${phase_text}" == *[\'\"]* || "${phase_text}" == *--c* ]]; then phase_bad=1; fi
+    fi
+    if [[ "${cmd}" != *$'\n'* && "${bare}" =~ ${at_cmd} && ! "${bare}" =~ ${runs_other} && -z "${phase_bad}" ]]; then
       exit 0
     fi
     echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) or newline outside quotes; the verb unquoted; not \`at lease run\`, \`at task run\`, \`at job run\` or \`at task phase\` with \`--check\`). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2

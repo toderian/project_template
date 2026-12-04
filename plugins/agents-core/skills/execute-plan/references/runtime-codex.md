@@ -64,7 +64,7 @@ or `documentation`, start **every new authorized assignment** from its scoped br
 conversation on that surface. On another client use its documented fresh-history option. If
 unavailable, use the authorized adapter or checkpoint the gate under the capability rule above.
 
-Use the [role brief](briefs.md) for the current gate. For an implementer, supply the absolute
+Use the prompt file `at task phase` wrote for the current gate ([briefs.md](briefs.md)). For an implementer, supply the absolute
 checkout, exact phase brief and ledger paths, accepted spec and criterion references, file
 fence, checks, report path and current base. Pin the reviewed snapshot for review. Preserve
 recorded policy decisions and repair reservations. Give each role only its permitted inputs,

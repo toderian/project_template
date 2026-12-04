@@ -33,3 +33,7 @@ Every wake re-reads the whole context, so a wait costs tokens per wake, not per 
   `at task status` (checkpoints), `at sup status --json` (a supervised pack), `at sup worktree <TASK-ID>`
   and `at sup land <TASK-ID>` (a supervised task's worktree and landing), `at pr status|merge|stack`
   (pull requests).
+- A resource another session may use is taken with `at lease run <resource> --ttl <estimate × 1.5, minutes> --
+  <command>`. Exit 3 means held: retry only on 3, as a job (`at job run --name <resource>-lease -- sh -c 'while :;
+  do at lease run …; rc=$?; [ "$rc" -ne 3 ] && exit "$rc"; sleep 60; done'`, then `at job wait <resource>-lease`,
+  again on exit 124), never by messaging the holder.

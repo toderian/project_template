@@ -175,14 +175,7 @@ End with:
 - area docs that may need `agents-tasks:refresh-context`
 - commands/checks run
 
-Use the shared status vocabulary:
-
-```md
-## Status: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED
-## Summary: ...
-## Concerns: ...
-## Files changed: ...
-```
+End with the status block of `agents-core:subagent-protocol` ("Report format").
 
 ## Quality Bar
 

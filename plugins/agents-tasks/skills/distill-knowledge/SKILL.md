@@ -191,14 +191,7 @@ End with:
 - follow-ups captured or recommended
 - blockers, especially unreadable formats or sensitivity concerns
 
-Use the shared status vocabulary:
-
-```md
-## Status: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED
-## Summary: ...
-## Concerns: ...
-## Files changed: ...
-```
+End with the status block of `agents-core:subagent-protocol` ("Report format").
 
 ## Quality bar
 

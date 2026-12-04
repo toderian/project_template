@@ -963,7 +963,8 @@ check "short: the file holds the whole first reply" "same" \
 SHORT_REPLY=$'## Status: DONE\n## Verdict: PASS\nSaved: docs/_plans/_runs/x/phase-1/long.md'
 check "short: the second stop passes the short reply" "exit=0" "$(sr_hook "${SHORT_REPLY}" ag1 true)"
 check "short: the short reply is not saved" "long.md" "$(ls "${RPT_DIR}")"
-check "short: the marker is gone after the second stop" "" "$(ls "${SR_GUARD}/subagent-saved")"
+check "short: the marker is gone after the second stop" "yes:" \
+  "$([ -d "${SR_GUARD}/subagent-saved" ] && echo yes || echo no):$(ls "${SR_GUARD}/subagent-saved")"
 rm -f "${RPT_DIR}/long.md"
 check "short: no agent id keeps the full reply (exit 0, saved)" "exit=0:yes" \
   "$(sr_hook "${SR_LONG}" ""):$([ -f "${RPT_DIR}/long.md" ] && echo yes || echo no)"
@@ -979,6 +980,14 @@ rm -f "${RPT_DIR}/long.md"
 check "short: a reply of 1200 characters or less is not asked again" "exit=0" \
   "$(sr_hook $'## Status: DONE\nReport: docs/_plans/_runs/x/phase-1/long.md' ag5)"
 rm -f "${RPT_DIR}/long.md"
+# boundary: exactly 1200 characters passes whole (and is saved), 1201 is sent back
+SR_HEAD=$'## Status: DONE\nReport: docs/_plans/_runs/x/phase-1/long.md\n'
+SR_1200="${SR_HEAD}$(head -c $((1200 - ${#SR_HEAD})) /dev/zero | tr '\0' 'b')"
+check "short: 1200 characters is saved and passes whole" "exit=0:yes" \
+  "$(sr_hook "${SR_1200}" ag9):$([ -f "${RPT_DIR}/long.md" ] && echo yes || echo no)"
+rm -f "${RPT_DIR}/long.md"
+check "short: 1201 characters is sent back" "exit=2" "$(sr_hook "${SR_1200}b" ag10)"
+rm -f "${RPT_DIR}/long.md" "${SR_GUARD}/subagent-saved/ag10"
 check "short: no status line still gets the correction turn" "exit=2" "$(sr_hook "no block" ag6)"
 check "short: no status line on the second stop is allowed" "exit=0" "$(sr_hook "no block" ag6 true)"
 
@@ -990,7 +999,16 @@ printf 'task\t%s\tSR-1\n' "${SR_HOME}" > "${SR_GUARD}/sr-sess"
 check "roots: a path in the armed state's code_repo is saved" "exit=2:yes" \
   "$(sr_hook "${SR_LONG_Z}" ag7 false sr-sess):$([ -f "${SR_CODE}/docs/_plans/_runs/z/phase-1/long.md" ] && echo yes || echo no)"
 rm -f "${SR_CODE}/docs/_plans/_runs/z/phase-1/long.md"
-sr_hook "${SR_LONG_Z}" ag8 false other-sess >/dev/null
+sr_hook "${SR_LONG_Z}" ag11 false sr-sess >/dev/null
+check "roots: a code_repo save is named by its absolute path" "1" \
+  "$(grep -cF "Saved: ${SR_CODE}/docs/_plans/_runs/z/phase-1/long.md" <<<"${SR_ERR}")"
+rm -f "${SR_CODE}/docs/_plans/_runs/z/phase-1/long.md" "${SR_GUARD}/subagent-saved/ag7" "${SR_GUARD}/subagent-saved/ag11"
+# a run dir that is a symlink out of the root's docs/ is refused
+mkdir -p "${WORKDIR}/sr-out"; ln -s "${WORKDIR}/sr-out" "${SR_CODE}/docs/_plans/_runs/esc"
+check "roots: a symlinked directory outside docs/ is not written" "exit=0:no" \
+  "$(sr_hook "${SR_LONG//_runs\/x\/phase-1\//_runs/esc/}" ag12 false sr-sess):$([ -f "${WORKDIR}/sr-out/long.md" ] && echo yes || echo no)"
+# a root named only in the reply text is ignored
+sr_hook "${SR_LONG_Z}"$'\ncode_repo: '"${SR_CODE}" ag8 false other-sess >/dev/null
 check "roots: an unarmed session cannot reach the code_repo" "no" \
   "$([ -f "${SR_CODE}/docs/_plans/_runs/z/phase-1/long.md" ] && echo yes || echo no)"
 
@@ -1046,7 +1064,8 @@ for cmd in 'at sup status' 'at sup status --profile p1 --json' 'at sup queue --a
   "at notify 'done; phase 2 next'" "at task objective extend T-1 --reason 'cost under \$5 & converging'" $'at\ttask status T-1' \
   'at lease list' 'at lease take db --ttl 5' 'at task run-state check T-1' 'at task' 'at peer status' \
   'at sup ask "may the task run now?"' 'at update --check' 'at task phase start T-1 1' 'at task phase package T-1 1 --fix 2' 'at task phase verdicts T-1 1' \
-  'at task phase start T-1 1 --fence src --note "run --check later"' 'at task phase commit T-1 1 --type feat --summary "Add the --check flag" --why "one; two"'; do
+  'at task phase start T-1 1 --fence src --note "run --check later"' 'at task phase commit T-1 1 --type feat --summary "Add the --check flag" --why "one; two"' \
+  'at task phase commit T-1 1 --type feat --summary "two words" --why '"'x y'"; do
   run_case "coordinator: parent runs at itself: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
 done
 for cmd in 'at sup status; rm -rf x' $'at sup status\nrm -rf x' 'at sup status > f' 'at sup status $(x)' 'at sup status | sh' \
@@ -1056,7 +1075,8 @@ for cmd in 'at sup status; rm -rf x' $'at sup status\nrm -rf x' 'at sup status >
   "at 'lease' run db -- rm -rf build" "at lease 'run' db -- rm -rf build" 'at "task" run T-1' "at task 'run' T-1" \
   'at lease -- run db' 'at task -- run T-1' 'at task --x run T-1' \
   "at task phase start T-1 1 --check 'rm -rf x'" 'at task phase commit T-1 1 --type feat --summary S --check x' 'at task phase commit T-1 1 --type feat --summary S --chec x' \
-  'at task phase start T-1 1 --check=x' "at task 'phase' start T-1 1 --check x" $'at task phase\tstart T-1 1 --check x' $'at\tlease\trun db -- x' 'at -h' "at 'x'"; do
+  'at task phase start T-1 1 --check=x' \
+  "at task phase commit T-1 1 --type feat --summary S \"--check\" 'rm -rf x'" "at task phase start T-1 1 --'c'heck x" "at task phase start T-1 1 '-'-check x" "at task 'phase' start T-1 1 --check x" $'at task phase\tstart T-1 1 --check x' $'at\tlease\trun db -- x' 'at -h' "at 'x'"; do
   run_case "coordinator: parent cannot run: ${cmd//$'\n'/\\n}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
 done
 # Each top-level `at` verb was read for "runs command text the caller supplies". Only `lease run` and `task run` do

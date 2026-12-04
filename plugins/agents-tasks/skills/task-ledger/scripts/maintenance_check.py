@@ -375,7 +375,7 @@ def observe(root, args, task, common, commit, base_scope):
                 or git(root, "rev-parse", f"{commit}:{path}") != git(root, "rev-parse", f"{head}:{path}")):
             raise ValueError("gate changed after phase commit")
     subject = git(root, "show", "-s", "--format=%s", "--no-show-signature", commit)
-    if not subject.startswith(f"feat: {task} phase {args.phase} — "):
+    if not re.match(rf"[a-z]+: {re.escape(task)} phase {args.phase} — ", subject):
         raise ValueError("unrecognized phase commit")
     message = git(root, "show", "-s", "--format=%b", "--no-show-signature", commit)
     expected = f"\nWhy:\n- {args.task_file}\n\nChecks:\n- {', '.join(checks)}: pass\n- reviews: "

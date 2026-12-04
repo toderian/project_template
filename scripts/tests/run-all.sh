@@ -78,6 +78,7 @@ STEPS=(
   "python3 scripts/tests/test_task_usage_compaction.py"
   "python3 scripts/tests/test_design_tree.py"
   "python3 scripts/tests/test_explore.py"
+  "python3 scripts/tests/test_skill_commands.py"
   "bash scripts/tests/test-at.sh"
   "bash scripts/tests/test-codex-live.sh"
 )
@@ -104,7 +105,7 @@ can_share_batch() {
     test_sync_todo_ledgers.py|test_task_brief.py|test_review_policy.py|test_review_trace.py|\
     test_sup_land.py|test_sup_ask.py|test_sup_digest.py|test_sup_topics.py|\
     test_task_size.py|test_model_policy.py|test_task_report.py|test_native_usage.py|test_task_usage_distribution.py|\
-    test_task_usage_compaction.py|test_design_tree.py|test_explore.py) return 0 ;;
+    test_task_usage_compaction.py|test_design_tree.py|test_explore.py|test_skill_commands.py) return 0 ;;
     *) return 1 ;;
   esac
 }

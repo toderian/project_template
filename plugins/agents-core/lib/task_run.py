@@ -120,7 +120,8 @@ def stage_tree(repo: Path, objective_paths: list[Path], runs_rel: str, reports_r
     """Stage everything outside the driver's files (`task_rel` too, in a lane); returns the `git add` and
     `git write-tree` results. The index is left staged: the tree-changed-since-review check reads it."""
     keep_out = [f":(exclude){p.relative_to(repo)}" for p in objective_paths]
-    keep_out.extend([f":(exclude){runs_rel}", f":(exclude){reports_rel}"])
+    # every task's run directory, not only this one's: another task's dirty run state is not this phase's work
+    keep_out.extend([f":(exclude){Path(runs_rel).parent.as_posix()}", f":(exclude){reports_rel}"])
     if task_rel:
         keep_out.append(f":(exclude){task_rel}")
     return sh(["git", "add", "-A", "--", ".", *keep_out], repo), sh(["git", "write-tree"], repo)
@@ -1142,7 +1143,7 @@ class Runner:
         metadata = {p.relative_to(self.repo).as_posix() for p in self.objective_paths()}
         status = sh(["git", "status", "--porcelain", "--untracked-files=all"], where or self.repo)
         return [line for line in status.stdout.splitlines()
-                if not line[3:].startswith((self.runs_rel + "/", self.reports_rel + "/")) and line[3:] not in metadata]
+                if not line[3:].startswith((Path(self.runs_rel).parent.as_posix() + "/", self.reports_rel + "/")) and line[3:] not in metadata]
 
     def require_clean_tree(self) -> None:
         if dirty := self.dirty():
@@ -1283,10 +1284,10 @@ class Runner:
             self.write_record(c.checkpoint_path, c.gate)
         if c.gate.get("status") == "accepted" and self.head() != c.gate["base"]:
             subject = self.git("log", "-1", "--format=%s").stdout.strip()
-            prefix = f"feat: {self.task.taskid} phase {n} — "
+            prefix = re.compile(rf"[a-z]+: {self.task.taskid} phase {n} — ")  # any commit type: `at task phase commit --type`
             exclude = [f":(exclude){path}" for path in (self.runs_rel, self.task_rel, self.reports_rel,
                        self.objective_path().relative_to(self.repo), *(p.relative_to(self.repo) for p in self.ledger_outputs))]
-            if (subject.startswith(prefix) and self.git("diff", "--quiet", c.gate["reviewed_tree"], "HEAD", "--", ".", *exclude).returncode == 0
+            if (prefix.match(subject) and self.git("diff", "--quiet", c.gate["reviewed_tree"], "HEAD", "--", ".", *exclude).returncode == 0
                     and self.git("rev-parse", "--short", "HEAD^").stdout.strip() == c.gate["base"]):
                 state.set(n, status="committed", commit=self.head(), open="0")
                 state.note(f"Phase {n}: recovered committed review from {self.head()} ({c.gate['reviewed_tree']})")

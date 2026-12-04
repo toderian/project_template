@@ -124,7 +124,7 @@ The body holds task ids and a one-line reason, no file contents. That text leave
 this machine through whatever command you configured. Nothing is sent when none is set.
 
 Unattended runs (`agents-core:unattended-run`, then `agents-core:execute-plan` or `at task run`), in
-short; `plugins/agents-core/skills/execute-plan/references/run-state.md` has the detail:
+short; `plugins/agents-core/skills/execute-plan/references/run-state.md` and `scripted-driver.md` have the detail:
 
 - The run guard writes a status file per session (`<session id>.status`: the kind of the last
   let-through stop, `at run-guard status` shows it) and, after a compaction or a resume, reminds the

@@ -75,7 +75,9 @@ if printf '%s\n' "${MESSAGE}" | grep -qE "${STATUS_RE}"; then
         DIR=$(cd -P "${ROOT}/${REPORT%/*}" 2>/dev/null && pwd) ROOT=$(cd -P "${ROOT}" 2>/dev/null && pwd)
         if [ -n "${DIR}" ] && [ -n "${ROOT}" ] && [[ "${DIR}/" == "${ROOT}/docs/"* ]]; then
           if ( set -C; printf '%s' "${INPUT}" | jq -j '.last_assistant_message' > "${DIR}/${REPORT##*/}" ) 2>/dev/null; then
+            # relative to the cwd when saved there; absolute for a code_repo root, so the caller can open it
             SAVED="${REPORT}"
+            [ "${ROOT}" = "$(cd -P "${CWD:-/nonexistent}" 2>/dev/null && pwd)" ] || SAVED="${DIR}/${REPORT##*/}"
           fi
           break
         fi

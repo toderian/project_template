@@ -58,9 +58,11 @@ report body it opens or copies, a diff, or a test log (a reply that is the full 
 
 - The dispatch prompt names the brief file to read and the report file as `Report: <path>`. The reply
   *is* the report, its status block ends with that `Report:` line, and the `SubagentStop` hook saves it
-  there (`agents-core:execute-plan` references/briefs.md); the parent never retypes it. When the hook
-  confirms the save and asks for the short form, reply again with at most 12 lines (status, verdict,
-  counts, blocking finding titles) ending `Saved: <path>`; never a second `Report:` line.
+  there; the parent never retypes it. When the hook confirms the save and asks for the short form, reply
+  again with at most 12 lines (status, verdict, counts, blocking finding titles) ending `Saved: <path>`; never a
+  second `Report:` line. A prompt naming `Report path: <path>` instead: write the report there and reply in at
+  most 15 lines ending with the status block. This section and "Report format" are the only definition of the
+  report contract; prompts and briefs point here.
 - The parent passes paths forward (brief, diff package, prior report), not contents. A reviewer reads
   the diff file; it does not receive the implementer's report pasted into its prompt.
 - A run that spans phases records its state in a file the execution worker maintains (see `agents-core:execute-plan`,
@@ -157,7 +159,7 @@ failing case, evidence and worktree. While the blocking findings shrink, the par
 rounds itself within the run's repair ceiling and logs a `Decision:` line; once they stop shrinking, or at the
 ceiling, it parks the item and keeps working. More rounds under the ceiling are never an owner question. The ceiling
 (default 5 repairs for a phase, 3 for the final review; `repair_ceiling` in the review policy) and the extend command:
-`agents-core:execute-plan` references/run-state.md §"Scripted resume and objective budgets".
+`agents-core:execute-plan` references/scripted-driver.md §"Scripted resume and objective budgets".
 
 ## Escape ratchet
 

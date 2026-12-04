@@ -245,6 +245,7 @@ require_confirmed() {
   local ver
   ver=$(git -C "$PUSH_DIR" describe --tags --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null) || ver=""
   ver="${ver#v}"
+  [[ "${ver}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ver=""
   deny_push "push to protected branch '$target' needs the owner. Ask the owner in chat and stop: the owner pushes it, or types 'release push ${ver:-<X.Y.Z>}' for a release command to push; a plain yes or go ahead does not count (agents-core:git-discipline)."
 }
 

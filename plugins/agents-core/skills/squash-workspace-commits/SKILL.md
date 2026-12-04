@@ -125,7 +125,8 @@ reordering the selected and unrelated commits preserves behavior.
 
 ### 5. Final commit message
 
-The squashed commit body must preserve enough context for future readers to reconstruct the cleanup:
+The squashed commit follows `agents-core:git-discipline` (`type: summary`, then What changed / Why / Checks) and
+its body must preserve enough context for future readers to reconstruct the cleanup:
 
 - task ID or ad-hoc summary
 - original commit SHAs and subjects
@@ -133,25 +134,8 @@ The squashed commit body must preserve enough context for future readers to reco
 - notable review or closeout notes
 - any skipped squash candidates and why they were excluded
 
-Example:
-
-```text
-feat: complete T-123 workspace cleanup
-
-What changed:
-- Squashed completed T-123 phase commits into one final commit.
-
-Original commits:
-- abc1234 feat: add parser phase
-- def5678 fix: address review feedback
-
-Validation:
-- npm test: pass
-- git diff --check: pass
-
-Notes:
-- Preserved unrelated commit 987abcd in original relative order.
-```
+Use the sections `What changed:`, `Original commits:` (SHA and subject each), `Validation:` and `Notes:` in place
+of `Why:` and `Checks:`; the subject reads like `feat: complete T-123 workspace cleanup`.
 
 ## Report
 

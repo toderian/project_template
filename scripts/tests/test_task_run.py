@@ -375,19 +375,17 @@ class TaskRun(unittest.TestCase):
         self.assertEqual(h.label(), "codex, model gpt-6-sol/gpt-6.2-sol, effort medium, cyber daybreak_blue")
         card = task_run.card_body(ROOT / "plugins/agents-core", "security-auditor")
         self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", card); self.assertIn(str(ROOT / "plugins/agents-core/skills/security-review-owasp/SKILL.md"), card)
-    def test_run_prompts_carry_the_same_test_rules_as_the_briefs(self):
+    def test_run_prompts_carry_the_test_rules(self):  # briefs.md no longer copies these: the prompt functions are the one copy
         import sys; sys.path.insert(0, str(ROOT / "plugins/agents-core/lib")); import task_run
-        briefs = (ROOT / "plugins/agents-core/skills/execute-plan/references/briefs.md").read_text()
         for text in (task_run.reviewer_prompt("r", 1, "quality", "abc"), task_run.reviewer_prompt("r", 1, "both", "abc"),
                      task_run.final_prompt("r", 1, "abc", "t.md"), task_run.final_prompt("r", "simplicity", "abc", "t.md")):
             self.assertTrue("test-ratio" in text or "test ratio" in text, text)
         for text in (task_run.reviewer_prompt("r", 1, "quality", "abc"), task_run.final_prompt("r", 1, "abc", "t.md")):
-            self.assertIn(task_run.SIZE_SEVERITY, text); self.assertIn(task_run.SIZE_SEVERITY, briefs)
-        self.assertIn(task_run.TEST_REDUNDANCY, task_run.reviewer_prompt("r", 1, "both", "abc")); self.assertIn(task_run.TEST_REDUNDANCY, briefs)
+            self.assertIn(task_run.SIZE_SEVERITY, text)
+        self.assertIn(task_run.TEST_REDUNDANCY, task_run.reviewer_prompt("r", 1, "both", "abc"))
         self.assertIn("Test plan", task_run.implementer_prompt("r", 1, "p"))
         for text in (task_run.implementer_prompt("r", 1, "p"), task_run.implementer_prompt("r", 1, "p", round_no=1)): self.assertIn(task_run.CHECK_SCOPE, text)  # the ladder's subagent rung, in the first dispatch and in a fix round
-        self.assertEqual(briefs.count(task_run.CHECK_SCOPE), 2)  # implementer brief and fix-round brief
-        self.assertIn("duplicated between phases", task_run.final_prompt("r", 1, "abc", "t.md")); self.assertIn("duplicated between phases", briefs)
+        self.assertIn("duplicated between phases", task_run.final_prompt("r", 1, "abc", "t.md"))
         self.assertIn("one behaviour tested at several layers", task_run.SIMPLICITY_SCOPE)
     def test_final_review_carries_the_consequence_checklist_like_the_brief_and_reviewer(self):
         import sys; sys.path.insert(0, str(ROOT / "plugins/agents-core/lib")); import task_run

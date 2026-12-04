@@ -5,14 +5,14 @@ Use this reference when you can dispatch the plugin's named subagents (`executio
 
 ## Dispatch
 
-- Start a subagent with the named card as its type and the prompt from `references/briefs.md`. Select the identifier exposed by the launcher (for example, `subagent_type: agents-core:reviewer`). Start an independent reviewer with the criteria, snapshot and evidence paths. Check the actual loaded card. Readers have no shell or file edit tools. The execution worker packages the diff, reports and any requested check output. A reviewer returns its report.
+- Start a subagent with the named card as its type and the prompt file `at task phase` wrote (`references/briefs.md`). Select the identifier exposed by the launcher (for example, `subagent_type: agents-core:reviewer`). Start an independent reviewer with the criteria, snapshot and evidence paths. Check the actual loaded card. Readers have no shell or file edit tools. The execution worker packages the diff, reports and any requested check output. A reviewer returns its report.
 - Launch report-producing workers in the **background** and collect their terminal results.
   When authorized work is runnable, dispatch it in this turn. To wait out of turn in a
   coordinator run, use `Run: WAITING <live task or timer ID> <optional description>` for a
   verified wake. Put the exact ID first. Otherwise wait in-turn for the worker's result.
 - Run the phase reviewers **in parallel in one turn** (sized to the phase per SKILL.md step 5.6:
   one `Stage: both` reviewer for a small phase; otherwise two, plus security when applicable),
-  each read-only; each reply is the report, which the stop hook saves to its `Report:` path. Do the same
+  each read-only; each reply is the report (contract: `agents-core:subagent-protocol`). Do the same
   for the final review (the unanchored reviewer and the peer). They must not see each other's
   replies; you merge the verdicts. Small mode uses one scoped implementer.
 - Pass paths, not contents. The subagent reads `brief.md` and `diff.patch` itself.
@@ -61,7 +61,7 @@ authorized isolated adapter, including the Codex public executable adapter descr
 - A reply without a `## Status:` block is not a report. The plugin's `SubagentStop` hook
   (`require-subagent-status.sh`) already sends a role subagent back once for it; if the reply still
   lacks the block, re-dispatch fresh rather than nudging by id again.
-- The same hook saves the reply to the prompt's `Report:` path. When that file is missing, have the execution worker save a
+- When the hook did not save the reply and the `Report:` file is missing, have the execution worker save a
   background agent's reply from its output file after the completion notice (a running agent's file holds
   an interim text): the last assistant text, byte for byte, never retyped:
   `jq -js '[.[] | select(.type=="assistant") | .message.content[]? | select(.type=="text") | .text] | last // empty' <output_file> > <path>`

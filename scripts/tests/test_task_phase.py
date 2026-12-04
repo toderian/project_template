@@ -1,4 +1,4 @@
-import os, pathlib, re, shutil, subprocess, sys, unittest
+import json, os, pathlib, re, shutil, subprocess, sys, unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_task_run import AT, FAKE, ROOT, STATE, repo
 
@@ -138,6 +138,9 @@ class TaskPhase(unittest.TestCase):
         ok(self, phase(tmp, "start", 1))
         refused(self, phase(tmp, "verdicts", 1), "needs it reviewing")
         implement(tmp, 1)
+        git(tmp, "-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-q", "--allow-empty", "-m", "implementer committed")
+        refused(self, phase(tmp, "package", 1), "HEAD moved")
+        git(tmp, "reset", "-q", "--soft", "HEAD~1")
         ok(self, phase(tmp, "package", 1))
         refused(self, phase(tmp, "verdicts", 1), "missing reviewer report")
         review(tmp, 1, "no status block here\n")
@@ -162,6 +165,69 @@ class TaskPhase(unittest.TestCase):
         ok(self, phase(tmp, "verdicts", 1))
         refused(self, phase(tmp, "commit", 1, "--type", "feat", "--summary", "S", "--check", "false"), "check failed: false")
         self.assertEqual(git(tmp, "log", "--oneline").count("\n"), 1)
+
+    def reviewed(self, tmp):
+        ok(self, phase(tmp, "start", 1))
+        implement(tmp, 1)
+        ok(self, phase(tmp, "package", 1))
+        review(tmp, 1)
+
+    def test_commit_retries_after_a_refused_git_commit(self):
+        tmp = self.fixture()
+        hook = tmp / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nif [ -e .git/fail-once ]; then rm .git/fail-once; echo hook says no >&2; exit 1; fi\n")
+        hook.chmod(0o755)
+        self.reviewed(tmp)
+        ok(self, phase(tmp, "verdicts", 1))
+        (tmp / ".git/fail-once").write_text("x")
+        refused(self, phase(tmp, "commit", 1, "--type", "feat", "--summary", "S"), "commit failed")
+        self.assertIn("reviewing", (tmp / RUNS / "state.md").read_text())
+        ok(self, phase(tmp, "commit", 1, "--type", "feat", "--summary", "S"))
+        self.assertIn("feat: TST-003 phase 1 — S", git(tmp, "log", "-1", "--format=%s"))
+        self.assertNotIn("blocked", (tmp / RUNS / "state.md").read_text())
+
+    def test_verdicts_distrust_the_review_pack(self):
+        tmp = self.fixture()
+        self.reviewed(tmp)
+        pack = tmp / RUNS / "phase-1/review-pack.json"
+        good = json.loads(pack.read_text())
+        for field, value, text in (("jobs", ["spec"], "differ from the expected"), ("jobs", ["../../x"], "differ from the expected"),
+                                   ("round", None, "names round"), ("round", "0", "names round"), ("round", 1, "names round"),
+                                   ("tree", "abc", "no tree id")):
+            pack.write_text(json.dumps({**good, field: value}))
+            refused(self, phase(tmp, "verdicts", 1), text)
+        pack.write_text(json.dumps({k: v for k, v in good.items() if k != "round"}))
+        refused(self, phase(tmp, "verdicts", 1), "names round")
+        pack.write_text(json.dumps(good))
+        ok(self, phase(tmp, "verdicts", 1))
+
+    def test_other_tasks_run_directory_is_neither_dirty_nor_staged(self):
+        tmp = self.fixture()
+        other = tmp / "docs/tasks_manager/_runs/OTH-001"
+        other.mkdir(parents=True)
+        (other / "state.md").write_text("another task's run\n")
+        self.reviewed(tmp)
+        ok(self, phase(tmp, "verdicts", 1))
+        ok(self, phase(tmp, "commit", 1, "--type", "feat", "--summary", "S"))
+        self.assertNotIn("OTH-001", git(tmp, "show", "--stat", "--format=", "HEAD"))
+        self.assertNotIn("OTH-001", git(tmp, "ls-tree", "-r", "--name-only", "HEAD"))
+
+    def test_a_type_other_than_feat_is_recovered_by_the_driver(self):
+        tmp = self.fixture()
+        self.reviewed(tmp)
+        ok(self, phase(tmp, "verdicts", 1))
+        ok(self, phase(tmp, "commit", 1, "--type", "docs", "--summary", "Current-state review"))
+        state = tmp / RUNS / "state.md"
+        state.write_text(re.sub(r"^\| 1 \| committed \|", "| 1 | reviewing |", state.read_text(), flags=re.M))
+        done = subprocess.run([str(AT), "task", "run", TID, "--harness", "claude", "--driver-cmd", str(FAKE), "--phase", "1", "--no-final-review"],
+                              cwd=tmp, capture_output=True, text=True, env=env(FAKE_SCENARIO="pass", FAKE_CALLS=str(tmp.parent / "calls")))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("recovered committed review", state.read_text())
+
+    def test_start_says_when_it_resumed(self):
+        tmp = self.fixture()
+        self.assertIn("1 baseline check(s) passed", ok(self, phase(tmp, "start", 1, "--check", "true")))
+        self.assertIn("baseline checks not rerun", ok(self, phase(tmp, "start", 1, "--check", "true")))
 
     def test_needs_agents_tasks(self):
         tmp = self.fixture()
