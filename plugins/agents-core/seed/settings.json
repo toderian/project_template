@@ -30,7 +30,11 @@
     "deny": [
       "Edit(./.creds/**)",
       "Bash(git push --force*)",
-      "Bash(git push -f*)"
+      "Bash(git push -f*)",
+      "mcp__claude_ai_Asana",
+      "mcp__claude_ai_Atlassian",
+      "mcp__claude_ai_Box",
+      "mcp__claude_ai_Canva"
     ],
     "ask": [
       "Bash(gh pr merge*)"
