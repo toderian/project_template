@@ -259,7 +259,7 @@ def spawn(marker: Path, flags: list[str], at_py: Path) -> int | None:
     proc = subprocess.Popen([sys.executable, str(at_py), "run-guard", "watch", "--session", marker.name, *flags],
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=True, close_fds=True, env=env)
-    end = time.time() + 2
+    end = time.time() + 10  # a loaded host can take seconds to start python; the loop ends as soon as the watcher holds `.watch`
     while watcher_pid(marker) != proc.pid and proc.poll() is None and time.time() < end:
         time.sleep(0.05)
     return watcher_pid(marker)
