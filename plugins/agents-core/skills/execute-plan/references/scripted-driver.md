@@ -10,7 +10,7 @@ the owner has not given, report that and ask before widening the grant or substi
 `at task run <TASK-ID>... [--harness claude|codex|oc-glm] [--mode small|normal|risky|auto] [--phase N] [--check CMD]... [--security]
 [--model M] [--strong-model M] [--effort E] [--strong-effort E] [--max-rounds 3] [--timeout 1800] [--budget-usd 5] [--no-commit]
 [--no-final-review] [--lanes N] [--retry-blocked] [--at-review-cap park|continue] [--force-unlock] [--dry-run]` executes this loop without an orchestrating session: it writes the same files, one
-process per dispatch, and commits each phase (`feat: <ID> phase N — <title>`), leaving `state.md`
+process per dispatch, and commits each phase (`feat: <ID> phase N — <title>`; `at task phase commit --type` takes any lowercase type), leaving `state.md`
 dirty until the next phase's commit sweeps it in and committing the last one as
 `chore: <ID> run state`.
 

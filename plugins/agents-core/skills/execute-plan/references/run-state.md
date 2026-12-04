@@ -14,7 +14,7 @@ docs/tasks_manager/_runs/<TASK-ID>/
   lock                     `<pid> <host> <started>` while `at task run` holds the run; git-ignored
   phase-N/brief.md         `at task phase start` (or `at task brief`), plus the orchestrator notes
   phase-N/prompt-*.md      the dispatch prompts `at task phase` writes ([briefs.md](briefs.md))
-  phase-N/report.md        the implementer's report; report-fix-R.md per fix round R
+  phase-N/report.md        the implementer's report; a fix round appends a `## Fix round R` section
   phase-N/implementer-runs counted `at peer run --role implementer` runs for the phase (cap 4)
   phase-N/diff.patch       git diff <BASE> -- <scope fence>; the reviewers' input (git-ignored)
   phase-N/size.md          `at task size --phase N`: lines per file before/after, code/test/docs split, Flagged:
@@ -33,7 +33,8 @@ docs/tasks_manager/_runs/<TASK-ID>/
   final-review-1.md        the anchored final review, only when no peer is enabled
   final-review-simplicity.md   only when the task or plan asks for it
   architecture-review-peer.md, final-review-peer.md, verify-peer.md
-                           replies saved by `at peer run`, only where the checkout enabled peer checks;
+                           replies saved by `at peer run`, only where the checkout enabled peer checks; the outcome is a
+                           `Note: peer …` line in state.md;
                            `final-review-peer.md` is mandatory when the code checkout is `required`
 ```
 
@@ -102,8 +103,8 @@ What `at task run-state check` enforces:
   the first word after the colon: `decide:` is a decision the run's autonomy level lets it take, `owner-only:` one
   only the owner takes. A phase parked at its repair cap is `decide` while its blocking findings shrink and the cap
   is under the repair ceiling, else `owner-only`. At level `decide` or `full` the run guard refuses
-  `Run: BLOCKED owner-only: …` while a `decide` park is open: decide those first. A note with no class reads as
-  `owner-only`.
+  `Run: BLOCKED owner-only: …` while a `decide` park is open: decide those first. A note with no class is not a
+  `decide` park: the run guard does not list it and it never holds back an owner-only stop.
 - Merge lines: `PR: <url>` (written when you open a PR, hub PRs included; `at pr merge` merges only a listed PR),
   `Verified: PASS <ISO time>` (a plan without the ledger, once verify passes), and the lines `at pr` writes
   itself: `Merge pending: <url> <branch> <gate>`, `Merged: <url> <sha> <time> [grant=<scope>]` and

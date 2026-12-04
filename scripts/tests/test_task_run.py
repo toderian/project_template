@@ -393,6 +393,7 @@ class TaskRun(unittest.TestCase):
         reviewer = (ROOT / "plugins/agents-core/agents/reviewer.md").read_text()
         self.assertIn(task_run.CONSEQUENCES, task_run.final_prompt("r", 1, "abc", "t.md")); self.assertIn(task_run.CONSEQUENCES, briefs)
         self.assertNotIn("Consequence checklist", task_run.final_prompt("r", "simplicity", "abc", "t.md"))
+        self.assertIn(task_run.FINAL_CRITERIA, task_run.final_prompt("r", 1, "abc", "t.md")); self.assertNotIn(task_run.FINAL_CRITERIA, task_run.final_prompt("r", "simplicity", "abc", "t.md"))
         for line in task_run.CONSEQUENCES.splitlines()[1:7]: self.assertIn(line[3:], reviewer)
     def test_unanchored_final_brief_carries_no_plan_design_or_rulings(self):
         briefs = (ROOT / "plugins/agents-core/skills/execute-plan/references/briefs.md").read_text()

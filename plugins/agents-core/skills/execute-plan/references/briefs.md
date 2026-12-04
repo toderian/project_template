@@ -13,7 +13,7 @@ text; without `agents-tasks`, write the same lines by hand from them. The report
 |---|---|---|---|
 | `start` | `prompt-implementer.md` | `implementer` | writes `phase-N/report.md`, replies in at most 15 lines |
 | `package` | `prompt-reviewer.md` (`Stage: both`), `prompt-reviewer-spec.md`, `prompt-reviewer-quality.md`, `prompt-reviewer-peer.md`, `prompt-security-auditor.md` | `reviewer`, `security-auditor`, or `at peer run --role reviewer --brief <file>` for the peer: one per review the policy requires | the reply is the report, saved to the path `package` prints |
-| `verdicts` | `findings-R.md`, `prompt-implementer-R.md` | `implementer` (fix round R; round 3 on `at models resolve escalation`) | appends to `report.md` |
+| `verdicts` | `findings-R.md`, `prompt-implementer-R.md` | `implementer` (fix round R; round 3 on `at models resolve escalation`) | appends a `## Fix round R` section to `report.md` |
 | `package --fix R` | the same names with `-R` appended (`prompt-reviewer-R.md`, `prompt-security-auditor-R.md`) | the same roles (scoped re-review) | `re-review-R.md`, `re-review-R-security.md` |
 
 The dispatch prompt is one line: `Follow <prompt file>.` plus, for a reviewer, the `Report: <path>` line with the path `package` prints. Never paste the task file, prior reports or the conversation into it. Model per role:
@@ -92,8 +92,7 @@ before/after size line.
 ## Final prompts (step 7)
 
 No command writes these. The anchored form is `final_prompt(k=1)` in `task_run.py`: `Stage: both`, the goal, the
-plan or task file, `state.md` (rulings are decisions, not defects), `final/diff.patch` (range
-`<base_rev>..HEAD`), the run's `size.md`, the consequence checklist below, the report path
+plan or task file, `state.md` (rulings are decisions, not defects), `git diff <base_rev>..HEAD`, the run's `size.md`, the acceptance criteria (`FINAL_CRITERIA`), the consequence checklist below, the report path
 (`final-review-peer.md`, or `final-review-1.md` when a `reviewer` replaces the peer; add the simplicity scope
 `SIMPLICITY_SCOPE` in that case). Model: `at models resolve final-reviewer`. A `Stage: simplicity` pass uses
 `final_prompt(k="simplicity")`.

@@ -193,7 +193,9 @@ class TaskPhase(unittest.TestCase):
         good = json.loads(pack.read_text())
         for field, value, text in (("jobs", ["spec"], "differ from the expected"), ("jobs", ["../../x"], "differ from the expected"),
                                    ("round", None, "names round"), ("round", "0", "names round"), ("round", 1, "names round"),
-                                   ("tree", "abc", "no tree id")):
+                                   ("tree", "abc", "changed since the review pack"), ("tree", "0" * 40, "changed since the review pack"),
+                                   ("tree", None, "changed since the review pack"), ("jobs", "both", "not a list of names"),
+                                   ("jobs", [1], "not a list of names"), ("jobs", None, "not a list of names")):
             pack.write_text(json.dumps({**good, field: value}))
             refused(self, phase(tmp, "verdicts", 1), text)
         pack.write_text(json.dumps({k: v for k, v in good.items() if k != "round"}))

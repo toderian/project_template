@@ -54,8 +54,8 @@ Dispatch rules, status vocabulary, the report contract, the fix-loop cap and the
 
 A run is finished when every row is `committed` and closeout is done, or every row left is `parked` or `blocked`,
 across **all** accepted tasks. After dispatch, wait for the workers in the open turn: one blocking wait, never a
-poll ([references/context-budget.md](references/context-budget.md) §"Waiting and status reads"). Have the
-execution worker checkpoint each result's evidence, and collect every terminal result before final closeout. At
+poll ([references/context-budget.md](references/context-budget.md) §"Waiting and status reads"). Match results to their gates, have the
+execution worker checkpoint the evidence, and collect every terminal result before final closeout. At
 each phase handoff dispatch the next authorized worker before ending the turn. If the owner defers one item, park
 it and its dependants and continue independent work. Reverting a change or undoing a commit needs authority for
 that action. Honor an explicit run-wide stop.
@@ -138,7 +138,7 @@ merges go only through `at pr merge <PR-URL> --task <ID>`, and a refused code PR
 1. `git status --short`. Unrelated dirty changes outside the phase scope stay untouched (stage with explicit
    pathspecs); inside files the phase must edit: stop and ask. Never use destructive cleanup. Record the base
    revision (`git rev-parse --short HEAD`) in the execution log.
-2. Open the run state (skip on a resumed run), then add `mode:` and `mode_reason:` to its frontmatter:
+2. Open the run state (skip on a resumed run), then add `mode:` and `mode_reason:` to its frontmatter (later row updates: `at task run-state set`, not by hand):
 
    ```bash
    at task run-state init <TASK-ID> --base <rev> --branch <branch> --work-mode <mode> --autonomy <L?> --runtime <claude|codex>
@@ -148,7 +148,7 @@ merges go only through `at pr merge <PR-URL> --task <ID>`, and a refused code PR
    task's `Repos` row, paths in `.local/repos.map`); `--branch` is then the code checkout's branch. Only when
    the owner asked, in their words, for the other CLI to implement this run, add `implementer: <codex|claude>`
    and a `Decision:` line quoting them (`agents-core:subagent-protocol` references/peer-check.md §"Peer
-   implementer").
+   implementer"); a provider request limited to one assignment keeps its scope in that brief.
 3. Arm the coordinator on start or resume, yourself or through the first execution worker:
    `at run-guard arm --coordinator <TASK-ID|state.md>...`, naming every task in the authorized chain, or the
    run-state path for a plan without a task ledger. Confirm the marker belongs to the requesting session. If the
@@ -189,7 +189,7 @@ Past the context budget (~150k tokens) do not start another phase: finish the cu
    `NEEDS_CONTEXT` answer in a new `--note` and re-dispatch; on `BLOCKED` triage per
    `agents-core:subagent-protocol`; never re-dispatch an identical prompt. With `implementer:` in `state.md` the
    peer implements instead (`at peer run --role implementer --state <state.md> --phase N` → `phase-N/report.md`,
-   fix rounds `report-fix-R.md`) and you do not edit code yourself. Never start `codex exec` or `claude -p` by
+   fix rounds append a `## Fix round R` section) and you do not edit code yourself. Never start `codex exec` or `claude -p` by
    hand for any role.
 5. **Package.** `at task phase package <TASK-ID> N` stages the tree, writes `diff.patch` (git-ignored,
    regenerable), `size.md` (`Flagged:` marks growth that needs a reason) and one prompt file per review the
@@ -202,8 +202,8 @@ Past the context budget (~150k tokens) do not start another phase: finish the cu
    (contract: `agents-core:subagent-protocol`). Dispatch every report-producing agent in the background where the
    harness allows. Check the file exists and keep only the verdict block in mind; open it only to adjudicate a
    finding. A missing file: [references/runtime-claude.md](references/runtime-claude.md) §"Failure handling". A
-   peer run's report is its `--out` file; point at it, never copy it. The hook never overwrites a file: use a new
-   path for an authorized changed dispatch. The spec judgement is the **phase checklist**; task-wide criteria are
+   peer run's report is its `--out` file; point at it, never copy it. The hook never overwrites a file: use a distinct
+   receipt and report path for an authorized changed dispatch. The spec judgement is the **phase checklist**; task-wide criteria are
    verified once in steps 6–7, so a reviewer that fails a phase for a later phase's criterion is answered with
    that, not with a fix round. Size the review to the phase
    ([references/review-gates.md](references/review-gates.md) §"Size the phase review").
@@ -235,7 +235,7 @@ Past the context budget (~150k tokens) do not start another phase: finish the cu
    required phase checks and the required suite, records revision and output, and shares the evidence with
    reviewers; rerun affected checks after later repairs. The implementer returns any command over two minutes to
    the execution worker. Before a batch of jobs over ~5 minutes each, list each job and the resource it holds, run
-   those that share none concurrently, write `Schedule: <steps, wall time each, total>` to `state.md`, tell the
+   those that share none concurrently up to each resource's limit, write `Schedule: <steps, wall time each, total>` to `state.md`, tell the
    owner the total, and re-estimate when a step runs 30% over. Jobs, waits and leases:
    [references/context-budget.md](references/context-budget.md) §"Waiting and status reads". Record any interface
    later phases depend on: `at task run-state set <TASK-ID> --phase N --line 'Interface: …'`.
@@ -272,7 +272,7 @@ uses:
 - one **unanchored** `reviewer` (`Stage: both`, briefs.md §"Final review 2, unanchored") → `final-review-2.md`: only
   the goal sentence, the diff range and the consequence checklist, no plan, design, `Ruling:` lines or state, so
   it cannot conform to a decision that was wrong;
-- the peer with the anchored final prompt (briefs.md §"Prompt files") through `at peer run --role reviewer` →
+- the peer with the anchored final prompt (briefs.md §"Final prompts") through `at peer run --role reviewer` →
   `final-review-peer.md`, per `agents-core:subagent-protocol` §"Peer check"; its confirmed findings count like a
   reviewer's. With no peer enabled, a `reviewer` on that prompt with the simplicity judgement folded in replaces
   it → `final-review-1.md`.
@@ -326,5 +326,6 @@ the grant precludes a required commit. Never squash early or remove run evidence
 - The plan/task is the source of truth for scope, `_runs/<TASK-ID>/state.md` for resume; your context holds
   paths and verdicts, not report bodies, diffs or test logs.
 - Each phase is independently reviewable from its commit and `phase-N/` directory, with every required check's
-  command, actor and result recorded; every unfixed finding has a `Ruling:` line; unrelated work stays unstaged.
+  command, actor and result recorded; required review has independent evidence and every unfixed finding a
+  `Ruling:` line; unrelated work stays unstaged, and a squashed commit keeps the phase/review summary.
   Size is measured at every review point; unexplained growth is itself a finding.

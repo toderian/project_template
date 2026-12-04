@@ -214,8 +214,10 @@ def verdicts(s: Step, a: argparse.Namespace) -> None:
         s.refuse(f"phase {n}: the review pack names round {round_no!r}, not the open round; package it again")
     if a.round is not None and a.round != round_no:
         s.refuse(f"phase {n} packed round {round_no}, not {a.round}")
-    if not isinstance(tree, str) or not re.fullmatch(r"[0-9a-f]{40}", tree):
-        s.refuse(f"phase {n}: the review pack has no tree id; package it again")
+    if not isinstance(tree, str) or tree != r.stage_code():  # the pack's tree is only a claim: it must be the contents now
+        s.refuse(f"phase {n}: the contents changed since the review pack was made, or it names no tree; package it again")
+    if not isinstance(pack.get("jobs"), list) or not all(isinstance(k, str) for k in pack["jobs"]):
+        s.refuse(f"phase {n}: the review pack's stages are not a list of names; package it again")
     before = c.gate["reviewed_tree"] if round_no else None
     diff, paths, _ = task_run.tree_patch(r.repo, tree, before or c.base, r.runs_rel, r.objective_path().relative_to(r.repo),
                                          None if round_no else state.front.get("base_rev", c.base))
@@ -224,7 +226,7 @@ def verdicts(s: Step, a: argparse.Namespace) -> None:
     notes = list(state.ledger)
     jobs = r.review_jobs(state, n, decision, paths, diff, round_no, c.gate["verdicts"] if round_no else None)
     state.ledger = notes  # `package` wrote the path-count note already
-    if sorted(pack.get("jobs") or []) != jobs or not set(jobs) <= KNOWN_JOBS:
+    if sorted(pack["jobs"]) != jobs or not set(jobs) <= KNOWN_JOBS:
         s.refuse(f"phase {n}: the review pack's stages {pack.get('jobs')!r} differ from the expected {jobs}; package it again")
     replies, missing = {}, []
     for k in jobs:

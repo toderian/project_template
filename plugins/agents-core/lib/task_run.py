@@ -708,6 +708,10 @@ CONSEQUENCES = (
 )
 
 
+FINAL_CRITERIA = ("Acceptance: every accepted spec source and plan criterion is met; required checks pass and are meaningful; "
+                  "phase commits are scoped, with no unrelated cleanup; no blocking regression, security or maintainability problem remains.\n")
+
+
 def final_prompt(runs_rel: str, k: int | str, base_rev: str, task_rel: str, simplicity: bool = False) -> str:
     """k = 1 | 2 (Stage: both) or 'simplicity' (the third reviewer in large mode); `simplicity=True` folds the
     simplicity judgement into a Stage: both reviewer (small mode)."""
@@ -718,6 +722,7 @@ def final_prompt(runs_rel: str, k: int | str, base_rev: str, task_rel: str, simp
             f"git diff {base_rev}..HEAD.\nSize: {runs_rel}/size.md (whole run; Flagged: lines need a reason, including fixture and "
             f"test-ratio flags. {SIZE_SEVERITY} Redundant tests across layers are findings). Make one pass across all "
             "phases for tests duplicated between phases and fixtures duplicating each other; findings go into the one fix wave.\n"
+            f"{'' if k == 'simplicity' else FINAL_CRITERIA}"
             f"{'' if k == 'simplicity' else CONSEQUENCES}"
             "Scope fence: read-only; do not edit files.\n"
             f"Your reply is the review (it is saved to {runs_rel}/final-review-{k}.md): the ## Status / ## Verdict / "
@@ -1284,7 +1289,7 @@ class Runner:
             self.write_record(c.checkpoint_path, c.gate)
         if c.gate.get("status") == "accepted" and self.head() != c.gate["base"]:
             subject = self.git("log", "-1", "--format=%s").stdout.strip()
-            prefix = re.compile(rf"[a-z]+: {self.task.taskid} phase {n} — ")  # any commit type: `at task phase commit --type`
+            prefix = re.compile(rf"[a-z]+: {re.escape(self.task.taskid)} phase {n} — ")  # any commit type: `at task phase commit --type`
             exclude = [f":(exclude){path}" for path in (self.runs_rel, self.task_rel, self.reports_rel,
                        self.objective_path().relative_to(self.repo), *(p.relative_to(self.repo) for p in self.ledger_outputs))]
             if (prefix.match(subject) and self.git("diff", "--quiet", c.gate["reviewed_tree"], "HEAD", "--", ".", *exclude).returncode == 0
