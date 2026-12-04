@@ -23,7 +23,7 @@ from typing import Callable
 # name -> server name, npm package, pinned version, extra args, what it is, a file it needs.
 ADDONS: dict[str, dict] = {
     "browser": {
-        "server": "chrome-devtools", "package": "chrome-devtools-mcp", "version": "1.12.0",
+        "server": "chrome-devtools", "package": "chrome-devtools-mcp", "version": "1.15.0",
         # Headless: Codex passes no DISPLAY to an MCP server, so a windowed Chrome cannot start there.
         "args": ["--no-usage-statistics", "--no-performance-crux", "--headless"],
         "about": "see the rendered page in a local headless Chrome: screenshots, console, accessibility "
@@ -31,7 +31,7 @@ ADDONS: dict[str, dict] = {
         "requires": None,
     },
     "shadcn": {
-        "server": "shadcn", "package": "shadcn", "version": "4.23.0", "args": ["mcp"],
+        "server": "shadcn", "package": "shadcn", "version": "4.24.0", "args": ["mcp"],
         "about": "search and add shadcn components; React + Tailwind repos only (shadcn-ui/ui)",
         "requires": "components.json",
     },

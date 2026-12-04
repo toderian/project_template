@@ -59,6 +59,15 @@ class GlmHarness(Base):
         return task_run.Harness("oc-glm", repo, ROOT / "plugins/agents-core", None, None, str(self.bin / "oc-glm"),
                                 self.tmp / "driver.log", 30, None)
 
+    def test_model_comes_from_the_repo_policy(self):
+        repo = self.repo()
+        (repo / ".agents").mkdir()
+        (repo / ".agents/model-policy.json").write_text('{"tiers": {"glm": {"standard": "glm-9.9"}}}')
+        h = self.harness(repo, "ok")
+        h.run("implementer", "p", writable=True)
+        argv = self.glm_calls()[0]["argv"]
+        self.assertEqual(argv[argv.index("-m") + 1], "zai-coding-plan/glm-9.9")
+
     def test_success_reads_final_text_tokens_and_session_per_role(self):
         repo = self.repo()
         h = self.harness(repo, "ok")

@@ -1,4 +1,4 @@
-"""`at task size <TASK-ID> (--phase N [--fix R] | --final) [--base REV]` — measure a run's diff.
+"""`at task size <TASK-ID> (--phase N [--fix R] | --final) [--base REV] [--patch]` — measure a run's diff.
 
 Writes a size table next to the diff it describes so every review point in the
 `agents-core:execute-plan` loop sees how much code the phase, the fix round or the whole run added:
@@ -281,7 +281,25 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--final", action="store_true", help="measure the whole run from base_rev")
     p.add_argument("--fix", type=int, metavar="R", help="with --phase: measure what fix round R changed since the previous size file")
     p.add_argument("--base", metavar="REV", help="override the base revision")
+    p.add_argument("--patch", action="store_true", help="also write diff.patch and files.txt (the review evidence), staging the code like the driver; main checkout only, not during a live run")
     return p
+
+
+def write_patch(repo: Path, runs: Path, task_id: str, n: int | None, base: str, run_base: str | None) -> Path:
+    """`diff.patch` + `files.txt` of the staged tree, by the functions `at task run` reviews with."""
+    import task_run  # imported here: task_run imports this module
+    runs_rel = runs.relative_to(repo).as_posix()
+    reports_rel = f"{runs.parent.parent.relative_to(repo).as_posix()}/_reports"  # same formula as task_run.Runner.reports_rel
+    objectives = task_run.objective_files(repo, repo, task_id)
+    staged, tree = task_run.stage_tree(repo, objectives, runs_rel, reports_rel)
+    if staged.returncode or tree.returncode:
+        raise ValueError("could not stage the working tree: " + task_run.last_output_line(staged if staged.returncode else tree))
+    diff, paths, _ = task_run.tree_patch(repo, tree.stdout.strip(), base, runs_rel, objectives[0].relative_to(repo), run_base)
+    out = (runs / f"phase-{n}" if n else runs)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "diff.patch").write_text(diff, encoding="utf-8")
+    (out / "files.txt").write_text("".join(f"{path}\n" for path in paths if path), encoding="utf-8")
+    return out / "diff.patch"
 
 
 def main(argv: list[str], repo: Path) -> int:
@@ -290,6 +308,8 @@ def main(argv: list[str], repo: Path) -> int:
     try:
         if args.fix and not args.phase:
             raise ValueError("--fix needs --phase")
+        if args.patch and args.fix:
+            raise ValueError("--patch does not combine with --fix")
         front, ledger = _state(runs) if (args.phase or not args.base) else ({}, [])
         task_file = repo / front.get("task_file", "")
         if args.final:
@@ -303,9 +323,12 @@ def main(argv: list[str], repo: Path) -> int:
                 raise ValueError(f"no `Phase {args.phase}: BASE <rev>` line in state.md; pass --base")
             out, report = write_phase(repo, runs, task_file, args.task_id, args.phase, base, args.fix,
                                       fix_base=args.base if args.fix else None)
+        patch = write_patch(repo, runs, args.task_id, args.phase, base, front.get("base_rev") if args.phase else None) if args.patch else None
     except ValueError as exc:
         print(f"ERROR: {exc}")
         return 2
     print(out.read_text(encoding="utf-8"), end="")
     print(f"-> {out.relative_to(repo)}")
+    if patch:
+        print(f"-> {patch.relative_to(repo)}")
     return 0

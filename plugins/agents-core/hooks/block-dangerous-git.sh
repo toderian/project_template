@@ -241,7 +241,11 @@ require_confirmed() {
   project_push_review "$PUSH_SRC" "$target"
   is_protected "$target" || { require_review "$PUSH_SRC"; return 0; }
   # the reason names no override: an agent that reads a ready command line applies it without asking
-  deny_push "push to protected branch '$target' needs the owner. Ask the owner in chat and stop: the owner pushes it, or types 'release push <X.Y.Z>' for a release command to push (agents-core:git-discipline)."
+  # a release tag on HEAD names the exact line to type; otherwise the placeholder stays
+  local ver
+  ver=$(git -C "$PUSH_DIR" describe --tags --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null) || ver=""
+  ver="${ver#v}"
+  deny_push "push to protected branch '$target' needs the owner. Ask the owner in chat and stop: the owner pushes it, or types 'release push ${ver:-<X.Y.Z>}' for a release command to push; a plain yes or go ahead does not count (agents-core:git-discipline)."
 }
 
 check_push_segment() {

@@ -283,6 +283,15 @@ run_case "git: the grant-checked release push command passes" "${GIT_HOOK}" \
 assert_eq "$(git_payload_in "${MAIN_REPO}" 'git push origin main' | "${BASH_BIN}" "${GIT_HOOK}" 2>&1 \
   | { o=$(cat); echo "$(grep -c 'allowProtectedPush' <<< "$o") $(grep -c 'needs the owner' <<< "$o")"; })" "0 1" \
   "git: a protected-push denial names no override for the agent to apply"
+# the first refusal names the exact line to type when a release tag sits on HEAD; plain consent stays refused
+assert_eq "$(git_payload_in "${MAIN_REPO}" 'git push origin main' | "${BASH_BIN}" "${GIT_HOOK}" 2>&1 | grep -c "types 'release push <X.Y.Z>'")" "1" \
+  "git: a protected-push denial without a release tag keeps the placeholder"
+TAG_REPO="${WORKDIR}/tag-repo"
+git init -q -b main "${TAG_REPO}"
+git -C "${TAG_REPO}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m base
+git -C "${TAG_REPO}" tag v7.7.7
+assert_eq "$(git_payload_in "${TAG_REPO}" 'git push origin main' | "${BASH_BIN}" "${GIT_HOOK}" 2>&1 | grep -c "types 'release push 7.7.7'")" "1" \
+  "git: a protected-push denial names the exact release push line"
 git -C "${PUSH_REPO}" config agents.protectedBranches 'release/*'
 run_case "git: protectedBranches glob override blocks release/1" "${GIT_HOOK}" \
   "$(git_payload_in "${PUSH_REPO}" 'git push origin release/1')" 2
@@ -848,13 +857,6 @@ run_case "remind: jq missing fails closed" "${REMIND_HOOK}" \
 # ---------------------------------------------------------------------------
 STATUS_HOOK="${HOOKS_DIR}/require-subagent-status.sh"
 
-# Claude Code matches a SubagentStop matcher of plain names against the whole agent type, and a plugin's agent
-# is `agents-core:<role>`. Each role is listed in both forms; with the bare name only, the hook never ran.
-for f in hooks.json hooks.codex.json; do
-  check "status: ${f} matches every role bare and plugin-prefixed" "" \
-    "$(jq -r '.hooks.SubagentStop[].matcher' "${HOOKS_DIR}/${f}" | tr '|' '\n' | sort > "${WORKDIR}/matcher.txt"
-       for a in "${HOOKS_DIR}"/../agents/*.md; do r=$(basename "${a}" .md); printf '%s\nagents-core:%s\n' "${r}" "${r}"; done | sort | comm -3 - "${WORKDIR}/matcher.txt" | tr -d '\t' | tr '\n' ' ')"
-done
 # stop_payload <agent_type> <last_assistant_message> [stop_hook_active]
 stop_payload() {
   jq -n --arg t "$1" --arg m "$2" --argjson a "${3:-false}" \
@@ -883,6 +885,14 @@ check() {
   if [ "$2" = "$3" ]; then echo "PASS: $1"; PASS_COUNT=$((PASS_COUNT + 1))
   else echo "FAIL: $1 (expected '$2', got '$3')"; FAIL_COUNT=$((FAIL_COUNT + 1)); fi
 }
+
+# Claude Code matches a SubagentStop matcher of plain names against the whole agent type, and a plugin's agent
+# is `agents-core:<role>`. Each role is listed in both forms; with the bare name only, the hook never ran.
+for f in hooks.json hooks.codex.json; do
+  check "status: ${f} matches every role bare and plugin-prefixed" "" \
+    "$(jq -r '.hooks.SubagentStop[].matcher' "${HOOKS_DIR}/${f}" | tr '|' '\n' | sort > "${WORKDIR}/matcher.txt"
+       for a in "${HOOKS_DIR}"/../agents/*.md; do r=$(basename "${a}" .md); printf '%s\nagents-core:%s\n' "${r}" "${r}"; done | sort | comm -3 - "${WORKDIR}/matcher.txt" | tr -d '\t' | tr '\n' ' ')"
+done
 
 # Report save: a valid `Report: <path>` after the status line gets the whole reply, byte for byte.
 RPT_REPO="${WORKDIR}/rpt repo"
@@ -930,6 +940,59 @@ check "report: a corrected reply on the second stop passes" "exit=0" \
 check "report: a corrected reply on the second stop is written" "yes" \
   "$([ -f "${RPT_DIR}/fixed.md" ] && echo yes || echo no)"
 rm -f "${RPT_DIR}/fixed.md"
+
+# Short reply: with an agent id, a saved long reply is sent back once for a short form; the marker is per agent.
+SR_GUARD="${WORKDIR}/sr-guard"
+SR_LONG=$'## Status: DONE\n## Verdict: PASS\nReport: docs/_plans/_runs/x/phase-1/long.md\n'"$(head -c 3000 /dev/zero | tr '\0' 'a')"$'\n'
+# sr_hook <message> <agent_id|""> [stop_hook_active] [session_id]: prints "exit=<code>"; stderr in SR_ERR
+sr_hook() {
+  SR_ERR=$(jq -n --arg m "$1" --arg c "${RPT_REPO}" --arg i "$2" --argjson a "${3:-false}" --arg s "${4:-}" \
+    '{agent_type: "reviewer", last_assistant_message: $m, cwd: $c, stop_hook_active: $a, session_id: $s}
+     + (if $i == "" then {} else {agent_id: $i} end)' \
+    | AGENTS_RUN_GUARD_DIR="${SR_GUARD}" "${BASH_BIN}" "${STATUS_HOOK}" 2>&1 >/dev/null; echo "exit=$?")
+  SR_RC="${SR_ERR##*exit=}"; SR_ERR="${SR_ERR%exit=*}"; echo "exit=${SR_RC}"
+}
+SR_RES=$(sr_hook "${SR_LONG}" ag0)  # subshell: SR_ERR is lost, the exit code is what this one checks
+check "short: a saved long reply is sent back for the short form" "exit=2" "${SR_RES}"
+rm -f "${RPT_DIR}/long.md" "${SR_GUARD}/subagent-saved/ag0"
+sr_hook "${SR_LONG}" ag1 >/dev/null  # no subshell: SR_ERR keeps the send-back text
+check "short: the send-back names the file and the Saved: line" "1:1" \
+  "$(grep -c 'saved to docs/_plans/_runs/x/phase-1/long.md' <<<"${SR_ERR}"):$(grep -c 'Saved: docs/_plans/_runs/x/phase-1/long.md' <<<"${SR_ERR}")"
+check "short: the file holds the whole first reply" "same" \
+  "$(cmp -s <(printf '%s' "${SR_LONG}") "${RPT_DIR}/long.md" && echo same || echo differs)"
+SHORT_REPLY=$'## Status: DONE\n## Verdict: PASS\nSaved: docs/_plans/_runs/x/phase-1/long.md'
+check "short: the second stop passes the short reply" "exit=0" "$(sr_hook "${SHORT_REPLY}" ag1 true)"
+check "short: the short reply is not saved" "long.md" "$(ls "${RPT_DIR}")"
+check "short: the marker is gone after the second stop" "" "$(ls "${SR_GUARD}/subagent-saved")"
+rm -f "${RPT_DIR}/long.md"
+check "short: no agent id keeps the full reply (exit 0, saved)" "exit=0:yes" \
+  "$(sr_hook "${SR_LONG}" ""):$([ -f "${RPT_DIR}/long.md" ] && echo yes || echo no)"
+rm -f "${RPT_DIR}/long.md"
+check "short: a corrected reply (stop_hook_active) is saved and passes whole" "exit=0:yes" \
+  "$(sr_hook "${SR_LONG}" ag2 true):$([ -f "${RPT_DIR}/long.md" ] && echo yes || echo no)"
+rm -f "${RPT_DIR}/long.md"
+check "short: a refused path never asks for the short form" "exit=0" \
+  "$(sr_hook "${SR_LONG/x\/phase-1\/long.md/x\/..\/long.md}" ag3)"
+printf 'keep' > "${RPT_DIR}/long.md"
+check "short: an existing file (no save) never asks for the short form" "exit=0" "$(sr_hook "${SR_LONG}" ag4)"
+rm -f "${RPT_DIR}/long.md"
+check "short: a reply of 1200 characters or less is not asked again" "exit=0" \
+  "$(sr_hook $'## Status: DONE\nReport: docs/_plans/_runs/x/phase-1/long.md' ag5)"
+rm -f "${RPT_DIR}/long.md"
+check "short: no status line still gets the correction turn" "exit=2" "$(sr_hook "no block" ag6)"
+check "short: no status line on the second stop is allowed" "exit=0" "$(sr_hook "no block" ag6 true)"
+
+# Path roots come from the armed run's state.md (code_repo), never from the reply.
+SR_LONG_Z="${SR_LONG//_runs\/x\//_runs/z/}"; SR_CODE="${WORKDIR}/sr-code"; SR_HOME="${WORKDIR}/sr-home"
+mkdir -p "${SR_CODE}/docs/_plans/_runs/z/phase-1" "${SR_HOME}/docs/tasks_manager/_runs/SR-1" "${SR_GUARD}"
+printf 'code_repo: ../sr-code  # the code checkout\n| 1 | pending |\n' > "${SR_HOME}/docs/tasks_manager/_runs/SR-1/state.md"
+printf 'task\t%s\tSR-1\n' "${SR_HOME}" > "${SR_GUARD}/sr-sess"
+check "roots: a path in the armed state's code_repo is saved" "exit=2:yes" \
+  "$(sr_hook "${SR_LONG_Z}" ag7 false sr-sess):$([ -f "${SR_CODE}/docs/_plans/_runs/z/phase-1/long.md" ] && echo yes || echo no)"
+rm -f "${SR_CODE}/docs/_plans/_runs/z/phase-1/long.md"
+sr_hook "${SR_LONG_Z}" ag8 false other-sess >/dev/null
+check "roots: an unarmed session cannot reach the code_repo" "no" \
+  "$([ -f "${SR_CODE}/docs/_plans/_runs/z/phase-1/long.md" ] && echo yes || echo no)"
 
 # ---------------------------------------------------------------------------
 # run-guard.sh
@@ -982,20 +1045,23 @@ for cmd in 'at sup status' 'at sup status --profile p1 --json' 'at sup queue --a
   'at sup ask --task T-1 "extend the cap, findings shrink"' 'at' 'at sup ask --question "Use A (or B)?"' \
   "at notify 'done; phase 2 next'" "at task objective extend T-1 --reason 'cost under \$5 & converging'" $'at\ttask status T-1' \
   'at lease list' 'at lease take db --ttl 5' 'at task run-state check T-1' 'at task' 'at peer status' \
-  'at sup ask "may the task run now?"' 'at update --check'; do
+  'at sup ask "may the task run now?"' 'at update --check' 'at task phase start T-1 1' 'at task phase package T-1 1 --fix 2' 'at task phase verdicts T-1 1' \
+  'at task phase start T-1 1 --fence src --note "run --check later"' 'at task phase commit T-1 1 --type feat --summary "Add the --check flag" --why "one; two"'; do
   run_case "coordinator: parent runs at itself: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
 done
 for cmd in 'at sup status; rm -rf x' $'at sup status\nrm -rf x' 'at sup status > f' 'at sup status $(x)' 'at sup status | sh' \
   'at sup status && git push' 'at sup status `x`' 'atx status' 'git status' 'bash -c "at sup status"' \
-  'at lease run db -- rm -rf build' 'at task run T-1 --driver-cmd /tmp/x' 'at sup ask "x $(rm x)"' 'at sup ask "a" ; rm x' \
+  'at lease run db -- rm -rf build' 'at job run --name x -- sh -c "rm x"' "at job 'run' --name x -- id" 'at task run T-1 --driver-cmd /tmp/x' 'at sup ask "x $(rm x)"' 'at sup ask "a" ; rm x' \
   "at x 'a' | sh" "at x 'unbalanced" 'at task run T-1' "at task run T-1 --check 'rm -rf x'" 'at task run T-1 --chec x' \
   "at 'lease' run db -- rm -rf build" "at lease 'run' db -- rm -rf build" 'at "task" run T-1' "at task 'run' T-1" \
-  'at lease -- run db' 'at task -- run T-1' 'at task --x run T-1' $'at\tlease\trun db -- x' 'at -h' "at 'x'"; do
+  'at lease -- run db' 'at task -- run T-1' 'at task --x run T-1' \
+  "at task phase start T-1 1 --check 'rm -rf x'" 'at task phase commit T-1 1 --type feat --summary S --check x' 'at task phase commit T-1 1 --type feat --summary S --chec x' \
+  'at task phase start T-1 1 --check=x' "at task 'phase' start T-1 1 --check x" $'at task phase\tstart T-1 1 --check x' $'at\tlease\trun db -- x' 'at -h' "at 'x'"; do
   run_case "coordinator: parent cannot run: ${cmd//$'\n'/\\n}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
 done
 # Each top-level `at` verb was read for "runs command text the caller supplies". Only `lease run` and `task run` do
 # (refused above); the rest start fixed programs or none. A new verb fails here until it is read and listed.
-cl_verbs='addon bootstrap design dispatch doctor explore grant init lease ledger migrate models notify peer pr repos-check reserve review-policy run-guard seed-path sup task update version'
+cl_verbs='addon bootstrap design dispatch doctor explore grant init job lease ledger migrate models notify peer pr repos-check reserve review-policy run-guard seed-path sup task update version wait'
 check "coordinator: every at verb is classified for the coordinator fence" "${cl_verbs}" \
   "$("${CL_AT}" -h | tr -d ' \n' | grep -o '{[^}]*}' | head -n 1 | tr -d '{}' | tr ',' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
 mkdir -p "${WORKDIR}/harness/tasks"; : > "${WORKDIR}/harness/tasks/b1x2.output"

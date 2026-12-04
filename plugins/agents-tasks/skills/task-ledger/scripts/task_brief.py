@@ -7,7 +7,9 @@ Vendored under the `task-ledger` skill; invoked via `at task brief <TASK-ID> --p
   brief      extract one phase of a task file into a self-contained brief for an implementer
              subagent: docs/tasks_manager/_runs/<TASK-ID>/phase-N/brief.md
   run-state  init  — write the resume map docs/tasks_manager/_runs/<TASK-ID>/state.md
-             check — validate a state.md the orchestrator has been editing by hand
+             check — validate a state.md
+             set   — set a phase row's status and fields; show — one-screen view (task_state.py)
+  log, tick  append an execution-log line to the task file; tick a phase's or the acceptance boxes (task_state.py)
   waves      `at task waves <TASK-ID>`: start waves, merge order and the `Execution:` line (task_waves.py)
 
 Phase N is the Nth `#### ` heading in the task file — the same counting rule `sync_todo_ledgers.py`
@@ -484,6 +486,9 @@ def cmd_brief(args: argparse.Namespace, root: Path) -> int:
 
 
 def cmd_run_state(args: argparse.Namespace, root: Path) -> int:
+    if args.action in ("set", "show"):
+        import task_state  # next to this file
+        return (task_state.cmd_set if args.action == "set" else task_state.cmd_show)(args, root)
     task = load_task(root, args.task_id)
     state = root / RUNS_DIR / task.taskid / "state.md"
     if args.action == "init":
@@ -502,6 +507,16 @@ def cmd_run_state(args: argparse.Namespace, root: Path) -> int:
         return 1
     print(f"OK run state valid ({len(task.phases)} phase(s))")
     return 0
+
+
+def cmd_log(args: argparse.Namespace, root: Path) -> int:
+    import task_state
+    return task_state.cmd_log(args, root)
+
+
+def cmd_tick(args: argparse.Namespace, root: Path) -> int:
+    import task_state
+    return task_state.cmd_tick(args, root)
 
 
 def cmd_waves(args: argparse.Namespace, root: Path) -> int:
@@ -534,8 +549,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_restore.add_argument("task_id")
     p_restore.set_defaults(func=cmd_restore)
 
-    p_state = sub.add_parser("run-state", help="init | check the _runs/<ID>/state.md resume map")
-    p_state.add_argument("action", choices=("init", "check"))
+    p_state = sub.add_parser("run-state", help="init | check | set | show the _runs/<ID>/state.md resume map")
+    p_state.add_argument("action", choices=("init", "check", "set", "show"))
     p_state.add_argument("task_id")
     p_state.add_argument("--base", default="unknown", help="base git revision (init)")
     p_state.add_argument("--branch", default="unknown", help="branch name (init)")
@@ -547,7 +562,27 @@ def build_parser() -> argparse.ArgumentParser:
                          "final-review-peer.md when the code checkout requires a peer (check)")
     p_state.add_argument("--runtime", choices=RUNTIMES, default="inline", help="dispatch runtime (init)")
     p_state.add_argument("--force", action="store_true", help="overwrite an existing state.md (init)")
+    p_state.add_argument("--phase", type=int, help="the phase row to edit (set)")
+    for name in ("status", "attempt", "spec", "quality", "security", "open", "commit", "agent"):
+        p_state.add_argument(f"--{name}", help=f"new value of the row's {name} cell (set)")
+    p_state.add_argument("--verdict", help="PASS | FAIL | n/a | —: sets Spec and Quality together (set)")
+    p_state.add_argument("--current-phase", type=int, help="new current_phase (set)")
+    p_state.add_argument("--note", help="append a `Note:` line (set)")
+    p_state.add_argument("--line", action="append", help="append a ledger line, e.g. `Ruling: ...` (set; repeatable)")
     p_state.set_defaults(func=cmd_run_state)
+
+    p_log = sub.add_parser("log", help="append a stamped line to the task file's execution log")
+    p_log.add_argument("task_id")
+    p_log.add_argument("text", nargs="+")
+    p_log.set_defaults(func=cmd_log)
+
+    p_tick = sub.add_parser("tick", help="tick a phase's boxes (--phase N) or the acceptance criteria (--acceptance)")
+    p_tick.add_argument("task_id")
+    p_tick.add_argument("--phase", type=int)
+    p_tick.add_argument("--acceptance", action="store_true")
+    p_tick.add_argument("--criterion", type=int, help="tick only box K (1-based) of that scope")
+    p_tick.add_argument("--note", help="text for the execution-log line")
+    p_tick.set_defaults(func=cmd_tick)
     from maintenance_check import cmd_wait
     waiter = sub.add_parser("wait-check", help="observe one committed scripted translation or documentation check result")
     waiter.add_argument("task_file", help="repository-relative task file at the pinned base")

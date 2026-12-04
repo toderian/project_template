@@ -21,8 +21,8 @@ their evidence, decides within the owner's grant and reports status. Pure questi
 
 The steps below assign repository actions to workers, with one exception: the coordinator runs `at` itself,
 one plain command per call (no `;`, `|`, `&`, `$`, backtick, `<`, `>`, parenthesis, backslash or newline).
-Where a step has the execution worker run only an `at` command, you may run it, except `at lease run` and
-`at task run`: they run a command the caller writes. Git, file reads and edits, tests and commits stay with workers. An `implementer` edits and runs scoped checks. An `execution-worker`
+Where a step has the execution worker run only an `at` command, you may run it, except `at lease run`,
+`at task run` and `at job run`: they run a command the caller writes. Git, file reads and edits, tests and commits stay with workers. An `implementer` edits and runs scoped checks. An `execution-worker`
 inspects the checkout, prepares briefs and diffs, persists reports, runs checks, updates state and performs
 authorized commits, integration and closeout. Give it one bounded assignment and one writable checkout at a
 time. Reviewers return their reports. Only the orchestrator dispatches another role. When an execution worker
@@ -190,7 +190,8 @@ release; merges go only through `at pr merge <PR-URL> --task <ID>`, and a refuse
    at task run-state init <TASK-ID> --base <rev> --branch <branch> --work-mode <mode> --autonomy <L?> --runtime <claude|codex>
    ```
 
-   then add `mode:` and `mode_reason:` to its frontmatter. When the code diff lives in another checkout
+   then add `mode:` and `mode_reason:` to its frontmatter. Update rows afterwards with
+   `at task run-state set <TASK-ID> --phase N --status <S>`, not by hand. When the code diff lives in another checkout
    than the one holding `_runs/` (the task's `Repos` row, paths in `.local/repos.map`), add
    `--code-repo <path>` to `init` (or `code_repo:` to the frontmatter): step 7 and the peer gate use it.
    With `--code-repo`, `--branch` is the code checkout's branch. Without `agents-tasks`, write `state.md`
@@ -313,8 +314,9 @@ phase: finish the current one, write the `Note: handoff:` line and end on `Run: 
    concurrently up to each resource's limit, write `Schedule: <steps, wall time each, total>` to
    `state.md`, tell the owner the total, and re-estimate when a step runs 30% over. A resource another
    session may use is taken with `at lease run <resource> --ttl <estimate × 1.5, minutes> -- <command>`.
-   Exit 3 means held: retry only on 3, in the background (`while :; do at lease run …; rc=$?;
-   [ "$rc" -ne 3 ] && break; sleep 60; done`, then read `$rc`), never by messaging the holder. Tick
+   Exit 3 means held: retry only on 3, as a job (`at job run --name <resource>-lease -- sh -c 'while :; do at lease run …;
+   rc=$?; [ "$rc" -ne 3 ] && exit "$rc"; sleep 60; done'`, then `at job wait <resource>-lease`, again on exit 124),
+   never by messaging the holder. Tick
    the phase checkboxes, update `Updated` and `Last executed`, append a ≤ 10-line execution-log entry
    (what changed, verdicts, rulings, the `Total:`/`Flagged:` lines of `size.md`,
    `see docs/tasks_manager/_runs/<TASK-ID>/phase-N/`). Add any interface later phases depend on as an

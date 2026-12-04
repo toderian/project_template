@@ -58,7 +58,9 @@ report body it opens or copies, a diff, or a test log (a reply that is the full 
 
 - The dispatch prompt names the brief file to read and the report file as `Report: <path>`. The reply
   *is* the report, its status block ends with that `Report:` line, and the `SubagentStop` hook saves it
-  there (`agents-core:execute-plan` references/briefs.md); the parent never retypes it.
+  there (`agents-core:execute-plan` references/briefs.md); the parent never retypes it. When the hook
+  confirms the save and asks for the short form, reply again with at most 12 lines (status, verdict,
+  counts, blocking finding titles) ending `Saved: <path>`; never a second `Report:` line.
 - The parent passes paths forward (brief, diff package, prior report), not contents. A reviewer reads
   the diff file; it does not receive the implementer's report pasted into its prompt.
 - A run that spans phases records its state in a file the execution worker maintains (see `agents-core:execute-plan`,
@@ -82,13 +84,15 @@ Do not assume the subagent inherits any context from the parent session. The bri
 A subagent that has to wait a long time for a job (a lab run, a matrix, a full suite) burns its
 whole context on every poll, and its context only grows. So the parent coordinates completion:
 
-- A subagent starts the job detached, with its log path and end line, and returns at once with
+- A subagent starts the job detached (`at job run --name N -- <cmd>`; the parent waits with `at job wait N`,
+  Bash `timeout: 600000`), with its log path and end line, and returns at once with
   `BLOCKED` and `Blocking on: job <name>, log <path>, done when <line>`.
 - The execution worker arranges one completion notification. The parent waits on that notification and
   dispatches a fresh subagent with a small brief to read the result and take the next step.
 - A step that needs several jobs gets one subagent per job result, not one subagent for the whole
   step. Brief it with paths, never with the history of earlier steps.
-- The parent waits once, with the longest timeout the harness allows, and never polls a running job:
+- The parent waits once (a subagent: the longest timeout the harness allows; a job: `at job wait`, which ends
+  itself at 540 s, so wait again on exit 124) and never polls a running job:
   `agents-core:execute-plan` references/context-budget.md §"Waiting and status reads".
 
 ## Research dispatch

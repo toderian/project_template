@@ -9,7 +9,7 @@ Subcommands:
   ledger       wrapper: `sync` | `check` (both include the design trees) | `rotate-log <TASK_ID>|--all`
   design       wrapper: `sync` | `check` the design trees under docs/resources/<area>/design/
   explore      wrapper: exploratory-test ledger (`build` | `next` | `record`) and findings (`fingerprint` | `known`)
-  task         `brief <TASK_ID> --phase N` | `run-state init|check <TASK_ID>` | `run <TASK_ID>` (scripted execute-plan) | `size <TASK_ID> --phase N|--final` | `report <TASK_ID>... [--since REV]` | `status [<ID>...]` (open runs, one line each)
+  task         `brief <TASK_ID> --phase N` | `run-state init|check|show|set <TASK_ID>` | `log <TASK_ID> TEXT` | `tick <TASK_ID> --phase N|--acceptance` | `phase start|package|verdicts|commit <TASK_ID> N` (one `run` phase, a step per command) | `run <TASK_ID>` (scripted execute-plan) | `size <TASK_ID> --phase N|--final` | `report <TASK_ID>... [--since REV]` | `status [<ID>...]` (open runs, one line each)
   run-guard    `arm [--watch ...] <TASK_ID|state.md>...` | `status` | `disarm` | `watch`: keep this session from ending a
                turn mid-run; `--watch` adds a detached watchdog that restarts the session if its process dies;
                `context --transcript F`: exit 1 (context on stdout) when an armed, unsupervised run is past its budget
@@ -17,6 +17,8 @@ Subcommands:
                `status --task ID`: the run's merge gate (hub PRs merge, code PRs need an owner merge grant), stacking
   notify       `<title> [--event KEY --session ID]`: send title + stdin body through the owner's notify command
   lease        `take <res> --ttl MIN [--for ID] [--restore]` | `release` | `list [--json]` | `clear <res> --restored` | `run <res> -- CMD`: host-wide single-holder leases
+  job          `run --name N [--wait] -- CMD` | `wait N` | `list` | `stop N`: named detached jobs; one blocking wait (540 s, exit 124 = wait again)
+  wait         `--file F --match RE [--fail RE]`: block until a line of a job log or run-folder file matches
   sup          `worktree|land|ready <TASK_ID>` and the supervisor commands (`at sup --help`): one worktree per task, a squash
                landing on the default branch, the readiness check, packs, workers, questions, the watcher
   models       `show` | `resolve <role> [--provider P] [--variant V]`: the provider, model and effort a role runs on
@@ -1504,9 +1506,19 @@ def cmd_lease(args: argparse.Namespace) -> int:
     return lease.main(list(args.rest))
 
 
+def cmd_job(args: argparse.Namespace) -> int:
+    import job  # lib/job.py, next to this file
+    return job.main(list(args.rest))
+
+
+def cmd_wait(args: argparse.Namespace) -> int:
+    import job
+    return job.wait_file(args.file, args.match, args.fail, args.timeout)
+
+
 def cmd_task(args: argparse.Namespace) -> int:
     if not args.rest:
-        die("usage: at task brief <TASK_ID> --phase N | at task restore <TASK_ID> | at task run-state init|check <TASK_ID> | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final | at task status [<ID>...]", code=2)
+        die("usage: at task brief <TASK_ID> --phase N | at task restore <TASK_ID> | at task run-state init|check|show|set <TASK_ID> | at task log <TASK_ID> TEXT | at task tick <TASK_ID> --phase N|--acceptance | at task phase start|package|verdicts|commit <TASK_ID> N | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final | at task status [<ID>...]", code=2)
     if args.rest[0] == "native-usage":
         import task_native_usage
         return task_native_usage.main(args.rest[1:], repo_root())
@@ -1517,6 +1529,10 @@ def cmd_task(args: argparse.Namespace) -> int:
         import task_run  # lib/task_run.py, next to this file
         scripts = tasks_root() / "skills" / "task-ledger" / "scripts"
         return task_run.main(list(args.rest[1:]), repo_root(), core_root(), scripts)
+    if args.rest[0] == "phase":
+        import task_phase  # lib/task_phase.py: one phase of `at task run`, a step per command; needs agents-tasks
+        scripts = tasks_root() / "skills" / "task-ledger" / "scripts"
+        return task_phase.main(list(args.rest[1:]), repo_root(), core_root(), scripts)
     if args.rest[0] == "size":
         import task_size  # lib/task_size.py, next to this file
         return task_size.main(list(args.rest[1:]), repo_root())
@@ -2152,7 +2168,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_reserve.add_argument("rest", nargs=argparse.REMAINDER)
     p_reserve.set_defaults(func=cmd_reserve)
 
-    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | wait-check <TASK_FILE> | restore <TASK_ID> | handoff --task ID PATH | run-state init|check <TASK_ID> | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...]")
+    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | wait-check <TASK_FILE> | restore <TASK_ID> | handoff --task ID PATH | run-state init|check|show|set <TASK_ID> | log <TASK_ID> TEXT | tick <TASK_ID> --phase N|--acceptance | phase start|package|verdicts|commit <TASK_ID> N | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...]")
     p_task.add_argument("rest", nargs=argparse.REMAINDER)
     p_task.set_defaults(func=cmd_task)
 
@@ -2164,6 +2180,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_lease = sub.add_parser("lease", help="take|release|list|clear|run: host-wide single-holder leases on shared resources")
     p_lease.add_argument("rest", nargs=argparse.REMAINDER)
     p_lease.set_defaults(func=cmd_lease)
+
+    p_job = sub.add_parser("job", help="run --name N [--wait] -- CMD | wait N | list | stop N: named detached jobs, one blocking wait")
+    p_job.add_argument("rest", nargs=argparse.REMAINDER)
+    p_job.set_defaults(func=cmd_job)
+
+    p_wait = sub.add_parser("wait", help="--file F --match RE [--fail RE] [--timeout S]: block until a line of a job log or run-folder file matches")
+    import job
+    job.add_wait_args(p_wait)
+    p_wait.set_defaults(func=cmd_wait)
 
     import sup  # lib/sup.py: `at sup …`, the supervisor commands
     sup.add_parser(sub)

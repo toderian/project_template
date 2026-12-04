@@ -10,6 +10,8 @@ tools:
   - Bash
   - Edit
   - Write
+disallowedTools:
+  - mcp__*
 ---
 
 # Execution worker

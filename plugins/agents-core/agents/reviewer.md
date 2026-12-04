@@ -12,6 +12,7 @@ disallowedTools:
   - PowerShell
   - Edit
   - Write
+  - mcp__*
 ---
 
 # Reviewer

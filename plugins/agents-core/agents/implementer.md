@@ -10,6 +10,8 @@ tools:
   - Bash
   - Glob
   - Grep
+disallowedTools:
+  - mcp__*
 ---
 
 # Implementer

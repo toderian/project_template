@@ -29,17 +29,19 @@ case "${tool}" in
     # the characters that chain, substitute or redirect, so nothing else rides along. Quoted text may hold spaces.
     cmd=$(jq -er '.tool_input.command | strings' <<< "${input}") || cmd=""
     # Quoted text is taken out before the check (single quotes whole; double quotes with no $, ` or backslash), so a
-    # question or a reason may hold punctuation. `at lease run -- <cmd>` and `at task run` (`--check <cmd>`,
+    # question or a reason may hold punctuation. `at lease run -- <cmd>`, `at job run -- <cmd>` and `at task run` (`--check <cmd>`,
     # `--driver-cmd`) run command text the caller supplies, so they stay with a worker. The verb is read from plain
-    # words only: the word after `at`, and the word after `lease` or `task`, may not be quoted or start with a dash
-    # (`at 'lease' run`, `at task -- run`).
+    # words only: the word after `at`, and the word after `lease`, `task` or `job`, may not be quoted or start with a dash
+    # (`at 'lease' run`, `at task -- run`). `at task phase start|commit` takes `--check <cmd>` too: the coordinator may
+    # run them only without it (the checks then come from the task file), so any word starting `--c` after `phase` is refused.
     bare=$(sed -E "s/'[^']*'/Q/g; s/\"[^\"\$\`\\\\]*\"/Q/g" <<< "${cmd}")
     at_cmd="^[[:blank:]]*at([[:blank:]]+[a-z][a-z-]*([[:blank:]]+[^;|&\$\`<>()\\\\'\"]+)?)?[[:blank:]]*\$"
-    runs_other='^[[:blank:]]*at[[:blank:]]+(lease|task)[[:blank:]]+(run([[:blank:]]|$)|[^a-z])'
-    if [[ "${cmd}" != *$'\n'* && "${bare}" =~ ${at_cmd} && ! "${bare}" =~ ${runs_other} ]]; then
+    runs_other='^[[:blank:]]*at[[:blank:]]+(lease|task|job)[[:blank:]]+(run([[:blank:]]|$)|[^a-z])'
+    phase_check='^[[:blank:]]*at[[:blank:]]+task[[:blank:]]+phase[[:blank:]].*--c'
+    if [[ "${cmd}" != *$'\n'* && "${bare}" =~ ${at_cmd} && ! "${bare}" =~ ${runs_other} && ! "${bare}" =~ ${phase_check} ]]; then
       exit 0
     fi
-    echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) or newline outside quotes; the verb unquoted; not \`at lease run\` or \`at task run\`). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2
+    echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) or newline outside quotes; the verb unquoted; not \`at lease run\`, \`at task run\`, \`at job run\` or \`at task phase\` with \`--check\`). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2
     exit 2 ;;
   Read)
     # A coordinator can consult the installed plugin's own skill instructions, and a background task's output file

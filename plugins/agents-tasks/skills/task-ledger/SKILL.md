@@ -88,7 +88,9 @@ split".
   related tests, specification, design, and spec-ref paths — never the execution log or other phases)
   to `docs/tasks_manager/_runs/<TASK-ID>/phase-N/brief.md` as the sole context for an implementer
   subagent; `run-state init` writes the `_runs/<TASK-ID>/state.md` resume map with one row per phase
-  and `run-state check` validates it (status vocabulary, row count, commit SHAs). Used by
+  and `run-state check` validates it (status vocabulary, row count, commit SHAs). `run-state set|show`
+  edit and print it, `at task log <TASK-ID> TEXT` appends an execution-log entry and `at task tick
+  <TASK-ID> --phase N|--acceptance [--criterion K]` ticks boxes, each refusing a missing row or box. Used by
   `agents-core:execute-plan`; the run directory is removed by `agents-tasks:complete-task`.
   `at task run <TASK-ID>` (shipped with agents-core) drives that skill's loop from a shell with one
   `claude -p` / `codex exec` process per dispatch, and `at task size <TASK-ID> --phase N [--fix R]

@@ -43,7 +43,11 @@ docs/tasks_manager/_runs/<TASK-ID>/
 
 ## `state.md` format
 
-Written by `at task run-state init`, validated by `at task run-state check`, edited by hand between:
+Written by `at task run-state init`, edited with `at task run-state set <TASK-ID> --phase N --status S [--commit SHA]
+[--verdict V] [--note TEXT] [--line 'Ruling: ...']` (refuses a missing row or a value the check would reject), read
+with `at task run-state show <TASK-ID>` and validated by `at task run-state check`. Task-file edits:
+`at task log <TASK-ID> TEXT` appends an execution-log entry; `at task tick <TASK-ID> --phase N|--acceptance
+[--criterion K]` ticks boxes. The format:
 
 ```markdown
 ---

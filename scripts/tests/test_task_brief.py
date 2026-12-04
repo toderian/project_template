@@ -33,6 +33,13 @@ class Brief(unittest.TestCase):
         self.assertIn("its status block ends with\n  that `Report:` line, and the stop hook saves it", b)
         self.assertNotIn("Write the full report to the report path above", b)
         self.assertIn("- `docs/resources/demo/contracts/widget.md`", b)
+    def test_brief_carries_the_phase_tests_examples_and_risk_lines(self):
+        tmp = fresh(); f = tmp / "docs/tasks_manager/_todos/TST-003-F_brief-source.md"
+        f.write_text(f.read_text().replace("#### Phase 2: Implementation\n", "#### Phase 2: Implementation\n\nTests: a -> b\nExamples: x -> `y`\nRisk: risky: z\n"))
+        b = run(tmp, "brief", "TST-003", "--phase", "2", "--out", "-").stdout
+        for line in ("Tests: a -> b", "Examples: x -> `y`", "Risk: risky: z"):
+            self.assertIn(line, b)
+        self.assertNotIn("Risk: risky", run(tmp, "brief", "TST-003", "--phase", "1", "--out", "-").stdout)
     def test_brief_writes_default_path_and_refuses_overwrite(self):
         tmp = fresh(); p = run(tmp, "brief", "TST-003", "--phase", "1"); self.assertEqual(p.returncode, 0, p.stderr)
         out = tmp / "docs/tasks_manager/_runs/TST-003/phase-1/brief.md"; self.assertTrue(out.exists())

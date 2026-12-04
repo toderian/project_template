@@ -25,6 +25,7 @@ import tempfile
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -109,6 +110,35 @@ def last_output_line(proc: subprocess.CompletedProcess) -> str:
     return ((proc.stderr or proc.stdout).strip().splitlines() or ["no output"])[-1][:300]
 
 
+def objective_files(repo: Path, objective_repo: Path, taskid: str) -> list[Path]:
+    """The task's objective record and its pointer: driver files, never part of a reviewed diff."""
+    record = repo / task_objective.locate(objective_repo, taskid)[0].relative_to(objective_repo)
+    return list(dict.fromkeys([record, task_objective.store(repo) / f"{taskid}.json"]))
+
+
+def stage_tree(repo: Path, objective_paths: list[Path], runs_rel: str, reports_rel: str, task_rel: str = ""):
+    """Stage everything outside the driver's files (`task_rel` too, in a lane); returns the `git add` and
+    `git write-tree` results. The index is left staged: the tree-changed-since-review check reads it."""
+    keep_out = [f":(exclude){p.relative_to(repo)}" for p in objective_paths]
+    keep_out.extend([f":(exclude){runs_rel}", f":(exclude){reports_rel}"])
+    if task_rel:
+        keep_out.append(f":(exclude){task_rel}")
+    return sh(["git", "add", "-A", "--", ".", *keep_out], repo), sh(["git", "write-tree"], repo)
+
+
+def tree_patch(repo: Path, tree: str, left: str, runs_rel: str, objective_rel: Path, run_base: str | None = None):
+    """The review evidence of a staged `tree`: (binary patch from `left`, changed paths, fell back to `run_base`).
+    With `run_base` and an empty patch, the patch is the whole run's diff instead (a phase that changed nothing)."""
+    diff_args = ["--", ".", f":(exclude){runs_rel}", f":(exclude){objective_rel}"]
+    diff = sh(["git", "diff", "--binary", left, tree, *diff_args], repo).stdout
+    fell_back = bool(run_base) and not diff.strip()
+    if fell_back:
+        diff = (f"# No changes since BASE {left}; reviewing phase criteria against prior work.\n" +
+                sh(["git", "diff", run_base, tree, *diff_args], repo).stdout)
+    paths = sh(["git", "diff", "--name-only", "-z", left, tree, *diff_args], repo).stdout.split("\0")
+    return diff, paths, fell_back
+
+
 def card_body(core_root: Path, role: str) -> str:
     text = (core_root / "agents" / f"{role}.md").read_text(encoding="utf-8")
     if text.startswith("---"):
@@ -130,8 +160,7 @@ def card_body(core_root: Path, role: str) -> str:
 # satisfies a review gate (peer.GATE_CLIS). The synced `implementer` and `reviewer` agents carry the role cards.
 GLM_CLI = "oc-glm"
 GLM_PROVIDER = "zai-coding-plan"
-# simplicity: one default worker model; revisit when lib/model_policy.py names the repo's GLM model.
-GLM_MODEL = "glm-5.3"
+GLM_MODEL = "glm-5.3"  # fallback only: the model comes from model-policy.json (tiers.glm), overridable per repo
 GLM_COOLDOWN_SECONDS = 3600  # Z.ai plan windows are hours long; one hour keeps a run off a spent quota
 GLM_KEY_ENV = ("ZHIPU_API_KEY", "ZAI_API_KEY", "Z_AI_API_KEY")  # never handed to a GLM session's tools
 GLM_QUOTA_HINTS = ("rate limit", "quota", "429", "usage limit", "too many requests")
@@ -272,7 +301,7 @@ class Harness:
             self.cyber = model_policy.codex_cyber(policy=policy) if name == "codex" else None
         self.effort, self.strong_effort = effort, strong_effort or effort
         if name == GLM_CLI:
-            model = model or GLM_MODEL
+            model = model or model_policy.resolve("implementer", "glm", policy=model_policy.load(repo))["model"] or GLM_MODEL
         self.model, self.strong = model, strong or model
         self.driver_cmd = driver_cmd
         self.log = log
@@ -794,6 +823,33 @@ def tick_acceptance(task_path: Path, entry: str) -> None:
 
 # ---- the loop --------------------------------------------------------------------
 
+@dataclass
+class PhaseCtx:
+    """What one phase hands from step to step (the step table sits above `Runner.phase_precheck`)."""
+    n: int
+    pdir: Path | None = None
+    checkpoint_path: Path | None = None
+    gate: dict = field(default_factory=dict)
+    gate_name: str = ""
+    initial_policy: dict = field(default_factory=dict)
+    limit: int = 0
+    cap: int = 0
+    changed_candidate: bool = False
+    base: str = ""
+    dispatch_head: str = ""
+    session: str | None = None
+    verdicts: dict = field(default_factory=dict)
+    decision: str = ""
+    checks: list = field(default_factory=list)
+    summary: str = ""
+    size: str = ""
+    record_checks: bool = False
+    entry: str = ""
+    kind: str = "feat"  # commit type, subject text and `Why:` line: `at task phase commit` sets them
+    title: str = ""
+    why: str = ""
+
+
 class Runner:
     def __init__(self, args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts: Path) -> None:
         sys.path.insert(0, str(tasks_scripts))
@@ -1035,8 +1091,7 @@ class Runner:
         return self.repo / task_objective.locate(self.objective_repo, self.task.taskid)[0].relative_to(self.objective_repo)
 
     def objective_paths(self):
-        pointer = task_objective.store(self.repo) / f"{self.task.taskid}.json"
-        return list(dict.fromkeys([self.objective_path(), pointer]))
+        return objective_files(self.repo, self.objective_repo, self.task.taskid)
 
     # -- state
     def open_state(self) -> State:
@@ -1098,14 +1153,10 @@ class Runner:
     def stage_code(self) -> str:
         """Stage the phase's work (everything outside the run directory; in a lane also outside the task file, which
         is the integration checkout's) and return its tree id: what the reviewers see, and what the commit must carry."""
-        keep_out = [f":(exclude){p.relative_to(self.repo)}" for p in self.objective_paths()]
-        keep_out.extend([f":(exclude){self.runs_rel}", f":(exclude){self.reports_rel}"])
-        if self.lane:
-            keep_out.append(f":(exclude){self.task_rel}")
-        staged = self.git("add", "-A", "--", ".", *keep_out)
+        staged, tree = stage_tree(self.repo, self.objective_paths(), self.runs_rel, self.reports_rel,
+                                  self.task_rel if self.lane else "")
         if self.provider_profile and staged.returncode:
             raise RunError(f"could not stage maintenance files: {last_output_line(staged)}")
-        tree = self.git("write-tree")
         if self.provider_profile and tree.returncode:
             raise RunError(f"could not snapshot maintenance files: {last_output_line(tree)}")
         return tree.stdout.strip()
@@ -1139,107 +1190,157 @@ class Runner:
         state.note(f"Note: {status} phase {n}: " + (f"{who}: " if who else "") + why)
 
     def phase(self, state: State, n: int) -> bool:
-        pdir = self.runs / f"phase-{n}"
-        pdir.mkdir(exist_ok=True)
-        checkpoint_path = pdir / "gate.json"
-        gate = task_objective.read_json(checkpoint_path, {})
-        gate_name = f"phase-{n}"
+        c = PhaseCtx(n)
+        for step in (self.phase_precheck, self.phase_dispatch, self.phase_fix_loop,
+                     self.phase_converge, self.phase_package, self.phase_commit):
+            if (done := step(state, c)) is not None:
+                return done
+        raise AssertionError("phase_commit returns a bool")
+
+    # Phase steps. `phase` runs them in order; a step returns None to go on, or the bool `phase` returns. Each step
+    # takes (state, c) and keeps what the next one needs on `c` (PhaseCtx), so a later CLI can call them one at a time.
+    # State each step reads (R) and writes (W). Every step also reads the task file, state.md rows and self.args.
+    #
+    # precheck  gate.json: R all; W a fresh gate (id, base, retries, starting_wave), the stash key deleted, or the
+    #             legacy/exhausted record.
+    #           objective: R allowance (cap, used); reserve one `legacy/<file>` per old findings-*.md, only when
+    #             there is no gate yet.
+    #           policy: R fingerprint, refuses when it differs from gate["policy"] (unless committed).
+    #           stash: `stash apply gate["stash"]` when resuming. legacy waves: imported, or refused.
+    #           lanes: R task_lanes.fence for the policy. provider profile: -.
+    # dispatch  gate.json: R verdicts/reviewed_tree/session (resume); W verdicts, reviewed_tree, session, policy.
+    #           objective: -. policy: W gate["policy"] on the first round. lanes, profile: -.
+    #           Writes phase-N/brief.md and the implementer reply; the changed-evidence rerun reviews once, no reserve.
+    # fix_loop  gate.json: R/W verdicts, reviewed_tree, wave, pending_wave, session, exhausted, stopped_at_cap, blocker.
+    #           objective: reserve one round per fix; exhaust on a repair that changed nothing.
+    #           policy, profile, lanes, stash: -.
+    # converge  gate.json: W exhausted, blocker, open_findings (only when the cap ends the loop).
+    #           objective: exhaust at the cap. lanes: refuses a lane worktree not on its branch. policy, profile: -.
+    # package   gate.json: R followups; W status=accepted, decision, checks, criteria, policy, reviewed_tree, check_proof.
+    #           objective: R blocking_history. policy: W gate["policy"]. provider profile: check_reviewed_content.
+    #           lanes: keeps the ledger entry in self.lane_entry instead of ticking the task file.
+    # commit    gate.json: W via provider-profile ledger sync (generated_ledgers). objective, policy: -.
+    #           profile: sync_ledgers, check_scope. lanes: no bookkeeping, post-phase checks left to the merge.
+
+    def phase_precheck(self, state: State, c: PhaseCtx) -> bool | None:
+        """Step 1, precheck: read gate.json and the allowance, refuse or resume, run baseline checks, write a fresh gate."""
+        n = c.n
+        c.pdir = self.runs / f"phase-{n}"
+        c.pdir.mkdir(exist_ok=True)
+        c.checkpoint_path = c.pdir / "gate.json"
+        c.gate = task_objective.read_json(c.checkpoint_path, {})
+        c.gate_name = f"phase-{n}"
         import task_lanes
-        initial_policy = self.policy(state, "phase", task_lanes.fence(self.task, n))
-        limit = min(self.args.max_rounds, initial_policy["fix_cap"])
-        cap, used = task_objective.allowance(self.objective_repo, self.task.taskid, gate_name, limit)
+        c.initial_policy = self.policy(state, "phase", task_lanes.fence(self.task, n))
+        c.limit = min(self.args.max_rounds, c.initial_policy["fix_cap"])
+        c.cap, used = task_objective.allowance(self.objective_repo, self.task.taskid, c.gate_name, c.limit)
         import review_policy
-        changed_candidate = (gate.get("exhausted") and gate.get("outside_identity")
-                             and review_policy.coverage(initial_policy, self.task.path) != gate["outside_identity"])
-        if gate.get("exhausted") and not changed_candidate and (used >= cap or gate.get("stopped_at_cap", -1) >= cap):
+        c.changed_candidate = (c.gate.get("exhausted") and c.gate.get("outside_identity")
+                             and review_policy.coverage(c.initial_policy, self.task.path) != c.gate["outside_identity"])
+        if c.gate.get("exhausted") and not c.changed_candidate and (used >= c.cap or c.gate.get("stopped_at_cap", -1) >= c.cap):
             if self.unattended:
-                self.park(state, n, *self.cap_question(gate_name, limit, initial_policy))
+                self.park(state, n, *self.cap_question(c.gate_name, c.limit, c.initial_policy))
             else:
                 state.set(n, status="blocked")
             state.save()
-            self.say(f"{gate_name} exhausted ({used}/{cap}); review evidence and authorize a scoped extension if needed")
+            self.say(f"{c.gate_name} exhausted ({used}/{c.cap}); review evidence and authorize a scoped extension if needed")
             return False
-        if not gate and (used or task_objective.is_exhausted(self.objective_repo, self.task.taskid, gate_name)) and used >= cap:
-            self.park(state, n, f"predecessor exhausted the {gate_name} allowance ({used}/{cap}); see objective history")
+        if not c.gate and (used or task_objective.is_exhausted(self.objective_repo, self.task.taskid, c.gate_name)) and used >= c.cap:
+            self.park(state, n, f"predecessor exhausted the {c.gate_name} allowance ({used}/{c.cap}); see objective history")
             state.save()
             return False
-        resuming = bool(gate) and (gate.get("exhausted") or state.row(n)[1] in ("implementing", "fixing", "reviewing"))
-        if resuming and gate.get("stash"):
+        resuming = bool(c.gate) and (c.gate.get("exhausted") or state.row(n)[1] in ("implementing", "fixing", "reviewing"))
+        if resuming and c.gate.get("stash"):
             self.require_clean_tree()
-            applied = self.git("stash", "apply", gate["stash"])
+            applied = self.git("stash", "apply", c.gate["stash"])
             if applied.returncode:
-                raise RunError(f"could not restore work from {gate['stash']}; reconcile its checkout before continuing")
-            del gate["stash"]
-            self.write_record(checkpoint_path, gate)
+                raise RunError(f"could not restore work from {c.gate['stash']}; reconcile its checkout before continuing")
+            del c.gate["stash"]
+            self.write_record(c.checkpoint_path, c.gate)
         if not resuming:
             self.require_clean_tree()
             for cmd in self.args.check:
                 if sh(["bash", "-lc", cmd], self.repo).returncode != 0:
                     raise RunError(f"baseline check failed before phase {n}: {cmd}")
-            retries = gate.get("operational_retries", -1) + 1
+            retries = c.gate.get("operational_retries", -1) + 1
             if retries > 1:
-                raise RunError(f"{gate_name} already retried an operational failure; reconcile checkpoint {checkpoint_path}")
-            for receipt in (pdir / "dispatches").glob("*.json"):
+                raise RunError(f"{c.gate_name} already retried an operational failure; reconcile checkpoint {c.checkpoint_path}")
+            for receipt in (c.pdir / "dispatches").glob("*.json"):
                 event = task_objective.read_json(receipt)
                 if event.get("status") == "reserved":
                     raise RunError(f"indeterminate dispatch {event['id']}; reconcile its saved work before retrying {receipt}")
             # Import an older exhausted row conservatively; its original evidence may predate receipts.
-            old_waves = sorted(pdir.glob("findings-*.md")) if not gate else []
+            old_waves = sorted(c.pdir.glob("findings-*.md")) if not c.gate else []
             for old in old_waves:
-                task_objective.reserve(self.objective_repo, self.task.taskid, gate_name, limit, "legacy/" + old.name)
-            cap, used = task_objective.allowance(self.objective_repo, self.task.taskid, gate_name, limit)
-            if old_waves and used >= cap:
-                self.write_record(checkpoint_path, {"exhausted": True, "legacy": True, "findings": [p.name for p in old_waves]})
-                raise RunError(f"{gate_name} exhausted at {used}/{cap} from legacy findings; reconcile its saved edits")
-            gate = {"base": self.head(), "id": uuid.uuid4().hex, "operational_retries": retries,
+                task_objective.reserve(self.objective_repo, self.task.taskid, c.gate_name, c.limit, "legacy/" + old.name)
+            c.cap, used = task_objective.allowance(self.objective_repo, self.task.taskid, c.gate_name, c.limit)
+            if old_waves and used >= c.cap:
+                self.write_record(c.checkpoint_path, {"exhausted": True, "legacy": True, "findings": [p.name for p in old_waves]})
+                raise RunError(f"{c.gate_name} exhausted at {used}/{c.cap} from legacy findings; reconcile its saved edits")
+            c.gate = {"base": self.head(), "id": uuid.uuid4().hex, "operational_retries": retries,
                     "starting_wave": used, "wave": used, "verdicts": {}, "exhausted": False,
                     "initial_attempt": int(state.row(n)[2]) + 1}
-            self.write_record(checkpoint_path, gate)
-        if gate.get("status") == "accepted" and self.head() != gate["base"]:
+            self.write_record(c.checkpoint_path, c.gate)
+        if c.gate.get("status") == "accepted" and self.head() != c.gate["base"]:
             subject = self.git("log", "-1", "--format=%s").stdout.strip()
             prefix = f"feat: {self.task.taskid} phase {n} — "
             exclude = [f":(exclude){path}" for path in (self.runs_rel, self.task_rel, self.reports_rel,
                        self.objective_path().relative_to(self.repo), *(p.relative_to(self.repo) for p in self.ledger_outputs))]
-            if (subject.startswith(prefix) and self.git("diff", "--quiet", gate["reviewed_tree"], "HEAD", "--", ".", *exclude).returncode == 0
-                    and self.git("rev-parse", "--short", "HEAD^").stdout.strip() == gate["base"]):
+            if (subject.startswith(prefix) and self.git("diff", "--quiet", c.gate["reviewed_tree"], "HEAD", "--", ".", *exclude).returncode == 0
+                    and self.git("rev-parse", "--short", "HEAD^").stdout.strip() == c.gate["base"]):
                 state.set(n, status="committed", commit=self.head(), open="0")
-                state.note(f"Phase {n}: recovered committed review from {self.head()} ({gate['reviewed_tree']})")
+                state.note(f"Phase {n}: recovered committed review from {self.head()} ({c.gate['reviewed_tree']})")
                 state.save()
                 return self.post_phase_checks(state, n)
-            raise RunError(f"{gate_name}: accepted tree recorded but HEAD differs; reconcile the reviewed commit before retrying")
-        if gate.get("policy") and gate["policy"] != initial_policy["fingerprint"] and state.row(n)[1] != "committed":
-            raise RunError(f"{gate_name} review policy changed; reconcile saved reviews before continuing")
-        if gate.get("legacy"):
-            raise RunError(f"legacy phase needs a worker to reconcile findings and saved edits in {pdir}")
+            raise RunError(f"{c.gate_name}: accepted tree recorded but HEAD differs; reconcile the reviewed commit before retrying")
+        if c.gate.get("policy") and c.gate["policy"] != c.initial_policy["fingerprint"] and state.row(n)[1] != "committed":
+            raise RunError(f"{c.gate_name} review policy changed; reconcile saved reviews before continuing")
+        if c.gate.get("legacy"):
+            raise RunError(f"legacy phase needs a worker to reconcile findings and saved edits in {c.pdir}")
 
-        brief = pdir / "brief.md"
+
+    def write_brief(self, state: State, c: PhaseCtx, fence: list[str] = (), notes: list[str] = ()) -> None:
+        """phase-N/brief.md: the generated brief plus the orchestrator notes; sets c.base and c.dispatch_head."""
+        n = c.n
+        brief = c.pdir / "brief.md"
         brief.write_text(self.tb.render_brief(self.task, n, self.repo), encoding="utf-8")
-        notes = [l for l in state.ledger if l.startswith(("Interface:", "Ruling:"))]
+        ledger = [l for l in state.ledger if l.startswith(("Interface:", "Ruling:"))]
         with brief.open("a", encoding="utf-8") as fh:
             fh.write(f"Work mode: {state.front.get('work_mode')}; autonomy: {state.front.get('autonomy')}.\n")
-            fh.write("Scope fence: only the files this phase requires; report NEEDS_CONTEXT for anything else.\n")
-            for l in notes:
+            fh.write("Scope fence: " + (", ".join(fence) + "; " if fence else "")
+                     + "only the files this phase requires; report NEEDS_CONTEXT for anything else.\n")
+            for l in [*ledger, *notes]:
                 fh.write(l + "\n")
         self.record_output(brief)
-        base = gate["base"]
-        dispatch_head = self.head()
-        if not gate["verdicts"]:
-            attempt = gate.get("initial_attempt", int(state.row(n)[2]) + 1)
-            state.set(n, status="implementing", attempt=str(attempt), spec="—", quality="—",
-                      security="—" if self.args.security else "n/a", open="0", agent="—")
-            state.note(f"Phase {n}: BASE {base}; attempt {attempt} ({self.harness.name})")
-            state.save(current_phase=str(n))
+        c.base = c.gate["base"]
+        c.dispatch_head = self.head()
+
+    def open_attempt(self, state: State, c: PhaseCtx) -> None:
+        """Row to `implementing` for the first implementer attempt, with its BASE note."""
+        n = c.n
+        attempt = c.gate.get("initial_attempt", int(state.row(n)[2]) + 1)
+        state.set(n, status="implementing", attempt=str(attempt), spec="—", quality="—",
+                  security="—" if self.args.security else "n/a", open="0", agent="—")
+        state.note(f"Phase {n}: BASE {c.base}; attempt {attempt} ({self.harness.name})")
+        state.save(current_phase=str(n))
+
+    def phase_dispatch(self, state: State, c: PhaseCtx) -> bool | None:
+        """Step 2, dispatch: write the brief, dispatch the implementer, first review round (or restore a saved one)."""
+        n = c.n
+        self.write_brief(state, c)
+        if not c.gate["verdicts"]:
+            self.open_attempt(state, c)
             self.say(f"phase {n}: implementer")
 
-            reply, session = self.dispatch("implementer", implementer_prompt(self.runs_rel, n, self.project),
-                                           writable=True, phase=n, key=[gate["id"], "initial"])
+            reply, c.session = self.dispatch("implementer", implementer_prompt(self.runs_rel, n, self.project),
+                                           writable=True, phase=n, key=[c.gate["id"], "initial"])
             if parse_status(reply) == "MISSING":  # the SubagentStop hook does this for subagents; once, like it
                 self.say(f"phase {n}: reply lacks a status block; asking once more")
-                reply, session = self.dispatch("implementer", STATUS_REMINDER + implementer_prompt(self.runs_rel, n, self.project),
-                                               writable=True, phase=n, key=[gate["id"], "format"],
-                                               session=session if self.harness.name == "claude" else None)
-            self.write_output(pdir / "implementer-reply.md", reply)
-            self.must_not_have_committed(n, dispatch_head)
+                reply, c.session = self.dispatch("implementer", STATUS_REMINDER + implementer_prompt(self.runs_rel, n, self.project),
+                                               writable=True, phase=n, key=[c.gate["id"], "format"],
+                                               session=c.session if self.harness.name == "claude" else None)
+            self.write_output(c.pdir / "implementer-reply.md", reply)
+            self.must_not_have_committed(n, c.dispatch_head)
             status = parse_status(reply)
             if status in ("NEEDS_CONTEXT", "BLOCKED", "MISSING"):
                 state.set(n, status="blocked")
@@ -1248,44 +1349,48 @@ class Runner:
                 self.say(f"phase {n}: implementer {status}; stopping")
                 return False
 
-            verdicts = self.review_round(state, n, pdir, base, round_no=0, generation=gate["id"])
-            gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree, session=session, policy=initial_policy["fingerprint"])
-            self.note_review(gate_name, gate, verdicts, limit, initial_policy)
-            self.write_record(checkpoint_path, gate)
+            c.verdicts = self.review_round(state, n, c.pdir, c.base, round_no=0, generation=c.gate["id"])
+            c.gate.update(verdicts=c.verdicts, reviewed_tree=self.reviewed_tree, session=c.session, policy=c.initial_policy["fingerprint"])
+            self.note_review(c.gate_name, c.gate, c.verdicts, c.limit, c.initial_policy)
+            self.write_record(c.checkpoint_path, c.gate)
         else:
-            verdicts, self.reviewed_tree, session = gate["verdicts"], gate["reviewed_tree"], gate.get("session")
-            self.phase_size = task_size.measure(self.repo, base)
-        if changed_candidate:
+            c.verdicts, self.reviewed_tree, c.session = c.gate["verdicts"], c.gate["reviewed_tree"], c.gate.get("session")
+            self.phase_size = task_size.measure(self.repo, c.base)
+        if c.changed_candidate:
             # Evidence changed outside the model loop. Revalidate it once without replenishing the repair allowance.
-            verdicts = self.review_round(state, n, pdir, base, 0, generation=[gate["id"], "changed", self.criteria_digest()])
-            gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree)
-            self.note_review(gate_name, gate, verdicts, limit, initial_policy)
-            self.write_record(checkpoint_path, gate)
-        round_no = gate["wave"]
+            c.verdicts = self.review_round(state, n, c.pdir, c.base, 0, generation=[c.gate["id"], "changed", self.criteria_digest()])
+            c.gate.update(verdicts=c.verdicts, reviewed_tree=self.reviewed_tree)
+            self.note_review(c.gate_name, c.gate, c.verdicts, c.limit, c.initial_policy)
+            self.write_record(c.checkpoint_path, c.gate)
+
+    def phase_fix_loop(self, state: State, c: PhaseCtx) -> bool | None:
+        """Step 3, fix loop: fix rounds until the verdicts pass or the allowance is spent."""
+        n = c.n
+        round_no = c.gate["wave"]
         grew: list[set[str]] = []  # code files each fix round grew, in round order
         structural = None
-        while not verdicts_pass(verdicts) and (gate.get("pending_wave") or round_no < cap):
-            if any(v.get("operational") for v in verdicts.values()):
+        while not verdicts_pass(c.verdicts) and (c.gate.get("pending_wave") or round_no < c.cap):
+            if any(v.get("operational") for v in c.verdicts.values()):
                 state.set(n, status="blocked")
-                state.note(f"Phase {n}: review returned an incomplete report; see {pdir}/gate.json")
+                state.note(f"Phase {n}: review returned an incomplete report; see {c.pdir}/gate.json")
                 state.save()
                 return False
-            if gate.get("pending_wave"):
-                round_no = gate["pending_wave"]
+            if c.gate.get("pending_wave"):
+                round_no = c.gate["pending_wave"]
             else:
-                round_no = task_objective.reserve(self.objective_repo, self.task.taskid, gate_name, limit,
-                                                  f"{self.task.taskid}/{gate['id']}/{round_no + 1}")
-                gate.update(pending_wave=round_no, exhausted=False)
-                self.write_record(checkpoint_path, gate)
-            previous_tree = gate["reviewed_tree"]
+                round_no = task_objective.reserve(self.objective_repo, self.task.taskid, c.gate_name, c.limit,
+                                                  f"{self.task.taskid}/{c.gate['id']}/{round_no + 1}")
+                c.gate.update(pending_wave=round_no, exhausted=False)
+                self.write_record(c.checkpoint_path, c.gate)
+            previous_tree = c.gate["reviewed_tree"]
             # Only blocking findings reach the repair; the rest wait in phase-N/followups.md for closeout.
             items = [f"{i}. [{sev}] {{{finding_id(text)}}} {text}  (from {stage})" for i, (sev, text, stage)
-                     in enumerate(blocking_findings(verdicts), 1)]
-            self.write_output(pdir / f"findings-{round_no}.md",
+                     in enumerate(blocking_findings(c.verdicts), 1)]
+            self.write_output(c.pdir / f"findings-{round_no}.md",
                 f"# Open findings — phase {n}, round {round_no}\n\n" + "\n".join(items) + "\n")
-            attempt = gate.get("initial_attempt", 1) + round_no - gate.get("starting_wave", 0)
+            attempt = c.gate.get("initial_attempt", 1) + round_no - c.gate.get("starting_wave", 0)
             state.set(n, status="fixing", attempt=str(attempt), open=str(len(items)))
-            state.note(f"Phase {n}: fix round {round_no}/{cap} ({len(items)} open)")
+            state.note(f"Phase {n}: fix round {round_no}/{c.cap} ({len(items)} open)")
             state.save()
             strong = round_no >= 3
             # Structural-round rule: two rounds that each grew the same code file get a restructuring
@@ -1293,63 +1398,67 @@ class Runner:
             repeat = set.intersection(*grew[-2:]) if len(grew) >= 2 else set()
             structural = ", ".join(sorted(Path(f).name for f in repeat)) if repeat else None
             strong = strong or bool(structural)
-            resume = session if (self.harness.name == "claude" and not strong) else None
+            resume = c.session if (self.harness.name == "claude" and not strong) else None
             self.say(f"phase {n}: fix round {round_no} ({'structural' if structural else 'fresh, strong' if strong else 'resume' if resume else 'fresh'})")
             reply, new_session = self.dispatch("implementer",
                                                implementer_prompt(self.runs_rel, n, self.project, round_no, strong, structural),
-                                               writable=True, strong=strong, session=resume, phase=n, key=[gate["id"], "fix", round_no])
-            session = new_session or session
-            self.write_output(pdir / f"implementer-reply-{round_no}.md", reply)
-            self.must_not_have_committed(n, dispatch_head)
+                                               writable=True, strong=strong, session=resume, phase=n, key=[c.gate["id"], "fix", round_no])
+            c.session = new_session or c.session
+            self.write_output(c.pdir / f"implementer-reply-{round_no}.md", reply)
+            self.must_not_have_committed(n, c.dispatch_head)
             if (status := parse_status(reply)) in ("NEEDS_CONTEXT", "BLOCKED", "MISSING"):  # its edits are unreviewed: never commit them
                 state.set(n, status="blocked", open=str(len(items)))
                 state.note(f"Phase {n}: fix round {round_no} implementer returned {status}; see {self.runs_rel}/phase-{n}/implementer-reply-{round_no}.md")
                 state.save()
                 self.say(f"phase {n}: fix round {round_no} implementer {status}; stopping")
                 return False
-            verdicts = self.review_round(state, n, pdir, base, round_no, previous=verdicts,
-                                         before=previous_tree, generation=gate["id"])
-            gate.update(verdicts=verdicts, reviewed_tree=self.reviewed_tree, wave=round_no, session=session)
-            gate.pop("pending_wave")
-            self.note_review(gate_name, gate, verdicts, limit, initial_policy)
-            self.write_record(checkpoint_path, gate)
-            if self.reviewed_tree == previous_tree and not verdicts_pass(verdicts):
-                gate.update(exhausted=True, stopped_at_cap=cap, blocker="repair left reviewed contents and failing criteria unchanged")
-                self.write_record(checkpoint_path, gate)
-                task_objective.exhaust(self.objective_repo, self.task.taskid, gate_name, limit)
-                state.set(n, status="blocked", open=str(len(open_findings(verdicts))))
-                state.note(f"Phase {n}: repair {round_no} made no change; failing example and disposition in {pdir.name}/gate.json")
+            c.verdicts = self.review_round(state, n, c.pdir, c.base, round_no, previous=c.verdicts,
+                                         before=previous_tree, generation=c.gate["id"])
+            c.gate.update(verdicts=c.verdicts, reviewed_tree=self.reviewed_tree, wave=round_no, session=c.session)
+            c.gate.pop("pending_wave")
+            self.note_review(c.gate_name, c.gate, c.verdicts, c.limit, c.initial_policy)
+            self.write_record(c.checkpoint_path, c.gate)
+            if self.reviewed_tree == previous_tree and not verdicts_pass(c.verdicts):
+                c.gate.update(exhausted=True, stopped_at_cap=c.cap, blocker="repair left reviewed contents and failing criteria unchanged")
+                self.write_record(c.checkpoint_path, c.gate)
+                task_objective.exhaust(self.objective_repo, self.task.taskid, c.gate_name, c.limit)
+                state.set(n, status="blocked", open=str(len(open_findings(c.verdicts))))
+                state.note(f"Phase {n}: repair {round_no} made no change; failing example and disposition in {c.pdir.name}/gate.json")
                 state.save()
                 return False
             grew.append(set(self.last_size.code_growth()))
             if structural and repeat & grew[-1]:
-                state.set(n, status="blocked", open=str(len(open_findings(verdicts))))
-                gate.update(exhausted=True, blocker=f"structural repair still grew {structural}")
-                self.write_record(checkpoint_path, gate)
+                state.set(n, status="blocked", open=str(len(open_findings(c.verdicts))))
+                c.gate.update(exhausted=True, blocker=f"structural repair still grew {structural}")
+                self.write_record(c.checkpoint_path, c.gate)
                 state.note(f"Phase {n}: structural round still grew {structural}; the shape is wrong for these findings — "
                            f"decide a redesign or accept the size by hand, then set the row to pending and rerun")
                 state.save()
                 self.say(f"phase {n}: structural round still grew {structural}; row set to blocked")
                 return False
 
-        decision = ""
-        if not verdicts_pass(verdicts):
-            open_items = open_findings(verdicts)
-            if self.cap_continue and may_commit_open(verdicts):
-                decision = (f"Decision: phase {n} committed at the fix-loop cap with {len(open_items)} open finding(s), none critical: "
-                            + "; ".join(f"[{sev}] {stage} review, {self.runs_rel}/phase-{n}/{verdicts[stage]['file']}" for sev, _, stage in open_items))
-                state.note(decision)
+
+    def phase_converge(self, state: State, c: PhaseCtx) -> bool | None:
+        """Step 4, converge: cap decision, post-implementation checks, reviewed-tree check."""
+        n = c.n
+        c.decision = ""
+        if not verdicts_pass(c.verdicts):
+            open_items = open_findings(c.verdicts)
+            if self.cap_continue and may_commit_open(c.verdicts):
+                c.decision = (f"Decision: phase {n} committed at the fix-loop cap with {len(open_items)} open finding(s), none critical: "
+                            + "; ".join(f"[{sev}] {stage} review, {self.runs_rel}/phase-{n}/{c.verdicts[stage]['file']}" for sev, _, stage in open_items))
+                state.note(c.decision)
                 state.save()
                 self.say(f"phase {n}: at the review cap with no critical finding; continuing (--at-review-cap continue)")
             else:
                 state.set(n, status="blocked", open=str(len(open_items)))
-                task_objective.exhaust(self.objective_repo, self.task.taskid, gate_name, limit)
-                gate.update(exhausted=True, blocker="fix-loop cap", open_findings=open_items)
-                self.write_record(checkpoint_path, gate)
+                task_objective.exhaust(self.objective_repo, self.task.taskid, c.gate_name, c.limit)
+                c.gate.update(exhausted=True, blocker="fix-loop cap", open_findings=open_items)
+                self.write_record(c.checkpoint_path, c.gate)
                 state.note(f"Phase {n}: fix-loop cap reached with {len(open_items)} open finding(s); "
                            f"see phase-{n}/gate.json for open findings; "
-                           + self.extension_hint(gate_name, limit, initial_policy))
-                self.park_questions[n] = self.cap_question(gate_name, limit, initial_policy)
+                           + self.extension_hint(c.gate_name, c.limit, c.initial_policy))
+                self.park_questions[n] = self.cap_question(c.gate_name, c.limit, c.initial_policy)
                 state.save()
                 self.say(f"phase {n}: did not converge; row set to blocked")
                 return False
@@ -1360,7 +1469,7 @@ class Runner:
                 state.set(n, status="blocked")
                 state.note(f"Phase {n}: post-implementation check failed: {cmd}")
                 state.save()
-                (pdir / "check-failure.log").write_text(proc.stdout + proc.stderr, encoding="utf-8")
+                (c.pdir / "check-failure.log").write_text(proc.stdout + proc.stderr, encoding="utf-8")
                 self.say(f"phase {n}: check failed: {cmd}")
                 return False
         # What is committed is what was reviewed: the tree is taken again and must match the one the last review saw;
@@ -1375,44 +1484,52 @@ class Runner:
             self.say(f"phase {n}: {why}; not committed")
             return False
 
-        followups = gate.get("followups", {})
+
+    def phase_package(self, state: State, c: PhaseCtx) -> bool | None:
+        """Step 5, package: follow-ups, decision line, ledger entry, accepted gate.json."""
+        n = c.n
+        followups = c.gate.get("followups", {})
         if followups:
-            self.write_output(pdir / "followups.md", f"# Follow-ups — phase {n}\n\nNot blocking this phase. At closeout, "
+            self.write_output(c.pdir / "followups.md", f"# Follow-ups — phase {n}\n\nNot blocking this phase. At closeout, "
                               "file each one that still holds as a task.\n\n"
                               + "".join(f"{i}. {line}\n" for i, line in enumerate(followups.values(), 1)))
-        history = task_objective.blocking_history(self.objective_repo, self.task.taskid, gate_name)
-        if not decision and (len(history) > 1 or followups):
-            decision = (f"Decision: phase {n} accepted — blocking {'→'.join(map(str, history))}; follow-ups {len(followups)}"
+        history = task_objective.blocking_history(self.objective_repo, self.task.taskid, c.gate_name)
+        if not c.decision and (len(history) > 1 or followups):
+            c.decision = (f"Decision: phase {n} accepted — blocking {'→'.join(map(str, history))}; follow-ups {len(followups)}"
                         + (f" in {self.runs_rel}/phase-{n}/followups.md" if followups else ""))
-            state.note(decision)
-        checks = self.args.check
+            state.note(c.decision)
+        c.checks = self.args.check
         proof = "staged-tree-v1"
         scope = self.task.meta.get("Maintenance scope")
         if self.provider_profile:
             import task_provider_profile
             passed = task_provider_profile.check_reviewed_content(self, self.reviewed_tree, n)
             if self.provider_profile.split()[0] == scope:
-                checks = passed
+                c.checks = passed
                 proof = "profile-content-v1"
-        summary = ", ".join(f"{k} {v['verdict']}" for k, v in verdicts.items())
-        size = self.size_line(self.phase_size)
-        entry = (f"### {now_iso()} - Phase {n}: {self.tb.phase_title(self.task.phases[n - 1])} (at task run, {self.harness.label()})\n\n"
-                 f"**Actions taken:** implementer dispatch ×{state.row(n)[2]}; reviews: {summary}.\n"
-                 f"**Decisions made:** {decision or 'see `Ruling:` lines in `' + self.runs_rel + '/state.md` (if any).'}\n"
-                 f"**Test results:** {', '.join(checks) + ': pass' if checks else 'no phase checks recorded'}.\n"
-                 f"**Size:** {size}.\n"
+        c.summary = ", ".join(f"{k} {v['verdict']}" for k, v in c.verdicts.items())
+        c.size = self.size_line(self.phase_size)
+        c.entry = (f"### {now_iso()} - Phase {n}: {self.tb.phase_title(self.task.phases[n - 1])} (at task run, {self.harness.label()})\n\n"
+                 f"**Actions taken:** implementer dispatch ×{state.row(n)[2]}; reviews: {c.summary}.\n"
+                 f"**Decisions made:** {c.decision or 'see `Ruling:` lines in `' + self.runs_rel + '/state.md` (if any).'}\n"
+                 f"**Test results:** {', '.join(c.checks) + ': pass' if c.checks else 'no phase checks recorded'}.\n"
+                 f"**Size:** {c.size}.\n"
                  f"**Outcome:** see `{self.runs_rel}/phase-{n}/` for the brief, report and reviews.")
-        gate.update(status="accepted", decision=decision, checks=checks, criteria=self.criteria_digest(),
-                    policy=initial_policy["fingerprint"], reviewed_tree=self.reviewed_tree)
-        record_checks = checks and not self.lane and not self.args.no_commit and scope in ("translation", "documentation")
-        if record_checks:
-            gate["check_proof"] = proof
-        self.write_record(checkpoint_path, gate)
+        c.gate.update(status="accepted", decision=c.decision, checks=c.checks, criteria=self.criteria_digest(),
+                    policy=c.initial_policy["fingerprint"], reviewed_tree=self.reviewed_tree)
+        c.record_checks = c.checks and not self.lane and not self.args.no_commit and scope in ("translation", "documentation")
+        if c.record_checks:
+            c.gate["check_proof"] = proof
+        self.write_record(c.checkpoint_path, c.gate)
         if self.lane:
-            self.lane_entry = entry
+            self.lane_entry = c.entry
         else:
-            tick_phase(self.task.path, n, entry)
+            tick_phase(self.task.path, n, c.entry)
 
+
+    def phase_commit(self, state: State, c: PhaseCtx) -> bool | None:
+        """Step 6, commit: stage, commit the reviewed tree, record the SHA."""
+        n = c.n
         if self.args.no_commit:
             state.set(n, status="reviewing")
             state.note(f"Phase {n}: reviews clean; left uncommitted (--no-commit)")
@@ -1425,16 +1542,16 @@ class Runner:
         if not self.lane:
             if self.provider_profile:
                 import task_provider_profile
-                task_provider_profile.sync_ledgers(self, gate, checkpoint_path)
-                task_provider_profile.check_scope(self, n, gate["generated_ledgers"])
+                task_provider_profile.sync_ledgers(self, c.gate, c.checkpoint_path)
+                task_provider_profile.check_scope(self, n, c.gate["generated_ledgers"])
             else:
                 self.sync_ledgers()  # ticked checkboxes change the generated ledgers; they ride in the commit
             self.stage_bookkeeping(self.bookkeeping_paths())
-        title = self.tb.phase_title(self.task.phases[n - 1])
-        msg = (f"feat: {self.task.taskid} phase {n} — {title}\n\nWhat changed:\n- phase {n} of {self.task.title}\n\n"
-               f"Why:\n- {self.task_rel}\n\nChecks:\n- {', '.join(checks) + ': pass' if checks else 'none configured'}\n"
-               f"- reviews: {summary}\n- size: {size}\n" + (f"\n{decision}\n" if decision else ""))
-        if record_checks:
+        title = c.title or self.tb.phase_title(self.task.phases[n - 1])
+        msg = (f"{c.kind}: {self.task.taskid} phase {n} — {title}\n\nWhat changed:\n- phase {n} of {self.task.title}\n\n"
+               f"Why:\n- {c.why or self.task_rel}\n\nChecks:\n- {', '.join(c.checks) + ': pass' if c.checks else 'none configured'}\n"
+               f"- reviews: {c.summary}\n- size: {c.size}\n" + (f"\n{c.decision}\n" if c.decision else ""))
+        if c.record_checks:
             # The staged tree includes the accepted gate's exact checks and reviewed tree.
             # A commit hook that changes the index invalidates this observation.
             staged = self.git("write-tree")
@@ -1445,12 +1562,13 @@ class Runner:
             raise RunError(f"commit failed: {proc.stderr.strip()[-400:]}")
         sha, self.commit_sha = self.head(), self.git("rev-parse", "HEAD").stdout.strip()
         state.set(n, status="committed", commit=sha, open="0")
-        state.note(f"Phase {n}: complete (commit {sha}, {summary})")
+        state.note(f"Phase {n}: complete (commit {sha}, {c.summary})")
         if self.harness.cost_usd:
             state.note(f"Note: phase {n} Claude spend so far ${self.harness.cost_usd:.2f} (run total)")
         state.save()
         self.say(f"phase {n}: committed {sha}")
         return True if self.lane else self.post_phase_checks(state, n)  # a lane's checks run once, on the merged result
+
 
     def note_review(self, gate_name: str, gate: dict, verdicts: dict, limit: int, policy: dict) -> None:
         """Record this round's blocking count (the convergence a supervisor extension needs) and keep its
@@ -1512,20 +1630,18 @@ class Runner:
         flagged = ", ".join(report.flagged()) or "none"
         return f"+{report.added}/−{report.deleted}, code net {report.net('code'):+d}, test net {report.net('test'):+d}, fixture net {report.net('fixture'):+d}; flagged: {flagged}"
 
-    def review_round(self, state: State, n: int, pdir: Path, base: str, round_no: int,
-                     previous=None, before=None, generation=None) -> dict[str, dict]:
-        import review_policy
+    def review_pack(self, state: State, n: int, pdir: Path, base: str, round_no: int, before=None) -> tuple[str, list]:
+        """Stage the tree and write the review pack (the patch to review, its size report); returns (diff, paths).
+        Sets reviewed_tree, phase_size and last_size."""
         self.reviewed_tree = self.stage_code()
         if self.provider_profile:
             import task_provider_profile
             task_provider_profile.check_reviewed_content(self, self.reviewed_tree, n)
-        diff_args = ["--", ".", f":(exclude){self.runs_rel}", f":(exclude){self.objective_path().relative_to(self.repo)}"]
         left = before or base
-        diff = self.git("diff", "--binary", left, self.reviewed_tree, *diff_args).stdout
-        if not diff.strip() and not round_no:
-            run_base = state.front.get("base_rev", base)
-            diff = (f"# No changes since BASE {base}; reviewing phase criteria against prior work.\n" +
-                    self.git("diff", run_base, self.reviewed_tree, *diff_args).stdout)
+        run_base = state.front.get("base_rev", base)
+        diff, paths, fell_back = tree_patch(self.repo, self.reviewed_tree, left, self.runs_rel,
+                                            self.objective_path().relative_to(self.repo), None if round_no else run_base)
+        if fell_back:
             state.note(f"Phase {n}: implementer changed nothing; reviewing against the run diff since {run_base}")
         delta = pdir / (f"fix-{round_no}.patch" if round_no else "diff.patch")
         self.write_output(delta, diff)
@@ -1537,8 +1653,10 @@ class Runner:
             state.note(f"Note: Phase {n} fix {round_no}: {self.size_line(self.last_size, growth=True)}")
         state.set(n, status="reviewing")
         state.save()
-        paths = self.git("diff", "--name-only", "-z", left, self.reviewed_tree, *diff_args).stdout.split("\0")
-        decision = self.policy(state, "phase", paths)
+        return diff, paths
+
+    def review_jobs(self, state: State, n: int, decision: dict, paths: list, diff: str, round_no: int, previous=None) -> list[str]:
+        """The review stages this round needs, sorted."""
         changed_paths = [path for path in paths if path]
         if not round_no and len(changed_paths) > PHASE_REVIEW_PATHS:
             state.note(f"Note: phase {n} diff touches {len(changed_paths)} paths (over {PHASE_REVIEW_PATHS}): split the phase, or "
@@ -1575,9 +1693,15 @@ class Runner:
             if decision["providers"]:
                 jobs.append("peer")
             jobs = sorted(set(jobs))
+        return jobs
+
+    def review_round(self, state: State, n: int, pdir: Path, base: str, round_no: int,
+                     previous=None, before=None, generation=None) -> dict[str, dict]:
+        diff, paths = self.review_pack(state, n, pdir, base, round_no, before)
+        decision = self.policy(state, "phase", paths)
+        jobs = self.review_jobs(state, n, decision, paths, diff, round_no, previous)
+        before_coverage = self.coverage_before(decision)
         self.say(f"phase {n}: reviews ({', '.join(jobs)})" + (f" re-review {round_no}" if round_no else ""))
-        out = dict(previous or {})
-        before_coverage = review_policy.coverage(decision, self.task.path) if required or decision["providers"] else None
         def check(k):
             role = "security-auditor" if k == "security" else "reviewer"
             prompt = (security_prompt(self.runs_rel, n, base) if k == "security" and not round_no else
@@ -1588,6 +1712,19 @@ class Runner:
             return reply
         with ThreadPoolExecutor(max_workers=1 if self.run_outputs else max(1, len(jobs))) as pool:
             replies = dict(zip(jobs, pool.map(check, jobs)))
+        return self.review_results(state, n, pdir, round_no, previous, decision, replies, before_coverage)
+
+    def coverage_before(self, decision: dict):
+        """The review evidence the policy already holds, read before the reviewers run."""
+        import review_policy
+        return review_policy.coverage(decision, self.task.path) if decision["perspectives"] or decision["providers"] else None
+
+    def review_results(self, state: State, n: int, pdir: Path, round_no: int, previous, decision: dict,
+                       replies: dict[str, str], before_coverage) -> dict[str, dict]:
+        """Save each reviewer reply, parse it into the verdicts, update the row and the review evidence."""
+        import review_policy
+        required = set(decision["perspectives"])
+        out = dict(previous or {})
         for k, reply in replies.items():
             suffix = "" if k == "both" else f"-{k}"
             name = f"re-review-{round_no}{suffix}.md" if round_no else f"review{suffix}.md"

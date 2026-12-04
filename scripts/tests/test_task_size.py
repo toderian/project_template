@@ -50,6 +50,19 @@ class TaskSize(unittest.TestCase):
         self.assertIn("Flagged: b2.py (new, 150), new.py (new, 130), a.py (+60 %, +60)", out)
         self.assertNotIn("small.py", out.split("Flagged:")[1]); self.assertNotIn("test_a", out.split("Flagged:")[1])
         self.assertIn("-> docs/tasks_manager/_runs/TST-009/phase-1/size.md", p.stdout)
+    def test_patch_writes_diff_and_files_and_stages_like_the_driver(self):
+        tmp, base = repo()
+        (tmp / "src/a.py").write_text("changed\n"); (tmp / "src/new.py").write_text("n\n")
+        p = at(tmp, "--phase", "1", "--patch"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        pdir = tmp / RUNS / "phase-1"
+        self.assertEqual(sorted((pdir / "files.txt").read_text().split()), ["src/a.py", "src/new.py"])
+        self.assertNotIn("_runs", (pdir / "diff.patch").read_text())
+        g = lambda *a: subprocess.run(["git", "-C", str(tmp), *a], capture_output=True, text=True)
+        self.assertEqual(g("apply", "--check", "--reverse", str(pdir / "diff.patch")).returncode, 0)  # exactly the change from base
+        self.assertEqual(sorted(g("diff", "--cached", "--name-only").stdout.split()), ["src/a.py", "src/new.py"])  # driver's staging kept
+        self.assertEqual(at(tmp, "--phase", "1", "--fix", "1", "--patch").returncode, 2)
+        p = at(tmp, "--final", "--patch"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("src/new.py", (tmp / RUNS / "files.txt").read_text())
     def test_no_changes_and_thresholds(self):
         tmp, base = repo()
         p = at(tmp, "--phase", "1"); self.assertEqual(p.returncode, 0, p.stderr); self.assertIn("No changes.", p.stdout)
