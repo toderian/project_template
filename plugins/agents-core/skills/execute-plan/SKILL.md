@@ -21,8 +21,8 @@ their evidence, decides within the owner's grant and reports status. Pure questi
 
 The steps below assign repository actions to workers, with one exception: the coordinator runs `at` itself,
 one plain command per call (no `;`, `|`, `&`, `$`, backtick, `<`, `>`, parenthesis, backslash or newline).
-Where a step has the execution worker run only an `at` command, you may run it; git, file reads and edits,
-tests and commits stay with workers. An `implementer` edits and runs scoped checks. An `execution-worker`
+Where a step has the execution worker run only an `at` command, you may run it, except `at lease run` and
+`at task run`: they run a command the caller writes. Git, file reads and edits, tests and commits stay with workers. An `implementer` edits and runs scoped checks. An `execution-worker`
 inspects the checkout, prepares briefs and diffs, persists reports, runs checks, updates state and performs
 authorized commits, integration and closeout. Give it one bounded assignment and one writable checkout at a
 time. Reviewers return their reports. Only the orchestrator dispatches another role. When an execution worker

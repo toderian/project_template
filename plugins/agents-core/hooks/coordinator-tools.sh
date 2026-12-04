@@ -29,15 +29,17 @@ case "${tool}" in
     # the characters that chain, substitute or redirect, so nothing else rides along. Quoted text may hold spaces.
     cmd=$(jq -er '.tool_input.command | strings' <<< "${input}") || cmd=""
     # Quoted text is taken out before the check (single quotes whole; double quotes with no $, ` or backslash), so a
-    # question or a reason may hold punctuation. `at lease run -- <cmd>` and `--driver-cmd` run another program, so
-    # they stay with a worker.
+    # question or a reason may hold punctuation. `at lease run -- <cmd>` and `at task run` (`--check <cmd>`,
+    # `--driver-cmd`) run command text the caller supplies, so they stay with a worker. The verb is read from plain
+    # words only: the word after `at`, and the word after `lease` or `task`, may not be quoted or start with a dash
+    # (`at 'lease' run`, `at task -- run`).
     bare=$(sed -E "s/'[^']*'/Q/g; s/\"[^\"\$\`\\\\]*\"/Q/g" <<< "${cmd}")
-    at_cmd="^[[:blank:]]*at([[:blank:]]+[^;|&\$\`<>()\\\\'\"]+)?[[:blank:]]*\$"
-    runs_other='^[[:blank:]]*at[[:blank:]]+lease[[:blank:]]+run([[:blank:]]|$)|[[:blank:]]--driver-cmd([[:blank:]=]|$)'
+    at_cmd="^[[:blank:]]*at([[:blank:]]+[a-z][a-z-]*([[:blank:]]+[^;|&\$\`<>()\\\\'\"]+)?)?[[:blank:]]*\$"
+    runs_other='^[[:blank:]]*at[[:blank:]]+(lease|task)[[:blank:]]+(run([[:blank:]]|$)|[^a-z])'
     if [[ "${cmd}" != *$'\n'* && "${bare}" =~ ${at_cmd} && ! "${bare}" =~ ${runs_other} ]]; then
       exit 0
     fi
-    echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) or newline outside quotes; not \`at lease run\` or --driver-cmd). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2
+    echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) or newline outside quotes; the verb unquoted; not \`at lease run\` or \`at task run\`). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2
     exit 2 ;;
   Read)
     # A coordinator can consult the installed plugin's own skill instructions, and a background task's output file

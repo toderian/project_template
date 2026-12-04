@@ -848,6 +848,13 @@ run_case "remind: jq missing fails closed" "${REMIND_HOOK}" \
 # ---------------------------------------------------------------------------
 STATUS_HOOK="${HOOKS_DIR}/require-subagent-status.sh"
 
+# Claude Code matches a SubagentStop matcher of plain names against the whole agent type, and a plugin's agent
+# is `agents-core:<role>`. Each role is listed in both forms; with the bare name only, the hook never ran.
+for f in hooks.json hooks.codex.json; do
+  check "status: ${f} matches every role bare and plugin-prefixed" "" \
+    "$(jq -r '.hooks.SubagentStop[].matcher' "${HOOKS_DIR}/${f}" | tr '|' '\n' | sort > "${WORKDIR}/matcher.txt"
+       for a in "${HOOKS_DIR}"/../agents/*.md; do r=$(basename "${a}" .md); printf '%s\nagents-core:%s\n' "${r}" "${r}"; done | sort | comm -3 - "${WORKDIR}/matcher.txt" | tr -d '\t' | tr '\n' ' ')"
+done
 # stop_payload <agent_type> <last_assistant_message> [stop_hook_active]
 stop_payload() {
   jq -n --arg t "$1" --arg m "$2" --argjson a "${3:-false}" \
@@ -973,15 +980,24 @@ run_case "coordinator: another skill runs only in the delegated worker" "${CL_HO
 for cmd in 'at sup status' 'at sup status --profile p1 --json' 'at sup queue --all' 'at sup inbox --task T-1' 'at sup level --task T-1' \
   'at sup inbox --ack A-1' 'at sup need lab --minutes 5' 'at sup answer Q1 yes' 'at task status T-1' 'at ledger check' \
   'at sup ask --task T-1 "extend the cap, findings shrink"' 'at' 'at sup ask --question "Use A (or B)?"' \
-  "at notify 'done; phase 2 next'" "at task objective extend T-1 --reason 'cost under \$5 & converging'" $'at\ttask status T-1'; do
+  "at notify 'done; phase 2 next'" "at task objective extend T-1 --reason 'cost under \$5 & converging'" $'at\ttask status T-1' \
+  'at lease list' 'at lease take db --ttl 5' 'at task run-state check T-1' 'at task' 'at peer status' \
+  'at sup ask "may the task run now?"' 'at update --check'; do
   run_case "coordinator: parent runs at itself: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
 done
 for cmd in 'at sup status; rm -rf x' $'at sup status\nrm -rf x' 'at sup status > f' 'at sup status $(x)' 'at sup status | sh' \
   'at sup status && git push' 'at sup status `x`' 'atx status' 'git status' 'bash -c "at sup status"' \
   'at lease run db -- rm -rf build' 'at task run T-1 --driver-cmd /tmp/x' 'at sup ask "x $(rm x)"' 'at sup ask "a" ; rm x' \
-  "at x 'a' | sh" "at x 'unbalanced"; do
+  "at x 'a' | sh" "at x 'unbalanced" 'at task run T-1' "at task run T-1 --check 'rm -rf x'" 'at task run T-1 --chec x' \
+  "at 'lease' run db -- rm -rf build" "at lease 'run' db -- rm -rf build" 'at "task" run T-1' "at task 'run' T-1" \
+  'at lease -- run db' 'at task -- run T-1' 'at task --x run T-1' $'at\tlease\trun db -- x' 'at -h' "at 'x'"; do
   run_case "coordinator: parent cannot run: ${cmd//$'\n'/\\n}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
 done
+# Each top-level `at` verb was read for "runs command text the caller supplies". Only `lease run` and `task run` do
+# (refused above); the rest start fixed programs or none. A new verb fails here until it is read and listed.
+cl_verbs='addon bootstrap design dispatch doctor explore grant init lease ledger migrate models notify peer pr repos-check reserve review-policy run-guard seed-path sup task update version'
+check "coordinator: every at verb is classified for the coordinator fence" "${cl_verbs}" \
+  "$("${CL_AT}" -h | tr -d ' \n' | grep -o '{[^}]*}' | head -n 1 | tr -d '{}' | tr ',' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
 mkdir -p "${WORKDIR}/harness/tasks"; : > "${WORKDIR}/harness/tasks/b1x2.output"
 run_case "coordinator: parent can read a background task's output file" "${CL_HOOK}" \
   "$(cl_tool Read | jq --arg p "${WORKDIR}/harness/tasks/b1x2.output" '.tool_input.file_path=$p')" 0
