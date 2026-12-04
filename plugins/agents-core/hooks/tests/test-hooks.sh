@@ -1063,7 +1063,7 @@ for cmd in 'at sup status' 'at sup status --profile p1 --json' 'at sup queue --a
   'at sup ask --task T-1 "extend the cap, findings shrink"' 'at' 'at sup ask --question "Use A (or B)?"' \
   "at notify 'done; phase 2 next'" "at task objective extend T-1 --reason 'cost under \$5 & converging'" $'at\ttask status T-1' \
   'at lease list' 'at lease take db --ttl 5' 'at task run-state check T-1' 'at task' 'at peer status' \
-  'at sup ask "may the task run now?"' 'at sup ask "pick {a,b} or [c]* ?" --task T-1' 'at update --check' 'at task phase start T-1 1' 'at task phase package T-1 1 --fix 2' 'at task phase verdicts T-1 1' \
+  'at sup ask "may the task run now?"' 'at run-guard status' 'at sup ask "pick {a,b} or [c]* ?" --task T-1' 'at update --check' 'at task phase start T-1 1' 'at task phase package T-1 1 --fix 2' 'at task phase verdicts T-1 1' \
   'at task phase start T-1 1 --fence src --note "run --check later"' 'at task phase commit T-1 1 --type feat --summary "Add the --check flag" --why "one; two"' \
   'at task phase commit T-1 1 --type feat --summary "two words" --why '"'x y'"; do
   run_case "coordinator: parent runs at itself: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
@@ -1080,6 +1080,7 @@ for cmd in 'at sup status; rm -rf x' $'at sup status\nrm -rf x' 'at sup status >
   "at x \"'\" ; echo PWNED \"'\"" "at lease ru''n db -- id" 'at lease r"u"n db -- id' "at job run'' -- id" "at task ru''n T-1" \
   "at task ph''ase start T-1 1 --check=id" "at task phase start T-1 1 --note=--summary '--check=id'" 'at task phase start T-1 1 --note=--summary "--check=id"' \
   "at task phase start T-1 1 --fence '--check=id'" "at task phase start T-1 1 --fence 'src' '--check=id'" "at sup ask 'a'b" \
+  'at run-guard disarm' "at run-guard 'disarm'" 'at run-guard --x disarm' 'at run-guard disarm --all' \
   'at lease ru{n,} db -- id' 'at task ru? T-1' 'at lease ru[n] db -- id' 'at lease r* db -- id' \
   "at task phase commit T-1 1 --type feat --summary S \"--check\" 'rm -rf x'" "at task phase start T-1 1 --'c'heck x" "at task phase start T-1 1 '-'-check x" "at task 'phase' start T-1 1 --check x" $'at task phase\tstart T-1 1 --check x' $'at\tlease\trun db -- x' 'at -h' "at 'x'"; do
   run_case "coordinator: parent cannot run: ${cmd//$'\n'/\\n}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2

@@ -58,8 +58,10 @@ case "${tool}" in
     if [ -n "${ok}" ] && [ "${n}" -ge 2 ]; then
       [[ "${kinds[1]}" == p && "${words[1]}" =~ ^[a-z][a-z-]*$ ]] || ok=""
     fi
-    if [ -n "${ok}" ] && [ "${n}" -ge 3 ] && [[ "${words[1]}" =~ ^(lease|task|job)$ ]]; then
+    if [ -n "${ok}" ] && [ "${n}" -ge 3 ] && [[ "${words[1]}" =~ ^(lease|task|job|run-guard)$ ]]; then
       [[ "${kinds[2]}" == p && "${words[2]}" =~ ^[a-z] && "${words[2]}" != run ]] || ok=""
+      # `at run-guard disarm` removes this fence: it is the owner's, or an execution worker's at the owner's request
+      [[ "${words[1]}" == run-guard && "${words[2]}" == disarm ]] && ok=""
     fi
     if [ -n "${ok}" ] && [ "${n}" -ge 3 ] && [ "${words[1]}" = task ] && [ "${words[2]}" = phase ]; then
       for ((i = 3; i < n; i++)); do
@@ -68,7 +70,7 @@ case "${tool}" in
       done
     fi
     [ -n "${ok}" ] && exit 0
-    echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) { } * ? [ ] or newline outside quotes; a quote only around a whole word; the verb unquoted; not \`at lease run\`, \`at task run\`, \`at job run\` or \`at task phase\` with \`--check\`). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2
+    echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) { } * ? [ ] or newline outside quotes; a quote only around a whole word; the verb unquoted; not \`at lease run\`, \`at task run\`, \`at job run\` \`at task phase\` with \`--check\`, or \`at run-guard disarm\`). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2
     exit 2 ;;
   Read)
     # A coordinator can consult the installed plugin's own skill instructions, and a background task's output file

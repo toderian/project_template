@@ -753,9 +753,11 @@ class Process(unittest.TestCase):
         blocker = Path(self.tmp.name) / "blocker"; blocker.write_text("x")
         os.environ["AGENTS_LEASE_DIR"] = str(blocker / "leases")
         self.assertEqual(sw.cmd_start(self.args()), 0)
-        time.sleep(2.5)
+        log, end = st.profile_dir(P) / "watch.log", time.time() + 30  # a loaded host needs more than the 2.5 s two passes take
+        while time.time() < end and not (log.is_file() and log.read_text().count("pass failed") >= 2):
+            time.sleep(0.25)
         self.assertTrue(sw.running_pid(P))
-        self.assertGreaterEqual((st.profile_dir(P) / "watch.log").read_text().count("pass failed"), 2)
+        self.assertGreaterEqual(log.read_text().count("pass failed"), 2)
 
 
 if __name__ == "__main__":
