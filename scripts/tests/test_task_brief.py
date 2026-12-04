@@ -1,4 +1,4 @@
-import subprocess, shutil, tempfile, unittest, pathlib
+import subprocess, shutil, tempfile, unittest, pathlib, sys, os
 SCRIPT = pathlib.Path(__file__).resolve().parents[2] / "plugins/agents-tasks/skills/task-ledger/scripts/task_brief.py"
 FIX = pathlib.Path(__file__).resolve().parent / "fixtures" / "task-brief"
 def fresh(git=False):
@@ -285,4 +285,80 @@ class CodeCheckout(unittest.TestCase):
         self.assertEqual(task_brief.code_checkout({}, hub), hub)
         self.assertEqual(task_brief.code_checkout({"code_repo": "../code"}, hub), hub / "../code")
         self.assertEqual(task_brief.code_checkout({"code_repo": "/srv/code"}, hub), pathlib.Path("/srv/code"))
+    def test_out_stays_inside_the_run_folders(self):
+        tmp = fresh(); (tmp / "docs/tasks_manager/_runs").mkdir(parents=True, exist_ok=True)
+        ok = run(tmp, "brief", "TST-003", "--phase", "1", "--out", str(tmp / "docs/tasks_manager/_runs/TST-003/b.md"))
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        guard = tmp / "guard"; guard.mkdir(); (guard / "sess").write_text("marker\n")
+        (tmp / "docs/tasks_manager/_runs/link").symlink_to(guard)  # a symlinked parent escaping the run folder
+        for bad in (str(guard / "sess"), str(tmp / "elsewhere.md"), str(tmp / "docs/tasks_manager/_runs/link/sess"),
+                    str(tmp / "docs/tasks_manager/_runs/link/new.md"), str(tmp / "docs/tasks_manager/_runs/../x.md"),
+                    str(tmp / ".git/hooks/pre-commit")):
+            p = run(tmp, "brief", "TST-003", "--phase", "1", "--out", bad, "--force")
+            self.assertEqual(p.returncode, 2, bad); self.assertIn("--out must name a file under", p.stderr)
+        self.assertEqual((guard / "sess").read_text(), "marker\n"); self.assertFalse((guard / "new.md").exists())
+        verdict = tmp / "docs/tasks_manager/_runs/TST-003/review-spec.md"; verdict.write_text("## Verdict: FAIL\n")
+        p = run(tmp, "brief", "TST-003", "--phase", "1", "--out", str(verdict), "--force")
+        self.assertEqual(p.returncode, 2, p.stderr); self.assertEqual(verdict.read_text(), "## Verdict: FAIL\n")
+        again = run(tmp, "brief", "TST-003", "--phase", "1", "--out", str(tmp / "docs/tasks_manager/_runs/TST-003/b.md"), "--force")
+        self.assertEqual(again.returncode, 0, again.stderr)  # a brief is still replaceable
+    def test_out_accepts_local_and_refuses_a_local_symlink_out(self):
+        tmp = fresh(); away = pathlib.Path(tempfile.mkdtemp())
+        ok = run(tmp, "brief", "TST-003", "--phase", "1", "--out", str(tmp / ".local/threads/b.md"))
+        self.assertEqual(ok.returncode, 0, ok.stderr); self.assertTrue((tmp / ".local/threads/b.md").is_file())
+        shutil.rmtree(tmp / ".local"); (tmp / ".local").symlink_to(away)
+        p = run(tmp, "brief", "TST-003", "--phase", "1", "--out", str(tmp / ".local/b.md"))
+        self.assertEqual(p.returncode, 2, p.stderr); self.assertFalse(any(away.iterdir()))
+    def test_out_refuses_a_runs_symlink_and_the_run_guard_dir(self):
+        tmp = fresh(); away = pathlib.Path(tempfile.mkdtemp()); (tmp / "docs/tasks_manager").mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(tmp / "docs/tasks_manager/_runs", ignore_errors=True)
+        (tmp / "docs/tasks_manager/_runs").symlink_to(away)  # the whole run folder is a link out of the checkout
+        p = run(tmp, "brief", "TST-003", "--phase", "1", "--out", str(tmp / "docs/tasks_manager/_runs/TST-003/b.md"))
+        self.assertEqual(p.returncode, 2, p.stderr); self.assertFalse(any(away.iterdir()))
+        sys.path.insert(0, str(SCRIPT.parent)); import task_brief
+        try:
+            os.environ["AGENTS_RUN_GUARD_DIR"] = str(tmp / "docs/_plans/_runs/guard")
+            self.assertIn("--out must", task_brief.out_refusal(tmp / "docs/_plans/_runs/guard/sess", tmp))
+        finally:
+            del os.environ["AGENTS_RUN_GUARD_DIR"]
+
+    def test_run_state_init_refuses_an_option_like_base_and_tree_patch_cannot_write(self):
+        tmp = fresh(git=True); victim = tmp / "victim"; victim.write_text("keep\n")
+        p = run(tmp, "run-state", "init", "TST-003", "--base", "x", "--branch", "b")
+        self.assertEqual(p.returncode, 0, p.stderr); (tmp / STATE).unlink()
+        p = run(tmp, "run-state", "init", "TST-003", f"--base=--output={victim}", "--force")
+        self.assertEqual(p.returncode, 2, p.stderr); self.assertFalse((tmp / STATE).exists())
+        # a hand-written state.md reaches tree_patch: git must read the value as a revision, not as --output=
+        sys.path.insert(0, str(SCRIPT.parents[4] / "agents-core/lib")); import task_run
+        tree = subprocess.run(["git", "-C", str(tmp), "rev-parse", "HEAD^{tree}"], capture_output=True, text=True).stdout.strip()
+        task_run.tree_patch(tmp, tree, f"--output={victim}", "docs/tasks_manager/_runs", pathlib.Path("o"), f"--output={victim}")
+        self.assertEqual(victim.read_text(), "keep\n")
+    def test_final_review_git_calls_never_read_a_revision_as_an_option(self):
+        tmp = fresh(git=True); victim = tmp / "victim"; victim.write_text("keep\n")
+        lib = SCRIPT.parents[4] / "agents-core/lib"; sys.path.insert(0, str(lib))
+        import task_run, task_run_final
+        opt = f"--output={victim}"
+
+        class R:
+            repo, runs_rel, reports_rel = tmp, "docs/tasks_manager/_runs/X", "docs/tasks_manager/_reports"
+            task_rel, provider_profile = "docs/tasks_manager/_todos/X.md", None
+            def objective_path(self): return tmp / "docs/tasks_manager/_objectives/X.json"
+            def git(self, *a): return task_run.sh(["git", *a], tmp)
+            def write_output(self, path, text): pass
+            def policy(self, *a): return {}
+            def check_final_capabilities(self, decision): pass
+        r = R()
+        tree = subprocess.run(["git", "-C", str(tmp), "rev-parse", "HEAD^{tree}"], capture_output=True, text=True).stdout.strip()
+        state = type("S", (), {"front": {"base_rev": opt}})()
+        for call in (lambda: task_run_final.checked_patch(r, opt, tree, []), lambda: task_run_final.package(r, opt, tmp / "d"),
+                     lambda: task_run_final.current_policy(r, state)):
+            try:
+                call()
+            except Exception:
+                pass  # git refuses the value; what matters is that it wrote nothing
+            self.assertEqual(victim.read_text(), "keep\n")
+        # the two calls inside long methods are not reachable alone: they must keep the option terminator
+        final = (lib / "task_run_final.py").read_text(); run = (lib / "task_run.py").read_text()
+        self.assertIn('"diff", "--binary", "--end-of-options", before, tree,', final)
+        self.assertIn('self.git("diff", "--name-only", "--end-of-options", state.front["base_rev"])', run)
 if __name__ == "__main__": unittest.main()

@@ -196,7 +196,7 @@ require_review() {
     [ -n "$files" ] && ! grep -qv '^docs/tasks_manager/' <<< "$files" && return 0
     break
   done
-  deny_push "peer review is required in this checkout (agents.peerRequired) and ${sha:0:9} has none. Run from this checkout: at peer run --role reviewer --brief <file> --out <file> (brief names the diff range). After a fix commit the re-run (--rerun) reviews the fix diff only and adds no fix rounds; every run counts, at most 2 after the first per push. At the cap with no stamp on HEAD, or with an open [C] finding, stop and report to the owner (peer-check.md, Push stamp in a required checkout)."
+  deny_push "peer review is required in this checkout (agents.peerRequired) and ${sha:0:9} has none. Run from this checkout: at peer run --role reviewer --brief <file> --out <file inside a run folder or .local/> (brief names the diff range). After a fix commit the re-run (--rerun) reviews the fix diff only and adds no fix rounds; every run counts, at most 2 after the first per push. At the cap with no stamp on HEAD, or with an open [C] finding, stop and report to the owner (peer-check.md, Push stamp in a required checkout)."
 }
 
 # plain_branch <b>: a short branch name git reads as refs/heads/<b> and nothing else. A ref path (`refs/heads/main`,

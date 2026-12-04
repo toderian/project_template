@@ -159,6 +159,27 @@ class ReviewPolicy(unittest.TestCase):
         self.assertIn("unknown; coverage 0/2", summary)
         self.assertNotIn("private", summary)
 
+    def test_option_like_revisions_cannot_write_a_file(self):
+        victim = self.root / "victim"; victim.write_text("keep\n"); opt = f"--output={victim}"
+        for call in (lambda: policy.changed_paths(self.code, opt), lambda: policy.changed_paths(self.code, "HEAD", opt),
+                     lambda: policy.policy_blob(self.code, opt), lambda: policy.file_content(self.code, "x", opt)):
+            try:
+                call()
+            except policy.PolicyError:
+                pass
+            self.assertEqual(victim.read_text(), "keep\n")
+        import task_objective
+        for flag in ("--code-rev", "--hub-rev"):
+            argv = ["reserve", "AB-1", "--gate", "phase-1", "--key", "k1", "--from", "claude", "--path", "f",
+                    "--code-rev=HEAD", "--hub-rev=HEAD"]
+            argv = [a for a in argv if not a.startswith(flag)] + [f"{flag}={opt}"]
+            with patch("sys.stderr"):
+                try:
+                    task_objective.main(argv, self.code)
+                except Exception:
+                    pass
+            self.assertEqual(victim.read_text(), "keep\n", flag)
+
     def test_project_push_gate_reserves_and_checks_same_range_and_destination(self):
         self.install(self.code, {"push": {"fix_cap": 0, "providers": ["codex"], "perspectives": ["quality"]}})
         self.git(self.code, "checkout", "-qb", "feature")
@@ -166,7 +187,7 @@ class ReviewPolicy(unittest.TestCase):
         self.git(self.code, "add", "change")
         self.git(self.code, "commit", "-qm", "change")
         command = ["run", "--from", "claude", "--role", "reviewer", "--gate", "push",
-                   "--brief", str(self.task), "--out", str(self.root / "reply")]
+                   "--brief", str(self.task), "--out", str(self.code / "docs/_plans/_runs/reply")]
         hook = LIB.parent / "hooks/block-dangerous-git.sh"
         def push(refspec, remote="origin", cwd=None):
             command = f"git push {remote} {refspec}"
@@ -199,7 +220,7 @@ class ReviewPolicy(unittest.TestCase):
         self.git(self.code, "config", "agents.peers", "codex")
         self.git(self.code, "checkout", "-qb", "feature")
         cmd = ["run", "--from", "claude", "--role", "reviewer", "--gate", "push",
-               "--brief", str(self.task), "--out", str(self.root / "reply")]
+               "--brief", str(self.task), "--out", str(self.code / "docs/_plans/_runs/reply")]
         with patch.object(peer.task_run.Harness, "run", return_value=("## Status: DONE\n## Verdict: FAIL", None)):
             self.assertEqual(peer.main(cmd, self.code, LIB.parent), 0)
         with self.assertRaisesRegex(policy.PolicyError, "missing passing"):
@@ -415,6 +436,147 @@ class ConvergingReview(unittest.TestCase):
         self.assertFalse(push_policy.receipt_valid(self.repo, dict(gate, providers=["claude"])))
         self.config(peer.CONFIG_KEY, "claude codex")
         self.assertFalse(push_policy.receipt_valid(self.repo, gate), "with another CLI listed, a self review is not a peer")
+
+
+class PeerOut(unittest.TestCase):
+    def test_out_is_confined_to_run_folders_of_the_checkout_and_the_hub(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw).resolve()
+            hub, code, guard, away = tmp / "hub", tmp / "code", tmp / "guard", tmp / "away"
+            for d in (hub, code, guard, away):
+                d.mkdir()
+            for d in (hub, code):
+                subprocess.run(["git", "-C", str(d), "init", "-q"], check=True)
+            (hub / "docs/tasks_manager/_runs/T-1").mkdir(parents=True); (hub / "docs/_plans/_runs").mkdir(parents=True)
+            (guard / "sess").write_text("m"); (hub / "brief.md").write_text("b")
+            (hub / "docs/tasks_manager/_runs/T-1/brief.md").write_text("b")
+            (hub / "docs/tasks_manager/_runs/T-1/state.md").write_text("---\ntask: T-1\n---\n")
+            (hub / "docs/tasks_manager/_runs/T-1/old-reply.md").write_text("Peer: codex (model x), role reviewer\n\nold\n")
+            (hub / "docs/tasks_manager/_runs/T-1/link").symlink_to(guard)
+            (hub / "docs/tasks_manager/_runs/T-1/mlink").symlink_to(guard / "sess")
+            brief = str(hub / "docs/tasks_manager/_runs/T-1/brief.md")
+            with patch.dict(os.environ, {"AGENTS_RUN_GUARD_DIR": str(guard)}):
+                for ok in (code / "docs/tasks_manager/_runs/T-1/r.md", hub / "docs/_plans/_runs/x/r.md", hub / "docs/tasks_manager/_runs/T-1/r.md",
+                           hub / "docs/tasks_manager/_runs/T-1/old-reply.md"):
+                    self.assertEqual(peer.out_refusal(str(ok), code, brief, None), "", ok)
+                for bad in (guard / "sess", guard / "other", hub / "docs/tasks_manager/_runs/T-1/link/sess",
+                            hub / "docs/tasks_manager/_runs/T-1/link/new", hub / "docs/tasks_manager/_runs/T-1/mlink",
+                            hub / ".git/hooks/pre-push", hub / "docs/tasks_manager/_runs/.git/x", Path.home() / ".bashrc",
+                            hub / "r.md", away / "docs/tasks_manager/_runs/r.md", Path(tempfile.gettempdir()) / "r.md"):
+                    self.assertIn("--out must name a file under", peer.out_refusal(str(bad), code, brief, None), bad)
+                self.assertIn("--out must", peer.out_refusal(str(hub / "docs/tasks_manager/_runs/T-1/r.md"), code), "hub unknown without a brief there")
+                # a brief outside the hub's run folders does not make that repo a root
+                self.assertIn("--out must", peer.out_refusal(str(hub / "docs/tasks_manager/_runs/T-1/r.md"), code, str(hub / "brief.md")))
+                self.assertIn("not a peer reply", peer.out_refusal(str(hub / "docs/tasks_manager/_runs/T-1/state.md"), code, brief, None))
+
+    def test_out_accepts_the_checkouts_local_dir_but_not_a_local_link_out(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw).resolve(); code, away = tmp / "code", tmp / "away"
+            code.mkdir(); away.mkdir(); subprocess.run(["git", "-C", str(code), "init", "-q"], check=True)
+            self.assertEqual(peer.out_refusal(str(code / ".local/threads/r.md"), code), "")
+            self.assertIn("--out must", peer.out_refusal(str(code / ".local/.git/x"), code))
+            self.assertIn("--out must", peer.out_refusal(str(away / ".local/r.md"), code))
+            (code / ".local").symlink_to(away)  # `.local` is a link out of the checkout
+            self.assertIn("--out must", peer.out_refusal(str(code / ".local/r.md"), code))
+            (code / ".local").unlink(); (code / ".local").mkdir(); (code / ".local/state.md").write_text("# state\n")
+            self.assertIn("not a peer reply", peer.out_refusal(str(code / ".local/state.md"), code))
+
+    def test_cmd_run_refuses_a_bad_out_before_anything_else(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw).resolve(); subprocess.run(["git", "-C", str(tmp), "init", "-q"], check=True)
+            args = argparse.Namespace(out=str(tmp / "elsewhere.md"), brief=str(tmp / "b.md"), state=None, from_cli="claude")
+            with patch("sys.stderr"):
+                self.assertEqual(peer.cmd_run(args, tmp, tmp), 2)
+            self.assertFalse((tmp / "elsewhere.md").exists())
+            state = tmp / "docs/tasks_manager/_runs/T-1/state.md"; state.parent.mkdir(parents=True); state.write_text("---\ntask: T-1\n---\n")
+            with patch("sys.stderr"):
+                self.assertEqual(peer.cmd_run(argparse.Namespace(**{**vars(args), "out": str(state)}), tmp, tmp), 2)
+            self.assertEqual(state.read_text(), "---\ntask: T-1\n---\n")
+
+
+FAKE_GIT = """#!/usr/bin/python3
+import json, os, sys
+with open(os.environ["FAKE_GIT_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+if "rev-parse" in sys.argv and "--verify" in sys.argv:
+    sys.stderr.write("fatal: bad revision\\n")
+    sys.exit(128)
+"""
+
+
+class OptionInjection(unittest.TestCase):
+    """A revision-like value that starts with `-` must reach git only after `--end-of-options`, or not at all. A fake
+    `git` on PATH records every argv (and fails `rev-parse --verify`), so each test fails when its guard is removed."""
+    VALUE = "--output=victim"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        (self.tmp / "bin").mkdir()
+        fake = self.tmp / "bin/git"
+        fake.write_text(FAKE_GIT)
+        fake.chmod(0o755)
+        self.log = self.tmp / "git.log"
+        self.log.touch()
+        env = patch.dict(os.environ, {"PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "FAKE_GIT_LOG": str(self.log)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def assert_guarded(self, verb):
+        """Every recorded `verb` call that carries the value has `--end-of-options` before it."""
+        hits = [argv for argv in self.calls() if verb in argv and self.VALUE in argv]
+        self.assertTrue(hits, f"no `{verb}` call carried the value: {self.calls()}")
+        for argv in hits:
+            self.assertIn("--end-of-options", argv)
+            self.assertLess(argv.index("--end-of-options"), argv.index(self.VALUE), argv)
+
+    def test_policy_blob_ls_tree(self):
+        policy.policy_blob(self.tmp, self.VALUE)
+        self.assert_guarded("ls-tree")
+
+    def test_peer_diff_patch_id(self):
+        peer._diff_patch_id(self.tmp, self.VALUE, "HEAD")
+        self.assert_guarded("diff")
+
+    def test_landing_message_log(self):
+        import sup_state
+        sup_state.landing_message(self.tmp, self.VALUE, "T-1")
+        self.assert_guarded("log")
+
+    def test_is_ancestor_merge_base(self):
+        sys.path.insert(0, str(LIB.parents[1] / "agents-tasks/skills/task-ledger/scripts"))
+        import task_brief
+        task_brief.is_ancestor(self.tmp, self.VALUE, "HEAD")
+        self.assert_guarded("merge-base")
+
+    def test_objective_repair_checks_the_revision_before_diffing(self):
+        import task_objective
+        args = argparse.Namespace(action="reserve", gate="phase-1", key="k", task="T-1", paths=[], code_repo=None,
+                                  code_rev=self.VALUE, hub_rev="HEAD", caller="claude", limit=None, report=None)
+        with self.assertRaises(task_objective.ObjectiveError):
+            task_objective.native_repair(self.tmp, args, self.tmp / "T-1.json", {"gates": {}})
+        self.assertFalse([argv for argv in self.calls() if "diff" in argv], self.calls())
+
+    def test_pr_branch_names_starting_with_a_dash_never_reach_fetch(self):
+        import pr_merge
+        for head, base in ((self.VALUE, "main"), ("topic", self.VALUE)):
+            self.assertFalse(pr_merge.fetch(self.tmp, {"headRefName": head, "baseRefName": base, "number": 7, "headRefOid": "a" * 40}))
+        self.assertFalse([argv for argv in self.calls() if "fetch" in argv], self.calls())
+
+    def test_record_outside_the_run_folders_is_refused_in_main(self):
+        away = self.tmp / "away" / "evidence"
+        parser = argparse.ArgumentParser()
+        policy.configure(parser)
+        args = parser.parse_args(["--from", "claude", "--record", str(away), "--perspective", "spec", "--provider", "claude",
+                                  "--report", str(self.tmp / "r.md"), "--criterion", str(self.tmp / "c.md"), "--before", "x"])
+        with patch.object(policy, "resolve", return_value={"blockers": [], "gate": "final"}), patch("sys.stderr") as err:
+            self.assertEqual(policy.main(args, self.tmp), 2)
+        self.assertIn("--record must be a directory under", "".join(c.args[0] for c in err.write.call_args_list))
+        self.assertFalse(away.exists())
 
 
 if __name__ == "__main__":

@@ -306,7 +306,7 @@ def commit(s: Step, a: argparse.Namespace, checks: list[str]) -> None:
         now = r.stage_code()
         bookkeeping = [Path(r.runs_rel).parent.as_posix(), r.reports_rel, r.task_rel,
                        *(p.relative_to(r.repo).as_posix() for p in [*r.objective_paths(), *r.ledger_outputs])]
-        changed = r.git("diff", "--name-only", r.reviewed_tree, now, "--", ".", *(f":(exclude){x}" for x in bookkeeping)).stdout.split()
+        changed = r.git("diff", "--name-only", "--end-of-options", r.reviewed_tree, now, "--", ".", *(f":(exclude){x}" for x in bookkeeping)).stdout.split()
         if changed:
             state.set(n, status="blocked")
             state.note(f"Phase {n}: the tree changed after review ({', '.join(changed[:5])}); nothing committed")

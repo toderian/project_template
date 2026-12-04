@@ -408,7 +408,7 @@ def landing_message(hub_dir, branch: str, task: str) -> str:
     """The message of the commit on `branch` that landed `task`: the one with the whole line
     `Archive: refs/archive/task/<ID>` (TASK-1 is not TASK-10); '' when there is none."""
     line = f"Archive: refs/archive/task/{task}"
-    log = subprocess.run(["git", "-C", str(hub_dir), "log", branch, "--format=%B%x00", "--fixed-strings", f"--grep={line}"],
+    log = subprocess.run(["git", "-C", str(hub_dir), "log", "--format=%B%x00", "--fixed-strings", f"--grep={line}", "--end-of-options", branch],
                          capture_output=True, text=True)
     return next((m.strip("\n") for m in log.stdout.split("\0") if line in m.splitlines()), "") if log.returncode == 0 else ""
 

@@ -179,7 +179,8 @@ actual permissions and independence. A prompt alone cannot enforce those capabil
 Project `push` rules use the destination remote's integration branch. A checkout can pin a different
 trusted ref with `git config --local agents.reviewPolicyBase <ref>`. A required provider or perspective
 needs a passing receipt for the committed range and destination. Obtain it with
-`at peer run --from <claude|codex> --gate push --role reviewer --target <branch> --remote <remote> --brief <path> --out <path>`.
+`at peer run --from <claude|codex> --gate push --role reviewer --target <branch> --remote <remote> --brief <path> --out <path>`
+(`--out` inside a run folder or `.local/` of the checkout).
 An eligible whole-range final peer review issues the same receipt. The checkout must enable the peer
 locally. A zero push fix cap allows one dispatch. Use final or closeout gates for blind, unanchored
 or dedicated native obligations, which need their own dispatch contexts.

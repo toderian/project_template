@@ -1090,6 +1090,72 @@ done
 cl_verbs='addon bootstrap design dispatch doctor explore grant init job lease ledger migrate models notify peer pr repos-check reserve review-policy run-guard seed-path sup task update version wait'
 check "coordinator: every at verb is classified for the coordinator fence" "${cl_verbs}" \
   "$("${CL_AT}" -h | tr -d ' \n' | grep -o '{[^}]*}' | head -n 1 | tr -d '{}' | tr ',' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
+for cmd in 'at task brief X-1 --phase 1' 'at sup land X-1' 'at sup land X-1 --dry-run' 'at run-guard status' 'at run-guard arm --coordinator X-1' \
+  'at run-guard arm --watch --budget-usd 4 X-1' 'at reserve task AUTH F fix-login' 'at explore build' \
+  'at sup worktree X-1 --base main' 'at status' 'at update --check' 'at sup status --profile p1' 'at sup --profile p1 land X-1 --dry-run' 'at sup ask --reason x'; do
+  run_case "coordinator: parent still runs: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
+done
+for cmd in 'at bootstrap' 'at update' 'at update --claude' 'at update --check=1' 'at update --chec' 'at init --with-tasks' 'at migrate --commit' 'at migrate' \
+  'at sup land X-1 --allow-claude-files' 'at sup land X-1 --allow-claude-files=1' 'at sup land X-1 --allow-c' 'at sup land X-1 --al' 'at sup land --a X-1' \
+  'at run-guard arm --session other X-1' 'at run-guard arm --session=other X-1' 'at run-guard arm --sess other X-1' 'at run-guard arm --s=other X-1' \
+  'at run-guard status --session other' \
+  'at reserve --root /tmp/x inbox idea' 'at reserve --root=/tmp/x inbox idea' 'at reserve --ro /tmp/x inbox idea' 'at reserve task A F x --r=/y' \
+  "at sup land X-1 '--allow-claude-files'" "at run-guard arm --coordinator '--session' victim a" "at reserve inbox x '--root' /dir" \
+  "at explore '--dir' /x build" "at explore build '--root=/x'" 'at sup --profile p land X-1 --allow-claude-files' \
+  'at sup --repo /x land X-1 --al' "at sup --profile p 'land' X-1 --a" 'at sup --repo /other land X-1' 'at sup --repo=/other land X-1' \
+  'at sup --hub /other land X-1' 'at sup --hub=/o status' 'at sup land X-1 --rep /o' 'at sup --re /o land X-1' 'at sup --r /o land X-1' \
+  'at sup preflight --checkout /x --resource r' 'at sup preflight --revision abc --resource r' 'at sup preflight --checkout=/x' 'at sup preflight --rev=abc' \
+  'at sup --profile p preflight --che /x' 'at sup preflight --resource r --c /x' "at sup preflight '--checkout' /x" \
+  'at explore --dir /tmp/x build' 'at explore --dir=/tmp/x build' 'at explore --di /tmp/x build' 'at explore build --d=/x' 'at explore --root /x build' 'at explore build --root=/x'; do
+  run_case "coordinator: parent cannot run: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
+done
+run_case "coordinator: parent still runs: at sup preflight --resource full-suite" "${CL_HOOK}" \
+  "$(cl_tool Bash | jq '.tool_input.command="at sup preflight --resource full-suite --task X-1"')" 0
+for cmd in 'at peer run --role reviewer --brief b.md --out r.md' 'at peer status' 'at dispatch status' 'at addon list' 'at addon status' \
+  'at review-policy --from claude --gate final --evidence d --criterion t.md'; do
+  run_case "coordinator: parent still runs: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
+done
+for cmd in 'at addon enable browser' 'at addon disable browser' 'at peer enable codex' 'at peer disable' 'at peer enable codex --required' \
+  'at dispatch enable' 'at dispatch disable' "at addon 'enable' browser" \
+  'at review-policy --from claude --record /x --perspective spec' 'at review-policy --record=/x --from claude' 'at review-policy --rec /x --from claude' \
+  'at review-policy --from claude --recor=/x'; do
+  run_case "coordinator: parent cannot run: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
+done
+# A marker that exists but was emptied or overwritten fails closed; only a well-formed marker without the coordinator line is off.
+: > "${AGENTS_RUN_GUARD_DIR}/m-empty"
+printf 'garbage with no fields\n' > "${AGENTS_RUN_GUARD_DIR}/m-garbage"
+printf 'task\t/r\tX-1\nmeta\tarmed\t2026-01-01T00:00:00+0000\n' > "${AGENTS_RUN_GUARD_DIR}/m-plain"
+printf 'task\t/r\tX-1\nmeta\tcoordinator\ton\n' > "${AGENTS_RUN_GUARD_DIR}/m-coord"
+printf 'task\t/r\tX-1\nlooks fine\n' > "${AGENTS_RUN_GUARD_DIR}/m-halfbad"
+for m in m-empty m-garbage m-coord m-halfbad; do
+  run_case "coordinator: marker ${m} keeps the fence on" "${CL_HOOK}" "$(cl_tool Bash "${m}" | jq '.tool_input.command="ls"')" 2
+done
+run_case "coordinator: a missing marker is not armed" "${CL_HOOK}" "$(cl_tool Bash m-missing | jq '.tool_input.command="ls"')" 0
+run_case "coordinator: a well-formed marker without the coordinator line is off" "${CL_HOOK}" "$(cl_tool Bash m-plain | jq '.tool_input.command="ls"')" 0
+# A CR anywhere makes a marker malformed (fence ON, even for a CRLF copy of a non-coordinator marker); kind=DONE is honoured
+# only for a well-formed marker, and the Stop hook never writes DONE for a malformed one.
+printf 'task\t/r\tX-1\r\nmeta\tcoordinator\ton\r\n' > "${AGENTS_RUN_GUARD_DIR}/m-crlf"
+printf 'task\t/r\tX-1\r\n' > "${AGENTS_RUN_GUARD_DIR}/m-crlf-plain"
+for m in m-crlf m-crlf-plain; do
+  run_case "coordinator: marker ${m} (CRLF) keeps the fence on" "${CL_HOOK}" "$(cl_tool Bash "${m}" | jq '.tool_input.command="ls"')" 2
+done
+printf 'kind=DONE\n' > "${AGENTS_RUN_GUARD_DIR}/m-empty.status"
+printf 'kind=DONE\n' > "${AGENTS_RUN_GUARD_DIR}/m-crlf.status"
+printf 'kind=DONE\n' > "${AGENTS_RUN_GUARD_DIR}/m-coord.status"
+run_case "coordinator: a DONE status does not open an emptied marker" "${CL_HOOK}" "$(cl_tool Bash m-empty | jq '.tool_input.command="ls"')" 2
+run_case "coordinator: a DONE status does not open a CRLF marker" "${CL_HOOK}" "$(cl_tool Bash m-crlf | jq '.tool_input.command="ls"')" 2
+run_case "coordinator: a DONE status opens a well-formed coordinator marker" "${CL_HOOK}" "$(cl_tool Bash m-coord | jq '.tool_input.command="ls"')" 0
+CL_DONE="${WORKDIR}/claude-done.md"
+printf '| 1 | committed |\n' > "${CL_DONE}"
+: > "${AGENTS_RUN_GUARD_DIR}/sess-emptied"
+printf 'meta\tarmed\tx\n' > "${AGENTS_RUN_GUARD_DIR}/sess-nostate"
+printf 'state\t%s\r\n' "${CL_DONE}" > "${AGENTS_RUN_GUARD_DIR}/sess-crlf-fin"
+printf 'state\t%s\n' "${CL_DONE}" > "${AGENTS_RUN_GUARD_DIR}/sess-fin"
+for m in sess-emptied sess-nostate sess-crlf-fin sess-fin; do rm -f "${AGENTS_RUN_GUARD_DIR}/${m}.status"; run_case "guard: stop with marker ${m}" "${GUARD_HOOK}" "$(guard_payload "${m}" 'summary')" 0; done
+for m in sess-emptied sess-nostate sess-crlf-fin; do
+  check "guard: marker ${m} is never marked DONE" 0 "$(! grep -qx 'kind=DONE' "${AGENTS_RUN_GUARD_DIR}/${m}.status" 2>/dev/null; echo $?)"
+done
+check "guard: a well-formed finished marker is marked DONE" 0 "$(grep -qx 'kind=DONE' "${AGENTS_RUN_GUARD_DIR}/sess-fin.status"; echo $?)"
 mkdir -p "${WORKDIR}/harness/tasks"; : > "${WORKDIR}/harness/tasks/b1x2.output"
 run_case "coordinator: parent can read a background task's output file" "${CL_HOOK}" \
   "$(cl_tool Read | jq --arg p "${WORKDIR}/harness/tasks/b1x2.output" '.tool_input.file_path=$p')" 0

@@ -116,7 +116,7 @@ def _count_lines(text: bytes | str | None) -> int:
 
 
 def _lines_at(repo: Path, rev: str, path: str) -> int:
-    proc = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{path}"], capture_output=True)
+    proc = subprocess.run(["git", "-C", str(repo), "show", "--end-of-options", f"{rev}:{path}"], capture_output=True)
     return _count_lines(proc.stdout) if proc.returncode == 0 else 0
 
 
@@ -127,13 +127,15 @@ def _lines_now(repo: Path, path: str) -> int:
 
 def measure(repo: Path, base: str, exclude: str = RUNS_DIR) -> Report:
     """Diff `base` → working tree (tracked changes plus untracked files), excluding the run directory."""
+    if base.startswith("-"):  # a revision, never a git option
+        raise ValueError(f"base revision not found: {base}")
     if _git(repo, "rev-parse", "--verify", "--quiet", f"{base}^{{tree}}").returncode != 0:
         raise ValueError(f"base revision not found: {base}")
     pathspec = [".", f":(exclude){exclude}", ":(exclude)docs/tasks_manager/_objectives"]
     files: list[FileSize] = []
     # --no-renames: a renamed file is a delete plus a new file, so its size is measured on the new path
     # -z everywhere: without it git C-quotes a non-ASCII path ("caf\303\251.py"), which then reads as missing or binary
-    numstat = _git(repo, "diff", "--numstat", "-z", "--no-renames", base, "--", *pathspec).stdout
+    numstat = _git(repo, "diff", "--numstat", "-z", "--no-renames", "--end-of-options", base, "--", *pathspec).stdout
     for line in filter(None, numstat.split("\0")):
         added, deleted, path = line.split("\t", 2)
         if added == "-":  # binary

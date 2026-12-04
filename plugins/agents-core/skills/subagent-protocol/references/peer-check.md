@@ -33,6 +33,9 @@ For a standalone second opinion, the caller can run the same command under its o
      --brief <brief file> --out <reply file> [--model <model>] [--effort <level>] [--rerun] [--advisory]
    ```
 
+   `--out` must sit inside a run folder (`docs/tasks_manager/_runs/<ID>/` or `docs/_plans/_runs/<slug>/`) or the
+   checkout's `.local/`, and must not exist yet, or already hold a peer reply; any other path is refused.
+
    The worker keeps the peer process attached or tracks it with its harness until it exits. A
    notice delivered to the worker does not wake the coordinator. Keep coordinating runnable
    work and collect the worker's terminal result. With only this worker left, wait in-turn

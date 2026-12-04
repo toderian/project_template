@@ -216,6 +216,9 @@ def native_repair(repo, args, path, record):
     try:
         paths = None
         if args.paths is not None:
+            review_policy.revision(code, args.code_rev)  # refuses an option-like value before any git diff reads it
+            if Path(code).resolve() != repo.resolve():
+                review_policy.revision(repo, args.hub_rev)
             paths = [*args.paths, *review_policy.changed_paths(code, args.code_rev)]
             if Path(code).resolve() != repo.resolve():
                 paths.extend(review_policy.changed_paths(repo, args.hub_rev))

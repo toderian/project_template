@@ -236,6 +236,8 @@ pending_merges() {
 }
 ascii_lines() { LC_ALL=C tr -cd '\012\040-\176'; }
 
+# a marker with no `task` or `state` line (emptied or overwritten) guards nothing and is never marked DONE
+grep -Eq $'^(task|state)\t' "${MARKER}" 2>/dev/null || { echo '{}'; exit 0; }
 OPEN=$(run_guard_open "${MARKER}")
 if [ -z "${OPEN}" ] && [ -n "${CLAUDE_COORDINATOR}" ] && jq -e '
   any(.background_tasks[]?; .type == "subagent" and (.status == "running" or .status == "pending"))
@@ -255,6 +257,7 @@ if [ -z "${OPEN}" ]; then
     MERGE_NOTE="(${N} ${WAIT} for you)"
     DONE_TEXT="nothing is open; ${N} ${WAIT} for you: $(printf '%s' "${MERGES}" | tr '\n' ' ')"
   fi
+  marker_wellformed "${MARKER}" || { echo '{}'; exit 0; }  # a malformed marker (CRLF, stray lines) is never marked DONE
   write_status DONE "${DONE_TEXT}"
   echo '{}'
   exit 0

@@ -1628,6 +1628,19 @@ def _guard_windows():
                 yield name, config.get("autoCompactWindow")
 
 
+_MARKER_LINE = re.compile(r"task\t[^\t]+\t[^\t]+|state\t.+|meta\t[a-z]+\t.*")
+
+
+def marker_wellformed(text: str) -> bool:
+    """The format `run-guard arm` writes: not empty, every line a task, state or meta line, no CR or NUL; bytes are
+    not decoded (the caller passes latin-1 text), as the hook reads them under LC_ALL=C. Mirrors
+    marker_wellformed in hooks/lib/run-open.sh, which the coordinator fence and the Stop hook use; keep the two equal."""
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return bool(lines) and "\r" not in text and "\0" not in text and all(_MARKER_LINE.fullmatch(x) for x in lines)
+
+
 def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
     """`at run-guard context --transcript F` (hooks/context-guard.sh): exit 1 with the context on stdout only when the
     session is armed (a marker that is not DONE), not supervised (the supervisor has its own budget) and its context
@@ -1740,8 +1753,11 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
     caps, rest = run_watch.parse_caps(rest, partial=True)  # a bad cap is a usage error before anything is written
     want_watch = "--watch" in rest
     last_stop = task_report.marker_stop(marker)
-    coordinator = "--coordinator" in rest or (
-        "meta\tcoordinator\ton" in lines and not (last_stop and last_stop[1] == "DONE"))
+    # An existing marker that is empty or malformed is what the fence reads as a coordinator (fail closed), so a re-arm
+    # keeps it ON; a well-formed one keeps the line it has, unless the run is DONE.
+    existing = marker.read_bytes().decode("latin-1") if marker.is_file() else None  # bytes as they are: no CRLF or UTF-8 repair
+    coordinator = "--coordinator" in rest or (existing is not None and (
+        not marker_wellformed(existing) or ("meta\tcoordinator\ton" in lines and not (last_stop and last_stop[1] == "DONE"))))
     rest = [x for x in rest if x not in ("--watch", "--coordinator")]
     if (caps and not want_watch) or len(rest) < 2:
         die(usage, code=2)

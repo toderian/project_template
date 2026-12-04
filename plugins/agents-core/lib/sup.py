@@ -141,7 +141,7 @@ def cmd_worktree(args) -> int:
         raise Refuse(f"directory exists: {path}")
     # Landing is local, so the base is the local default branch: a landed blocker is on it.
     base = args.base or default_branch(main)
-    if git(main, "rev-parse", "--verify", "-q", f"{base}^{{commit}}").returncode:
+    if base.startswith("-") or git(main, "rev-parse", "--verify", "-q", f"{base}^{{commit}}").returncode:
         raise Refuse(f"base {base} is not a commit")
     git_out(main, "worktree", "add", "-b", branch, str(path), base)
     print(path)
@@ -380,6 +380,8 @@ def cmd_land(args) -> int:
     # a repo the task names without a new commit (old == new) gets no range line, and no tip to move
     body = "".join(f"{s} {b} {o}..{n}\n" for s, (b, o, n) in ranges.items() if o != n)
     default = args.into or default_branch(main)
+    if default.startswith("-"):  # a branch name never does; keep it out of every git command below
+        raise Refuse(f"--into must be a branch name: {default}")
     head = git(main, "symbolic-ref", "--short", "-q", "HEAD")
     if head.returncode:
         raise Refuse(f"landing checkout {main} is on a detached HEAD, not {default}")

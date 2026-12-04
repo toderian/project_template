@@ -230,6 +230,10 @@ def verified(run: Run, pr: dict) -> str | None:
 
 
 def fetch(c: Path, pr: dict) -> bool:
+    # PR branch names are the author's text and `check-ref-format` accepts `refs/heads/--upload-pack=x`: a name that
+    # starts with `-` would reach `git fetch` as an option, so it is refused before any git call
+    if any(str(pr.get(k) or "-").startswith("-") for k in ("headRefName", "baseRefName")):
+        return False
     if not git_ok(c, "fetch", "-q", "origin", pr["headRefName"], pr["baseRefName"]):
         git_ok(c, "fetch", "-q", "origin", f"pull/{pr.get('number')}/head", pr["baseRefName"])
     return peer._git_out(c, "rev-parse", "-q", "--verify", f"{pr['headRefOid']}^{{commit}}") is not None

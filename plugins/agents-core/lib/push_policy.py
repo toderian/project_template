@@ -118,7 +118,8 @@ def admit(repo, source, target, remote):
     if not receipt_valid(repo, gate):
         raise policy.PolicyError(f"missing passing project push review for {gate['sha'][:12]} to {gate['remote']}/{target}. "
                                  f"Run at peer run --from <claude|codex> --gate push --role reviewer --target {target} "
-                                 f"--remote {gate['remote']} --brief <file> --out <report> from the reviewed checkout")
+                                 f"--remote {gate['remote']} --brief <file> --out <report> from the reviewed checkout "
+                                 "(<report> inside a run folder or .local/ of the checkout)")
 
 
 if __name__ == "__main__":

@@ -57,6 +57,17 @@ class Worktree(Base):
 
 
 class Land(Base):
+    def test_worktree_base_starting_with_a_dash_never_reaches_git(self):
+        bin_dir, log = self.tmp / "fakebin", self.tmp / "git-calls.log"; bin_dir.mkdir()
+        wrapper = bin_dir / "git"
+        wrapper.write_text(f'#!/bin/sh\ncase "$*" in *--orphan=x*) echo "$*" >> {log};; esac\nexec {shutil.which("git")} "$@"\n')
+        wrapper.chmod(0o755)
+        env = dict(self.env, PATH=f"{bin_dir}{os.pathsep}{self.env['PATH']}")
+        p = subprocess.run([sys.executable, str(SUP), "worktree", "TST-001", "--base=--orphan=x"], cwd=str(self.hub),
+                           capture_output=True, text=True, env=env)
+        self.assertNotEqual(p.returncode, 0); self.assertIn("is not a commit", p.stderr)
+        self.assertFalse(log.exists(), "the option-like base reached git")
+
     def test_one_commit_removes_worktree_and_keeps_tip(self):
         wt = self.task("TST-001"); tip = g(wt, "rev-parse", "HEAD").stdout.strip(); before = g(self.hub, "rev-list", "--count", "main").stdout
         p = self.sup("land", "TST-001"); self.assertEqual(p.returncode, 0, p.stderr)

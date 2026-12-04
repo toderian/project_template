@@ -36,9 +36,9 @@ def revision(repo, ref):
 
 
 def policy_blob(repo, rev):
-    if not git(repo, "ls-tree", rev, "--", POLICY):
+    if not git(repo, "ls-tree", "--end-of-options", rev, "--", POLICY):
         return b""
-    return git(repo, "show", f"{rev}:{POLICY}")
+    return git(repo, "show", "--end-of-options", f"{rev}:{POLICY}")
 
 
 def fields(obj, allowed):
@@ -139,7 +139,7 @@ def _criterion_text(text):
 def changed_paths(repo, rev, end=None):
     """Include renames as delete/add, staged, unstaged and untracked paths."""
     changed = git(repo, "--no-optional-locks", "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z",
-                  rev, *([end] if end else []), "--")
+                  "--end-of-options", rev, *([end] if end else []), "--")
     others = b"" if end else git(repo, "ls-files", "-z", "--others", "--exclude-standard")
     return sorted(os.fsdecode(raw) for raw in set((changed + others).split(b"\0")) if raw)
 
@@ -168,7 +168,7 @@ def repo_label(repo, hub=None):
 
 def file_content(repo, name, rev):
     if rev:
-        row = git(repo, "ls-tree", "-z", rev, "--", f":(literal){name}")
+        row = git(repo, "ls-tree", "-z", "--end-of-options", rev, "--", f":(literal){name}")
         if not row:
             return "absent", None
         mode, _, oid = row.split(b"\t", 1)[0].split()
@@ -344,6 +344,9 @@ def main(args, repo):
                 raise PolicyError("--prepare requires --criterion")
             policy["before"] = coverage(policy, args.criterion)
         if args.record:
+            runs = [Path(repo).resolve() / folder for folder in ("docs/tasks_manager/_runs", "docs/_plans/_runs")]
+            if not any(Path(args.record).resolve().is_relative_to(run) for run in runs):  # symlinks resolved first
+                raise PolicyError("--record must be a directory under docs/tasks_manager/_runs/ or docs/_plans/_runs/ of this checkout")
             if not all((args.perspective, args.provider, args.report, args.criterion, args.before)):
                 raise PolicyError("--record requires --perspective, --provider, --report, --criterion and --before")
             if policy["blockers"]:
@@ -368,7 +371,7 @@ def archived_records(hub, task_text, head=None):
     path = (Path(hub) / match[1]).resolve()
     if not path.is_relative_to(Path(hub).resolve()):
         raise PolicyError("archived review evidence points outside the hub")
-    data = git(hub, "show", f"{head}:{match[1]}") if head else path.read_bytes()
+    data = git(hub, "show", "--end-of-options", f"{head}:{match[1]}") if head else path.read_bytes()
     if hashlib.sha256(data).hexdigest() != match[2]:
         raise PolicyError(f"archived review evidence digest mismatch: {path.name}")
     records = json.loads(data)

@@ -186,7 +186,7 @@ def verified_ledgers(r, changed):
         n, status, commit = row[0], row[1], row[7]
         if status != "committed" or not re.fullmatch(r"[0-9a-f]{7,40}", commit):
             continue
-        proc = r.git("show", f"{commit}:{r.runs_rel}/phase-{n}/gate.json")
+        proc = r.git("show", "--end-of-options", f"{commit}:{r.runs_rel}/phase-{n}/gate.json")
         if not proc.returncode:
             produced.update(json.loads(proc.stdout).get("generated_ledgers", {}))
     return {name for name in needed if produced.get(name) == ledger_digest(paths[name])}

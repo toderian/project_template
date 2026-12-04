@@ -482,6 +482,20 @@ assert_missing "$GUARD_TMP/sess-t.count" "a new arm resets the sent-back count"
 assert_contains "$GUARD_TMP/sess-t" "meta	pid	4242" "run-guard arm stores CLAUDE_PID as the pid meta line"
 assert_eq "$(grep -c '^meta	pid' "$GUARD_TMP/sess-t")" "1" "re-arming keeps one pid line"
 assert_eq "$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID=sess-np env -u CLAUDE_PID "$REPO/plugins/agents-core/bin/at" run-guard arm TST-003 >/dev/null 2>&1; grep -c '^meta	pid' "$GUARD_TMP/sess-np")" "0" "arm without CLAUDE_PID writes no pid line"
+# A re-arm over a marker the fence reads as ON (empty, garbage, a CR anywhere) keeps the coordinator line; a well-formed
+# marker without it stays off. Same fixtures as the coordinator cases in hooks/tests/test-hooks.sh (marker_wellformed).
+arm_fixture() {  # <session> <printf format>
+  printf "$2" > "$GUARD_TMP/$1"
+  AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID="$1" at run-guard arm TST-003 >/dev/null 2>&1
+  grep -Fxc $'meta\tcoordinator\ton' "$GUARD_TMP/$1"
+}
+assert_eq "$(arm_fixture m-empty '')" "1" "re-arm over an emptied marker keeps the coordinator line"
+assert_eq "$(arm_fixture m-garbage 'garbage with no fields\n')" "1" "re-arm over a garbage marker keeps the coordinator line"
+assert_eq "$(arm_fixture m-halfbad 'task\t/r\tX-1\nlooks fine\n')" "1" "re-arm over a half-bad marker keeps the coordinator line"
+assert_eq "$(arm_fixture m-crlf 'task\t/r\tX-1\r\nmeta\tcoordinator\ton\r\n')" "1" "re-arm over a CRLF coordinator marker keeps the coordinator line"
+assert_eq "$(arm_fixture m-crlf-plain 'task\t/r\tX-1\r\n')" "1" "re-arm over a CRLF marker keeps the coordinator line"
+assert_eq "$(arm_fixture m-coord 'task\t/r\tX-1\nmeta\tcoordinator\ton\n')" "1" "re-arm over a well-formed coordinator marker keeps the line"
+assert_eq "$(arm_fixture m-plain 'task\t/r\tX-1\nmeta\tarmed\tx\n')" "0" "re-arm over a well-formed plain marker stays off"
 # prune: every old side file goes, an unrelated directory and fresh files stay, a dangling symlink does not stop arm
 for sfx in "" .status .status.123 .count .watch; do : > "$GUARD_TMP/old$sfx"; done
 mkdir -p "$GUARD_TMP/old.sent" "$GUARD_TMP/unrelated" "$GUARD_TMP/oldsub"; ln -s /nonexistent/x "$GUARD_TMP/dangling"
@@ -1157,7 +1171,7 @@ peer() { # peer <CLAUDECODE value or ""> <scenario> <at peer args...>
 PEER_OUT="$(peer 1 ok status)"; PEER_RC=$?
 assert_eq "$PEER_RC" "3" "at peer status exits 3 before the checkout opts in"
 assert_stdout_contains "$PEER_OUT" "not enabled for this checkout" "the reason says how to enable"
-PEER_OUT="$(peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/r.md")"; PEER_RC=$?
+PEER_OUT="$(peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/r.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "3" "at peer run exits 3 when not enabled"
 assert_missing "$PEER_CALLS" "no CLI is started when peer checks are off"
 peer 1 ok enable gemini >/dev/null; assert_eq "$?" "2" "at peer enable rejects an unknown CLI"
@@ -1167,15 +1181,15 @@ assert_eq "$(git -C "$PEER_REPO" config --get agents.peers)" "codex:gpt-test cla
 # agents.peerRequired is unset and a peer is listed: the default mode is warn
 assert_eq "$(peer 1 ok status)" "peer: codex (model gpt-test, effort medium), warn" "from Claude Code the peer is codex; the policy fills the effort"
 assert_eq "$(peer "" ok status --from codex)" "peer: claude (model sonnet, effort medium), warn" "from codex the peer is claude, on the policy's reviewer model"
-peer "" ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/r.md" >/dev/null
+peer "" ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/r.md" >/dev/null
 assert_eq "$?" "2" "at peer run needs --from when the caller is unknown"
 
-PEER_OUT="$(peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/r.md")"; PEER_RC=$?
+PEER_OUT="$(peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/r.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "0" "a peer review that FAILs the code still exits 0: $PEER_OUT"
-assert_stdout_contains "$PEER_OUT" "peer codex (reviewer): FAIL, 2 finding(s), 1 critical -> $WORKDIR/peer-out/r.md" \
+assert_stdout_contains "$PEER_OUT" "peer codex (reviewer): FAIL, 2 finding(s), 1 critical -> $PEER_REPO/docs/tasks_manager/_runs/peer-out/r.md" \
   "the summary line counts each finding once"
-assert_contains "$WORKDIR/peer-out/r.md" "Peer: codex (model gpt-test, effort medium), role reviewer" "the saved reply names the peer and model"
-assert_contains "$WORKDIR/peer-out/r.md" "## Verdict: FAIL" "the saved reply holds the peer's text"
+assert_contains "$PEER_REPO/docs/tasks_manager/_runs/peer-out/r.md" "Peer: codex (model gpt-test, effort medium), role reviewer" "the saved reply names the peer and model"
+assert_contains "$PEER_REPO/docs/tasks_manager/_runs/peer-out/r.md" "## Verdict: FAIL" "the saved reply holds the peer's text"
 assert_contains "$PEER_CALLS" "codex|depth=1|exec -C $PEER_REPO --sandbox read-only" "codex runs read-only, marked as a peer"
 assert_stdout_lacks "$(cat "$PEER_CALLS")" "--dangerously-bypass-hook-trust" "codex respects persisted hook trust"
 assert_contains "$PEER_CALLS" "-m gpt-test" "the model from agents.peers is passed on"
@@ -1183,16 +1197,16 @@ assert_stdout_lacks "$(cat "$PEER_CALLS")" "--cyber-access-program" "codex runs 
 assert_contains "$PEER_CALLS" "|fenced" "the brief carries the read-only fence"
 
 : > "$PEER_CALLS"
-PEER_OUT="$(peer "" critic run --from codex --role plan-critic --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/c.md")"
+PEER_OUT="$(peer "" critic run --from codex --role plan-critic --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/c.md")"
 assert_stdout_contains "$PEER_OUT" "peer claude (plan-critic): REVISE, 1 finding(s), 0 critical" "a plan verdict is reported as given"
 assert_contains "$PEER_CALLS" "--tools Read,Glob,Grep --strict-mcp-config" "a Claude peer has only file inspection tools"
 
 # The caller picks model and effort per call; agents.peers holds the defaults (<cli>:<model>:<effort>).
 : > "$PEER_CALLS"
-peer 1 ok run --model gpt-big --effort high --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/m.md" >/dev/null
+peer 1 ok run --model gpt-big --effort high --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/m.md" >/dev/null
 assert_contains "$PEER_CALLS" '-m gpt-big -c model_reasoning_effort="high" -' "--model and --effort reach codex and outrank the setting"
-assert_contains "$WORKDIR/peer-out/m.md" "Peer: codex (model gpt-big, effort high)" "the saved reply records the model and effort used"
-peer "" ok run --from codex --model opus --effort xhigh --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/m.md" >/dev/null
+assert_contains "$PEER_REPO/docs/tasks_manager/_runs/peer-out/m.md" "Peer: codex (model gpt-big, effort high)" "the saved reply records the model and effort used"
+peer "" ok run --from codex --model opus --effort xhigh --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/m.md" >/dev/null
 assert_contains "$PEER_CALLS" "--model opus --effort xhigh" "--model and --effort reach claude"
 peer 1 ok enable codex::low claude:sonnet:medium >/dev/null
 assert_eq "$(git -C "$PEER_REPO" config --get agents.peers)" "codex::low claude:sonnet:medium" "enable stores default model and effort per CLI"
@@ -1200,58 +1214,58 @@ peer 1 ok enable codex:gpt-x::low >/dev/null 2>&1; assert_eq "$?" "2" "enable re
 assert_eq "$(git -C "$PEER_REPO" config --get agents.peers)" "codex::low claude:sonnet:medium" "and keeps the stored setting"
 assert_eq "$(peer 1 ok status)" "peer: codex (model gpt-6.2-sol, effort low), warn" "without a model a codex reviewer runs on the policy's model"
 : > "$PEER_CALLS"
-peer "" ok run --from codex --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/m.md" >/dev/null
+peer "" ok run --from codex --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/m.md" >/dev/null
 assert_contains "$PEER_CALLS" "--model sonnet --effort medium" "the stored defaults are used when the call names none"
 peer 1 ok enable codex:gpt-test claude >/dev/null
 
 : > "$PEER_CALLS"
-PEER_OUT="$(peer 1 no-status run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/n.md")"
+PEER_OUT="$(peer 1 no-status run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/n.md")"
 assert_eq "$(wc -l < "$PEER_CALLS" | tr -d ' ')" "2" "a reply without a status line is asked for once more"
 assert_stdout_contains "$PEER_OUT" "FAIL, 2 finding(s)" "the reminded reply is the one reported"
 
-PEER_OUT="$(peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/e.md")"; PEER_RC=$?
+PEER_OUT="$(peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/e.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "3" "a CLI that exits non-zero is 'unavailable', not a failed review"
 assert_stdout_contains "$PEER_OUT" "peer: unavailable (reviewer: codex exited 1: provider login required)" \
   "the reason is one line and carries the CLI's own error"
-assert_missing "$WORKDIR/peer-out/e.md" "no reply file is written for an unavailable peer"
-peer 1 empty run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/e.md" >/dev/null
+assert_missing "$PEER_REPO/docs/tasks_manager/_runs/peer-out/e.md" "no reply file is written for an unavailable peer"
+peer 1 empty run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/e.md" >/dev/null
 assert_eq "$?" "3" "an empty reply is 'unavailable'"
-PEER_OUT="$(peer 1 hang run --timeout 1 --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/e.md")"; PEER_RC=$?
+PEER_OUT="$(peer 1 hang run --timeout 1 --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/e.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "3" "a peer that does not answer in time is 'unavailable'"
 assert_stdout_contains "$PEER_OUT" "no reply within 1s" "the timeout is named"
 
 : > "$PEER_CALLS"
 PEER_OUT="$(cd "$PEER_REPO" && AT_PEER_DEPTH=1 CLAUDECODE=1 PATH="$PEER_PATH" FAKE_PEER_CALLS="$PEER_CALLS" \
-  at peer run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/d.md" 2>&1)"; PEER_RC=$?
+  at peer run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/d.md" 2>&1)"; PEER_RC=$?
 assert_eq "$PEER_RC" "3" "a peer session cannot start a peer of its own"
 assert_eq "$(wc -l < "$PEER_CALLS" | tr -d ' ')" "0" "and starts no CLI"
 
 # B1b: P-tag findings and the `## Findings: N (...)` header.
-PEER_OUT="$(peer 1 ptags run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/p.md")"
+PEER_OUT="$(peer 1 ptags run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/p.md")"
 assert_stdout_contains "$PEER_OUT" "peer codex (reviewer): FAIL, 2 finding(s), 1 critical -> " "P1/P2 tags are counted (P1 = critical)"
-PEER_OUT="$(peer 1 mismatch run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/p.md")"
+PEER_OUT="$(peer 1 mismatch run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/p.md")"
 assert_stdout_contains "$PEER_OUT" "FAIL, 3 finding(s), 2 critical, count mismatch" "a header count that disagrees with the parse is reported, not 0"
 
 # B3: a reviewer run that exits 0 stamps the reviewed HEAD; other roles and failed runs do not.
 PEER_HEAD="$(git -C "$PEER_REPO" rev-parse HEAD)"
 assert_exists "$PEER_REPO/.git/agents/peer-reviewed/$PEER_HEAD" "a reviewer peer run stamps the reviewed HEAD"
 rm -rf "$PEER_REPO/.git/agents"
-peer "" critic run --from codex --role plan-critic --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/c.md" >/dev/null
+peer "" critic run --from codex --role plan-critic --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/c.md" >/dev/null
 assert_missing "$PEER_REPO/.git/agents/peer-reviewed/$PEER_HEAD" "a plan-critic run does not stamp"
-peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/e.md" >/dev/null
+peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/e.md" >/dev/null
 assert_missing "$PEER_REPO/.git/agents/peer-reviewed/$PEER_HEAD" "an unavailable peer does not stamp"
 
 # Stamp guards: no stamp for a reply without status/verdict, a count mismatch, or a HEAD that moved.
 STAMPS="$PEER_REPO/.git/agents/peer-reviewed"
 rm -rf "$PEER_REPO/.git/agents"
-PEER_OUT="$(peer 1 bare run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/b.md")"; PEER_RC=$?
+PEER_OUT="$(peer 1 bare run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/b.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "0" "a bare reply still exits 0"
 assert_missing "$STAMPS/$PEER_HEAD" "a reply without status line and verdict is not stamped"
-PEER_OUT="$(peer 1 mismatch run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/b.md")"; PEER_RC=$?
+PEER_OUT="$(peer 1 mismatch run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/b.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "4" "a findings count mismatch exits 4"
 assert_stdout_contains "$PEER_OUT" "count mismatch, no review stamp" "the mismatch is printed"
 assert_missing "$STAMPS/$PEER_HEAD" "a count mismatch is not stamped"
-PEER_OUT="$(peer 1 movehead run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/b.md")"; PEER_RC=$?
+PEER_OUT="$(peer 1 movehead run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/b.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "0" "a review during which HEAD moved still exits 0"
 assert_stdout_contains "$PEER_OUT" "HEAD changed during the review, no review stamp" "the moved HEAD is printed"
 assert_missing "$STAMPS/$PEER_HEAD" "the reviewed sha is not stamped after HEAD moved"
@@ -1264,7 +1278,7 @@ git -C "$PEER_REPO" config agents.protectedBranches pb-base
 git -C "$PEER_REPO" branch -q pb-base
 echo code > "$PEER_REPO/p.txt"; git -C "$PEER_REPO" add p.txt
 git -C "$PEER_REPO" -c user.name=t -c user.email=t@t commit -q -m patch
-peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/pp.md" >/dev/null
+peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/pp.md" >/dev/null
 PEER_PID="$(git -C "$PEER_REPO" diff pb-base HEAD | git -C "$PEER_REPO" patch-id --verbatim | cut -d' ' -f1)"
 assert_exists "$STAMPS/patch-$PEER_PID" "a reviewer run stamps the patch id of the branch diff"
 git -C "$PEER_REPO" reset -q --hard HEAD~1; git -C "$PEER_REPO" branch -q -D pb-base
@@ -1277,13 +1291,13 @@ case "$(peer 1 ok status)" in *required*) fail "status prints required before --
 peer 1 ok enable codex:gpt-test claude --required >/dev/null
 assert_eq "$(git -C "$PEER_REPO" config --get agents.peerRequired)" "true" "enable --required stores agents.peerRequired"
 assert_stdout_contains "$(peer 1 ok status)" ", required" "status prints required"
-PEER_OUT="$(peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/e.md")"; PEER_RC=$?
+PEER_OUT="$(peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/e.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "3" "required mode keeps exit 3"
 assert_stdout_contains "$PEER_OUT" "BLOCKED: peer review is required" "required mode prints BLOCKED on unavailability"
 # Push gate cap: the first review and two --rerun runs; a third --rerun exits 5 without starting the peer.
-peer_rev() { peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/g.md" "$@"; }
+peer_rev() { peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" "$@"; }
 assert_stdout_contains "$PEER_OUT" "peer: run 1 of 3 in this push gate" "a failed dispatch consumes its reservation"
-PEER_OUT="$(peer 1 mismatch run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$WORKDIR/peer-out/g.md" --rerun)"; PEER_RC=$?
+PEER_OUT="$(peer 1 mismatch run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" --rerun)"; PEER_RC=$?
 assert_eq "$PEER_RC" "4" "a re-run with a count mismatch still exits 4"
 assert_stdout_contains "$PEER_OUT" "peer: run 2 of 3 in this push gate" "a reply that exits 4 counts toward the gate"
 assert_stdout_contains "$(peer_rev --rerun)" "peer: run 3 of 3 in this push gate" "re-run 3 is counted"
@@ -1303,7 +1317,7 @@ assert_eq "$(git -C "$PEER_REPO" config --get agents.peerRequired || echo unset)
 peer 1 ok enable codex:gpt-test claude >/dev/null
 
 # --role implementer: writable, gated by the run state (`implementer: <cli>`), not by agents.peers.
-IMPL_DIR="$PEER_REPO/_runs/T-1"; IMPL_STATE="$IMPL_DIR/state.md"; IMPL_OUT="$WORKDIR/peer-out/impl.md"
+IMPL_DIR="$PEER_REPO/_runs/T-1"; IMPL_STATE="$IMPL_DIR/state.md"; IMPL_OUT="$PEER_REPO/docs/tasks_manager/_runs/peer-out/impl.md"
 IMPL_BR="$(git -C "$PEER_REPO" branch --show-current)"; mkdir -p "$IMPL_DIR"
 impl_state() { printf -- '---\ntask: T-1\n%s\n---\n# Run ledger\n' "$(printf '%s\n' "$@")" > "$IMPL_STATE"; }
 printf -- '---\ntask: T-1\nruntime: claude\n---\n# Run ledger\n' > "$IMPL_STATE"
@@ -1409,7 +1423,7 @@ assert_stdout_contains "$PEER_OUT" "codex is not on PATH" "the reason names the 
 peer 1 ok disable >/dev/null
 assert_eq "$(git -C "$PEER_REPO" config --get agents.peers)" "" "disable removes the setting"
 assert_stdout_lacks "$(peer_doctor)" "peer check" "at doctor says nothing about peers when the feature is off"
-assert_eq "$(git -C "$PEER_REPO" status --porcelain | wc -l | tr -d ' ')" "0" "peer commands leave the working tree untouched"
+assert_eq "$(git -C "$PEER_REPO" status --porcelain -- . ':(exclude)docs/tasks_manager/_runs' | wc -l | tr -d ' ')" "0" "peer commands leave the working tree untouched"
 
 # --- at dispatch: dispatch-first mode as a checkout default ------------------
 DSP_REPO="$WORKDIR/dispatch-repo"; DSP_STATE="$WORKDIR/dispatch-state"

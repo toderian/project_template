@@ -167,7 +167,7 @@ class GlmPeer(Base):
     def at_peer(self, repo, *args, scenario="ok"):
         (self.tmp / "brief.md").write_text("Stage: both. Review HEAD.\n")
         return subprocess.run([str(AT), "peer", "run", "--from", "claude", "--role", "reviewer", "--gate", "push",
-                               "--brief", str(self.tmp / "brief.md"), "--out", str(self.tmp / "out.md"), *args],
+                               "--brief", str(self.tmp / "brief.md"), "--out", str(pathlib.Path(repo) / "docs/tasks_manager/_runs/out.md"), *args],
                               cwd=repo, capture_output=True, text=True, env=dict(self.env, FAKE_GLM=scenario))
 
     def test_glm_never_reviews_a_gate_and_an_advisory_run_never_stamps(self):
@@ -182,7 +182,7 @@ class GlmPeer(Base):
         advisory = self.at_peer(repo, "--advisory")
         self.assertEqual(advisory.returncode, 0, advisory.stdout + advisory.stderr)
         self.assertIn("no review stamp", advisory.stdout)
-        self.assertIn("role reviewer, advisory", (self.tmp / "out.md").read_text())
+        self.assertIn("role reviewer, advisory", (repo / "docs/tasks_manager/_runs/out.md").read_text())
         self.assertFalse((repo / ".git/agents/peer-reviewed").exists())
         self.assertEqual(self.glm_calls()[0]["argv"][self.glm_calls()[0]["argv"].index("--agent") + 1], "reviewer")
 

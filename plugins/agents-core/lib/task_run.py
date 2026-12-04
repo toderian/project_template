@@ -131,12 +131,12 @@ def tree_patch(repo: Path, tree: str, left: str, runs_rel: str, objective_rel: P
     """The review evidence of a staged `tree`: (binary patch from `left`, changed paths, fell back to `run_base`).
     With `run_base` and an empty patch, the patch is the whole run's diff instead (a phase that changed nothing)."""
     diff_args = ["--", ".", f":(exclude){runs_rel}", f":(exclude){objective_rel}"]
-    diff = sh(["git", "diff", "--binary", left, tree, *diff_args], repo).stdout
+    diff = sh(["git", "diff", "--binary", "--end-of-options", left, tree, *diff_args], repo).stdout
     fell_back = bool(run_base) and not diff.strip()
     if fell_back:
         diff = (f"# No changes since BASE {left}; reviewing phase criteria against prior work.\n" +
-                sh(["git", "diff", run_base, tree, *diff_args], repo).stdout)
-    paths = sh(["git", "diff", "--name-only", "-z", left, tree, *diff_args], repo).stdout.split("\0")
+                sh(["git", "diff", "--end-of-options", run_base, tree, *diff_args], repo).stdout)
+    paths = sh(["git", "diff", "--name-only", "-z", "--end-of-options", left, tree, *diff_args], repo).stdout.split("\0")
     return diff, paths, fell_back
 
 
@@ -1171,7 +1171,7 @@ class Runner:
         """'' when the tree to commit is the one the last review saw, else which paths differ (at most five)."""
         if (now := self.stage_code()) == self.reviewed_tree:
             return ""
-        paths = self.git("diff", "--name-only", self.reviewed_tree, now).stdout.split()
+        paths = self.git("diff", "--name-only", "--end-of-options", self.reviewed_tree, now).stdout.split()
         return f"the tree changed after review ({', '.join(paths[:5]) + (', ...' if len(paths) > 5 else '')})"
 
     def bookkeeping_paths(self) -> list[str]:
@@ -1292,7 +1292,7 @@ class Runner:
             prefix = re.compile(rf"[a-z]+: {re.escape(self.task.taskid)} phase {n} — ")  # any commit type: `at task phase commit --type`
             exclude = [f":(exclude){path}" for path in (self.runs_rel, self.task_rel, self.reports_rel,
                        self.objective_path().relative_to(self.repo), *(p.relative_to(self.repo) for p in self.ledger_outputs))]
-            if (prefix.match(subject) and self.git("diff", "--quiet", c.gate["reviewed_tree"], "HEAD", "--", ".", *exclude).returncode == 0
+            if (prefix.match(subject) and self.git("diff", "--quiet", "--end-of-options", c.gate["reviewed_tree"], "HEAD", "--", ".", *exclude).returncode == 0
                     and self.git("rev-parse", "--short", "HEAD^").stdout.strip() == c.gate["base"]):
                 state.set(n, status="committed", commit=self.head(), open="0")
                 state.note(f"Phase {n}: recovered committed review from {self.head()} ({c.gate['reviewed_tree']})")
@@ -1871,7 +1871,7 @@ class Runner:
         fences = [task_lanes.fence(self.task, n) for n in range(1, len(state.rows) + 1) if not self.args.phase or n == self.args.phase]
         paths = [item for fence in fences for item in fence] if all(fences) else None
         if all(r[1] == "committed" for r in state.rows):
-            paths = self.git("diff", "--name-only", state.front["base_rev"]).stdout.splitlines()
+            paths = self.git("diff", "--name-only", "--end-of-options", state.front["base_rev"]).stdout.splitlines()
             paths += self.git("ls-files", "--others", "--exclude-standard").stdout.splitlines()
         phase_policy = self.policy(state, "phase", paths)
         final_policy = self.policy(state, "final", paths) if not self.args.phase else None

@@ -1,4 +1,4 @@
-import os, subprocess, shutil, tempfile, unittest, pathlib, sys
+import os, subprocess, shutil, tempfile, unittest, unittest.mock, pathlib, sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 AT = ROOT / "plugins/agents-core/bin/at"
 sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
@@ -156,5 +156,11 @@ class TaskSize(unittest.TestCase):
             self.assertEqual(k(path), "fixture", path)
         for path in ("src/contest.ts", "src/latest.py", "src/testing.py", "src/app.json"):
             self.assertNotEqual(k(path), "test", path); self.assertNotEqual(k(path), "fixture", path)
+    def test_base_starting_with_a_dash_never_reaches_git(self):
+        calls = []
+        with unittest.mock.patch.object(task_size, "_git", side_effect=lambda *a: calls.append(a)):
+            with self.assertRaisesRegex(ValueError, "base revision not found: --output=x"):
+                task_size.measure(pathlib.Path("."), "--output=x")
+        self.assertEqual(calls, [])
 if __name__ == "__main__":
     unittest.main()

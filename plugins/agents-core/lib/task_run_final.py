@@ -18,7 +18,7 @@ import task_size
 def checked_patch(r, base, tree, exclude):
     # git returns bytes. Keep CRLF and other content significant to the reviewed blobs.
     return review_policy.git(r.repo, "diff", "--no-ext-diff", "--no-textconv", "--binary",
-                             base, tree, "--", ".", *exclude).decode("utf-8")
+                             "--end-of-options", base, tree, "--", ".", *exclude).decode("utf-8")
 
 
 @contextmanager
@@ -61,7 +61,7 @@ def package(r, base, directory=None):
     with final_index(r.repo, "HEAD") as git:
         git("add", "-A", "--", ".", *exclude)
         if directory is not None:
-            r.write_output(directory / "diff.patch", git("diff", "--binary", "--cached", base, "--", ".", *exclude))
+            r.write_output(directory / "diff.patch", git("diff", "--binary", "--cached", "--end-of-options", base, "--", ".", *exclude))
 
 
 def check_commands(r):
@@ -138,7 +138,7 @@ def dispatch_final(r, name, key, base, decision, directory, repair=None):
 
 def current_policy(r, state, tree=None):
     base = state.front["base_rev"]
-    changes = r.git("diff", "--name-only", "-z", base).stdout.split("\0")
+    changes = r.git("diff", "--name-only", "-z", "--end-of-options", base).stdout.split("\0")
     changes += r.git("ls-files", "-z", "--others", "--exclude-standard").stdout.split("\0")
     if tree:
         changes += review_policy.changed_paths(r.repo, base, tree)
@@ -298,7 +298,7 @@ def repair_final(r, state, record, directory):
         repair = f"{r.runs_rel}/final/fix-{wave}.patch"
         exclude = [f":(exclude){r.runs_rel}"]
         patch = checked_patch(r, before, tree, exclude) if r.provider_profile else r.git(
-            "diff", "--binary", before, tree, "--", ".", *exclude).stdout
+            "diff", "--binary", "--end-of-options", before, tree, "--", ".", *exclude).stdout
         r.write_output(r.repo / repair, patch)
         check_commands(r)
         # Recompute obligations over the whole repaired implementation, including newly added paths.

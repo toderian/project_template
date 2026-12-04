@@ -6,8 +6,16 @@ guard_dir="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agent
 [ -d "${guard_dir}" ] || exit 0
 session=$(jq -er '.session_id | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._-]*\\z"))' <<< "${input}") || exit 0
 marker="${guard_dir}/${session}"
-[ -f "${marker}" ] && grep -Fxq $'meta\tcoordinator\ton' "${marker}" || exit 0
-grep -Fxq 'kind=DONE' "${marker}.status" 2>/dev/null && exit 0
+# A missing marker is an unarmed session. A marker that exists but is empty, unreadable or not in the format
+# `at run-guard arm` writes (marker_wellformed in lib/run-open.sh) fails closed: it reads as a coordinator and its
+# kind=DONE status is not honoured, so truncating or overwriting the file cannot switch the fence off. Only a
+# well-formed marker without the coordinator line is off, and only a well-formed one can be DONE.
+[ -e "${marker}" ] || exit 0
+. "$(dirname "${BASH_SOURCE[0]}")/lib/run-open.sh" 2>/dev/null || true
+if type marker_wellformed >/dev/null 2>&1 && marker_wellformed "${marker}"; then
+  grep -Fxq $'meta\tcoordinator\ton' "${marker}" || exit 0
+  grep -Fxq 'kind=DONE' "${marker}.status" 2>/dev/null && exit 0
+fi
 jq -e '.agent_id | strings | length > 0' <<< "${input}" >/dev/null && exit 0
 
 tool=$(jq -r '.tool_name // ""' <<< "${input}")
@@ -54,6 +62,9 @@ case "${tool}" in
       [[ -z "${rest}" || "${rest}" =~ ^[${sp}] ]] || ok=""
     done
     n=${#words[@]}
+    # A quoted word is never an option: the option rules below read plain words, and the shell strips the quotes
+    # before argparse sees `'--allow-claude-files'`.
+    for ((i = 0; i < n; i++)); do [[ "${kinds[i]}" == q && "${words[i]}" == -* ]] && ok=""; done
     [[ "${n}" -ge 1 && "${kinds[0]}" == p && "${words[0]}" == at ]] || ok=""
     if [ -n "${ok}" ] && [ "${n}" -ge 2 ]; then
       [[ "${kinds[1]}" == p && "${words[1]}" =~ ^[a-z][a-z-]*$ ]] || ok=""
@@ -69,8 +80,46 @@ case "${tool}" in
         else [[ "${kinds[i-1]}" == p && "${words[i-1]}" =~ ^--(summary|why|note|fence)$ && "${words[i]}" != -* ]] || ok=""; fi
       done
     fi
+    # More refusals, each on plain words so `--opt=value` and argparse's shortened options (`--allow-c`, `--al`) match:
+    # `at bootstrap|init|migrate` and `at update` without --check install plugins or rewrite the checkout (`migrate --commit` commits with -n);
+    # `at sup land --allow-claude-files` is the owner's; `at run-guard ... --session ID` edits another session's
+    # marker; `at addon|peer|dispatch enable|disable` change settings or the push gate; `at review-policy --record` writes
+    # review evidence; `at sup --repo|--hub` retargets the landing; `at sup preflight --checkout|--revision` runs the owner's readiness check from a revision picked here (the documented use is the operator's); `at reserve --root` and `at explore --root|--dir` write into a directory the caller picks.
+    if [ -n "${ok}" ] && [ "${n}" -ge 2 ]; then
+      [[ "${words[1]}" =~ ^(bootstrap|init|migrate)$ ]] && ok=""
+      # `at update --check` only reports; any other `at update` installs
+      if [ "${words[1]}" = update ]; then
+        chk=""
+        for ((i = 2; i < n; i++)); do [[ "${kinds[i]}" == p && "${words[i]}" == --check ]] && chk=1; done
+        [ -n "${chk}" ] || ok=""
+      fi
+      allow="" land="" pre="" pick=""
+      for ((i = 2; i < n; i++)); do
+        [ "${words[i]}" = land ] && land=1  # any position: `at sup --profile p land ...` is the same command
+        [ "${words[i]}" = preflight ] && pre=1
+        # a quoted verb is the same verb: the shell strips the quotes
+        [[ "${words[1]}" =~ ^(addon|peer|dispatch)$ && ( "${words[i]}" == enable || "${words[i]}" == disable ) ]] && ok=""
+        [ "${kinds[i]}" = p ] || continue
+        w="${words[i]}"
+        case "${words[1]}" in
+          sup) [[ "${w}" == --a* ]] && allow=1
+               # `--repo`/`--hub` (any prefix of 3+ characters, `=` form too) point `at sup` at another repository
+               o="${w%%=*}"; [[ "${#o}" -ge 3 && ( "--repo" == "${o}"* || "--hub" == "${o}"* ) ]] && ok=""
+               # `at sup preflight --checkout|--revision` runs the owner's readiness script from a worktree and revision picked here
+               [[ "${#o}" -ge 3 && ( "--checkout" == "${o}"* || "--revision" == "${o}"* ) ]] && pick=1 ;;
+          run-guard) [[ "${w}" == --s* ]] && ok="" ;;
+          reserve) [[ "${w}" == --r* ]] && ok="" ;;
+          explore) [[ "${w}" == --r* || "${w}" == --d* ]] && ok="" ;;
+          # `enable|disable` edit settings files or `.git/config` (the required-peer push gate); `--rec*` writes review
+          # evidence, which is the execution worker's. Any position: the verb is the first positional word.
+          review-policy) [[ "${w}" == --rec* ]] && ok="" ;;
+        esac
+      done
+      [ -n "${allow}" ] && [ -n "${land}" ] && ok=""
+      [ -n "${pick}" ] && [ -n "${pre}" ] && ok=""
+    fi
     [ -n "${ok}" ] && exit 0
-    echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) { } * ? [ ] or newline outside quotes; a quote only around a whole word; the verb unquoted; not \`at lease run\`, \`at task run\`, \`at job run\` \`at task phase\` with \`--check\`, or \`at run-guard disarm\`). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2
+    echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) { } * ? [ ] or newline outside quotes; a quote only around a whole word; the verb unquoted; not \`at lease run\`, \`at task run\`, \`at job run\` \`at task phase\` with \`--check\`, \`at run-guard disarm\`, \`at bootstrap|init|migrate\`, \`at update\` without --check, \`at sup land --allow-claude-files\`, \`at sup preflight --checkout|--revision\`, \`at addon|peer|dispatch enable|disable\`, \`at review-policy --record\`, or a quoted word starting with \`-\`, or a \`--session\`, \`--root\`, \`--dir\`, \`--repo\` or \`--hub\` option on run-guard, reserve, explore or sup). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2
     exit 2 ;;
   Read)
     # A coordinator can consult the installed plugin's own skill instructions, and a background task's output file

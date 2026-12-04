@@ -92,7 +92,7 @@ The execution worker reads the final and closeout decisions with `at review-poli
   `state.md`, so it works after the run directory is gone — delete the file it leaves afterwards).
 
 For an outstanding peer check, send the reviewer brief to `at peer run --role reviewer` →
-`_runs/<ID>/verify-peer.md` (a scratch path when the run directory is gone), per
+`_runs/<ID>/verify-peer.md` (recreated, or under `docs/_plans/_runs/<slug>/`, when the run directory is gone; the path must be inside a run folder or `.local/`), per
 `agents-core:subagent-protocol` §"Peer check". An unavailable peer does not block unless the
 checkout is `--required`, but the report names it.
 

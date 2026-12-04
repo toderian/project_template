@@ -139,7 +139,7 @@ def patch_id(repo: Path, sha: str = "HEAD") -> str | None:
 
 
 def _diff_patch_id(repo: Path, base: str, tip: str) -> str | None:
-    diff = subprocess.run(["git", "-C", str(repo), "diff", base, tip, "--", ":/",
+    diff = subprocess.run(["git", "-C", str(repo), "diff", "--end-of-options", base, tip, "--", ":/",
                            ":(top,exclude)docs/tasks_manager/"], capture_output=True, check=False)
     pid = subprocess.run(["git", "-C", str(repo), "patch-id", "--verbatim"], input=diff.stdout,
                          capture_output=True, check=False).stdout.decode().split()
@@ -235,7 +235,7 @@ def push_reservation(repo: Path, args, fix_cap=GATE_RERUNS):
             if reason and (not reason.strip() or row.get("content") == content or row.get("head") == head_sha(repo)):
                 raise GateError("a new scope needs changed reviewed content and an owner's reason")
             pushed = row.get("remote_tip") != tip and tip != "-" and row.get("head") and subprocess.run(
-                ["git", "-C", str(repo), "merge-base", "--is-ancestor", row["head"], tip], capture_output=True).returncode == 0
+                ["git", "-C", str(repo), "merge-base", "--is-ancestor", "--end-of-options", row["head"], tip], capture_output=True).returncode == 0
             if reason or not row or pushed:
                 row = dict(remote_tip=tip, runs=0, target=f"{remote}/{target}",
                            reason=reason or ("destination advanced" if history else "first review"))
@@ -486,7 +486,43 @@ def _moved(repo: Path, before: str | None) -> bool:
     return after != before
 
 
+RUN_FOLDERS = ("docs/tasks_manager/_runs", "docs/_plans/_runs")
+
+
+def out_refusal(value: str, repo: Path, *near: str | None) -> str:
+    """Why `--out` may not write `value`, or "". Symlinks resolve first. Allowed: a run folder or `.local/` of this
+    checkout (`.local` is joined to the resolved root, so a `.local` link out of the checkout is refused), or a run
+    folder of the hub when the `--brief` or `--state` file itself sits in that hub's run folder (a code-checkout run
+    keeps its briefs there). Never the run-guard directory or anything under `.git`, so the option cannot remove the fence or
+    plant a hook; and an existing file is replaced only when it is a peer reply (first line `Peer: `), so a state,
+    verdict or pack in the run folder survives."""
+    target = Path(value).resolve()
+    guard = Path(os.environ.get("AGENTS_RUN_GUARD_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
+        "agents-template", "run-guard")).resolve()
+    here = Path(_git_out(repo, "rev-parse", "--show-toplevel") or repo).resolve()
+    roots = {here}
+    for path in near:
+        if path and (top := _git_out(Path(path).resolve().parent, "rev-parse", "--show-toplevel")):
+            top = Path(top).resolve()
+            if any(Path(path).resolve().is_relative_to(top / folder) for folder in RUN_FOLDERS):
+                roots.add(top)
+    inside = (not target.is_relative_to(guard) and ".git" not in target.parts
+              and (target.is_relative_to(here / ".local")
+                   or any(target.is_relative_to(root / folder) for root in roots for folder in RUN_FOLDERS)))
+    if not inside:
+        return f"--out must name a file under a run folder (docs/tasks_manager/_runs/, docs/_plans/_runs/) or .local/ of this checkout, or a run folder of the run's hub (got {value})"
+    if target.is_file() and target.stat().st_size:
+        with target.open(encoding="utf-8", errors="replace") as old:
+            if not old.readline().startswith("Peer: "):
+                return f"--out {value} exists and is not a peer reply (first line `Peer: `); name a new file"
+    return ""
+
+
 def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts: Path | None = None) -> int:
+    if why := out_refusal(args.out, repo, args.brief, args.state):
+        print(f"at peer run: {why}", file=sys.stderr)
+        return 2
     if not caller(args.from_cli) and not os.environ.get(DEPTH_ENV):
         print("at peer run: cannot tell which CLI is calling; pass --from claude|codex", file=sys.stderr)
         return 2

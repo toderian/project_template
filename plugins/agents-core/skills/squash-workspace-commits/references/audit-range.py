@@ -69,7 +69,7 @@ def repo_root() -> Path:
 
 
 def resolve_ref(ref: str) -> str:
-    return git_stdout(["rev-parse", "--verify", f"{ref}^{{commit}}"])
+    return git_stdout(["rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"])
 
 
 def short_sha(sha: str) -> str:

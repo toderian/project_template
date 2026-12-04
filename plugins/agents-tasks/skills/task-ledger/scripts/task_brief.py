@@ -230,7 +230,7 @@ def git_has_commit(root: Path, sha: str) -> bool | None:
     """True/False when root is a git repo, None when it is not."""
     if not (root / ".git").exists():
         return None
-    rc = subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{sha}^{{commit}}"],
+    rc = subprocess.run(["git", "-C", str(root), "cat-file", "-e", "--end-of-options", f"{sha}^{{commit}}"],
                         capture_output=True, check=False).returncode
     return rc == 0
 
@@ -277,7 +277,7 @@ def qualified_checkouts(root: Path, code: Path, task: Task, slugs: set[str]) -> 
 
 
 def is_ancestor(checkout, earlier, later):
-    result = subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", earlier, later],
+    result = subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", "--end-of-options", earlier, later],
                             capture_output=True, text=True)
     if result.returncode not in (0, 1):
         raise ValueError(f"{checkout}: {result.stderr.strip()}")
@@ -475,6 +475,21 @@ def write_out(path: Path | None, content: str, force: bool, label: str) -> int:
     return 0
 
 
+def out_refusal(path: Path, root: Path) -> str:
+    """Why `--out` may not write `path`, or "". Symlinks resolve first (the file may not exist yet): the target
+    must sit inside this task tree's run folders or its `.local/`, joined to the resolved root so a `_runs` or
+    `.local` link cannot leave it, and never in the run-guard directory or under `.git`."""
+    target, real = path.resolve(), root.resolve()
+    guard = Path(os.environ.get("AGENTS_RUN_GUARD_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
+        "agents-template", "run-guard")).resolve()
+    if not target.is_relative_to(guard) and ".git" not in target.parts:
+        for runs in (RUNS_DIR, Path("docs/_plans/_runs"), Path(".local")):
+            if target.is_relative_to(real / runs):
+                return ""
+    return f"--out must name a file under {RUNS_DIR.as_posix()}/, docs/_plans/_runs/ or .local/ (got {path})"
+
+
 def cmd_brief(args: argparse.Namespace, root: Path) -> int:
     task = load_task(root, args.task_id)
     if not task.phases:
@@ -482,6 +497,12 @@ def cmd_brief(args: argparse.Namespace, root: Path) -> int:
     if not 1 <= args.phase <= len(task.phases):
         return err(f"--phase {args.phase} is outside 1..{len(task.phases)} for {task.taskid}", code=2)
     out = None if args.out == "-" else (Path(args.out) if args.out else root / RUNS_DIR / task.taskid / f"phase-{args.phase}" / "brief.md")
+    if out is not None and (why := out_refusal(out, root)):
+        return err(why, code=2)
+    if out is not None and out.is_file() and args.force:  # --force replaces a brief, never a review, verdict or pack
+        with out.open(encoding="utf-8", errors="replace") as old:
+            if not old.readline().startswith("# Brief — "):
+                return err(f"--force only overwrites an existing brief; {out} is not one", code=2)
     return write_out(out, render_brief(task, args.phase, root), args.force, "brief")
 
 
@@ -494,6 +515,8 @@ def cmd_run_state(args: argparse.Namespace, root: Path) -> int:
     if args.action == "init":
         if not task.phases:
             return err(f"{task.path.name} has no `#### Phase` headings")
+        if args.base.startswith("-"):  # base_rev reaches `git diff` later: a revision, never an option
+            return err(f"--base must be a revision, not an option: {args.base}", code=2)
         return write_out(state, render_state(task, root, args), args.force, "run state")
     if not state.is_file():
         return err(f"no run state at {state.relative_to(root).as_posix()} (run: at task run-state init {task.taskid})")

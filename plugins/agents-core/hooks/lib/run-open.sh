@@ -3,6 +3,17 @@
 # Marker lines: `task<TAB><repo root><TAB><TASK-ID>`, `state<TAB><path to state.md>`, and
 # `meta<TAB>key<TAB>value` (ignored here). Source this file; it defines functions only.
 
+# marker_wellformed <marker>: true for a marker in the format `at run-guard arm` writes: a regular file, not empty,
+# every line a `task`, `state` or `meta` line TAB-separated, no CR or NUL. An emptied or overwritten marker is not: the
+# coordinator fence reads it as ON and the Stop hook never marks it DONE. lib/at.py marker_wellformed mirrors this.
+marker_wellformed() {
+  local f="$1" tab=$'\t' re
+  re="^(task${tab}[^${tab}]+${tab}[^${tab}]+|state${tab}.+|meta${tab}[a-z]+${tab}.*)\$"
+  # bytes, not characters: the same answer in every locale, and for a file with a NUL or a broken UTF-8 byte
+  [ -f "${f}" ] && LC_ALL=C grep -aEq "${re}" "${f}" 2>/dev/null && ! LC_ALL=C grep -aEvq "${re}" "${f}" 2>/dev/null \
+    && ! LC_ALL=C grep -aq $'\r' "${f}" 2>/dev/null && LC_ALL=C tr -d '\0' < "${f}" 2>/dev/null | cmp -s - "${f}"
+}
+
 # run_guard_done <marker>: true when the hook already marked the run DONE (an inactive marker).
 run_guard_done() { grep -qx 'kind=DONE' "$1.status" 2>/dev/null; }
 

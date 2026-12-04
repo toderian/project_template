@@ -207,7 +207,7 @@ def live_commits(repo, taskid, st, targets=None):
             for label, (checkout, base) in targets.items():
                 try:
                     rev = resolve(checkout, sha, "phase commit")
-                    if rev in git(checkout, "rev-list", f"{base}..HEAD").splitlines():
+                    if rev in git(checkout, "rev-list", "--end-of-options", f"{resolve(checkout, base, 'code base')}..HEAD").splitlines():
                         matches.append(label)
                 except ReportError:
                     continue

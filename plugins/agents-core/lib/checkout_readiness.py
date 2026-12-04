@@ -55,7 +55,7 @@ def check(checkout: Path, revision: str = "HEAD", resource: str = "dispatch", *,
         return
     if not allow_script:
         raise NotReady(f"{checkout}: maintenance providers cannot run the configured agents.readinessCheck script")
-    tree = _git(checkout, "--literal-pathspecs", "ls-tree", "-z", base, "--", path)
+    tree = _git(checkout, "--literal-pathspecs", "ls-tree", "-z", "--end-of-options", base, "--", path)
     header = tree.stdout.partition(b"\t")[0].split()
     if tree.returncode or len(header) != 3 or header[0] not in (b"100644", b"100755") or header[1] != b"blob":
         raise NotReady(f"{checkout}: readiness script {path} is missing or not a regular file at {base[:12]}")
