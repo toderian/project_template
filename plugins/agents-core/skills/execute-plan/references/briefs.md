@@ -31,6 +31,7 @@ Pass these to `at task phase start --note` (or add them under `## Orchestrator n
 - `Risk: <small | normal | risky>: <the trap: set -e, quoting, a caller that breaks, what must NOT change>`.
   Resolve the model with `--variant risky` for `risky`, `--variant budget` for a mechanical phase with exact
   `Examples:`, `--variant cross` for a cross-family implementer.
+- Every brief carries: One module or question per thread. Write findings to the result file as you go. Past about 150k context, save progress and return `## Status: DONE_WITH_CONCERNS` with the saved path.
 - `Check: <targeted test command> (~N s)`. Never the full suite: the execution worker runs it once, before the commit.
 
 ## Architecture review (step 4, `plan-critic`, read-only)

@@ -36,6 +36,7 @@ run is armed (that run has its own coordinator rules).
    - the step is fewer than about 5 tool calls in a small context;
    - a thread on the same files is already running: message that thread instead;
    - the usage quota is near its limit: parallel threads spend it in a burst. Queue, and say so;
+   - 3 heavy threads (they edit code or read more than a few files) already run: queue the rest;
    - the work is the conversation itself: clarifying, deciding, wording a plan.
 3. **One message starts every independent thread.** Two independent questions are two threads, started in the
    same message. A follow-up on a running question is a message to its thread, not a new thread.
@@ -63,6 +64,8 @@ Known: <facts already established, with paths or commands that showed them>
 Ruled out: <what was tried or excluded, and why>
 Files: <paths to start from>; scope fence: <what it may touch>; may edit: yes|no; may commit: yes|no
 Done when: <the check that proves it>
+One module or question per thread. Write findings to the result file as you go. Past about 150k context,
+save progress and return `## Status: DONE_WITH_CONCERNS` with the saved path.
 Return: the answer in at most 3 lines, the evidence, what was not checked, and every open question for the
 owner. Write a result longer than 20 lines to .local/threads/<slug>.md and return its path.
 ```
@@ -83,6 +86,8 @@ Use the harness's native tools; keep no registry of your own beyond what the own
 | Message | SendMessage to the thread's id or name | send input to the agent |
 | Stop | TaskStop | close the agent |
 | Result | the completion notice; `.local/threads/<slug>.md` | the wait result; the same file |
+
+Resume a failed thread (usage limit, error) with SendMessage from its saved findings; do not re-dispatch it.
 
 When the owner asks for "status" or "threads", list each one: slug, ask, state, minutes running, last known line.
 

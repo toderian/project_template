@@ -38,7 +38,7 @@ Every wake re-reads the whole context, so a wait costs tokens per wake, not per 
   do at lease run …; rc=$?; [ "$rc" -ne 3 ] && exit "$rc"; sleep 60; done'`, then `at job wait <resource>-lease`,
   again on exit 124), never by messaging the holder.
 - A check that repeats (CI status, a fleet command) is one job that loops it and speaks only on a change or
-  failure, so the main thread takes no turn between changes. Pass the check as arguments so its quotes survive:
+  failure (exit 1: the check failed; exit 0: its output changed), so the main thread takes no turn between changes. Pass the check as arguments so its quotes survive:
   `at job run --name C -- sh -c 'f=1; while :; do o=$("$@" 2>&1) || { echo "$o"; exit 1; }; [ -z "$f" ] && [ "$o" != "$p" ] && { echo "$o"; exit 0; }; f=; p=$o; sleep S; done' check <cmd…>`.
   Then one background Bash `at job wait C --timeout <seconds>`; its notice wakes the thread. Read the output
   once, act, start the job again. The check prints only stable fields: no timestamps or elapsed time.

@@ -78,6 +78,7 @@ When dispatching a subagent, the parent must construct a self-contained prompt w
 4. **Personality**: which role card to follow (e.g. the `builder` personality (subagent-protocol skill, references/personalities/builder.md))
 5. **Context files**: explicit list of files to read — not "read everything"
 6. **Model and effort hint**: suggested model class and reasoning effort (see model selection below)
+7. **Thread limits**: One module or question per thread. Write findings to the result file as you go. Past about 150k context, save progress and return `## Status: DONE_WITH_CONCERNS` with the saved path.
 
 Do not assume the subagent inherits any context from the parent session. The briefing prompt is the sole data channel.
 
