@@ -1008,17 +1008,50 @@ def installed_behind(home: Path) -> str | None:
             "run `at update`.")
 
 
+def install_record_behind(home: Path, repo: Path | None) -> list[str]:
+    """One line per active install record (user, or project at `repo`) below the marketplace version.
+
+    Reads $CLAUDE_CONFIG_DIR (else ~/.claude) installed_plugins.json; nothing on any read or parse error.
+    """
+    try:
+        config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
+        known = json.loads((home / ".claude" / "plugins" / "known_marketplaces.json").read_text())
+        manifest = Path(known[MARKETPLACE]["installLocation"]) / "plugins/agents-core/.claude-plugin/plugin.json"
+        latest = str(json.loads(manifest.read_text())["version"])
+        records = json.loads((config / "plugins" / "installed_plugins.json").read_text())["plugins"][
+            f"agents-core@{MARKETPLACE}"]
+        lines = []
+        for rec in records:
+            scope, version = rec.get("scope"), str(rec.get("version", ""))
+            project = Path(rec["projectPath"]).resolve() if rec.get("projectPath") else None
+            if scope == "user" or (scope == "project" and repo is not None and project == repo):
+                if _version_key(version) < _version_key(latest):
+                    fix = "run `at update`" if scope == "user" else "re-pin this project to the marketplace version"
+                    lines.append(f"WARN agents-template: active {scope} install record {version} < {latest}; {fix}.")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    return lines
+
+
 def cmd_doctor_drift() -> int:
     """`at doctor --drift`: one line per drift (stale plugin cache, repo behind the seed). Always 0."""
     stale = installed_behind(Path.home())
     if stale:
         print(stale)
+    repo = None
     try:
         out = subprocess.run(["git", "rev-parse", "--show-toplevel"],
                              capture_output=True, text=True, check=False)
-        if out.returncode != 0 or not out.stdout.strip():
-            return 0
-        items = drift_items(Path(out.stdout.strip()).resolve())
+        if out.returncode == 0 and out.stdout.strip():
+            repo = Path(out.stdout.strip()).resolve()
+    except (OSError, ValueError):
+        pass
+    for line in install_record_behind(Path.home(), repo):
+        print(line)
+    if repo is None:
+        return 0
+    try:
+        items = drift_items(repo)
     except (OSError, ValueError):
         return 0
     if items:
