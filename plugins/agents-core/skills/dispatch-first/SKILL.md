@@ -28,8 +28,8 @@ run is armed (that run has its own coordinator rules).
 
 ## Rules
 
-1. **Dispatch by default.** Research, diagnosis, review, a fix, a test run, a build, a CI or lab wait: each
-   becomes a background thread.
+1. **Dispatch by default.** Research, diagnosis, review, a fix, a test run, a build: each becomes a
+   background thread. A wait or recurring check is a job: `agents-core:execute-plan` `references/context-budget.md`.
 2. **Do not dispatch when:**
    - the answer is already in context, or needs at most 2 lookups (a known file, one `git log`, one status
      command);

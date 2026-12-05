@@ -25,7 +25,7 @@ Every wake re-reads the whole context, so a wait costs tokens per wake, not per 
 - A job the agent starts: `at job run --name N -- <cmd>`, then `at job wait N` (or `at job run --wait`). A
   log or run-folder file it does not own: `at wait --file F --match RE [--fail RE]`. Call either with the
   Bash parameter `timeout: 600000`: the wait stops itself at 540 s with exit 124 and
-  `still running; wait again: at job wait N`; run that line again. Never write a `sleep` or `until` loop.
+  `still running; wait again: at job wait N`; run that line again. Never write a `sleep` or `until` loop in a Bash call (a job may, below).
 - Never poll a running job with short waits, and never re-read its log on a timer. Read the log once,
   after the job ended or its wait expired.
 - Read state through the command that already summarises it, not by parsing files or calling `git
@@ -37,3 +37,8 @@ Every wake re-reads the whole context, so a wait costs tokens per wake, not per 
   <command>`. Exit 3 means held: retry only on 3, as a job (`at job run --name <resource>-lease -- sh -c 'while :;
   do at lease run …; rc=$?; [ "$rc" -ne 3 ] && exit "$rc"; sleep 60; done'`, then `at job wait <resource>-lease`,
   again on exit 124), never by messaging the holder.
+- A check that repeats (CI status, a fleet command) is one job that loops it and speaks only on a change or
+  failure, so the main thread takes no turn between changes. Pass the check as arguments so its quotes survive:
+  `at job run --name C -- sh -c 'f=1; while :; do o=$("$@" 2>&1) || { echo "$o"; exit 1; }; [ -z "$f" ] && [ "$o" != "$p" ] && { echo "$o"; exit 0; }; f=; p=$o; sleep S; done' check <cmd…>`.
+  Then one background Bash `at job wait C --timeout <seconds>`; its notice wakes the thread. Read the output
+  once, act, start the job again. The check prints only stable fields: no timestamps or elapsed time.
