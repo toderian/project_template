@@ -67,8 +67,9 @@ Return: the answer in at most 3 lines, the evidence, what was not checked, and e
 owner. Write a result longer than 20 lines to .local/threads/<slug>.md and return its path.
 ```
 
-Pick the role and model per `agents-core:subagent-protocol`. For a diagnosis or a test run that needs a shell and
-fits no role card, use the harness's general-purpose agent. `.local/` is git-ignored, so results there survive a
+Pick the role and model per `agents-core:subagent-protocol`. For a diagnosis, test run or other shell work that
+fits no role card, use `agents-core:execution-worker`; keep the harness's general-purpose agent for work that needs
+web or MCP tools. `.local/` is git-ignored, so results there survive a
 compaction without dirtying the checkout.
 
 ## Managing threads

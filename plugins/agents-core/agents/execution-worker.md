@@ -1,6 +1,6 @@
 ---
 name: execution-worker
-description: Perform authorized checkout preparation, checks, evidence recording, integration, commits and closeout for an orchestrated task.
+description: Perform authorized checkout preparation, checks, evidence recording, integration, commits and closeout for an orchestrated task, or run a dispatched diagnosis, test run or shell task.
 model: sonnet
 effort: low
 tools:
