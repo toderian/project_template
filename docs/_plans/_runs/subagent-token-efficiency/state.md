@@ -37,3 +37,4 @@ Note: Phase 3: net +7 lines over four files (shape allowed +12); review PASS, 2 
 Decision: the brief line is not injected by lib/task_run.py prompt builders (outside the P3 fence; the orchestrator passes it with --note). Follow-up after release, not part of 1.27.0.
 Note: Final review: PASS, 5 minor non-blocking findings (final-review.md).
 Decision: follow-ups after 1.27.0, not blocking: (1) inject the brief line in lib/task_run.py prompt builders or reword briefs.md:34 as a --note; (2) install_record_behind: skip a record whose version is not numeric; (3) add a malformed-JSON case to the drift test; (4) wrap the long lines in briefs.md, context-budget.md, subagent-protocol; (5) allow ListAgents in hooks/coordinator-tools.sh if it is missing from the allowed list.
+Verified: PASS 2026-12-05T22:50:52+00:00 sha256:1430f33abf97322d2db62726a805ad00f5d33a31f27c5f42bc294231564eff56
