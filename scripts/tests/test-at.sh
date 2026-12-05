@@ -1123,9 +1123,9 @@ assert_stdout_contains "$(HOME="$STALE_HOME" at doctor 2>&1)" "WARN  agents-temp
 # --- at doctor --drift: active install records behind the marketplace ------
 # The marketplace is 1.19.5 here; `rm` the cache so only the records can warn.
 rm -rf "$STALE_HOME/.claude/plugins/cache"
-assert_stdout_lacks "$(HOME="$STALE_HOME" at doctor --drift 2>&1)" "install record" "missing installed_plugins.json: no record warning"
+assert_stdout_lacks "$(HOME="$STALE_HOME" CLAUDE_CONFIG_DIR="$STALE_HOME/.claude" at doctor --drift 2>&1)" "install record" "missing installed_plugins.json: no record warning"
 printf '{"version":2,"plugins":{"agents-core@agents-template":[{"scope":"user","version":"1.9.0"},{"scope":"project","projectPath":"%s","version":"1.2.0"},{"scope":"project","projectPath":"/elsewhere","version":"1.0.0"}]}}\n' "$(pwd -P)" > "$STALE_HOME/.claude/plugins/installed_plugins.json"
-STALE_OUT="$(HOME="$STALE_HOME" at doctor --drift 2>&1)"
+STALE_OUT="$(HOME="$STALE_HOME" CLAUDE_CONFIG_DIR="$STALE_HOME/.claude" at doctor --drift 2>&1)"
 assert_stdout_contains "$STALE_OUT" "active user install record 1.9.0 < 1.19.5; run \`at update\`" "user record behind warns"
 assert_stdout_contains "$STALE_OUT" "active project install record 1.2.0 < 1.19.5; re-pin" "this checkout's project record behind warns"
 assert_stdout_lacks "$STALE_OUT" "1.0.0" "another checkout's project record is ignored"
