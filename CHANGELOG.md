@@ -2,6 +2,19 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.27.0 — 2026-12-06
+
+- **Checks as jobs.** A recurring check runs as a job (an `at job run` loop and one `at job wait`), not as a
+  model thread. Rule 1 of `agents-core:dispatch-first` no longer sends waits to a thread.
+- **Cheaper shell work.** Shell work that fits no role card goes to `agents-core:execution-worker` instead of
+  the general-purpose agent. The first call costs about 13k tokens instead of about 40k.
+- **Thread limits.** Briefs carry a context budget and a write-as-you-go line. At most 3 heavy threads run at
+  once. A failed thread is resumed, not re-dispatched.
+- **Drift warning.** `at doctor --drift` warns when the active user or project install record is behind the
+  marketplace version.
+- **Unused connectors.** The seed `settings.json` denies the claude.ai connectors Asana, Atlassian, Box and
+  Canva with four bare `permissions.deny` rules.
+
 ## 1.25.0 — 2026-12-03
 
 - **Decide by default.** An owner-started run (armed by `agents-core:execute-plan`, or a task in an open pack)

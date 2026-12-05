@@ -1,6 +1,6 @@
 # Plan: cheaper subagents and script-first checks (1.27.0)
 
-Status: draft 2026-12-04; plan-critic PROCEED after one revision; awaiting owner approval.
+Status: executed 2026-12-06 (P1 e574415, P2 dcabff1, P4 6b92e00 + 2643553, P3 1ab0eaa); final review PASS; released as 1.27.0. Open: the one-week study rerun and the owner actions below.
 
 Source: the transcript study of 2026-12-04 (285 Claude main sessions, 1,124 Claude subagents, 1,668 Codex
 rollouts, 2026-10-30 to 2026-12-04). The reports name downstream projects, so they stay outside the repo
