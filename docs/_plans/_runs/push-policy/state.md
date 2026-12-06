@@ -17,8 +17,8 @@ updated: 2026-12-06T11:49:23
 |---|---|---|---|---|---|---|---|---|
 | 1 | committed | 1 | — | — | — | 0 | 820ee85 | — |
 | 2 | committed | 1 | PASS | PASS | PASS | 0 | f1d1f1e | — |
-| 3 | reviewing | 1 | PASS | PASS | PASS | 0 | — | — |
-| 4 | pending | 0 | — | — | — | 0 | — | — |
+| 3 | committed | 1 | PASS | PASS | PASS | 0 | 336f892 | — |
+| 4 | reviewing | 1 | PASS | PASS | n/a | 0 | — | — |
 Note: Execution: parallel (waves: 1: P1, P2; 2: P3; 3: P4) — P1 and P2 share no file or output; P3 needs P1's result and P2's reader; P4 edits the files P3 changed.
 Decision: critique allowance exhausted after round 2; findings applied without a third critique
 Decision: P1 (spike, no committed code) and P2 run together in one checkout: P1 writes only under docs/_plans/_runs/push-policy/phase-1/ and the scratchpad, P2 owns the code paths, so no lane worktrees
@@ -36,3 +36,6 @@ Verdict: P3 PASS (phase-3/re-review-1.md 0 blocking, 1 important residual, 2 min
 Decision: P3 fix round 2 (six one-line follow-ups from the passing re-reviews) not re-reviewed — none was blocking, each has a test, and the final whole-run review reads the full diff.
 Note: Phase 3 fix 2: code net about +8 (block-dangerous-git.sh, git_rules.py).
 Interface: at pr merge --no-ask (ask neither parks nor takes a yes; required for a subagent); grants.py CLI: park, yes peek|take, prompt <session>; git_rules.strict(action, target); PARKED: = ask rule, owner's bare yes releases one retry; BLOCKED: = deny rule; scripts/release.sh --push prints the atomic git push line and pushes nothing.
+Verdict: P4 review FAIL (phase-4/review.md: 2 important, 2 minor, all text), fix round 1, re-review PASS (phase-4/re-review-1.md, 0 blocking, 2 minor wording points, both then corrected). Security n/a: removal and text; the final whole-run review covers it.
+Decision: P4 text net is +1 line (excluding CHANGELOG.md, measured at commit; the coordinator expected -1) against a target of about -20 — before this phase no live text described the rules file, PARKED:/BLOCKED: or the yes words; the description lives once, in git-discipline.
+Note: P4 wording corrections after the passing re-review (CHANGELOG Checks bullet, merge sentence under an allow rule) not re-reviewed: text only, final review reads them.

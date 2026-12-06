@@ -47,10 +47,11 @@ merge call.
   anything else is a code PR. A fork PR never merges. A refused hub PR is fixed and retried, never
   handed to the owner. Mark only a repo that holds no code: every PR of a marked repo merges without
   a grant, and `at grant hub` warns when the repo tracks files outside `docs/` and `.config/`.
-- **Code-repo PRs:** a merge needs the owner's merge grant for the task or its pack (`allow merge
-  <ID>` typed alone, or `! at grant merge <ID>`), and `at pr merge` then checks the repo, the `PR:`
-  line, green CI, the review stamp and a passed verify.
-- **Without the grant, or with a failed gate,** the PR waits for the owner as a `Merge pending:` line
+- **Code-repo PRs:** under an `ask` rule (the default) a merge needs the owner's merge grant for the
+  task or its pack (`allow merge <ID>` typed alone, or `! at grant merge <ID>`) or the owner's plain yes;
+  a `deny` rule beats a grant. `at pr merge` then checks the repo, the `PR:` line, green CI, the review stamp and
+  a passed verify.
+- **Without the grant or yes, or with a failed gate,** the PR waits for the owner as a `Merge pending:` line
   and the owner is notified once. That never stops the run: work that needs the PR continues on its
   branch (`at pr stack <PR-URL> --branch <next> --task <ID>`), and its own PR uses that branch as base.
 
@@ -75,7 +76,7 @@ L1 may perform local implementation inside an approved workflow:
 - create local commits when the workflow authorizes commits
 
 L1 must stop before pushing, opening PRs, or writing to external project systems unless the user asks
-for that action or another rule explicitly authorizes it. A push to a protected branch is the owner's at
+for that action or another rule explicitly authorizes it. The owner's git rules decide a push at
 every level (`agents-core:git-discipline`, Push discipline). Existing downstream repos remain L1 unless they opt into a
 higher level.
 

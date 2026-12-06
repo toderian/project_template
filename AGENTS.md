@@ -65,7 +65,7 @@ All four plugins share one version. Bump them together:
 
 ```bash
 scripts/release.sh <X.Y.Z>        # edits the four plugin.json, builds, tests, commits, tags v<X.Y.Z>
-scripts/release.sh <X.Y.Z> --push # pushes the branch and the tag, only after the owner typed `release push <X.Y.Z>`
+scripts/release.sh <X.Y.Z> --push # prints the push command; the agent issues it and the owner's git rules decide
 ```
 
 Never edit a version by hand — `build.py --check` will fail on a marketplace that

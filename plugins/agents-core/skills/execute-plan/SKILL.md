@@ -66,7 +66,7 @@ that action. Honor an explicit run-wide stop.
   An out-of-turn `WAITING` requires a running job **and a verified way to wake this coordinator on this
   client**; without it, use the native wait in the open turn (a worker notification alone cannot collect its
   result). `BLOCKED` is for when no open row can proceed without the owner. A merge is never a stop: `at pr merge`,
-  and on a refusal stack the next work with `at pr stack <url>`. Under an owner grant (an `### Unattended run`
+  and on a refusal stack the next work with `at pr stack <url>`. A `PARKED:` push is a parked row, not a stop. Under an owner grant (an `### Unattended run`
   section or `at grant`) the only stop is `Run: BLOCKED owner-only: <one item of the task's Owner only: line>`;
   `Run: BLOCKED owner: <text>` is for a run with neither. `Merge pending:` PRs never keep a run open.
 - Every run applies the decision classes of `agents-core:unattended-run` step 5: a decide-class item (another

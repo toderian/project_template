@@ -178,7 +178,7 @@ supervisor, whether or not the task carries the mark.
   step); a choice between options that keep the agreed scope and acceptance; retries, order, lanes,
   and the model or harness of a phase; a follow-up task for an out-of-scope finding; anything
   reversible inside the task's checkout and branch.
-- **Owner only:** push or merge to a protected branch, release, deploy or a shared environment;
+- **Owner only:** a push or merge the owner's git rules ask about or deny (`agents-core:git-discipline`), release, deploy or a shared environment;
   money or quota outside the grants; a change of scope or acceptance; waiving a failing required
   check; anything destructive, or that loses data or evidence; legal or policy matters; a sign-off
   the task reserves for the owner; real credentials or targets; every item of the task's
@@ -197,7 +197,7 @@ The rule below applies from the first phase to closeout. At each point where you
 3. **Owner only, irreversible, or it loses data or evidence:** do not act. Set the row to `parked`,
    add `Note: parked: owner-only: <the question, with the option you recommend>` (phase form
    `Note: parked phase N: owner-only: …`), and continue with the next phase or task that does not
-   depend on it. A question in neither class is decided when it is reversible inside the task,
+   depend on it. A `PARKED:` push is such a row, and a merge waiting on the owner is `Merge pending:`: neither is a stop. A question in neither class is decided when it is reversible inside the task,
    parked otherwise. An item parked only until you decide it later (a decide-class item waiting on
    evidence) is `Note: parked: decide: <question>`: the run guard does not let the run stop on it.
 

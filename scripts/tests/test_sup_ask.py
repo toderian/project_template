@@ -371,7 +371,7 @@ class Ask(unittest.TestCase):
 
 
 class GrantLevels(unittest.TestCase):
-    """grants.py: the default level of an owner-started run, and the `decide for` / `release push` phrases."""
+    """grants.py: the default level of an owner-started run, and the `decide for` phrase."""
 
     def setUp(self):
         import subprocess
@@ -414,21 +414,14 @@ class GrantLevels(unittest.TestCase):
         self.assertIsNone(sup_ask.escalation_refused(P, "TASK-1", "data-loss: rm -rf data/"))
         self.assertIn("decide it yourself", sup_ask.escalation_refused(P, "TASK-1", "extend the review rounds?"))
 
-    def test_decide_for_and_release_push_phrases(self):
+    def test_decide_for_phrase(self):
         self.assertEqual(grants.from_prompt("Decide for TASK-1", self.hub), ["Recorded for TASK-1: level decide"])
         self.assertEqual(grants.effective(self.hub, "TASK-1")["level"], "decide")
-        self.assertFalse(grants.release_push(self.hub, "1.25.0"))
-        self.assertEqual(grants.from_prompt("release push v1.25.0", self.hub), ["Recorded for release 1.25.0: release push 1.25.0"])
-        self.assertTrue(grants.release_push(self.hub, "1.25.0"))
-        self.assertFalse(grants.release_push(self.hub, "1.25.1"))
-        self.assertIn("release 1.25.0", "\n".join(grants.status_lines(self.hub)))
-        grants.end_release(self.hub, "1.25.0")
-        self.assertFalse(grants.release_push(self.hub, "1.25.0"))
-        # whole lines only: free text, a bad version, a mixed prompt or a session the owner does not type in records nothing
-        for text, env in (("please decide for TASK-2", {}), ("release push 1.25", {}), ("decide for TASK-2\nthanks", {}),
-                          ("decide for TASK-2", {"AGENTS_SUPERVISOR": P}), ("release push 2.0.0", {"AGENTS_NO_OWNER_INPUT": "1"})):
+        # whole lines only: free text, a mixed prompt, a session the owner does not type in, or the removed release phrase
+        for text, env in (("please decide for TASK-2", {}), ("release push 1.25.0", {}), ("decide for TASK-2\nthanks", {}),
+                          ("decide for TASK-2", {"AGENTS_SUPERVISOR": P})):
             self.assertEqual(grants.from_prompt(text, self.hub, env={**os.environ, **env}), [], text)
-        self.assertIsNone(grants.effective(self.hub, "TASK-2")["level"]); self.assertFalse(grants.release_push(self.hub, "2.0.0"))
+        self.assertIsNone(grants.effective(self.hub, "TASK-2")["level"])
 
 
 if __name__ == "__main__":

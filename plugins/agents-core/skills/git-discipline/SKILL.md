@@ -85,33 +85,34 @@ Task progress files are part of the work. When implementing a tracked task, upda
 
 ## Push discipline
 
-An agent may push a feature branch and open a PR (`gh pr create`) when the user asks or the effective
-autonomy level allows it. The `block-dangerous-git` hook enforces the rest at every autonomy level:
+The owner's rules file decides what an agent may push and merge: `allow`, `ask` or `deny` per repo, action
+(`push`, `merge`) and branch or glob. Only the owner writes it: `! at grant rule <.|*|host/owner/name>
+<push|merge> <branch|glob> <allow|ask|deny>` (`rule unset ...` removes one); `at doctor` prints it.
+Defaults: a push to `main`, `master` or `develop` asks, any other branch is allowed, a merge asks. A repo
+marked hub (`! at grant hub <path>`) allows a push on every branch. Force push is always refused. A push
+whose target the hook cannot resolve (bare `git push` after `cd`, `--all`, `--mirror`,
+`push.default=matching`) takes the strictest rule of the file; name the remote and branch instead.
+The autonomy level says what the agent may do in the work (L2 pushes); the rules say what reaches which
+repo and branch. A push needs both. The `block-dangerous-git` hook answers with the rule:
 
-- Force push (`-f`, `--force*`, `+refspec`) is always refused.
-- A push that reaches a protected branch is refused. Protected by default: `main`, `master`,
-  `develop`; a repo overrides the list with `git config agents.protectedBranches "main release/*"`.
-  A push whose target the hook cannot resolve (bare `git push` after `cd`, `--all`, `--mirror`,
-  `push.default=matching`) is refused the same way; name the remote and branch instead.
-- The hook also refuses `reset --hard`, `clean -f*`, `branch -D`, `checkout .` / `restore .`, forced
-  `git add`, and staging `.creds/` or `.venv/` paths.
+- `allow`: the push goes on to the review gates.
+- `PARKED:` (an `ask` rule): the action did not run. Ask the owner in chat, naming the branch and the
+  commits. Keep a `Needs you:` line and go on with work that does not need it. The owner's plain yes
+  (yes, ok, sure, go ahead, do it, push it, merge it: alone in the message, within 10 minutes) releases
+  that one action: retry it once. A subagent cannot ask: report the parked action to the parent session.
+- `BLOCKED:` (a `deny` rule, or force push): do not retry. The owner changes the rule.
 
-An agent never pushes a protected branch, and the hook takes no override for one: under a bypass
-permission mode no harness prompt would stop an override the agent added itself. Instead:
+No typed phrase exists: the rule decides, and under `ask` a plain yes releases the push. In the
+agents-template repo `scripts/release.sh <X.Y.Z> --push` prints the push command; the agent issues it.
+The hook also refuses `reset --hard`, `clean -f*`, `branch -D`, `checkout .` / `restore .`, forced
+`git add`, and staging `.creds/` or `.venv/` paths. A refusal is a guardrail: ask, do not route around it.
 
-1. Ask the owner in chat, naming the branch and the commits, and stop.
-2. The owner pushes it themselves, or, for a release, types the line `release push <X.Y.Z>`. That line is
-   recorded as a grant for that version alone, and a release command that checks it pushes the branch
-   and the tag in one atomic push, then ends the grant. In the agents-template repo the command is
-   `scripts/release.sh <X.Y.Z> --push`.
-
-A refusal is a guardrail: ask, do not route around it.
-
-Merges: a run merges only through `at pr merge <PR-URL> --task <ID>` (hub PRs merge with no grant; a
-code PR needs the owner's merge grant and its gates, else it waits as `Merge pending:` and the work
-stacks on its branch; see `references/autonomy-levels.md`, Merges). In an armed run or a supervised
-session the hook denies a raw `gh pr merge` or `gh api` merge call. Outside a run, `gh pr merge` lands
-on a protected branch: ask in chat first; the seed `ask` rule prompts again.
+Merges: a run merges only through `at pr merge <PR-URL> --task <ID>` (a subagent adds `--no-ask`; the
+parent session merges what a rule asks about). Hub PRs merge with no grant. A code PR needs its gates and,
+under an `ask` rule (the default), the owner's merge grant or a plain yes; a `deny` rule beats a grant. Else it waits
+as `Merge pending:` (never `PARKED:`) and the work stacks on its branch; see
+`references/autonomy-levels.md`, Merges. In an armed run or a supervised session the hook denies a raw
+`gh pr merge` or `gh api` merge call.
 
 If asked to prepare a push-ready commit, make sure the local commit message already follows the format
 above.
@@ -135,6 +136,5 @@ task, and user autonomy signals conflict.
 
 - Branch/work-mode decisions are recorded before edits, not assumed.
 - Commits are conventional, sliced, and carry a What changed / Why / Checks body.
-- No force-op or history rewrite is attempted, and no agent push reaches a protected branch except a
-  release command under the owner's `release push <X.Y.Z>` grant.
+- No force-op or history rewrite is attempted, and no push or merge goes past a `PARKED:` or `BLOCKED:` answer.
 - Squashes go through `agents-core:squash-workspace-commits`; ad hoc history rewrites do not.

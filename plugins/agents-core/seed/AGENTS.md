@@ -60,10 +60,10 @@ you can describe in one sentence skips Frame and Critique — never Test.
   destructive or remote operations without an explicit ask. Full ladder: `agents-core:git-discipline`.
 - Work on the current or default branch unless the task, this file, or `.config/repos.project.md` says
   otherwise. Do not open a branch merely because commits will happen.
-- Push feature branches and open PRs when asked. Never push `main`, `master` or `develop`: ask the
-  owner in chat and stop. The owner pushes it, or types `release push <X.Y.Z>` so the repo's release
-  command pushes that release.
-- Plugin hooks block force push, every agent push to a protected branch, `git reset --hard`,
+- Push and merge follow the owner's per-repo rules (allow, ask or deny; `agents-core:git-discipline`).
+  `PARKED:` means ask the owner in chat, keep a `Needs you:` line and go on; the owner's plain yes
+  releases that one action. `BLOCKED:` is a deny: do not retry.
+- Plugin hooks block force push, `git reset --hard`,
   `git clean -f`, `git branch -D`, forced staging, writes into `.creds/` and other secret paths, and
   dangerous shell. A block is a guardrail: ask, do not
   route around it. Task-file conventions are reminders only; `at ledger check` is the gate. A role

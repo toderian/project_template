@@ -2168,11 +2168,8 @@ check "grant: a typed autonomy on a profile writes the profile file" "decide nul
 rm -rf "${GR_STORE}"
 grant_hook 'decide for GRT-001' >/dev/null
 check "grant: decide for <scope> sets the level through the hook" "decide" "$(grant_field task-GRT-001 level)"
-grant_hook 'release push 9.8.7' >/dev/null
-check "grant: release push <X.Y.Z> records the owner's go through the hook" "9.8.7 true owner" \
-  "$(grant_field release-9.8.7 release) $(grant_field release-9.8.7 push) $(grant_field release-9.8.7 by)"
-check "grant: release push inside a sentence records nothing" "1" \
-  "$(grant_hook 'please release push 9.8.8' >/dev/null; find "${GR_STORE}" -name 'release-*.json' | wc -l | tr -d ' ')"
+check "grant: release push <X.Y.Z> is no phrase any more: records nothing" "0" \
+  "$(grant_hook 'release push 9.8.7' >/dev/null; find "${GR_STORE}" -name 'release-*.json' | wc -l | tr -d ' ')"
 rm -rf "${GR_STORE}"
 check "grant: a phrase with other text in the prompt records nothing" $'exit=0\n0' \
   "$(grant_hook $'allow merge GRT-001\nand then deploy'; grant_files)"
@@ -2232,10 +2229,7 @@ run_case "fence: a commit message naming the store path stays allowed" "${GIT_HO
 run_case "fence: claude without a grant phrase stays allowed" "${GIT_HOOK}" "$(git_payload 'claude plugin validate .')" 0
 run_case "fence: 'decide for' as plain words in a child prompt stays allowed" "${GIT_HOOK}" \
   "$(git_payload 'codex exec "review the diff and decide for each finding whether it blocks"')" 0
-run_case "fence: 'release push' as plain words in a child prompt stays allowed" "${GIT_HOOK}" \
-  "$(git_payload 'claude -p "summarize the release push flow"')" 0
 run_case "fence: a decide-for grant handed to a child is refused" "${GIT_HOOK}" "$(git_payload 'claude -p "decide for GRT-001"')" 2
-run_case "fence: a release-push grant handed to a child is refused" "${GIT_HOOK}" "$(git_payload 'codex exec "release push 1.2.3"')" 2
 run_case "fence: a command naming the store path is denied" "${GIT_HOOK}" \
   "$(git_payload 'echo x > ~/.local/state/agents-template/grants/k/task-A-1.json')" 2
 run_case "fence: running grants.py directly is denied" "${GIT_HOOK}" "$(git_payload 'python3 lib/grants.py prompt .')" 2

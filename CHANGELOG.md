@@ -2,6 +2,31 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.28.0 — 2026-12-06
+
+- **Git rules per repo.** The owner sets what an agent may push and merge with `! at grant rule <.|*|host/owner/name>
+  <push|merge> <branch|glob> <allow|ask|deny>` (`rule unset ...` removes one; `at doctor` shows the rules).
+  Defaults: a push to `main`, `master` or `develop` asks, other branches are allowed, a merge asks, a hub repo
+  allows a push on every branch, force push is always refused.
+- **Ask.** An `ask` rule makes the hook park the action (`PARKED:`). The agent asks in chat, keeps a `Needs you:`
+  line and goes on with other work. The owner's plain yes (yes, y, yep, yeah, ok, okay, sure, go ahead, do it, go,
+  push it, merge it; alone in the message, within 10 minutes) releases that one action. `BLOCKED:` is a deny rule:
+  no retry. A subagent runs `at pr merge --no-ask`; the parent session does the asking.
+- **Release phrase removed.** `release push <X.Y.Z>` records nothing. `scripts/release.sh <X.Y.Z> --push` prints the
+  push command; the agent issues it and the rules decide. No typed phrase exists: the rule decides.
+- **Migration.** `agents.protectedBranches` no longer decides pushes; it only picks the branches the review and
+  stack-lease checks cover. To ask or refuse on another branch: `! at grant rule . push <branch> ask` (or `deny`).
+  To stop being asked for a repo: `! at grant rule . push master allow`.
+- **Checks.** The hooks ran inside real Claude Code and Codex sessions (the owner's prompt and the subagent id were
+  fixture payloads): `ask` parks, a plain yes releases once and only in its own session, a subagent is refused,
+  Codex gets `PARKED:` as a block. Custom allow, deny and hub rules were not run live (the fence refuses agent
+  writes to a grant store): hook unit tests.
+- **Known limits.** A push through a repo script or make target, a git alias, `bash -c "x; git push"` or a script
+  written to disk and then run is outside the hook. An unresolved push destination takes the strictest rule, so a
+  yes for one repo can pass the same unresolved form for another within 10 minutes. A recorded yes sends no
+  notice. A stack-lease force push ignores an owner deny on that branch (armed runs only). Glob spellings of the
+  grant hook and module names pass the store fence.
+
 ## 1.27.1 — 2026-12-06
 
 - **Resume by default.** Follow-up work goes to the thread already dispatched for that role and lane. Fresh

@@ -23,7 +23,7 @@ SESSION=$(printf '%s' "${INPUT}" | jq -r '.session_id // ""' 2>/dev/null | tr -c
 # a pending question or a recorded yes of the `ask` git rules (hooks/block-dangerous-git.sh) in this session: every prompt
 # reaches python, which turns a plain yes into a one-use yes and drops an entry on any other prompt
 GR="${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/grants/git-rules"
-case "${PROMPT}" in *[Aa][Ll][Ll][Oo][Ww]*|*[Rr][Ee][Vv][Oo][Kk][Ee]*|*[Aa][Uu][Tt][Oo][Nn][Oo][Mm][Yy]*|*[Dd][Ee][Cc][Ii][Dd][Ee]*|*[Rr][Ee][Ll][Ee][Aa][Ss][Ee]*) ;; *) [ -n "${SESSION}" ] && { [ -f "${GR}/pending/${SESSION}.json" ] || [ -f "${GR}/yes/${SESSION}.json" ]; } || exit 0 ;; esac
+case "${PROMPT}" in *[Aa][Ll][Ll][Oo][Ww]*|*[Rr][Ee][Vv][Oo][Kk][Ee]*|*[Aa][Uu][Tt][Oo][Nn][Oo][Mm][Yy]*|*[Dd][Ee][Cc][Ii][Dd][Ee]*) ;; *) [ -n "${SESSION}" ] && { [ -f "${GR}/pending/${SESSION}.json" ] || [ -f "${GR}/yes/${SESSION}.json" ]; } || exit 0 ;; esac
 CWD=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""' 2>/dev/null) || exit 0
 [ -d "${CWD}" ] || exit 0
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || exit 0

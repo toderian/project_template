@@ -131,13 +131,10 @@ DANGEROUS_PATTERNS=(
 GIT_TEXT=$(printf '%s' "$NO_HEREDOC" | sed -E -e "s/(^|[^A-Za-z0-9_.\"'-])[\"']git[\"'][[:space:]]+push/\1git push/g" -e 's/([(`])git[[:space:]]/\1 git /g')
 STRIPPED_COMMAND=$(printf '%s' "$GIT_TEXT" | sed -e 's/"[^"]*"//g' -e "s/'[^']*'//g")
 
-# Push guard. A push to a feature branch is allowed. A force push is always
-# refused. A push that reaches a protected branch (default main, master,
-# develop; override with `git config agents.protectedBranches "main release/*"`)
-# or whose target cannot be resolved is refused, with no override an agent can
-# add: under a bypass permission mode nothing would stop it adding one itself.
-# The owner pushes it, or types `release push <X.Y.Z>` so a release command that
-# checks that grant (here: scripts/release.sh <X.Y.Z> --push) pushes the release.
+# Push guard. A force push is always refused. Any other push is answered by the owner's
+# per-repo rules file (lib/git_rules.py): allow, ask (PARKED) or deny (BLOCKED); an agent
+# can add no override, since under a bypass permission mode nothing would stop it.
+# PROTECTED_BRANCHES (`git config agents.protectedBranches`) still feeds the stack-lease and review gates.
 PROTECTED_BRANCHES=$(git -C "$CWD" config --get agents.protectedBranches 2>/dev/null || echo "main master develop")
 
 deny_push() {
@@ -527,7 +524,7 @@ fi
 if echo "$GRANT_TEXT" | grep -qE '^[[:space:]]*(((timeout[[:space:]]+[0-9.]+[smhd]?|nice([[:space:]]+-n[[:space:]]+-?[0-9]+)?|nohup|time|command|env)|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:]]*/)?codex([[:space:]]+[^[:space:]]+)*[[:space:]]+resume([[:space:]]|$)'; then
   deny_grant "resumes a Codex session (a resumed child keeps this session's id)"
 fi
-GRANT_PHRASE='(allow|revoke)[[:space:]]+merge|autonomy[[:space:]]+(strict|decide|full)|decide[[:space:]]+for[[:space:]]+(pack[[:space:]]|profile[[:space:]]|[A-Za-z][A-Za-z0-9]*-[0-9])|release[[:space:]]+push[[:space:]]+v?[0-9]+\.[0-9]+\.[0-9]+'
+GRANT_PHRASE='(allow|revoke)[[:space:]]+merge|autonomy[[:space:]]+(strict|decide|full)|decide[[:space:]]+for[[:space:]]+(pack[[:space:]]|profile[[:space:]]|[A-Za-z][A-Za-z0-9]*-[0-9])'
 # a claude or codex run anywhere in the command (wrappers: timeout, nohup, bash -c, script -qc) with a grant phrase
 if echo "$GRANT_TEXT" | grep -qE '(^|[^A-Za-z0-9_.-])(claude|codex)([^A-Za-z0-9_.-]|$)' \
   && echo "$GRANT_TEXT" | grep -qiE "$GRANT_PHRASE"; then

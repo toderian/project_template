@@ -1,0 +1,28 @@
+$ python3 scripts/build.py --check
+build: ok
+exit=0
+$ python3 scripts/tests/test_git_rules.py
+----------------------------------------------------------------------
+Ran 17 tests in 1.191s
+
+OK
+exit=0
+$ python3 scripts/tests/test_sup_ask.py
+----------------------------------------------------------------------
+Ran 34 tests in 0.957s
+
+OK
+exit=0
+$ bash scripts/tests/test-at.sh
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+test-at: 855 passed, 0 failed
+exit=0
+$ AT_RELEASE_TEST_FULL=0 bash scripts/tests/test-release.sh
+SKIP: real release run (AT_RELEASE_TEST_FULL=0; run-all.sh sets it while the release files match HEAD)
+test-release: 17 passed, 0 failed
+exit=0
+$ bash plugins/agents-core/hooks/tests/test-hooks.sh
+PASS: dispatch: an unwritable state dir never refuses
+
+Summary: 1183 passed, 0 failed.
+exit=0
