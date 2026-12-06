@@ -20,7 +20,7 @@ jq -e '.agent_id | strings | length > 0' <<< "${input}" >/dev/null && exit 0
 
 tool=$(jq -r '.tool_name // ""' <<< "${input}")
 case "${tool}" in
-  Agent|Task|SendMessage|AskUserQuestion|ToolSearch|TaskCreate|TaskList|TaskGet|TaskUpdate|TaskOutput|TaskStop|TodoWrite|TeamCreate|TeamDelete|CronCreate|CronDelete|CronList|ScheduleWakeup|Sleep)
+  Agent|Task|SendMessage|ListAgents|AskUserQuestion|ToolSearch|TaskCreate|TaskList|TaskGet|TaskUpdate|TaskOutput|TaskStop|TodoWrite|TeamCreate|TeamDelete|CronCreate|CronDelete|CronList|ScheduleWakeup|Sleep)
     exit 0 ;;
   Monitor)
     echo "Monitor runs a shell command. Wait for the worker's completion notification or use TaskOutput for its tracked task. Delegate any repository check to a scoped worker." >&2

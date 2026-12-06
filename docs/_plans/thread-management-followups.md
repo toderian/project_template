@@ -1,6 +1,6 @@
 # Plan: thread management follow-ups (1.27.1)
 
-Status: draft 2026-12-06; plan-critic PROCEED (round 2); awaiting owner approval; not executed.
+Status: executed 2026-12-06; review PASS; released as 1.27.1.
 
 Source: the execution run of `docs/_plans/subagent-token-efficiency.md` (released as 1.27.0 on 2026-12-06). Five
 gaps showed up while the coordinator ran workers and reviewers. The owner's direction (2026-12-06): "i like the
@@ -193,3 +193,4 @@ fails the clean-tree check; before the first dispatch run `scripts/release.sh 1.
   card line forbade the job recipes; the G3 text belonged in one place; G5 needed a closeout line. Resolution: all
   taken; hook work reduced to one allow-list token; one phase.
 - 2026-12-06 plan-critic (round 2): PROCEED (composite 3.4). Six text fixes folded in: a new phase added to the fresh cases; Codex repairs left fresh (Out); the rule written once in `dispatch-first` with one-clause edits elsewhere and the Shape ceiling raised to +22; the worker id in `state.md` dropped; Done-when and phase bullets aligned; the patch-file evidence for G5 checked against `.gitignore`.
+- 2026-12-06 execution review: PASS, four wording findings (C:0 I:1 M:3), all applied. The reviewer's reply was not saved by the hook because it carried no `Report:` line; recovered from its output file (`phase-1/review.md`). Follow-up for a later plan: make the stop hook or the reviewer card enforce the `Report:` echo.

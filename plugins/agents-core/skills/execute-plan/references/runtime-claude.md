@@ -27,7 +27,7 @@ A finished subagent returns an id. Record it in the `Agent` column of the row, a
 memory of the phase and the warm prompt cache. When the gate allows a third repair, use a fresh implementer at the selected strong setting.
 
 Ids are valid inside the session that created them (and a `claude --resume` of it). On a resumed run
-in a new session, ignore the stored id and dispatch fresh; `state.md` is the source of truth.
+in a new session, ignore the stored id and dispatch fresh; `state.md` is the source of truth. In a new session start a fresh execution worker; within a session reuse the idle one (`agents-core:dispatch-first`).
 
 ## Model hints
 
@@ -57,10 +57,10 @@ authorized isolated adapter, including the Codex public executable adapter descr
 ## Failure handling
 
 - A subagent cut off mid-run returns partial output flagged as such: treat it as `BLOCKED`,
-  keep its `report.md` if written, and re-dispatch fresh with a note about what was already done.
+  keep its `report.md` if written, and resume it by id with a note about what was already done; fresh only if the resume fails.
 - A reply without a `## Status:` block is not a report. The plugin's `SubagentStop` hook
   (`require-subagent-status.sh`) already sends a role subagent back once for it; if the reply still
-  lacks the block, re-dispatch fresh rather than nudging by id again.
+  lacks the block, re-dispatch fresh rather than nudging by id again (the hook already nudged that thread once; a thread that returned past its budget also starts fresh).
 - When the hook did not save the reply and the `Report:` file is missing, have the execution worker save a
   background agent's reply from its output file after the completion notice (a running agent's file holds
   an interim text): the last assistant text, byte for byte, never retyped:

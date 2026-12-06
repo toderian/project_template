@@ -30,7 +30,7 @@ Every subagent must end its work with one of these statuses:
 
 - **DONE**: task completed, all acceptance criteria met
 - **DONE_WITH_CONCERNS**: task completed but the subagent has flagged doubts — parent evaluates concerns before proceeding
-- **NEEDS_CONTEXT**: subagent lacks information to continue — parent provides context and re-dispatches
+- **NEEDS_CONTEXT**: subagent lacks information to continue — parent answers in the same thread, re-dispatching only when the thread is gone
 - **BLOCKED**: task cannot be completed as specified — parent must triage
 
 Specialized subagents may add a domain verdict line such as `## Verdict: PASS | FAIL` or
@@ -56,7 +56,10 @@ Anything longer than a verdict goes to a file and comes back as a path. The pare
 scarce resource: it should hold the brief paths, the report paths, and the status blocks — never a
 report body it opens or copies, a diff, or a test log (a reply that is the full report is saved by the hook).
 
-- The dispatch prompt names the brief file to read and the report file as `Report: <path>`. The reply
+- The dispatch prompt names the brief file to read and the report file as `Report: <path>`: repo-relative, beginning
+  `docs/tasks_manager/_runs/` or `docs/_plans/_runs/` (no ledger: `docs/_plans/_runs/<slug>/phase-N/review.md`); an
+  absolute path is not saved, and a missing file means `agents-core:execute-plan` references/runtime-claude.md
+  §"Failure handling". The reply
   *is* the report, its status block ends with that `Report:` line, and the `SubagentStop` hook saves it
   there; the parent never retypes it. When the hook confirms the save and asks for the short form, reply
   again with at most 12 lines (status, verdict, counts, blocking finding titles) ending `Saved: <path>`; never a
@@ -78,7 +81,7 @@ When dispatching a subagent, the parent must construct a self-contained prompt w
 4. **Personality**: which role card to follow (e.g. the `builder` personality (subagent-protocol skill, references/personalities/builder.md))
 5. **Context files**: explicit list of files to read — not "read everything"
 6. **Model and effort hint**: suggested model class and reasoning effort (see model selection below)
-7. **Thread limits**: One module or question per thread. Write findings to the result file as you go. Past about 150k context, save progress and return `## Status: DONE_WITH_CONCERNS` with the saved path.
+7. **Thread limits**: One module or question per thread; a follow-up on the same module goes to the same thread. Write findings to the result file as you go. Past about 150k context, save progress and return `## Status: DONE_WITH_CONCERNS` with the saved path.
 
 Do not assume the subagent inherits any context from the parent session. The briefing prompt is the sole data channel.
 
@@ -91,7 +94,7 @@ whole context on every poll, and its context only grows. So the parent coordinat
   Bash `timeout: 600000`), with its log path and end line, and returns at once with
   `BLOCKED` and `Blocking on: job <name>, log <path>, done when <line>`.
 - The execution worker arranges one completion notification. The parent waits on that notification and
-  dispatches a fresh subagent with a small brief to read the result and take the next step.
+  dispatches the same thread, or a fresh one in the cases of `agents-core:dispatch-first`, with a small brief to read the result and take the next step.
 - A step that needs several jobs gets one subagent per job result, not one subagent for the whole
   step. Brief it with paths, never with the history of earlier steps.
 - The parent waits once (a subagent: the longest timeout the harness allows; a job: `at job wait`, which ends
@@ -113,7 +116,7 @@ primary source. Its reply is the short answer plus the path; durable conclusions
 
 - **DONE**: proceed to review
 - **DONE_WITH_CONCERNS**: parent evaluates concerns — either accept or re-dispatch with clarification
-- **NEEDS_CONTEXT**: parent answers the question and re-dispatches with additional context
+- **NEEDS_CONTEXT**: parent answers the question in the same thread, re-dispatching with additional context only when the thread is gone
 - **BLOCKED**: parent must triage — provide more context, break the task down further, try a more capable model, or escalate to the human
 
 Never re-dispatch with an identical prompt. If a subagent failed, change something before retrying.

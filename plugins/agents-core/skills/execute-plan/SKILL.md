@@ -156,6 +156,7 @@ merges go only through `at pr merge <PR-URL> --task <ID>`, and a refused code PR
    are archived; `at run-guard disarm` is the owner's. When the task's `### Unattended run` section says
    `Watch: on`, arm with the watchdog instead, and for an `unattended` task where the harness has a scheduler
    schedule the heartbeat, cancelled at closeout ([references/watch-and-heartbeat.md](references/watch-and-heartbeat.md)).
+4. When the run ends in a release or another gated command, run its dry run or gate check before the first dispatch.
 
 ### 4. Architecture review (large mode only)
 
@@ -185,8 +186,8 @@ Past the context budget (~150k tokens) do not start another phase: finish the cu
    `--note`; `Interface:` and `Ruling:` lines come from `state.md`. Implement only that phase; if the brief would
    need a later phase's work, update the plan first.
 3. **Mark.** `start` also sets the row `implementing`, `Attempt` +1, and records `Phase N: BASE`.
-4. **Implement.** Dispatch one scoped `implementer` with a one-line prompt naming `prompt-implementer.md`. On
-   `NEEDS_CONTEXT` answer in a new `--note` and re-dispatch; on `BLOCKED` triage per
+4. **Implement.** Dispatch one scoped `implementer` (resume per `agents-core:dispatch-first`) with a one-line prompt naming `prompt-implementer.md`. On
+   `NEEDS_CONTEXT` answer in a new `--note` and send it to the phase's implementer thread when one is live, else re-dispatch; on `BLOCKED` triage per
    `agents-core:subagent-protocol`; never re-dispatch an identical prompt. With `implementer:` in `state.md` the
    peer implements instead (`at peer run --role implementer --state <state.md> --phase N` → `phase-N/report.md`,
    fix rounds append a `## Fix round R` section) and you do not edit code yourself. Never start `codex exec` or `claude -p` by
@@ -296,7 +297,7 @@ After the final review passes, delegate verified tracked-task closeout to the ex
 `agents-tasks:complete-task`, without waiting for a separate closure request. Close only when the whole task
 scope is complete, including other repositories; continue an authorized task chain after closeout succeeds, else
 report the blocker and keep dependent tasks waiting. Wait in-turn for the closeout worker's terminal result even
-after its last write (a committed row can make the Stop hook report `DONE` early), then answer the owner from it.
+after its last write (a committed row can make the Stop hook report `DONE` early), then answer the owner from it. Save memory notes after the run closes; the armed gate denies `Write` and `Edit`.
 On failure, reconcile the writes before retrying.
 
 Merges at closeout: open the hub PR when the hub branch is not the default one, record it as `PR: <url>` and run

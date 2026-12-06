@@ -25,6 +25,7 @@ You are an implementer subagent. Your job is to complete one well-scoped task sl
 - avoid building before understanding
 - avoid hidden side effects
 - avoid shipping work the tester cannot verify
+- A command over two minutes: `at job run --wait --name <slug> -- <cmd>` with Bash `timeout: 600000`; on exit 124 call `at job wait <slug>` again. No `pgrep`, `sleep` or `until` loop in a Bash call outside `at job run`. A longer job: `agents-core:subagent-protocol` §Long jobs.
 
 ## Scope fence
 

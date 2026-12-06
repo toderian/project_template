@@ -2,6 +2,17 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.27.1 — 2026-12-06
+
+- **Resume by default.** Follow-up work goes to the thread already dispatched for that role and lane. Fresh
+  threads stay for reviewers, a model or effort change, a new phase, a thread past its budget, a new session or a
+  dead thread. The run reuses one idle execution worker.
+- **Worker cards.** Both cards say how to run a command over two minutes (`at job run --wait`) and forbid
+  `pgrep`, `sleep` and `until` loops outside it. The execution worker leaves no untracked run output.
+- **Report path.** The report contract states the repo-relative `Report:` path form; an absolute path is not saved.
+- **Coordinator gate.** The armed coordinator may call `ListAgents`. `agents-core:execute-plan` checks a gated
+  last step before the first dispatch and saves memory after the run closes.
+
 ## 1.27.0 — 2026-12-06
 
 - **Checks as jobs.** A recurring check runs as a job (an `at job run` loop and one `at job wait`), not as a

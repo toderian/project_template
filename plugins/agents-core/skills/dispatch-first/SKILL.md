@@ -87,7 +87,14 @@ Use the harness's native tools; keep no registry of your own beyond what the own
 | Stop | TaskStop | close the agent |
 | Result | the completion notice; `.local/threads/<slug>.md` | the wait result; the same file |
 
-Resume a failed thread (usage limit, error) with SendMessage from its saved findings; do not re-dispatch it.
+Follow-up work for a role goes to the thread already dispatched for that role and lane (checkout) in this
+session, by id. Start a fresh thread only for: reviewers and other independent judges; a change of model or
+effort (implementer round 3, the structural round, a `--variant` change); a new phase (the implementer starts
+fresh per phase; fix rounds and clarifications resume it); a thread that returned past its context budget; a
+new session; a dead thread. Execution worker: reuse the idle execution worker of the run in this session; start
+a second only while the first is busy or for another lane's checkout. A thread stopped by a usage limit or an
+error is not dead: resume it from its saved findings. Codex repairs follow `agents-core:execute-plan`
+references/runtime-codex.md.
 
 When the owner asks for "status" or "threads", list each one: slug, ask, state, minutes running, last known line.
 

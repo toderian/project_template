@@ -4,7 +4,7 @@
 |---|---|---|
 | trivial | a one-sentence diff, not a tracked task | one scoped implementer, independent review sized to the repository, execution worker for authorized checks and commit |
 | **small** | scope fence ≤ ~10 files, no large trigger | one scoped implementer per phase and reviewers sized to the effective policy (step 5.6) |
-| **large** (tier `risky`) | any large trigger | thin orchestrator: `plan-critic` architecture review, fresh `implementer` per phase, reviewers sized to the phase, `security-auditor` only on its surface; one unanchored final reviewer plus the peer |
+| **large** (tier `risky`) | any large trigger | thin orchestrator: `plan-critic` architecture review, fresh `implementer` per phase (fix rounds and clarifications resume it), reviewers sized to the phase, `security-auditor` only on its surface; one unanchored final reviewer plus the peer |
 | parallel | a wave holds ≥ 2 phases (`After:` lines and disjoint `Files:`), the task says `Execution: parallel`, or a parent task has ≥ 2 children that do not block each other | `agents-core:execute-parallel`: lanes in worktrees, each lane on its own rung, then integration |
 | program | too big for one task, way ahead unclear | `agents-tasks:wayfinder`; each resulting task runs its own rung |
 

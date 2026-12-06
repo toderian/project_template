@@ -1046,7 +1046,7 @@ check "coordinator: Codex keeps its separate actor contract" 1 "$(grep -q coordi
 for tool in Bash PowerShell Read Write NotebookEdit mcp__example__write; do
   run_case "coordinator: parent must delegate ${tool}" "${CL_HOOK}" "$(cl_tool "${tool}")" 2
 done
-for tool in Agent SendMessage AskUserQuestion TaskOutput; do
+for tool in Agent SendMessage AskUserQuestion TaskOutput ListAgents; do
   run_case "coordinator: parent can use ${tool}" "${CL_HOOK}" "$(cl_tool "${tool}")" 0
 done
 run_case "coordinator: shell-backed Monitor belongs to a worker" "${CL_HOOK}" "$(cl_tool Monitor)" 2
