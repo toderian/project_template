@@ -10,6 +10,8 @@
 # (AGENTS_NO_OWNER_INPUT, AGENTS_SUPERVISOR, AGENTS_SUP_TASK) and headless `claude -p` sessions
 # (CLAUDE_CODE_ENTRYPOINT sdk-*), for scopes of the payload cwd's repo.
 # A plain owner yes ("yes", "go ahead", ...) after a parked push or merge becomes the one-use yes of an `ask` git rule.
+# A yes that names the parked branch or tag ("yes, push 1.28.0") also counts after an unrelated prompt; a bare yes then
+# only returns an additionalContext line telling the agent to issue the push again.
 # Each recorded grant is shown to the owner as a systemMessage and sent through `at notify` (title `Run GRANT: …`,
 # once per distinct set of recorded lines and session), so a forged one is seen at once. The authenticated path is
 # the owner's own `! at grant …`.
@@ -31,6 +33,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || exit 0
 T=(); command -v timeout >/dev/null && T=(timeout 5)
 OUT=$(printf '%s' "${PROMPT}" | "${T[@]}" python3 "${HERE}/../lib/grants.py" prompt "${CWD}" "${SESSION}" 2>/dev/null) || exit 0
 [ -n "${OUT}" ] || exit 0
+case "${OUT}" in "Parked: "*) jq -cn --arg m "${OUT}" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}' 2>/dev/null; exit 0 ;; esac
 jq -cn --arg m "${OUT}" '{systemMessage: $m}' 2>/dev/null || exit 0
 
 case "${OUT}" in "Recorded: one-use yes"*) exit 0 ;; esac  # the owner just typed it: no notification

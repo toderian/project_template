@@ -310,15 +310,16 @@ def _live(path: Path | None, key: str | None = None) -> dict:
     return rec if ok and (key is None or rec.get("key") == key) else {}
 
 
-def park(session: str, key: str) -> str:
-    """Record the action `key` as waiting for the owner's yes. "" when parked; else why not, with nothing written."""
+def park(session: str, key: str, refs: tuple = ()) -> str:
+    """Record the action `key` (and the branches and tags it pushes: `refs`) as waiting for the owner's yes. "" when
+    parked; else why not, with nothing written. A question an unrelated prompt marked `stale` does not block."""
     p, pid = _slot("pending", session), harness_pid()
     if not p or not pid or no_owner():
         return "no owner can answer in this session"
     live = _live(p)
-    if live and live["key"] != key:
+    if live and live["key"] != key and not live.get("stale"):
         return "another question is pending: the owner has not answered it yet"
-    _put(p, {"key": key, "ancestor": pid, "ts": time.time()})
+    _put(p, {"key": key, "ancestor": pid, "ts": time.time(), "refs": [r for r in refs if r]})
     return ""
 
 
@@ -335,20 +336,56 @@ def yes(op: str, session: str, key: str) -> bool:
     return True
 
 
+YES_FILLER = {"push", "merge", "it", "the", "to", "release", "please"}
+REF_TTL = 1800  # a yes that names the parked ref counts this long, whatever was said in between
+
+
+def _yes_ref(prompt: str, refs: list) -> bool | None:
+    """None: not a yes. False: a plain yes. True: a yes that names a ref of the parked action (`1.28.0` = tag `v1.28.0`).
+    A yes is one line of at most 80 characters: a yes word, then only filler words and refs of the parked action."""
+    if "\n" in prompt.strip() or len(prompt) > 80:
+        return None
+    words = [w for w in (w.strip(",.!").lower() for w in prompt.split()) if w]
+    n = 2 if " ".join(words[:2]) in YES_WORDS else 1
+    if not words or " ".join(words[:n]) not in YES_WORDS:
+        return None
+    names = {x.lower() for r in refs for x in (r, r[1:] if re.match(r"v\d", r) else r)} - YES_FILLER - set(YES_WORDS)
+    rest = words[n:]
+    if any(w not in YES_FILLER and w not in names for w in rest):
+        return None
+    return any(w in names for w in rest)
+
+
 def answer(prompt: str, session: str) -> list[str]:
-    """UserPromptSubmit: a prompt that is only a yes word turns the parked action into a one-use yes; any other owner
-    prompt drops it. A `<task-notification>` prompt (a background task ended) leaves it alone."""
+    """UserPromptSubmit: a yes (see `_yes_ref`) turns the parked action into a one-use yes. A plain yes counts only
+    when no other owner prompt came since the park; a yes naming a ref of the action counts for REF_TTL. Any other
+    owner prompt marks the entry `stale` (not the last question) and keeps it. A plain yes on a stale entry releases
+    nothing and returns a "Parked:" line for the agent. A `<task-notification>` prompt leaves everything alone."""
     p = _slot("pending", session)
     if not p or prompt.lstrip().startswith("<task-notification>"):
         return []
     _slot("yes", session).unlink(missing_ok=True)  # an owner prompt uses up an earlier yes
-    if not p.is_file():
+    rec = sup_state.read_json(p, {}) if p.is_file() else {}
+    if not rec:
         return []
-    rec = _live(p)
+    age = time.time() - rec.get("ts", 0)
+    if no_owner() or rec.get("ancestor") != harness_pid() or not harness_pid() or age >= REF_TTL:
+        p.unlink(missing_ok=True)
+        return []
+    named = _yes_ref(prompt, rec.get("refs", []))
+    if named is None:
+        if re.match(r"(no|nope|don't|dont|stop|wait|cancel)\b", prompt.strip().lower()):  # an explicit no ends the question
+            p.unlink(missing_ok=True)
+        else:
+            _put(p, {**rec, "stale": True})
+        return []
+    if not named and rec.get("stale"):
+        return [f"Parked: the owner said yes without naming the parked action ({rec.get('key', '?')}) after another "
+                "message; issue it again and repeat the 'Needs you:' line"]
+    if not named and age >= YES_TTL:
+        p.unlink(missing_ok=True)
+        return []
     p.unlink(missing_ok=True)
-    word = " ".join(prompt.lower().split()).rstrip(".!")
-    if not rec or no_owner() or word not in YES_WORDS or len(prompt) > 40:
-        return []
     _put(_slot("yes", session), {**rec, "ts": time.time()})
     return [f"Recorded: one-use yes for {rec.get('key', '?')}"]
 
@@ -540,15 +577,15 @@ def is_hub(repo, pr_files, state: str = "", pr_repo: str = "") -> bool:
 
 def main(argv: list[str]) -> int:
     """`grants.py prompt <cwd> [<session>]`: hooks/owner-grant.sh; the prompt on stdin, one recorded line per grant on
-    stdout. `grants.py park <session> <key>` and `yes peek|take <session> <key>`: hooks/block-dangerous-git.sh (exit 0 = done; park prints why not)."""
-    if argv[:1] == ["park"] and len(argv) == 3:
-        why = park(argv[1], argv[2])
+    stdout. `grants.py park <session> <key> [<ref>...]` and `yes peek|take <session> <key>`: hooks/block-dangerous-git.sh (exit 0 = done; park prints why not)."""
+    if argv[:1] == ["park"] and len(argv) >= 3:
+        why = park(argv[1], argv[2], tuple(argv[3:]))
         print(why)
         return 1 if why else 0
     if argv[:1] == ["yes"] and len(argv) == 4 and argv[1] in ("peek", "take"):
         return 0 if yes(argv[1], argv[2], argv[3]) else 1
     if argv[:1] != ["prompt"] or len(argv) not in (2, 3):
-        print("usage: grants.py prompt <cwd> [<session>] (prompt on stdin) | park <session> <key> | yes peek|take <session> <key>", file=sys.stderr)
+        print("usage: grants.py prompt <cwd> [<session>] (prompt on stdin) | park <session> <key> [<ref>...] | yes peek|take <session> <key>", file=sys.stderr)
         return 2
     text = sys.stdin.read(4000)
     lines = answer(text, argv[2]) if len(argv) == 3 else []

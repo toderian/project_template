@@ -401,7 +401,7 @@ rm -f "${RSTORE}/git-rules.json"; rm -rf "${RSTORE}/git-rules"
 FLOW=$(in_claude 'hk "git push origin main" s1; pend s1; ownerp s1 "Yes." >/dev/null; hk "git push origin main" s1; pend s1; hk "git push origin main" s1')
 assert_eq "$(grep -o 'exit=[0-9]\|pending\|none' <<< "${FLOW}" | tr '\n' ' ')" "exit=2 pending exit=0 none exit=2 " "rules: ask parks, a plain yes lets the retry through once, the second parks again"
 FLOW=$(in_claude 'hk "git push origin main" s2 >/dev/null; ownerp s2 "what about the tests" >/dev/null; pend s2; ownerp s2 yes >/dev/null; hk "git push origin main" s2')
-t "rules: a non-yes prompt clears the pending entry, a later yes records nothing" "${FLOW}" 2 'none'
+t "rules: a non-yes prompt keeps the entry, a later bare yes records nothing" "${FLOW}" 2 'PARKED'
 FLOW=$(in_claude 'hk "git push origin main" s3 >/dev/null; ownerp s3 "<task-notification>done</task-notification>" >/dev/null; pend s3; ownerp s3 "go ahead!" >/dev/null; hk "git push origin main" s3')
 t "rules: a task-notification prompt leaves the pending entry, a yes then works" "${FLOW}" 0 'pending'
 FLOW=$(in_claude 'hk "git push origin main" s4 >/dev/null; ownerp s4 "yes" >/dev/null; hk "git push origin main" s4 agent-1; hk "git push origin main" s4')
@@ -421,6 +421,18 @@ REL='git push --atomic origin refs/heads/master:refs/heads/master refs/tags/v9.8
 git -C "${RR}" remote set-url origin https://github.com/acme/code.git; rm -rf "${RSTORE}/git-rules"; put_rules '{}'
 t "release line: parked on master under the default rules" "$(hk "${REL}" s20)" 2 'PARKED: '
 t "release line: a one-use yes lets it through" "$(in_claude 'hk "$REL" s21 >/dev/null; ownerp s21 yes >/dev/null; hk "$REL" s21')" 0
+# a yes that names the parked branch or tag (P1): refs of the REL line are master and v9.8.7
+t "yes names: after an unrelated prompt a yes naming the version releases the push" "$(in_claude 'hk "$REL" s23 >/dev/null; ownerp s23 "what about the tests" >/dev/null; ownerp s23 "yes, push 9.8.7" >/dev/null; hk "$REL" s23')" 0
+t "yes names: a yes naming the branch releases it" "$(in_claude 'hk "$REL" s24 >/dev/null; ownerp s24 "other" >/dev/null; ownerp s24 "yes push master" >/dev/null; hk "$REL" s24')" 0
+t "yes names: a yes naming another ref releases nothing" "$(in_claude 'hk "$REL" s25 >/dev/null; ownerp s25 "other" >/dev/null; ownerp s25 "yes push 9.8.8" >/dev/null; hk "$REL" s25')" 2 'PARKED: '
+t "yes names: a bare yes after an unrelated prompt releases nothing" "$(in_claude 'hk "$REL" s26 >/dev/null; ownerp s26 "other" >/dev/null; ownerp s26 "ok, push" >/dev/null; hk "$REL" s26')" 2 'PARKED: '
+FLOW=$(in_claude 'hk "$REL" s27 >/dev/null; ownerp s27 "other" >/dev/null; ownerp s27 "ok, push"')
+assert_eq "$(jq -r '.hookSpecificOutput.additionalContext' <<< "${FLOW}" | grep -c "issue it again and repeat the 'Needs you:' line")" "1" "yes names: a bare yes after an unrelated prompt tells the agent, in that turn, to issue the push again"
+FLOW=$(in_claude 'hk "$REL" s28 >/dev/null; ownerp s28 "other" >/dev/null; ownerp s28 "ok, push" >/dev/null; hk "$REL" s28 >/dev/null; ownerp s28 "ok, push" >/dev/null; hk "$REL" s28')
+t "yes names: after the agent issues it again, a bare yes releases it" "${FLOW}" 0
+FLOW=$(in_claude 'hk "$REL" s29 >/dev/null; ownerp s29 "other" >/dev/null; hk "git push origin main" s29')
+assert_eq "$(grep -c 'another question' <<< "${FLOW}")" "0" "yes names: a parked push that is no longer the last question does not block parking a new one"
+t "yes names: a replayed named yes releases nothing the second time" "$(in_claude 'hk "$REL" s30 >/dev/null; ownerp s30 "yes push 9.8.7" >/dev/null; hk "$REL" s30 >/dev/null; ownerp s30 "yes push 9.8.7" >/dev/null; hk "$REL" s30')" 2 'PARKED: '
 put_rules '{"github.com/acme/code":{"push":{"master":"allow"}}}'
 t "release line: an allow rule for master passes it" "$(hk "${REL}" s22)" 0
 put_rules '{"github.com/acme/code":{"push":{"master":"deny"}}}'

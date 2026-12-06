@@ -16,7 +16,7 @@ updated: 2026-12-06T00:00:00
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
 | 0 | committed | 1 | PASS | PASS | n/a | 0 | c7972c3 | — |
-| 1 | pending | 0 | — | — | — | 0 | — | — |
+| 1 | reviewing | 1 | — | — | — | 0 | — | — |
 | 2 | pending | 0 | — | — | n/a | 0 | — | — |
 | 3 | pending | 0 | — | — | — | 0 | — | — |
 | 4 | pending | 0 | — | — | — | 0 | — | — |
@@ -29,3 +29,6 @@ Decision: P4 includes removing the .ctx precondition, widening the prefilter and
 Decision: architecture review REVISE adopted — P1 all-refspec confirmation, P3 cap on short reply only, live probe moved after release (cannot run before at update; does not gate 1.29.0).
 Decision: no peer architecture review — the plan-critic already returned REVISE and all three blocking items are adopted; the peer runs at the final review.
 Note: P1 implementer received the redirect in its live thread.
+Note: Phase 1 fix 2: code net 0 (grants.py) — filler-word ref and pid guard advisories fixed.
+Note: grants.py growth exceeds the plan's +35 shape; justified by the stale marker and REF_TTL path (review.md advisory 2).
+Decision: P1 security advisories left after fix 2 go to phase-1/followups.md — rare forms, the owner sees the ref name in the question; no third round.

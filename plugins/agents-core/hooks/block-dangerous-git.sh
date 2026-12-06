@@ -272,9 +272,11 @@ push_verdict() {
 # one the owner never types in only gets the refusal (park writes nothing). Never an `ask` decision to the harness: Codex
 # runs the command on one.
 require_confirmed() {
-  local def
+  local def a d refs=("$1")  # refs: the branch and the tags of this push, for the owner's yes that names one
+  for a in "${positional[@]:1}"; do d="${a##*:}"; case "$d" in refs/tags/*) refs+=("${d#refs/tags/}") ;; esac; done
   plain_branch "$1" || deny_literal "$1"
   push_verdict "$1"
+  PUSH_KEY="$PUSH_KEY${refs[1]:+|${refs[*]:1}}"  # the yes binds to the whole command: its tags too
   if [ -n "$PUSH_DELETE" ]; then  # a rule never opens the deletion of the default branch or of a branch a rule names
     def=$(git -C "$dir" symbolic-ref --quiet --short "refs/remotes/${PUSH_REMOTE:-origin}/HEAD" 2>/dev/null)
     if [ -n "$PUSH_SHAPE" ] || [ -z "$PUSH_DIR_KNOWN" ] || [ -z "$def" ] || [ "${def#*/}" = "$1" ] || [ "${PUSH_RULE##* }" = "$1" ]; then
@@ -291,7 +293,7 @@ require_confirmed() {
         return 0
       fi
       local why="no owner can answer in this session (a subagent, a headless or peer run)"
-      [ -z "$AGENT_ID" ] && why=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" park "$SID" "$PUSH_KEY")
+      [ -z "$AGENT_ID" ] && why=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" park "$SID" "$PUSH_KEY" "${refs[@]}")
       local hint="Write 'Needs you: push to $1' in chat, park this push, go on with work that does not need it; on the owner's plain yes, retry it once."
       [ -z "$why" ] || hint="$why: park this push, report it at the end; the parent session pushes it."
       echo "PARKED: '$COMMAND': git rule ($PUSH_RULE) asks the owner before this push. $hint" >&2

@@ -152,6 +152,76 @@ class Yes(Base):
         self.assertEqual(grants.park("s1", "k2"), "")
 
 
+    def parked(self, ref_key="push|a|master"):
+        grants.park("s1", ref_key, ("master", "v1.28.0"))
+
+    def test_yes_forms_release_once(self):
+        for form in ("yes", "yes, push 1.28.0", "yes push it", "ok, push", "Yes push master.", "go ahead", "yes push v1.28.0 please"):
+            self.parked()
+            self.assertEqual(grants.answer(form, "s1"), ["Recorded: one-use yes for push|a|master"], form)
+            self.assertTrue(grants.yes("take", "s1", "push|a|master"), form)
+            self.assertEqual(grants.answer(form, "s1"), [], form)  # a replayed yes: nothing is parked any more
+            self.assertFalse(grants.yes("peek", "s1", "push|a|master"), form)
+
+    def test_non_yes_forms_release_nothing(self):
+        for form in ("yes but wait", "no", "yes?", "yes\npush it", "yes push main", "yes push 1.27.0", "yes " + "push " * 20,
+                     "ok, push master and delete it", "> yes", "please say yes", "yes push master; rm -rf x"):
+            self.parked()
+            self.assertEqual(grants.answer(form, "s1"), [], form)
+            self.assertFalse(grants.yes("peek", "s1", "push|a|master"), form)
+
+    def test_unrelated_prompt_keeps_the_entry_a_named_yes_releases_a_bare_yes_asks_again(self):
+        self.parked()
+        self.assertEqual(grants.answer("what about the tests", "s1"), [])
+        out = grants.answer("ok, push", "s1")  # names no ref after another prompt: nothing released, the agent is told
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0].startswith("Parked: ") and "push|a|master" in out[0])
+        self.assertFalse(grants.yes("peek", "s1", "push|a|master"))
+        self.assertEqual(grants.answer("yes push 1.28.0", "s1"), ["Recorded: one-use yes for push|a|master"])
+        self.assertTrue(grants.yes("take", "s1", "push|a|master"))
+
+    def test_ref_match_is_exact_a_no_ends_the_question_a_merge_has_only_the_short_path(self):
+        for form in ("yes push maste", "yes push 1.2", "yes push 1.28.00", "yes push master-old", "yes push v1.28"):
+            self.parked()
+            self.assertEqual(grants.answer(form, "s1"), [], form)
+        for no in ("no", "No, wait", "don't push", "stop", "wait"):
+            self.parked()
+            self.assertEqual(grants.answer(no, "s1"), [])
+            self.assertEqual(grants.answer("yes push master", "s1"), [], no)  # the entry is gone
+        grants.park("s1", "https://github.com/a/code/pull/7")  # pr_merge: no refs
+        grants.answer("other", "s1")
+        self.assertEqual(grants.answer("yes push master", "s1"), [])
+        self.assertTrue(grants.answer("yes", "s1")[0].startswith("Parked: "))
+
+    def test_a_ref_named_like_a_filler_word_never_makes_a_yes_named(self):
+        grants.park("s1", "push|a|it", ("it", "release"))
+        grants.answer("other", "s1")
+        self.assertTrue(grants.answer("yes push it", "s1")[0].startswith("Parked: "))  # bare: stale, nothing released
+        self.assertFalse(grants.yes("peek", "s1", "push|a|it"))
+
+    def test_a_named_yes_after_an_unrelated_prompt_has_its_own_ttl(self):
+        self.parked(); grants.answer("other", "s1")
+        with mock.patch.object(time, "time", return_value=time.time() + grants.REF_TTL - 5):
+            self.assertEqual(grants.answer("yes push master", "s1"), ["Recorded: one-use yes for push|a|master"])
+        self.parked(); grants.answer("other", "s1")
+        with mock.patch.object(time, "time", return_value=time.time() + grants.REF_TTL + 5):
+            self.assertEqual(grants.answer("yes push master", "s1"), [])  # stale
+        self.parked()
+        with mock.patch.object(time, "time", return_value=time.time() + grants.YES_TTL + 5):
+            self.assertEqual(grants.answer("yes", "s1"), [])  # a bare yes keeps today's 10 minutes
+
+    def test_a_marked_entry_does_not_block_a_new_park_and_a_quoted_yes_binds_nothing(self):
+        self.parked(); grants.answer("other", "s1")
+        self.assertEqual(grants.park("s1", "push|a|dev", ("dev",)), "")
+        self.assertEqual(grants.answer("yes push master", "s1"), [])  # a ref of the replaced action
+        self.assertTrue(grants.answer("yes", "s1")[0].startswith("Parked: "))  # marked by that prompt: only a hint
+        grants.park("s1", "push|a|dev", ("dev",))
+        self.assertEqual(grants.answer("yes push dev", "s1"), ["Recorded: one-use yes for push|a|dev"])
+        with mock.patch.object(grants, "harness_pid", return_value=7):  # parked by another harness process
+            grants.park("s1", "push|a|dev", ("dev",))
+        self.assertEqual(grants.answer("yes push dev", "s1"), [])
+
+
 class Writer(Base):
     def test_set_unset_and_refusals(self):
         grants.set_rule(ME, "push", "develop", "allow")

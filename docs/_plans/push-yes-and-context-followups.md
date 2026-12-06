@@ -233,3 +233,4 @@ Shape: `context_doctor.py`, run-guard and `context-guard.sh` at most +40 lines; 
 ## Execution log
 
 - P0 done 2026-12-06 (base 20a58a4, review PASS 0 blocking). Decisions: P3 scope = no-save-path gap + wider matcher, absolute `Report:` paths a followup; drop the P3 foreground `updatedToolOutput` path (spike negative); P4 includes removing the `.ctx` precondition, widening the prefilter and a `PreToolUse` `Agent` matcher.
+- P1 done 2026-12-06 (base c7972c3). A yes that names a parked branch or tag releases the push for 30 minutes; an unrelated prompt marks the entry stale instead of deleting it; the release push line carries its tags. Review PASS, security PASS (re-review after fix 2), 0 blocking; advisories in `_runs/push-yes-and-context-followups/phase-1/followups.md`. Total: code net +42, tests net +82.
