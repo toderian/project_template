@@ -1,0 +1,2 @@
+- phase-6/report.md:5 the note rules out only 3 of the 7 listed skips; set -C, cd -P, prefix and cwd/code_repo skips are not named as checked.
+- phase-6/report.md:6 a note without parentheses after the path still skips the save; no logging recommendation given.

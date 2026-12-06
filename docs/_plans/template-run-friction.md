@@ -140,7 +140,7 @@ Shape: `at.py` at most +8 lines; one test in `test-at.sh`.
   unavailable, and `peer checks: not enabled` when none are configured. Output only.
 - Not done: refusing to arm.
 
-### P6 (R4) — Why a reviewer reply is sometimes not saved (diagnosis first)
+### P6 (R4) — Why a reviewer reply is sometimes not saved (diagnosis first) [x]
 
 Shape: one note; a fix only after a found cause, at most +10 lines in `require-subagent-status.sh`, with a test.
 

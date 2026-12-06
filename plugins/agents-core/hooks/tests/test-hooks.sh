@@ -1103,6 +1103,10 @@ check "report: a corrected reply on the second stop passes" "exit=0" \
 check "report: a corrected reply on the second stop is written" "yes" \
   "$([ -f "${RPT_DIR}/fixed.md" ] && echo yes || echo no)"
 rm -f "${RPT_DIR}/fixed.md"
+# a parenthesised note after the path (seen: "(I can't write files, so this reply is the report.)") must not skip the save
+report_hook $'## Status: DONE\nReport: docs/_plans/_runs/x/phase-1/noted.md (not written; this reply is the record)' >/dev/null
+check "report: a note in parentheses after the path still saves" "noted.md" "$(ls "${RPT_DIR}")"
+rm -f "${RPT_DIR}/noted.md"
 
 # Short reply: with an agent id, a saved long reply is sent back once for a short form; the marker is per agent.
 SR_GUARD="${WORKDIR}/sr-guard"
