@@ -31,3 +31,4 @@ Decision: test-codex-live.sh joined P3's scope; its counts follow the generated 
 Note: waves: 1: P1, P2, P3, P5; 2: P4; 3: P6 (test-hooks.sh shared by P2, P4, P6)
 Note: release dry run (scripts/release.sh 1.30.0 --dry-run, HEAD 58b1565, untracked plan files present): refused, "release: working tree is not clean; commit or stash first"; expected, rerun after P1
 Note: P4 passed review (phase-4/review.md), committed in wave 2; one non-blocking finding in phase-4/followups.md
+Verified: PASS 2026-12-06T21:08:48+00:00 sha256:5a4ff26fa82b0b265e82cd2c5c6717c1cbde9a6157a74b5379801254ae107ebf
