@@ -18,7 +18,7 @@ updated: 2026-12-06T21:07:13
 | 1 | committed | 0 | — | — | — | 0 | 92e9b96 | — |
 | 2 | committed | 0 | — | — | — | 0 | 064d4d8 | — |
 | 3 | committed | 0 | — | — | — | 0 | 30a4404 | — |
-| 4 | reviewing | 0 | — | — | — | 0 | — | — |
+| 4 | committed | 0 | — | — | — | 0 | 7a856c3 | — |
 | 5 | committed | 0 | — | — | — | 0 | aa21d60 | — |
 | 6 | pending | 0 | — | — | — | 0 | — | — |
 

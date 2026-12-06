@@ -122,7 +122,7 @@ Shape: `scripts/build.py` at most +3 lines; the generated file loses one group.
 - `render_codex_hooks` drops groups whose matcher is `Agent`.
 - Check: `python3 scripts/build.py --check`.
 
-### P4 (R9) — Small fixes [x]
+### P4 (R9) — Small fixes [x] 7a856c3
 
 Shape: at most +6 lines in total; one test per code fix.
 
