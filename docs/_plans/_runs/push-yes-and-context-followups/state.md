@@ -1,0 +1,31 @@
+---
+task: push-yes-and-context-followups
+task_file: docs/_plans/push-yes-and-context-followups.md
+runtime: claude
+mode: risky
+mode_reason: security surface (grant/hook config in P1, hook and run-guard changes in P3/P4), CI or hook configuration, public interface (hooks.json, at CLI), Execution parallel
+base_rev: 20a58a4
+branch: master
+work_mode: default-branch
+autonomy: L1
+current_phase: 0
+updated: 2026-12-06T00:00:00
+---
+# Run ledger — push-yes-and-context-followups
+
+| Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
+|---|---|---|---|---|---|---|---|---|
+| 0 | reviewing | 1 | — | — | n/a | 0 | — | — |
+| 1 | pending | 0 | — | — | — | 0 | — | — |
+| 2 | pending | 0 | — | — | n/a | 0 | — | — |
+| 3 | pending | 0 | — | — | — | 0 | — | — |
+| 4 | pending | 0 | — | — | — | 0 | — | — |
+
+Decision: release 1.29.0 and push — owner authorized release 1.29.0 via scripts/release.sh and push of master + tag after final review — why: owner approved at plan time 2026-12-06 — cost if wrong: a pushed release to revert
+Note: release gate: dry run exists but needs a clean tree; real gate = run-all.sh green
+Decision: P3 scope = no-save-path gap + wider SubagentStop matcher, per phase-0/note.md §2; absolute Report: paths dropped as out of plan (followup).
+Decision: drop — P3 foreground updatedToolOutput path; spike on Claude Code 2.1.337 showed the model still sees the original result.
+Decision: P4 includes removing the .ctx precondition, widening the prefilter and a PreToolUse Agent matcher; mechanics clarification from P0, not a scope change.
+Decision: architecture review REVISE adopted — P1 all-refspec confirmation, P3 cap on short reply only, live probe moved after release (cannot run before at update; does not gate 1.29.0).
+Decision: no peer architecture review — the plan-critic already returned REVISE and all three blocking items are adopted; the peer runs at the final review.
+Note: P1 implementer received the redirect in its live thread.

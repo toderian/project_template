@@ -1,0 +1,11 @@
+# Worker setup report
+- Base rev 20a58a4, master. Dirty: only untracked docs/_plans/push-yes-and-context-followups.md (the plan). Nothing else touched outside the run dir.
+- state.md written: mode risky; mode_reason: security surface (P1 grants, P3/P4 hooks), hook config, public interface, Execution parallel. L1, runtime claude, work_mode default-branch, 5 rows pending, Decision line for release 1.29.0 + push.
+- Phases: P0 checks (wave 1); P1 yes naming the action (wave 1; security review); P2 rule command before at update (wave 2, after P1); P3 reply cap for armed subagents (wave 2, after P0); P4 coordinator budget 110k (wave 3, after P3, P0).
+- Plan Execution line: "Execution: parallel (waves: 1: P0, P1; 2: P2, P3; 3: P4) — P0 sizes P3 and P4; P2 edits the hook message in the file P1 touches; P3 and P4 both edit `hooks.json` and its generated copy, so P4 follows P3."
+- Plan has no per-phase "Checks:" lines; checks are the Done-when list, tests in scripts/tests/test-hooks.sh, plus run-all.sh.
+- P0 note: "If the replies came mostly through one gap, narrow P3 to that gap." P4 not narrowed by P0 text, but P0 sizes it.
+- Note: the plan cites _runs/.../plan-critique-1.md; that file does not exist in the run dir (dir did not exist before).
+- Release gate: scripts/release.sh 1.29.0 --dry-run exists, no side effects, but refuses with "working tree is not clean" while the plan file is untracked (and will until run state is committed). So: dry run not usable now. run-all.sh: ok (test-release 17 passed, test-codex-live ok Codex 0.173.0). Release script pin EXPECT_CODEX_VERSION=0.173.0 matches installed CLI. CHANGELOG: top heading is 1.28.0 — 2026-12-06; add 1.29.0 heading by hand before release (date is 2026-12-06 now; recheck with `date`).
+- release.sh needs a clean tree, runs full release test (slow: use at job run in background), creates commit + tag, prints push line only with --push; agent issues push through the hook (master push rule: allowed in this repo per memory).
+- Nothing committed.
