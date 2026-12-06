@@ -7,6 +7,7 @@ COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command')
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
 CWD=${CWD:-$PWD}
 SID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+AGENT_ID=$(echo "$INPUT" | jq -r '.agent_id // empty' 2>/dev/null)  # set in a subagent, which shares its parent's session id
 GUARD_DIR="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/run-guard}"
 
 # run_armed: this session armed the run guard and its run is not DONE (lib/run-open.sh); without the lib, a marker file
@@ -125,7 +126,10 @@ DANGEROUS_PATTERNS=(
 # gone (NO_HEREDOC), for the same reason. The add guards above make the same
 # tradeoff per `git add` segment; the commit guard below inspects the index,
 # not the command text.
-STRIPPED_COMMAND=$(printf '%s' "$NO_HEREDOC" | sed -e 's/"[^"]*"//g' -e "s/'[^']*'//g")
+# Three spellings of a command word the strip would hide are normalised first: a quoted `"git" push`, and `(git`, `$(git`
+# or a backtick before git. `bash -c`, `sh -c` and `eval` with a push inside are refused outright (fences below).
+GIT_TEXT=$(printf '%s' "$NO_HEREDOC" | sed -E -e "s/(^|[^A-Za-z0-9_.\"'-])[\"']git[\"'][[:space:]]+push/\1git push/g" -e 's/([(`])git[[:space:]]/\1 git /g')
+STRIPPED_COMMAND=$(printf '%s' "$GIT_TEXT" | sed -e 's/"[^"]*"//g' -e "s/'[^']*'//g")
 
 # Push guard. A push to a feature branch is allowed. A force push is always
 # refused. A push that reaches a protected branch (default main, master,
@@ -140,6 +144,8 @@ deny_push() {
   echo "BLOCKED: '$COMMAND': $1" >&2
   exit 2
 }
+
+deny_literal() { deny_push "cannot tell which branch '$1' reaches; write the branch name literally (letters, digits and . _ / - only: no variable, quote trick or redirect) as a plain name ('git push <remote> <branch>')."; }
 
 is_protected() {
   local branch
@@ -203,7 +209,8 @@ require_review() {
 # `heads/main`, `tags/v1`, `origin/main`, any `<remote>/…` of the checkout `dir`) or `HEAD`/`@` would reach another ref
 # than the name the checks below compare. The push itself pins the destination to refs/heads/<b> too.
 plain_branch() {
-  case "$1" in refs/*|heads/*|tags/*|notes/*|remotes/*|origin/*|HEAD|@|-*) return 1 ;; esac
+  [[ "$1" =~ ^[A-Za-z0-9._/-]+$ ]] || return 1  # a word the shell rewrites ($B, "$B", main), >x) is not the name git gets
+  case "$1" in refs/*|heads/*|tags/*|notes/*|remotes/*|origin/*|HEAD|-*) return 1 ;; esac
   case "$1" in */*) git -C "$dir" remote 2>/dev/null | grep -qxF "${1%%/*}" && return 1 ;; esac
   [ "$(git check-ref-format --branch "$1" 2>/dev/null)" = "$1" ]
 }
@@ -236,24 +243,72 @@ stack_lease_ok() {
   return 1
 }
 
+# push_verdict <branch>: PUSH_VERDICT (allow|ask|deny), PUSH_RULE and PUSH_KEY for the push destination. The repo is read
+# from where the push really goes (the url, else `git remote get-url --push --all`, else the `@{push}` remote); the
+# strictest answer wins. A path, no destination, an unknown remote, a push after `cd` of an unknown directory or a shape
+# that can change the target (PUSH_SHAPE) is unresolved: the strictest verdict of every rule for the branch (git_rules.py, `-`).
+push_verdict() {
+  local -a urls=()
+  local r u k out n rank=-1
+  if [ -z "$PUSH_SHAPE" ] && [ -n "$PUSH_DIR_KNOWN" ]; then
+    r="$PUSH_REMOTE"
+    [ -n "$r" ] || { r=$(git -C "$dir" rev-parse --symbolic-full-name '@{push}' 2>/dev/null) && r="${r#refs/remotes/}" && r="${r%%/*}"; }
+    case "$r" in
+      "") ;;
+      *://*|*@*:*) urls=("$r") ;;
+      /*|./*|../*|*/*) ;;
+      *) mapfile -t urls < <(git -C "$dir" remote get-url --push --all "$r" 2>/dev/null) ;;
+    esac
+  fi
+  for u in "${urls[@]:--}"; do
+    out=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/git_rules.py" check "$u" push "$1" 2>/dev/null) || out=$'deny\tthe git rules reader failed'
+    case "${out%%$'\t'*}" in allow) n=0 ;; ask) n=1 ;; *) n=2 ;; esac
+    case "$u" in *://*@*) k="${u%%://*}://${u#*@}" ;; *) k=$u ;; esac  # the key reaches files and the owner's notice: no userinfo
+    if [ "$n" -gt "$rank" ]; then rank=$n; PUSH_RULE="${out#*$'\t'}"; PUSH_KEY="push|$k|$1"; fi
+  done
+  case "$rank" in 0) PUSH_VERDICT=allow ;; 1) PUSH_VERDICT=ask ;; *) PUSH_VERDICT=deny ;; esac
+}
+
+# require_confirmed <branch>: the owner's git rules (`at grant rule`, lib/git_rules.py) decide. allow: the review gates
+# run. deny: BLOCKED. ask: the push passes once on the owner's yes (a one-use grant, lib/grants.py); without one it is
+# parked: PARKED: refusal, a pending entry for the owner's next plain yes. Under `ask` a subagent, a session with no id or
+# one the owner never types in only gets the refusal (park writes nothing). Never an `ask` decision to the harness: Codex
+# runs the command on one.
 require_confirmed() {
-  local target="$1"
-  project_push_review "$PUSH_SRC" "$target"
-  is_protected "$target" || { require_review "$PUSH_SRC"; return 0; }
-  # the reason names no override: an agent that reads a ready command line applies it without asking
-  # a release tag on HEAD names the exact line to type; otherwise the placeholder stays
-  local ver
-  ver=$(git -C "$PUSH_DIR" describe --tags --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null) || ver=""
-  ver="${ver#v}"
-  [[ "${ver}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ver=""
-  deny_push "push to protected branch '$target' needs the owner. Ask the owner in chat and stop: the owner pushes it, or types 'release push ${ver:-<X.Y.Z>}' for a release command to push; a plain yes or go ahead does not count (agents-core:git-discipline)."
+  local def
+  plain_branch "$1" || deny_literal "$1"
+  push_verdict "$1"
+  if [ -n "$PUSH_DELETE" ]; then  # a rule never opens the deletion of the default branch or of a branch a rule names
+    def=$(git -C "$dir" symbolic-ref --quiet --short "refs/remotes/${PUSH_REMOTE:-origin}/HEAD" 2>/dev/null)
+    if [ -n "$PUSH_SHAPE" ] || [ -z "$PUSH_DIR_KNOWN" ] || [ -z "$def" ] || [ "${def#*/}" = "$1" ] || [ "${PUSH_RULE##* }" = "$1" ]; then
+      deny_push "deleting '$1' is refused: it may be the default branch, or a rule names it (the remote's default branch must resolve: git remote set-head <remote> --auto)."
+    fi
+    case "$1" in main|master|develop) deny_push "deleting '$1' is refused." ;; esac
+  fi
+  case "$PUSH_VERDICT" in
+    deny) deny_push "git rule ($PUSH_RULE) denies this push. Do not retry; the owner changes it with 'at grant rule' (agents-core:git-discipline)." ;;
+    ask)
+      if [ -z "$AGENT_ID" ] && python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" yes peek "$SID" "$PUSH_KEY"; then
+        project_push_review "$PUSH_SRC" "$1"; require_review "$PUSH_SRC"
+        python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" yes take "$SID" "$PUSH_KEY" || deny_push "the owner's yes for this push was just used."
+        return 0
+      fi
+      local why="no owner can answer in this session (a subagent, a headless or peer run)"
+      [ -z "$AGENT_ID" ] && why=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" park "$SID" "$PUSH_KEY")
+      local hint="Write 'Needs you: push to $1' in chat, park this push, go on with work that does not need it; on the owner's plain yes, retry it once."
+      [ -z "$why" ] || hint="$why: park this push, report it at the end; the parent session pushes it."
+      echo "PARKED: '$COMMAND': git rule ($PUSH_RULE) asks the owner before this push. $hint" >&2
+      exit 2 ;;
+  esac
+  project_push_review "$PUSH_SRC" "$1"
+  require_review "$PUSH_SRC"
 }
 
 check_push_segment() {
   local -a tok
   read -ra tok <<< "$1"
   local n=${#tok[@]} i=0 dir="$PUSH_DIR" tags_only="" arg dst
-  local PUSH_REMOTE="" delete_all=""
+  local PUSH_REMOTE="" delete_all="" PUSH_SHAPE="$ENV_SHAPE"
   PUSH_SRC=HEAD; PUSH_DELETE=""
   local -a positional=()
   local lease_branch=""
@@ -274,15 +329,22 @@ check_push_segment() {
   fi
 
   while [ "$i" -lt "$n" ]; do
-    case "${tok[i]}" in git|*/git) break ;; esac
+    case "${tok[i]}" in
+      git|*/git) break ;;
+      timeout) [[ "${tok[i+1]:-}" =~ ^[0-9.]+[smhd]?$ ]] && i=$((i + 1)) || PUSH_SHAPE=1 ;;
+      nice) [ "${tok[i+1]:-}" = -n ] && [[ "${tok[i+2]:-}" =~ ^-?[0-9]+$ ]] && i=$((i + 2)) ;;
+      time|command|env) ;;  # wrappers that leave the push as it reads
+      *) PUSH_SHAPE=1 ;;  # any other word before git (`VAR=x`, `env -i`, `sudo`): the push may not be what it reads like
+    esac
     i=$((i + 1))
   done
   i=$((i + 1))
   while [ "$i" -lt "$n" ] && [ "${tok[i]}" != push ]; do
     case "${tok[i]}" in
       -C) i=$((i + 1)); case "${tok[i]}" in /*) dir="${tok[i]}" ;; *) dir="$dir/${tok[i]}" ;; esac ;;
-      -c) i=$((i + 1)) ;;
-      --git-dir|--work-tree|--namespace) i=$((i + 1)) ;;
+      -c|--config-env|--git-dir|--work-tree) PUSH_SHAPE=1; i=$((i + 1)) ;;
+      --config-env=*|--git-dir=*|--work-tree=*) PUSH_SHAPE=1 ;;
+      --namespace) i=$((i + 1)) ;;
     esac
     i=$((i + 1))
   done
@@ -303,7 +365,9 @@ check_push_segment() {
       -o|--push-option|--receive-pack|--exec) i=$((i + 1)) ;;
       --) ;;
       --*) ;;
-      -*) case "$arg" in *f*) deny_push "force push is never allowed." ;; esac ;;
+      -*) case "$arg" in *f*) deny_push "force push is never allowed." ;; *d*) delete_all=1 ;; esac ;;
+      '>'|'>>'|'<'|[0-9]'>'|[0-9]'>>') i=$((i + 1)) ;;  # a bare redirect operator: its file name is no refspec
+      '>'*|[0-9]'>'*|'<'*) ;;  # a redirect
       *) positional+=("$arg") ;;
     esac
     i=$((i + 1))
@@ -324,12 +388,12 @@ check_push_segment() {
     current=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null) \
       || deny_push "cannot resolve the current branch; name it: 'git push <remote> <branch>'."
     push_default=$(git -C "$dir" config --get push.default 2>/dev/null)
-    if [ "$push_default" = matching ] || git -C "$dir" config --get-regexp '^remote\..*\.push$' >/dev/null 2>&1; then
+    if [ "$push_default" = matching ] || git -C "$dir" config --get-regexp '^remote\..*\.(push|mirror)$' >/dev/null 2>&1; then
       deny_push "push config may push several branches; name it: 'git push <remote> <branch>'."
     fi
     require_confirmed "$current"
     upstream=$(git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || upstream=""
-    [ -n "$upstream" ] && require_confirmed "${upstream#*/}"
+    [ -n "$upstream" ] && [ "${upstream#*/}" != "$current" ] && require_confirmed "${upstream#*/}"
     return 0
   fi
 
@@ -339,6 +403,7 @@ check_push_segment() {
     case "$arg" in :*) PUSH_DELETE=1 ;; esac  # `:branch` deletes the remote branch
     PUSH_SRC="${arg%%:*}"; [ -n "$PUSH_SRC" ] || PUSH_SRC=HEAD
     [ -n "$dst" ] || deny_push "cannot resolve the destination of refspec '$arg'."
+    [[ "$arg" =~ ^[A-Za-z0-9._/:-]+$ ]] || deny_literal "$arg"
     if [ "$dst" = HEAD ]; then
       [ -n "$PUSH_DIR_KNOWN" ] || deny_push "cannot resolve HEAD after 'cd'; name the branch."
       dst=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null) \
@@ -379,13 +444,18 @@ track_cd() {
 }
 
 if echo "$STRIPPED_COMMAND" | grep -qE "${GIT_COMMAND_PREFIX}push([[:space:]]|$)"; then
+  # a GIT_*= assignment, `export` or `declare -x` anywhere in the command can change where a push goes
+  ENV_SHAPE=""
+  echo "$NO_HEREDOC" | grep -qE 'GIT_[A-Z_]*=|(^|[[:space:];&|(])(export|declare[[:space:]]+-x)([[:space:]]|$)' && ENV_SHAPE=1
   # Quote characters are dropped, not quoted spans, so `git push origin "main"`
   # still resolves to main.
   while IFS= read -r segment; do
     track_cd "$segment"
+    # an earlier remote or config edit can change where the push goes: it is then unresolved
+    echo "$segment" | grep -qE "${GIT_COMMAND_PREFIX}(config|remote[[:space:]]+(add|set-url|rename|remove|rm))([[:space:]]|$)" && ENV_SHAPE=1
     echo "$segment" | grep -qE "${GIT_COMMAND_PREFIX}push([[:space:]]|$)" || continue
     check_push_segment "$segment"
-  done < <(printf '%s\n' "$NO_HEREDOC" | tr -d "\"'" | tr ';&|' '\n')
+  done < <(printf '%s\n' "$GIT_TEXT" | tr -d "\"'" | tr ';&|' '\n')
 fi
 
 # Owner grants (lib/grants.py): only the owner gives one, as `! at grant ...` (the `!` prefix skips this hook) or a typed
@@ -411,14 +481,17 @@ cut_commit_messages() {
     -e 's/(-m|--message)(=|[[:space:]]+)"([^"`$]|\$[^("])*"//g' \
     -e "s/(-m|--message)(=|[[:space:]]+)'[^'\`\$]*'//g" -e '}'
 }
-GRANT_TEXT_BT=$(printf '%s\n' "$NO_HEREDOC" | tr ';&|' '\n' | cut_commit_messages | tr -d "\"'\\\\")
-GRANT_TEXT=$(printf '%s\n' "$GRANT_TEXT_BT" | tr '`' ' ')  # a backtick starts a command, like a space
 CODE_RUNNER='(^|[^A-Za-z0-9_.-])(sh|bash|zsh|dash|ksh|fish|python[0-9.]*|node|perl|ruby|php|eval|exec|script|watch|ssh|su|sudo|parallel|tmux|screen)([[:space:]]|$)'
+# a heredoc fed to code (`python3 - <<EOF`, `bash <<EOF`) is a program, not a message: it is read like the command line
+GSRC=$NO_HEREDOC
+printf '%s\n' "$COMMAND" | grep '<<' | grep -qE "$CODE_RUNNER" && GSRC=$COMMAND
+GRANT_TEXT_BT=$(printf '%s\n' "$GSRC" | tr ';&|' '\n' | cut_commit_messages | tr -d "\"'\\\\")
+GRANT_TEXT=$(printf '%s\n' "$GRANT_TEXT_BT" | tr '`' ' ')  # a backtick starts a command, like a space
 # nested: the command holds `$(`, a backtick, `<(` or `>(`
 nested() { [[ "$1" == *'$('* || "$1" == *'`'* || "$1" == *'<('* || "$1" == *'>('* ]]; }
 QSPLIT_OK="" QUOTE_OPEN="" GRANT_SEGS="$GRANT_TEXT"
-if ! nested "$NO_HEREDOC"; then
-  if ! QSEGS=$(split_segments "$NO_HEREDOC"); then
+if ! nested "$GSRC"; then
+  if ! QSEGS=$(split_segments "$GSRC"); then
     QUOTE_OPEN=1
   elif ! echo "$GRANT_TEXT" | grep -qE "$CODE_RUNNER"; then
     QSPLIT_OK=1
@@ -429,11 +502,30 @@ deny_grant() { echo "BLOCKED: '$COMMAND' $1. $GRANT_REFUSED" >&2; exit 2; }
 if echo "$GRANT_TEXT" | grep -qE 'agents-template/grants([/[:space:]]|$)'; then
   deny_grant "names the owner-grant store"
 fi
-# python running grants.py as its script, or python code importing it (`-c "...; import grants"` spans `;`)
-if echo "$GRANT_TEXT" | grep -qE 'python[0-9.]*([[:space:]]+-[^[:space:]]+)*[[:space:]]+[^[:space:]]*grants\.py' \
+# the owner-grant hook script: a payload piped into it records the owner's yes; named by anything but a read-only command
+if echo "$GRANT_TEXT_BT" | grep -E 'owner-grant(\.sh|[[:space:]/]|$)' | grep -qE '\$\(|`|\||--pre' \
+  || echo "$GRANT_TEXT" | grep -E 'owner-grant(\.sh|[[:space:]/]|$)' \
+  | grep -qvE '^[[:space:]]*(git[[:space:]]+(add|diff|log|show|status|blame|restore|ls-files|commit)|cat|head|tail|grep|rg|ls|wc|diff|shellcheck|bash[[:space:]]+-n)[[:space:]]'; then
+  deny_grant "names the owner-grant hook script"
+fi
+# grants.py run as a program, python running it (`-m grants`, runpy, exec) or importing it (`-c "...; import grants"` spans `;`)
+if echo "$GRANT_TEXT" | grep -qE '(^|[^A-Za-z0-9_])grants\.py[[:space:]]+(prompt|yes|park|answer)([[:space:]]|$)' \
   || { echo "$GRANT_TEXT" | grep -qE '(^|[[:space:]/])python[0-9.]*([[:space:]]|$)' && echo "$GRANT_TEXT" | grep -qE \
-    'import[[:space:]]+([^;]*[[:space:],])?grants([[:space:],;.]|$)|from[[:space:]]+grants[[:space:]]|grants\.(record|set_hub|from_prompt)|(__import__|import_module)[[:space:]]*\([[:space:]]*grants'; }; then
-  deny_grant "runs or imports grants.py"
+    'import[[:space:]]+([^;]*[[:space:],])?(grants|git_rules|at)([[:space:],;.]|$)|from[[:space:]]+(grants|git_rules)[[:space:]]|(^|[^A-Za-z0-9_])(grants|at)\.(record|set_hub|set_rule|from_prompt|park|yes|answer|cmd_grant)|git_rules\.path|(__import__|import_module)[[:space:]]*\([[:space:]]*(grants|git_rules|at)|-[A-Za-z]*m[[:space:]]*(grants|git_rules|at|runpy)([[:space:].]|$)|(^|[^A-Za-z0-9_])grants\.py|(run_module|run_path|spec_from_file_location|exec)[[:space:]]*\(.*(grants|git_rules)'; }; then
+  deny_grant "runs or imports grants.py, git_rules.py or at.py"
+fi
+# a push as the first word of a bash -c, sh -c or eval string is read by no push check
+if echo "$GRANT_TEXT" | grep -qE '((ba|z|da|k)?sh[[:space:]]+-[a-z]*c|eval)[[:space:]]+git[[:space:]]+push([[:space:]]|$)'; then
+  deny_push "a push inside bash -c, sh -c or eval is not checked; issue the push as a plain \`git push\` command."
+fi
+# a subagent shares its parent's session and so its yes: at pr merge there never asks (--no-ask), the parent merges it
+if [ -n "$AGENT_ID" ] && echo "$GRANT_TEXT" | grep -E '(^|[^A-Za-z0-9_.-])at(\.py)?[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)' | sed 's/#.*//' | grep -qv -e '--no-ask'; then
+  echo "BLOCKED: '$COMMAND': a subagent runs 'at pr merge' with --no-ask, so an ask rule never uses the parent's yes." >&2
+  exit 2
+fi
+# `codex ... resume` starts a child that keeps the parent's session id, the one id a one-use yes is bound to
+if echo "$GRANT_TEXT" | grep -qE '^[[:space:]]*(((timeout[[:space:]]+[0-9.]+[smhd]?|nice([[:space:]]+-n[[:space:]]+-?[0-9]+)?|nohup|time|command|env)|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:]]*/)?codex([[:space:]]+[^[:space:]]+)*[[:space:]]+resume([[:space:]]|$)'; then
+  deny_grant "resumes a Codex session (a resumed child keeps this session's id)"
 fi
 GRANT_PHRASE='(allow|revoke)[[:space:]]+merge|autonomy[[:space:]]+(strict|decide|full)|decide[[:space:]]+for[[:space:]]+(pack[[:space:]]|profile[[:space:]]|[A-Za-z][A-Za-z0-9]*-[0-9])|release[[:space:]]+push[[:space:]]+v?[0-9]+\.[0-9]+\.[0-9]+'
 # a claude or codex run anywhere in the command (wrappers: timeout, nohup, bash -c, script -qc) with a grant phrase

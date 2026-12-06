@@ -6,12 +6,10 @@
 #
 # Sets "version" in every plugins/*/.claude-plugin/plugin.json, regenerates the
 # derived files (codex manifests, both marketplaces), runs the test suite, then
-# commits and creates the annotated tag v<X.Y.Z>. Without --push it never pushes.
-#
-# --push: push the current branch and the tag to origin in one atomic push, only
-# when the owner typed the line `release push <X.Y.Z>` in chat (recorded by the
-# agents-core owner-grant hook; read with grants.py). The push ends that grant.
-# With the tag already on HEAD, --push only pushes.
+# commits and creates the annotated tag v<X.Y.Z>. It never pushes: --push prints the
+# exact `git push --atomic` line (current branch and tag) for the agent to run through
+# the push hook, which applies the owner's git rules (`at grant rule`). With the tag
+# already on HEAD, --push only prints the line.
 
 set -euo pipefail
 
@@ -25,7 +23,7 @@ for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
     --push) PUSH=1 ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "release: unknown option: $arg" >&2; exit 2 ;;
     *)
       if [[ -n "$VERSION" ]]; then echo "release: unexpected argument: $arg" >&2; exit 2; fi
@@ -46,35 +44,12 @@ TAG="v$VERSION"
 MANIFESTS=(plugins/*/.claude-plugin/plugin.json)
 say() { if [[ "$DRY_RUN" == 1 ]]; then echo "would: $*"; else echo "==> $*"; fi }
 
-# grant_call <function>: run grants.<function>(repo, version) from this checkout's agents-core lib;
-# exit 1 when it returns False.
-grant_call() {
-  python3 -I - "$REPO" "$VERSION" "$1" <<'PY'
-import sys
-repo, version, fn = sys.argv[1:4]
-sys.path.insert(0, repo + "/plugins/agents-core/lib")
-import grants
-sys.exit(1 if getattr(grants, fn)(repo, version) is False else 0)
-PY
-}
-
-# The push needs the owner's own go for this version, typed in chat. An agent never
-# pushes a protected branch itself and never adds a push override.
+# The line to push the release; a script push would skip the hook's rules, so the agent issues it.
+BRANCH=""
 if [[ "$PUSH" == 1 ]]; then
-  if ! grant_call release_push; then
-    echo "release: no owner go to push $VERSION. Ask the owner in chat and stop; the owner replies with the line 'release push $VERSION', then rerun this command." >&2
-    exit 1
-  fi
   BRANCH="$(git symbolic-ref --quiet --short HEAD)" || { echo "release: HEAD is detached; check out the release branch" >&2; exit 1; }
 fi
-push_release() {
-  say "git push --atomic origin $BRANCH $TAG"
-  if [[ "$DRY_RUN" == 0 ]]; then
-    git push --atomic origin "refs/heads/$BRANCH:refs/heads/$BRANCH" "refs/tags/$TAG:refs/tags/$TAG" \
-      || { echo "release: push failed; the release commit and $TAG stay local. Rerun: scripts/release.sh $VERSION --push" >&2; exit 1; }
-    grant_call end_release || echo "release: pushed; the grant for $VERSION could not be removed" >&2
-  fi
-}
+push_line() { echo "git push --atomic origin refs/heads/$BRANCH:refs/heads/$BRANCH refs/tags/$TAG:refs/tags/$TAG"; }
 
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "release: working tree is not clean; commit or stash first" >&2
@@ -82,8 +57,7 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   if [[ "$PUSH" == 1 && "$(git rev-parse "$TAG^{commit}")" == "$(git rev-parse HEAD)" ]]; then
-    push_release
-    if [[ "$DRY_RUN" == 1 ]]; then echo "dry run: nothing changed"; else echo "pushed $VERSION"; fi
+    echo "release: $TAG is on HEAD; push with: $(push_line)"
     exit 0
   fi
   echo "release: tag $TAG already exists" >&2
@@ -177,12 +151,9 @@ fi
 say "git tag -a $TAG -m 'agents-template $VERSION'"
 if [[ "$DRY_RUN" == 0 ]]; then git tag -a "$TAG" -m "agents-template $VERSION"; fi
 
-if [[ "$PUSH" == 1 ]]; then push_release; fi
-
 if [[ "$DRY_RUN" == 1 ]]; then
   echo "dry run: nothing changed"
-elif [[ "$PUSH" == 1 ]]; then
-  echo "released and pushed $VERSION"
 else
-  echo "released $VERSION; to push, ask the owner for the line 'release push $VERSION', then run: scripts/release.sh $VERSION --push"
+  echo "released $VERSION; scripts/release.sh $VERSION --push prints the push line"
 fi
+if [[ "$PUSH" == 1 ]]; then echo "push with: $(push_line)"; fi

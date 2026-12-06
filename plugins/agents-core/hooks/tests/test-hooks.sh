@@ -94,6 +94,11 @@ NONEXISTENT_PATH="/usr/bin/nonexistent-$$"
 # ---------------------------------------------------------------------------
 GIT_HOOK="${HOOKS_DIR}/block-dangerous-git.sh"
 
+# The push section runs under a temporary state dir: the real grant store (and its git rules) is never read or written.
+RS="${WORKDIR}/rules-state"; RSTORE="${RS}/agents-template/grants"; mkdir -p "${RSTORE}"
+export XDG_STATE_HOME="${RS}" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_HOOK BASH_BIN
+unset CLAUDE_CODE_ENTRYPOINT AGENTS_NO_OWNER_INPUT AGENTS_SUPERVISOR AGENTS_SUP_TASK
+
 # True positives: dangerous-intent forms must still block.
 run_case "git: push --force blocks" "${GIT_HOOK}" \
   "$(git_payload 'git push --force')" 2
@@ -156,6 +161,7 @@ run_case "git: cd after the push does not matter" "${GIT_HOOK}" \
 REVIEW_REPO="${WORKDIR}/review-repo"
 git init -q -b feat/r "${REVIEW_REPO}"
 git -C "${REVIEW_REPO}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+git -C "${REVIEW_REPO}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk  # a delete needs a resolvable default
 run_case "git: push without peerRequired needs no stamp" "${GIT_HOOK}" \
   "$(git_payload_in "${REVIEW_REPO}" 'git push origin feat/r')" 0
 for v in warn WARN false off 0; do
@@ -276,27 +282,164 @@ run_case "git: marker for another branch does not confirm main" "${GIT_HOOK}" \
   "$(git_payload 'git -c agents.allowProtectedPush=develop push origin main')" 2
 run_case "git: marker with force push main still blocks" "${GIT_HOOK}" \
   "$(git_payload 'git -c agents.allowProtectedPush=main push -f origin main')" 2
-# The release command checks the owner's `release push <X.Y.Z>` grant itself (test-release.sh) and runs its push
-# outside this hook, so the hook lets the command through.
-run_case "git: the grant-checked release push command passes" "${GIT_HOOK}" \
-  "$(git_payload 'scripts/release.sh 1.2.3 --push')" 0
-assert_eq "$(git_payload_in "${MAIN_REPO}" 'git push origin main' | "${BASH_BIN}" "${GIT_HOOK}" 2>&1 \
-  | { o=$(cat); echo "$(grep -c 'allowProtectedPush' <<< "$o") $(grep -c 'needs the owner' <<< "$o")"; })" "0 1" \
-  "git: a protected-push denial names no override for the agent to apply"
-# the first refusal names the exact line to type when a release tag sits on HEAD; plain consent stays refused
-assert_eq "$(git_payload_in "${MAIN_REPO}" 'git push origin main' | "${BASH_BIN}" "${GIT_HOOK}" 2>&1 | grep -c "types 'release push <X.Y.Z>'")" "1" \
-  "git: a protected-push denial without a release tag keeps the placeholder"
-TAG_REPO="${WORKDIR}/tag-repo"
-git init -q -b main "${TAG_REPO}"
-git -C "${TAG_REPO}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m base
-git -C "${TAG_REPO}" tag v7.7.7
-assert_eq "$(git_payload_in "${TAG_REPO}" 'git push origin main' | "${BASH_BIN}" "${GIT_HOOK}" 2>&1 | grep -c "types 'release push 7.7.7'")" "1" \
-  "git: a protected-push denial names the exact release push line"
-git -C "${PUSH_REPO}" config agents.protectedBranches 'release/*'
-run_case "git: protectedBranches glob override blocks release/1" "${GIT_HOOK}" \
-  "$(git_payload_in "${PUSH_REPO}" 'git push origin release/1')" 2
-run_case "git: protectedBranches override frees main" "${GIT_HOOK}" \
-  "$(git_payload_in "${PUSH_REPO}" 'git push origin main')" 0
+# Git rules (lib/git_rules.py): the owner's per-repo push rules decide.
+RR="${WORKDIR}/rules-repo"; git init -q -b feat/x "${RR}"
+git -C "${RR}" remote add origin https://github.com/acme/code.git
+git -C "${RR}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+put_rules() { printf '%s' "$1" > "${RSTORE}/git-rules.json"; }
+rp() { jq -n --arg c "${RR}" --arg m "$1" --arg s "${2:-}" --arg a "${3:-}" '{cwd:$c,session_id:$s,tool_input:{command:$m}} + (if $a=="" then {} else {agent_id:$a} end)'; }
+hk() { printf '%s' "$(rp "$@")" | "${BASH_BIN}" "${GIT_HOOK}" 2>&1; echo "exit=$?"; }
+ok() { grep -q "exit=$2\$" <<< "$1" && { [ -z "${3:-}" ] || grep -q "$3" <<< "$1"; }; }
+t() { if ok "$2" "$3" "${4:-}"; then echo "PASS: $1"; PASS_COUNT=$((PASS_COUNT + 1)); else echo "FAIL: $1: $2"; FAIL_COUNT=$((FAIL_COUNT + 1)); fi; }
+rm -f "${RSTORE}/git-rules.json"
+t "rules: default parks a push to main (exit 2, PARKED)" "$(hk 'git push origin main' s0)" 2 'PARKED: '
+t "rules: default lets a feature branch through" "$(hk 'git push origin feat/x' s0)" 0
+put_rules '{"github.com/acme/code":{"push":{"develop":"allow","main":"deny"}}}'
+t "rules: allow passes develop with no phrase" "$(hk 'git push origin develop' s0)" 0
+t "rules: deny blocks main and names the rule" "$(hk 'git push origin main' s0)" 2 'BLOCKED: .*github.com/acme/code push main'
+t "rules: a PARKED/BLOCKED answer is never a harness ask" "$(hk 'git push origin master' s0)" 2 'PARKED: '
+assert_eq "$(hk 'git push origin master' s0 | grep -c 'permissionDecision\|"ask"')" "0" "rules: ask never reaches the harness as a decision (Codex fails open on it)"
+t "rules: a ref path in the destination reads deny" "$(hk 'git push origin HEAD:heads/main' s0)" 2 'BLOCKED'
+t "rules: a +main target is a force push" "$(hk 'git push origin +main' s0)" 2 'force push'
+mkdir -p "${RSTORE}/k"; printf '{"hub":true,"repo":"github.com/acme/code"}' > "${RSTORE}/k/hub.json"; rm -f "${RSTORE}/git-rules.json"
+t "rules: the hub pushes main with no question" "$(hk 'git push origin main' s0)" 0
+t "rules: the hub still refuses a force push" "$(hk 'git push -f origin main' s0)" 2 'force push'
+put_rules '{"github.com/acme/code":{"push":{"main":"deny"}}}'
+t "rules: a file entry overrides the hub default" "$(hk 'git push origin main' s0)" 2 'BLOCKED'
+rm -f "${RSTORE}/k/hub.json"; put_rules '{"github.com/acme/code":{"push":{"*":"allow"}}}'
+t "rules: control, the repo entry allows main" "$(hk 'git push origin main' s0)" 0
+for form in 'git -c x.y=1 push origin main' 'FOO=1 git push origin main' 'env FOO=1 git push origin main' 'git --git-dir=.git push origin main' \
+  'git --work-tree=. push origin main' 'git --config-env=x.y=Z push origin main' 'export GIT_DIR=.git; git push origin main' 'GIT_DIR=.git; git push origin main' \
+  'cd "$X" && git push origin main' 'git push /tmp/other main'; do
+  t "rules: unresolvable form is as strict as every rule and the default: ${form}" "$(hk "${form}" s0)" 2 'PARKED: '
+done
+# a repo deny that the "*" entry and the default do not have: an unresolved destination must still meet it (strictest of all)
+put_rules '{"github.com/acme/code":{"push":{"release/*":"deny","main":"deny"}},"*":{"push":{"release/*":"allow"}}}'
+for form in 'timeout 120 git push origin release/1' 'nice -n 5 git push origin release/1' 'time git push origin release/1' \
+  'command git push origin release/1' 'env git push origin main' 'timeout 5 env git push origin release/1'; do
+  t "rules: a wrapper word leaves the push resolved, the repo deny applies: ${form}" "$(hk "${form}" s0)" 2 'BLOCKED: .*github.com/acme/code push'
+done
+for form in 'FOO=1 git push origin release/1' 'cd "$X" && git push origin release/1' 'env -i git push origin release/1' 'git -c x.y=1 push origin release/1' \
+  'timeout -k 5 120 git push origin release/1' 'git remote set-url origin https://github.com/acme/other.git && git push origin release/1' \
+  'git config remote.origin.pushurl https://github.com/acme/other.git; git push origin release/1' 'sudo git push origin release/1'; do
+  t "rules: an unresolved destination takes the strictest rule, the repo deny: ${form}" "$(hk "${form}" s0)" 2 'BLOCKED: .*github.com/acme/code push release'
+done
+mkdir -p "${RSTORE}/k"; printf '{"hub":true,"repo":"github.com/acme/code"}' > "${RSTORE}/k/hub.json"; put_rules '{}'
+t "rules: the hub allow does not apply to an unresolved push" "$(hk 'cd "$X" && git push origin main' s0)" 2 'PARKED: '
+t "rules: the hub allow does not apply after a remote edit" "$(hk 'git remote set-url origin https://github.com/acme/other.git && git push origin main' s0)" 2 'PARKED: '
+rm -f "${RSTORE}/k/hub.json"
+# branch words the shell rewrites are no branch names: deny, write the name literally
+for form in 'B=main; git push origin "$B"' "git push origin \$'main'" '(cd /r && git push origin main)' 'git push origin main>/dev/null' 'git push origin HEAD:main)' \
+  'git push origin "ma"$X' 'git push origin ma\in'; do
+  t "rules: a branch word the shell rewrites is refused: ${form}" "$(hk "${form}" s0)" 2 'literally'
+done
+t "rules: a spaced redirect file name is no branch" "$(hk 'git push origin feat/x > out.txt' s0)" 0
+t "rules: a spaced redirect on a bare push is judged as the bare push" "$(hk 'git push origin > out.txt' s0)" 0
+t "rules: a redirect after a plain branch passes" "$(hk 'git push origin feat/x >/dev/null 2>&1' s0)" 0
+# destination resolution: the repo the push really reaches decides (acme/code denies main, acme/other allows it)
+put_rules '{"github.com/acme/code":{"push":{"main":"deny","feat/x":"allow"}},"github.com/acme/other":{"push":{"main":"allow","feat/x":"deny"}}}'
+DR="${WORKDIR}/dest-repo"; git init -q -b feat/x "${DR}"; git -C "${DR}" remote add origin https://github.com/acme/code.git
+git -C "${DR}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+hkd() { printf '%s' "$(rp "$1" s0 | jq -c --arg c "${DR}" '.cwd = $c')" | "${BASH_BIN}" "${GIT_HOOK}" 2>&1; echo "exit=$?"; }
+OTHER=https://github.com/acme/other.git
+t "dest: control, origin is acme/code (deny)" "$(hkd 'git push origin main')" 2 'BLOCKED: .*acme/code push main'
+t "dest: a URL argument is the destination" "$(hkd "git push ${OTHER} main")" 0
+t "dest: a scp-form URL argument" "$(hkd 'git push git@github.com:acme/other.git main')" 0
+t "dest: --repo=<url>" "$(hkd "git push --repo=${OTHER} main")" 0
+t "dest: --repo <name>" "$(hkd 'git push --repo origin main')" 2 'BLOCKED: .*acme/code push main'
+t "dest: a remote name after an unknown cd is unresolved, strictest wins" "$(hkd 'cd "$X" && git push origin main')" 2 'BLOCKED'
+git -C "${DR}" config remote.origin.pushurl "${OTHER}"
+t "dest: pushurl is where the push goes" "$(hkd 'git push origin main')" 0
+git -C "${DR}" config --add remote.origin.pushurl https://github.com/acme/code.git
+t "dest: several push URLs, the strictest wins" "$(hkd 'git push origin main')" 2 'BLOCKED: .*acme/code push main'
+git -C "${DR}" config --unset-all remote.origin.pushurl
+git -C "${DR}" config "url.${OTHER}.insteadOf" https://github.com/acme/code.git
+t "dest: url.<x>.insteadOf rewrites the identity" "$(hkd 'git push origin main')" 0
+git -C "${DR}" config --unset "url.${OTHER}.insteadOf"
+git -C "${DR}" -c user.email=t@e -c user.name=t commit -q --allow-empty -m i; git -C "${DR}" update-ref refs/remotes/origin/feat/x HEAD
+git -C "${DR}" config branch.feat/x.remote origin; git -C "${DR}" config branch.feat/x.merge refs/heads/feat/x
+t "dest: a bare push resolves its remote by @{push} (acme/code allows feat/x)" "$(hkd 'git push')" 0
+git -C "${DR}" config remote.origin.url "${OTHER}"
+t "dest: ... and follows the remote's url (acme/other denies feat/x)" "$(hkd 'git push')" 2 'BLOCKED: .*acme/other push feat/x'
+git -C "${DR}" config remote.origin.mirror true
+t "dest: remote.<name>.mirror makes a bare push refused (it pushes every ref)" "$(hkd 'git push')" 2 'push config'
+git -C "${DR}" config --unset remote.origin.mirror
+# custom rules on protected branches, force push under allow
+put_rules '{"github.com/acme/code":{"push":{"main":"allow","master":"deny","*":"allow"}}}'
+t "rules: a custom allow lets a protected branch through" "$(hk 'git push origin main' s0)" 0
+t "rules: a custom deny gives BLOCKED: for a protected branch" "$(hk 'git push origin master' s0)" 2 'BLOCKED: .*github.com/acme/code push master'
+t "rules: a force push is refused under an allow rule" "$(hk 'git push -f origin feat/x' s0)" 2 'force push'
+t "rules: a delete cluster (-qd) is seen as a delete of the default branch" "$(hk 'git push -qd origin main' s0)" 2 'deleting'
+t "rules: a subagent running at pr merge is told to add --no-ask" "$(hk 'at pr merge https://github.com/a/b/pull/7 --task T-1' s0 agent-1)" 2 'no-ask'
+t "rules: ... a --no-ask inside a comment does not count" "$(hk 'at pr merge https://github.com/a/b/pull/7 --task T-1 # --no-ask' s0 agent-1)" 2 'no-ask'
+t "rules: ... at.py pr merge is seen too" "$(hk 'python3 lib/at.py pr merge https://github.com/a/b/pull/7 --task T-1' s0 agent-1)" 2 'no-ask'
+t "rules: ... with --no-ask it passes" "$(hk 'at pr merge https://github.com/a/b/pull/7 --task T-1 --no-ask' s0 agent-1)" 0
+t "rules: ... and the parent session is not asked for it" "$(hk 'at pr merge https://github.com/a/b/pull/7 --task T-1' s0)" 0
+put_rules '{"github.com/acme/code":{"push":{"main":"deny","master":"deny"}}}'
+for form in '"git" push origin main' 'bash -c "git push origin main"' "sh -c 'git push origin main'" 'eval "git push origin main"' '(git push origin master)' 'echo $(git push origin master)'; do
+  t "rules: a push spelled so no scan saw it is refused: ${form}" "$(hk "${form}" s0)" 2 'BLOCKED'
+done
+for form in 'echo "git push origin main"' 'grep -rn "git push origin main" docs' 'git commit --allow-empty -m "run git push origin main"'; do
+  t "rules: text that only mentions a push passes: ${form}" "$(hk "${form}" s0)" 0
+done
+put_rules '{}'
+git -C "${RR}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+t "rules: deleting a feature branch passes when the default resolves" "$(hk 'git push origin --delete feat/old' s0)" 0
+t "rules: deleting main is refused" "$(hk 'git push origin --delete main' s0)" 2 'deleting'
+t "rules: deleting the remote default branch is refused" "$(hk 'git push origin :trunk' s0)" 2 'deleting'
+t "rules: a delete with no resolvable default is refused" "$(hk 'git push https://github.com/acme/code.git --delete feat/old' s0)" 2 'deleting'
+# the one-use yes needs a process named claude above the hooks: a symlink to bash stands in for it
+FAKE="${WORKDIR}/fakebin"; mkdir -p "${FAKE}"; ln -s "${BASH_BIN}" "${FAKE}/claude"
+export -f rp hk; export RR RSTORE
+ownerp() { jq -n --arg c "${RR}" --arg s "$1" --arg p "$2" '{hook_event_name:"UserPromptSubmit",session_id:$s,prompt:$p,cwd:$c}' \
+  | AGENTS_NOTIFY_CMD= "${BASH_BIN}" "${HOOKS_DIR}/owner-grant.sh" 2>&1; }
+export -f ownerp; export HOOKS_DIR
+in_claude() { "${FAKE}/claude" -c "$1"; }
+pend() { [ -f "${RSTORE}/git-rules/pending/$1.json" ] && echo pending || echo none; }
+export -f pend
+rm -f "${RSTORE}/git-rules.json"; rm -rf "${RSTORE}/git-rules"
+FLOW=$(in_claude 'hk "git push origin main" s1; pend s1; ownerp s1 "Yes." >/dev/null; hk "git push origin main" s1; pend s1; hk "git push origin main" s1')
+assert_eq "$(grep -o 'exit=[0-9]\|pending\|none' <<< "${FLOW}" | tr '\n' ' ')" "exit=2 pending exit=0 none exit=2 " "rules: ask parks, a plain yes lets the retry through once, the second parks again"
+FLOW=$(in_claude 'hk "git push origin main" s2 >/dev/null; ownerp s2 "what about the tests" >/dev/null; pend s2; ownerp s2 yes >/dev/null; hk "git push origin main" s2')
+t "rules: a non-yes prompt clears the pending entry, a later yes records nothing" "${FLOW}" 2 'none'
+FLOW=$(in_claude 'hk "git push origin main" s3 >/dev/null; ownerp s3 "<task-notification>done</task-notification>" >/dev/null; pend s3; ownerp s3 "go ahead!" >/dev/null; hk "git push origin main" s3')
+t "rules: a task-notification prompt leaves the pending entry, a yes then works" "${FLOW}" 0 'pending'
+FLOW=$(in_claude 'hk "git push origin main" s4 >/dev/null; ownerp s4 "yes" >/dev/null; hk "git push origin main" s4 agent-1; hk "git push origin main" s4')
+assert_eq "$(grep -o 'exit=[0-9]' <<< "${FLOW}" | tr '\n' ' ')" "exit=2 exit=0 " "rules: a subagent never uses the parent's yes (ask acts as deny), which stays for the parent"
+FLOW=$(in_claude 'hk "git push origin main" s5 agent-1 >/dev/null; pend s5; AT_PEER_DEPTH=1 hk "git push origin main" s6 >/dev/null; pend s6')
+assert_eq "$(echo "${FLOW}" | tr '\n' ' ')" "none none " "rules: a subagent or a no-owner session writes no pending entry"
+FLOW=$(in_claude 'hk "git push origin main" s7 >/dev/null; echo y > /dev/null; ownerp s7 "yes please push it everywhere" >/dev/null; hk "git push origin main" s7')
+t "rules: a yes inside a longer message records nothing" "${FLOW}" 2 'PARKED'
+FLOW=$(in_claude 'hk "git push origin main" s8 >/dev/null; "'"${FAKE}"'/claude" -c "ownerp s8 yes" >/dev/null; hk "git push origin main" s8')
+t "rules: a yes from another harness process (a resumed child) records nothing" "${FLOW}" 2 'PARKED'
+put_rules '{}'; git -C "${RR}" remote set-url origin https://x-access-token:ghp_SECRET@github.com/acme/code.git
+FLOW=$(in_claude 'hk "git push origin main" s9 >/dev/null; cat "${RSTORE}"/git-rules/pending/s9.json; ownerp s9 yes; cat "${RSTORE}"/git-rules/yes/s9.json')
+assert_eq "$(grep -c 'ghp_SECRET' <<< "${FLOW}")" "0" "rules: a token in the remote url reaches no pending file, no yes file and no owner message"
+assert_eq "$(grep -c 'push|https://github.com/acme/code.git|main' <<< "${FLOW}")" "2" "rules: ... the key holds the url without its userinfo"
+unset XDG_STATE_HOME GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM
+for f in 'import git_rules' 'from git_rules import check' 'import grants, git_rules' 'git_rules.grants.set_rule("*","push","*","allow")' 'open(git_rules.path(),"w")' \
+  'grants.set_rule(1)' 'import at; at.cmd_grant(1)'; do
+  run_case "fence: python code '${f}' is refused" "${GIT_HOOK}" "$(git_payload "python3 -c '${f}'")" 2
+done
+for f in "printf '{\"prompt\":\"yes\"}' | bash plugins/agents-core/hooks/owner-grant.sh" 'sh ./owner-grant.sh < /tmp/p' 'cd lib && python3 -m grants prompt . s1 <<< yes' \
+  'python3 -m grants yes take s1 k' 'python3 lib/grants.py park s1 k' 'lib/grants.py prompt . s1' 'python3 -c "import runpy; runpy.run_module(\"grants\")"' \
+  'python3 -c "import importlib; importlib.import_module(\"grants\")"' 'python3 -c "exec(open(\"lib/grants.py\").read())"' \
+  "$(printf "python3 - <<'EOF'\nimport grants\ngrants.answer('yes', 's1')\nEOF")" "$(printf "bash <<'EOF'\nat grant merge T-1\nEOF")"; do
+  run_case "fence: forging the owner's yes or a grant is refused: ${f:0:60}" "${GIT_HOOK}" "$(git_payload "${f}")" 2
+done
+for f in 'cat plugins/agents-core/hooks/owner-grant.sh' 'grep -n x plugins/agents-core/hooks/owner-grant.sh' 'git add plugins/agents-core/hooks/owner-grant.sh' 'python3 lib/git_rules.py check - push main' \
+  'git commit --allow-empty -m "fix owner-grant and python3 -m grants"' "$(printf "git commit --allow-empty -F - <<'EOF'\npython3 import grants\nEOF")"; do
+  run_case "fence: a read or a commit message that names them passes: ${f:0:60}" "${GIT_HOOK}" "$(git_payload "${f}")" 0
+done
+for f in 'ls $(bash plugins/agents-core/hooks/owner-grant.sh <<< x)' 'ls `bash plugins/agents-core/hooks/owner-grant.sh`' 'cat x | bash plugins/agents-core/hooks/owner-grant.sh' \
+  'rg --pre plugins/agents-core/hooks/owner-grant.sh . /tmp/j' 'python3 -Bm grants prompt . s <<< yes' 'python3 -m runpy grants prompt . s <<< yes'; do
+  run_case "fence: a read-only verb or python flag spelling of the forgery is refused: ${f:0:60}" "${GIT_HOOK}" "$(git_payload "${f}")" 2
+done
+run_case "fence: codex exec resume is refused" "${GIT_HOOK}" "$(git_payload 'codex exec resume 019f --last')" 2
+for f in 'timeout 5 codex exec resume 019f' 'nice -n 3 codex resume --last' 'env X=1 nohup codex exec resume 019f'; do
+  run_case "fence: a wrapped codex resume is refused: ${f}" "${GIT_HOOK}" "$(git_payload "${f}")" 2
+done
+run_case "fence: text that only mentions codex resume passes" "${GIT_HOOK}" "$(git_payload 'echo codex exec resume')" 0
 run_case "git: add .creds/ path still blocks" "${GIT_HOOK}" \
   "$(git_payload 'git add .creds/token')" 2
 run_case "git: forced add still blocks" "${GIT_HOOK}" \
@@ -2098,6 +2241,8 @@ run_case "fence: a command naming the store path is denied" "${GIT_HOOK}" \
 run_case "fence: running grants.py directly is denied" "${GIT_HOOK}" "$(git_payload 'python3 lib/grants.py prompt .')" 2
 run_case "fence: Write to the grant store is denied" "${WRITE_HOOK}" \
   "$(file_payload "${HOME}/.local/state/agents-template/grants/k/task-A-1.json")" 2
+run_case "fence: Write to a pending question or a one-use yes is denied" "${WRITE_HOOK}" \
+  "$(file_payload "${HOME}/.local/state/agents-template/grants/git-rules/yes/s1.json")" 2
 
 # Raw merges: denied in an armed run or a supervised session, untouched otherwise
 MG_GUARD="${WORKDIR}/merge-guard"; mkdir -p "${MG_GUARD}"; printf 'state\t/x/state.md\n' > "${MG_GUARD}/sess-armed"

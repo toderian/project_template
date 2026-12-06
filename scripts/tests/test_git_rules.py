@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for plugins/agents-core/lib/git_rules.py (reader) and grants.set_rule (writer), under a temporary store."""
-import importlib.util, json, os, subprocess, sys, tempfile, unittest
+import importlib.util, json, os, subprocess, sys, tempfile, time, unittest
+from unittest import mock
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "plugins/agents-core/lib"
@@ -55,6 +56,15 @@ class Reader(Base):
         self.mark_hub(ME)
         self.assertEqual(self.verdict(None, "push", "main"), "deny")
 
+    def test_strict_is_the_strictest_of_every_entry_and_the_default(self):
+        self.rules({ME: {"push": {"release/*": "deny"}}, "github.com/x/y": {"push": {"main": "allow"}}, "*": {"push": {"release/*": "allow"}}})
+        self.mark_hub(ME)
+        self.assertEqual([git_rules.strict("push", b)[0] for b in ("release/1", "main", "topic")], ["deny", "ask", "allow"])
+        self.assertEqual(git_rules.strict("push", "release/1")[1], f"{ME} push release/*")
+        self.assertEqual(git_rules.strict("push", "refs/heads/main")[0], "deny")
+        self.rules("{broken")
+        self.assertEqual(git_rules.strict("push", "topic")[0], "deny")
+
     def test_hub_default_and_override(self):
         self.mark_hub(ME)
         self.assertEqual(self.verdict(ME, "push", "main"), "allow")
@@ -89,6 +99,53 @@ class Reader(Base):
         env = {**os.environ, "XDG_STATE_HOME": os.environ["XDG_STATE_HOME"]}
         run = lambda *a: subprocess.run([sys.executable, str(LIB / "git_rules.py"), "check", *a], env=env, capture_output=True, text=True)
         self.assertEqual(run("-", "push", "main").stdout, "ask\tdefault push main\n")
+        self.rules({"*": {"push": {"main": "allow"}}, ME: {"push": {"main": "deny"}}})
+        self.assertEqual(run("https://github.com/./acme/code.git", "push", "main").stdout.split("\t")[0], "deny")  # no identity: strict
+
+
+class Yes(Base):
+    """The pending question and the one-use yes (grants.park, answer, yes), with the harness pid and the owner stubbed."""
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for k in (*grants.NO_OWNER_ENV, "AT_PEER_DEPTH", "CLAUDE_CODE_ENTRYPOINT"):
+            os.environ.pop(k, None)
+        pid = mock.patch.object(grants, "harness_pid", return_value=4242)
+        pid.start()
+        self.addCleanup(pid.stop)
+
+    def test_park_yes_consumed_once_and_bound_to_the_key(self):
+        self.assertEqual(grants.park("s1", "push|a|main"), "")
+        self.assertEqual(grants.answer("Yes.", "s1"), ["Recorded: one-use yes for push|a|main"])
+        self.assertFalse(grants.yes("peek", "s1", "push|a|other"))  # another key (another PR url) never matches
+        self.assertTrue(grants.yes("peek", "s1", "push|a|main"))
+        self.assertTrue(grants.yes("take", "s1", "push|a|main"))
+        self.assertFalse(grants.yes("take", "s1", "push|a|main"))  # used up
+
+    def test_yes_dies_with_the_next_prompt_the_ttl_the_harness_and_a_no_owner_session(self):
+        grants.park("s1", "k"); grants.answer("yes", "s1")
+        self.assertEqual(grants.answer("<task-notification>x</task-notification>", "s1"), [])
+        self.assertTrue(grants.yes("peek", "s1", "k"))  # a background notice leaves it
+        grants.answer("what about the tests", "s1")
+        self.assertFalse(grants.yes("peek", "s1", "k"))
+        grants.park("s1", "k"); grants.answer("yes", "s1")
+        with mock.patch.object(time, "time", return_value=time.time() + grants.YES_TTL + 1):
+            self.assertFalse(grants.yes("peek", "s1", "k"))
+        with mock.patch.object(grants, "harness_pid", return_value=7):
+            self.assertFalse(grants.yes("peek", "s1", "k"))
+        os.environ["AT_PEER_DEPTH"] = "1"
+        self.assertIn("no owner", grants.park("s2", "k"))
+        self.assertEqual(grants.answer("yes", "s2"), [])
+
+    def test_a_park_never_overwrites_a_live_question_of_another_key(self):
+        self.assertEqual(grants.park("s1", "k1"), "")
+        self.assertIn("another question is pending", grants.park("s1", "k2"))
+        self.assertEqual(grants.park("s1", "k1"), "")  # the same question again just refreshes it
+        self.assertEqual(grants.answer("yes", "s1"), ["Recorded: one-use yes for k1"])
+        grants.park("s1", "k3"); grants.answer("no, wait", "s1")  # an answered or dropped question frees the slot
+        self.assertEqual(grants.park("s1", "k2"), "")
 
 
 class Writer(Base):
@@ -153,6 +210,19 @@ class AtCli(Base):
         self.assertEqual(d.returncode, 1)
         self.assertRegex(d.stdout, r"ERROR git rules BROKEN")
         self.assertIn("BROKEN", self.at("grant", "show").stdout)
+
+
+class Enforcement(Base):
+    def test_merge_rule_and_target_guards(self):
+        ident = grants.repo_identity("https://github.com/o/n/pull/3")
+        self.assertEqual(self.verdict(ident, "merge", "main"), "ask")
+        self.rules({ME: {"merge": {"main": "allow", "*": "deny"}}})
+        self.assertEqual([self.verdict(ident, "merge", b) for b in ("main", "dev")], ["allow", "deny"])
+        self.rules("{broken")
+        self.assertEqual(self.verdict(ident, "merge", "main"), "deny")
+        self.assertEqual(self.verdict(ME, "push", "+main"), "deny")  # a leading + is a force push
+        self.rules({"github.com/O/N": {"push": {"main": "allow"}}})  # a key that is not the lowercased identity is broken
+        self.assertEqual(self.verdict(ME, "push", "topic"), "deny")
 
 
 if __name__ == "__main__":

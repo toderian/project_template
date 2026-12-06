@@ -1,0 +1,53 @@
+$ python3 scripts/build.py --check
+build: ok
+exit=0
+$ bash plugins/agents-core/hooks/tests/test-hooks.sh
+PASS: dispatch: a bad payload prints nothing
+PASS: dispatch: no session id prints nothing
+PASS: dispatch: a session id with a path prints nothing
+PASS: dispatch: no jq prints nothing
+PASS: dispatch: an unknown event prints nothing
+PASS: dispatch: an unwritable state dir never refuses
+
+Summary: 1101 passed, 0 failed.
+exit=0
+$ python3 scripts/tests/test_git_rules.py
+.............
+----------------------------------------------------------------------
+Ran 13 tests in 1.089s
+
+OK
+exit=0
+$ bash scripts/tests/test-at.sh
+    agents-core      1.2.0
+
+Restart the CLI to load the updated plugins — a running session keeps the old ones.
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+test-at: 847 passed, 0 failed
+exit=0
+
+## fix round 1
+$ python3 scripts/build.py --check
+build: ok
+exit=0
+$ python3 scripts/tests/test_git_rules.py
+.................
+----------------------------------------------------------------------
+Ran 17 tests in 1.375s
+
+OK
+exit=0
+$ bash plugins/agents-core/hooks/tests/test-hooks.sh
+PASS: dispatch: an unknown event prints nothing
+PASS: dispatch: an unwritable state dir never refuses
+
+Summary: 1175 passed, 0 failed.
+exit=0
+$ bash scripts/tests/test-at.sh
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+test-at: 855 passed, 0 failed
+exit=0
+$ AT_RELEASE_TEST_FULL=0 bash scripts/tests/test-release.sh
+SKIP: real release run (AT_RELEASE_TEST_FULL=0; run-all.sh sets it while the release files match HEAD)
+test-release: 17 passed, 0 failed
+exit=0

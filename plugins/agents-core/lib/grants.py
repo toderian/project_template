@@ -275,12 +275,103 @@ def hub_marked(pr_repo: str) -> bool:
                                  for rec in (sup_state.read_json(f, {}) for f in store_root().glob("*/hub.json")))
 
 
+def no_owner(env=os.environ) -> bool:
+    """A session the owner never types in: supervisor, watchdog, peer run, or headless `claude -p`."""
+    return any(env.get(k) for k in (*NO_OWNER_ENV, "AT_PEER_DEPTH")) or env.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")
+
+
+# One-use yes for an `ask` git rule: <store>/git-rules/{pending,yes}/<session>.json, bound to the session and the harness pid.
+
+YES_WORDS = ("yes", "y", "yep", "yeah", "ok", "okay", "sure", "go ahead", "do it", "go", "push it", "merge it")
+YES_TTL = 600
+
+
+def harness_pid() -> int:
+    """Pid of the nearest `claude` or `codex` ancestor (a hook's `sh` is skipped by name); 0 when there is none."""
+    pid = os.getppid()
+    for _ in range(12):
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
+                                 timeout=5).stdout.split(None, 1)
+            ppid, comm = int(out[0]), os.path.basename(out[1].strip())
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            return 0
+        if comm in ("claude", "codex"):
+            return pid
+        if ppid <= 1:
+            return 0
+        pid = ppid
+    return 0
+
+
+def _slot(kind: str, session: str) -> Path | None:
+    return store_root() / "git-rules" / kind / f"{session}.json" if session else None
+
+
+def _put(path: Path, rec: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(rec, fh)
+    os.replace(tmp, path)
+
+
+def _live(path: Path | None, key: str | None = None) -> dict:
+    """The record at `path` when it is fresh, bound to this harness and (when given) holds `key`; else {}."""
+    rec = sup_state.read_json(path, {}) if path else {}
+    ok = rec.get("ancestor") == harness_pid() != 0 and time.time() - rec.get("ts", 0) < YES_TTL
+    return rec if ok and (key is None or rec.get("key") == key) else {}
+
+
+def park(session: str, key: str) -> str:
+    """Record the action `key` as waiting for the owner's yes. "" when parked; else why not, with nothing written."""
+    p, pid = _slot("pending", session), harness_pid()
+    if not p or not pid or no_owner():
+        return "no owner can answer in this session"
+    live = _live(p)
+    if live and live["key"] != key:
+        return "another question is pending: the owner has not answered it yet"
+    _put(p, {"key": key, "ancestor": pid, "ts": time.time()})
+    return ""
+
+
+def yes(op: str, session: str, key: str) -> bool:
+    """`peek`: a fresh one-use yes for `key` exists for this session and harness. `take`: the same, and it is used up."""
+    p = _slot("yes", session)
+    if not _live(p, key):
+        return False
+    if op == "take":
+        try:
+            p.unlink()
+        except FileNotFoundError:  # two racing takes: only the one that removes the file wins
+            return False
+    return True
+
+
+def answer(prompt: str, session: str) -> list[str]:
+    """UserPromptSubmit: a prompt that is only a yes word turns the parked action into a one-use yes; any other owner
+    prompt drops it. A `<task-notification>` prompt (a background task ended) leaves it alone."""
+    p = _slot("pending", session)
+    if not p or prompt.lstrip().startswith("<task-notification>"):
+        return []
+    _slot("yes", session).unlink(missing_ok=True)  # an owner prompt uses up an earlier yes
+    if not p.is_file():
+        return []
+    rec = _live(p)
+    p.unlink(missing_ok=True)
+    word = " ".join(prompt.lower().split()).rstrip(".!")
+    if not rec or no_owner() or word not in YES_WORDS or len(prompt) > 40:
+        return []
+    _put(_slot("yes", session), {**rec, "ts": time.time()})
+    return [f"Recorded: one-use yes for {rec.get('key', '?')}"]
+
+
 def from_prompt(prompt: str, cwd, env=os.environ) -> list[str]:
     """The typed-message path (D1a): records only a prompt made of grant phrases alone, one per line, with no `<`
     (no notification or teammate wrapper), in an interactive session the owner types in, for scopes of the cwd's repo.
     Anything else records nothing and returns []."""
-    if any(env.get(k) for k in NO_OWNER_ENV) or env.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"):
-        return []  # a session started by the supervisor or the watchdog, or a headless `claude -p` (entrypoint sdk-cli)
+    if no_owner(env):
+        return []
     if "<" in prompt or len(prompt) > 2000:
         return []
     lines = [" ".join(x.split()) for x in prompt.strip().splitlines() if x.strip()]
@@ -484,11 +575,20 @@ def is_hub(repo, pr_files, state: str = "", pr_repo: str = "") -> bool:
 
 
 def main(argv: list[str]) -> int:
-    """`grants.py prompt <cwd>`: hooks/owner-grant.sh; the prompt on stdin, one recorded line per grant on stdout."""
-    if len(argv) != 2 or argv[0] != "prompt":
-        print("usage: grants.py prompt <cwd>  (prompt on stdin)", file=sys.stderr)
+    """`grants.py prompt <cwd> [<session>]`: hooks/owner-grant.sh; the prompt on stdin, one recorded line per grant on
+    stdout. `grants.py park <session> <key>` and `yes peek|take <session> <key>`: hooks/block-dangerous-git.sh (exit 0 = done; park prints why not)."""
+    if argv[:1] == ["park"] and len(argv) == 3:
+        why = park(argv[1], argv[2])
+        print(why)
+        return 1 if why else 0
+    if argv[:1] == ["yes"] and len(argv) == 4 and argv[1] in ("peek", "take"):
+        return 0 if yes(argv[1], argv[2], argv[3]) else 1
+    if argv[:1] != ["prompt"] or len(argv) not in (2, 3):
+        print("usage: grants.py prompt <cwd> [<session>] (prompt on stdin) | park <session> <key> | yes peek|take <session> <key>", file=sys.stderr)
         return 2
-    lines = from_prompt(sys.stdin.read(4000), argv[1])
+    text = sys.stdin.read(4000)
+    lines = answer(text, argv[2]) if len(argv) == 3 else []
+    lines += from_prompt(text, argv[1])
     print("\n".join(lines))
     return 0 if lines else 1
 

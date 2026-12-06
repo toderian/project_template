@@ -19,6 +19,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import git_rules  # lib/git_rules.py: check
 import grants  # lib/grants.py, next to this file
 import peer  # lib/peer.py: stamp_ok, required, _git_out (reads)
 
@@ -31,7 +32,7 @@ PR_FIELDS = ("url,number,state,mergeable,isCrossRepository,headRefName,headRefOi
 REPO_FIELDS = "viewerDefaultMergeMethod,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,defaultBranchRef"
 METHODS = (("MERGE", "--merge", "mergeCommitAllowed"), ("SQUASH", "--squash", "squashMergeAllowed"),
            ("REBASE", "--rebase", "rebaseMergeAllowed"))
-USAGE = ("usage: at pr merge <PR-URL> --task <ID> [--wait-max S] | stack <PR-URL> --branch NAME --task <ID> "
+USAGE = ("usage: at pr merge <PR-URL> --task <ID> [--wait-max S] [--no-ask] | stack <PR-URL> --branch NAME --task <ID> "
          "| stack --rebase|--push NAME --task <ID> | status --task <ID>  [--state FILE]")
 
 
@@ -274,9 +275,9 @@ def worktree_of(c: Path, branch: str) -> str | None:
 
 # ---- merge --------------------------------------------------------------------------------------
 
-def cmd_merge(url: str, run: Run, wait_max: float) -> int:
+def cmd_merge(url: str, run: Run, wait_max: float, ask: bool = True) -> int:
     """Fail closed: a gh or git failure before the merge call is a refusal like a failed gate."""
-    seen = {"hub": None, "branch": "-"}  # hub: None until the PR's kind is known
+    seen = {"hub": None, "branch": "-", "ask": ask}  # hub: None until the PR's kind is known
     try:
         return merge_gated(url, run, wait_max, seen)
     except Fail as e:
@@ -293,6 +294,11 @@ def kind_before_view(run: Run, url: str) -> bool | None:
         return True
     ledger = grants.repo_identity(peer._git_out(run.ledger, "remote", "get-url", "origin") or "")
     return None if not ledger or ledger == ident else False
+
+
+def session() -> str:
+    """Codex's own session id first: a Codex run started from a Claude shell inherits the outer CLAUDE_CODE_SESSION_ID."""
+    return os.environ.get("CODEX_SESSION_ID") or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
 
 
 def merge_gated(url: str, run: Run, wait_max: float, seen: dict) -> int:
@@ -323,17 +329,27 @@ def merge_gated(url: str, run: Run, wait_max: float, seen: dict) -> int:
         gates.append("conflicts" if pr.get("mergeable") == "CONFLICTING" else "mergeable state unknown")
     gates += [] if run.listed(url) else ["no `PR: <url>` line in state.md"]
     gates += check_gates(pr, hub)
-    scope = "-"
+    scope, use_yes = "-", False
     if not hub:
         eff = grants.effective(run.ledger, run.task)
-        scope = ", ".join(x.split(": ", 1)[1] for x in eff["from"] if x.startswith("merge:")) or "-"
-        gates += [] if eff["merge"] else [f"no merge grant for {run.task} or its pack (owner: allow merge {run.task})"]
+        scope = ", ".join(x.split(": ", 1)[1] for x in eff["from"] if x.startswith("merge:")) if eff["merge"] else "-"
+        verdict, rule = git_rules.check(grants.repo_identity(url), "merge", pr["baseRefName"])
+        if verdict == "deny":
+            gates.append(f"git rule ({rule}) denies this merge; no grant overrides it")
+        elif verdict == "ask" and not eff["merge"]:
+            if seen["ask"] and grants.yes("peek", session(), url):
+                use_yes = True
+            else:
+                why = grants.park(session(), url) if seen["ask"] else "no-ask"
+                gates.append(f"no merge grant for {run.task} or its pack (owner: allow merge {run.task})" + (f" ({why})" if why else " or reply yes"))
         gates += [] if c in run.allowed() else ["repo is not the run's code_repo: or in its Repos row"]
         if c is not None and peer.required(c) and not (fetch(c, pr) and peer.stamp_ok(c, pr["headRefOid"], pr["baseRefName"])):
             gates.append(f"no peer review stamp for {pr['headRefOid'][:9]} (agents.peerRequired)")
         gates += [v for v in [verified(run, pr)] if v]
     if gates:
         return refuse(run, url, seen, gates)
+    if use_yes and not grants.yes("take", session(), url):
+        return refuse(run, url, seen, ["the owner's yes for this merge is gone (used or older than 10 minutes)"])
     info = gh(["repo", "view", URL.match(url).group(2), "--json", REPO_FIELDS], url)
     allowed = [(name, flag) for name, flag, field in METHODS if info.get(field) is True]
     method = next((f for n, f in allowed if n == info.get("viewerDefaultMergeMethod")), allowed[0][1] if allowed else None)
@@ -495,7 +511,8 @@ def main(argv: list[str]) -> int:
             opts[argv[i]] = argv[i + 1]
             i += 2
         else:
-            pos.append(argv[i])
+            if argv[i] != "--no-ask":
+                pos.append(argv[i])
             i += 1
     try:
         if not pos or "--task" not in opts or not re.fullmatch(r"[0-9]+", opts.get("--wait-max", "600")):
@@ -506,7 +523,7 @@ def main(argv: list[str]) -> int:
             raise SystemExit(f"{pos[1]!r} is not a PR url (https://<host>/<owner>/<repo>/pull/<n>)\n{USAGE}")
         run = Run(opts["--task"], opts.get("--state"))
         if pos[0] == "merge" and len(pos) == 2:
-            return cmd_merge(pos[1], run, float(opts.get("--wait-max", "600")))
+            return cmd_merge(pos[1], run, float(opts.get("--wait-max", "600")), "--no-ask" not in argv)
         if pos[0] == "status" and len(pos) == 1:
             return cmd_status(run)
         if pos[0] == "stack" and len(pos) == 2 and "--branch" in opts:

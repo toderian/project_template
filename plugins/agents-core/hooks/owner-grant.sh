@@ -19,20 +19,24 @@ IFS= read -r -d '' INPUT || true  # read first: an unread payload breaks the wri
 command -v jq >/dev/null || exit 0
 command -v python3 >/dev/null || exit 0
 PROMPT=$(printf '%s' "${INPUT}" | jq -r '.prompt // ""' 2>/dev/null) || exit 0
-case "${PROMPT}" in *[Aa][Ll][Ll][Oo][Ww]*|*[Rr][Ee][Vv][Oo][Kk][Ee]*|*[Aa][Uu][Tt][Oo][Nn][Oo][Mm][Yy]*|*[Dd][Ee][Cc][Ii][Dd][Ee]*|*[Rr][Ee][Ll][Ee][Aa][Ss][Ee]*) ;; *) exit 0 ;; esac
+SESSION=$(printf '%s' "${INPUT}" | jq -r '.session_id // ""' 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+# a pending question or a recorded yes of the `ask` git rules (hooks/block-dangerous-git.sh) in this session: every prompt
+# reaches python, which turns a plain yes into a one-use yes and drops an entry on any other prompt
+GR="${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/grants/git-rules"
+case "${PROMPT}" in *[Aa][Ll][Ll][Oo][Ww]*|*[Rr][Ee][Vv][Oo][Kk][Ee]*|*[Aa][Uu][Tt][Oo][Nn][Oo][Mm][Yy]*|*[Dd][Ee][Cc][Ii][Dd][Ee]*|*[Rr][Ee][Ll][Ee][Aa][Ss][Ee]*) ;; *) [ -n "${SESSION}" ] && { [ -f "${GR}/pending/${SESSION}.json" ] || [ -f "${GR}/yes/${SESSION}.json" ]; } || exit 0 ;; esac
 CWD=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""' 2>/dev/null) || exit 0
 [ -d "${CWD}" ] || exit 0
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || exit 0
 T=(); command -v timeout >/dev/null && T=(timeout 5)
-OUT=$(printf '%s' "${PROMPT}" | "${T[@]}" python3 "${HERE}/../lib/grants.py" prompt "${CWD}" 2>/dev/null) || exit 0
+OUT=$(printf '%s' "${PROMPT}" | "${T[@]}" python3 "${HERE}/../lib/grants.py" prompt "${CWD}" "${SESSION}" 2>/dev/null) || exit 0
 [ -n "${OUT}" ] || exit 0
 jq -cn --arg m "${OUT}" '{systemMessage: $m}' 2>/dev/null || exit 0
 
+case "${OUT}" in "Recorded: one-use yes"*) exit 0 ;; esac  # the owner just typed it: no notification
 # The owner's notification, sent the way hooks/run-guard.sh's notify_owner does: detached, every fd redirected,
 # never waited on; the event key (a hash of the recorded lines) sends the same grant once per session.
 AT="${HERE}/../bin/at"
 [ -x "${AT}" ] || exit 0
-SESSION=$(printf '%s' "${INPUT}" | jq -r '.session_id // ""' 2>/dev/null | tr -cd 'A-Za-z0-9._-')
 EVENT=(); [ -n "${SESSION}" ] && EVENT=(--event "grant-$(printf '%s' "${OUT}" | cksum | cut -d' ' -f1)" --session "${SESSION}")
 ( cd "${CWD}" 2>/dev/null  # where `git config agents.notifyCommand` is read
   printf 'grant: %s\nrepo: %s\n' "${OUT}" "${CWD}" | "${AT}" notify "$(printf 'Run GRANT: %s' "${OUT}" | tr '\n' ' ' | cut -c1-200)" \

@@ -2758,6 +2758,41 @@ Merge pending: https://github.com/a/b/pull/4 f;x g
 Merge pending: https://github.com/a/b/pull/5 f g
 Merged: https://github.com/a/b/pull/5 abc"""))' "$REPO/plugins/agents-core/lib")" "{'https://github.com/a/b/pull/1': 'feat'}" \
   "parse_pending: a line with no branch, an injected url or branch, and a merged PR are ignored"
+# the owner's merge rules (lib/git_rules.py) in merge_gated: allow, deny over a grant, ask with a grant or a one-use yes
+printf '# PRT-001\n\n### 2026-12-02T09:00:00Z - Verification\n\nVerdict: PASS\n' > "$PRH/docs/tasks_manager/_todos/PRT-001-F_x.md"
+mprj() { echo "PR: $CODE/$1" >> "$PR_STATE"; prj "$1"; }
+pr_rule() { pr_owner rule github.com/acme/code merge main "$1" >/dev/null; }
+pr_owner revoke PRT-001 >/dev/null; pr_rule deny; mprj 40
+PR_OUT="$(pr_at merge "$CODE/40" --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "git rule (github.com/acme/code merge main) denies this merge" "merge rule: deny refuses with no grant"
+pr_owner merge PRT-001 >/dev/null; mprj 41; PR_OUT="$(pr_at merge "$CODE/41" --task PRT-001)"
+assert_stdout_contains "$PR_OUT" "git rule (github.com/acme/code merge main) denies this merge" "merge rule: deny beats a merge grant"
+assert_stdout_contains "$PR_OUT" "rc=3" "merge rule: ... and exits 3"
+pr_rule allow; pr_owner revoke PRT-001 >/dev/null; mprj 42
+assert_stdout_contains "$(pr_at merge "$CODE/42" --task PRT-001)" "merged $CODE/42 (code" "merge rule: allow merges with no grant"
+pr_rule ask; pr_owner merge PRT-001 >/dev/null; mprj 43
+assert_stdout_contains "$(pr_at merge "$CODE/43" --task PRT-001)" "merged $CODE/43 (code, under grant PRT-001)" "merge rule: ask is satisfied by a merge grant"
+pr_owner revoke PRT-001 >/dev/null
+# the one-use yes needs a process named claude above the CLI (the harness) and an owner session: sess-at and sess-yes run inside one
+FAKEB="$PRD/fakebin"; mkdir -p "$FAKEB"; ln -sf "$(command -v bash)" "$FAKEB/claude"
+SESS_ENV=(-u AGENTS_SUPERVISOR -u AGENTS_NO_OWNER_INPUT -u AGENTS_SUP_TASK -u AT_PEER_DEPTH -u CLAUDE_CODE_ENTRYPOINT)
+printf '#!/bin/bash\ncd "%s" && env %s PATH="%s/bin:$PATH" GH_DIR="%s" XDG_STATE_HOME="%s" AT_PR_POLL_SECONDS=0.1 AGENTS_SUP_DIR="%s/sup" AGENTS_RUN_GUARD_DIR="%s/guard" AGENTS_NOTIFY_CMD="%s/bin/note" CLAUDE_CODE_SESSION_ID="$SM" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com "%s/plugins/agents-core/bin/at" pr "$@" 2>&1\necho "rc=$?"\n' \
+  "$PRH" "${SESS_ENV[*]}" "$PRD" "$PR_GH" "$PR_XDG" "$PR_XDG" "$PRD" "$PRD" "$REPO" > "$PRD/sess-at"
+printf '#!/bin/bash\njq -n --arg c "%s" --arg s "$SM" --arg p "$1" '"'"'{session_id:$s,prompt:$p,cwd:$c}'"'"' | env %s XDG_STATE_HOME="%s" AGENTS_NOTIFY_CMD= bash "%s/plugins/agents-core/hooks/owner-grant.sh" >/dev/null\n' \
+  "$PRH" "${SESS_ENV[*]}" "$PR_XDG" "$REPO" > "$PRD/sess-yes"
+chmod +x "$PRD/sess-at" "$PRD/sess-yes"
+sess() { SM="$2" "$FAKEB/claude" -c "$1; :" | grep -o 'or reply yes\|merged https[^ ]*\|rc=[0-9]\|no merge grant\|another question is pending' | tr '\n' ' '; }
+A="'$PRD/sess-at'"; Y="'$PRD/sess-yes'"
+pr_rule ask; mprj 44; mprj 45; mprj 46; mprj 47
+assert_eq "$(sess "$A merge $CODE/44 --task PRT-001; $Y Yes.; $A merge $CODE/44 --task PRT-001; $A merge $CODE/45 --task PRT-001" sa)" \
+  "no merge grant or reply yes rc=3 merged $CODE/44 rc=0 no merge grant or reply yes rc=3 " \
+  "merge rule: ask parks, a plain yes merges that PR once, a yes never covers another PR"
+assert_eq "$(sess "$A merge $CODE/45 --task PRT-001; $Y yes; $A merge $CODE/45 --task PRT-001 --no-ask; $A merge $CODE/45 --task PRT-001" sb)" \
+  "no merge grant or reply yes rc=3 no merge grant rc=3 merged $CODE/45 rc=0 " "merge rule: --no-ask neither parks nor takes a yes, which stays for the plain call"
+assert_eq "$(sess "$A merge $CODE/46 --task PRT-001; $A merge $CODE/47 --task PRT-001; $Y yes; $A merge $CODE/46 --task PRT-001" sc)" \
+  "no merge grant or reply yes rc=3 no merge grant another question is pending rc=3 merged $CODE/46 rc=0 " \
+  "merge rule: a second PR cannot park over a pending question, the yes answers the first"
+pr_owner rule unset github.com/acme/code merge main >/dev/null
 # the seed allows the gated commands and keeps asking for a raw gh pr merge
 assert_eq "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["permissions"]; print(d["allow"], "Bash(gh pr merge*)" in d["ask"])' \
   "$REPO/plugins/agents-core/seed/settings.json")" "['Bash(at pr merge:*)', 'Bash(at pr stack:*)', 'Bash(at pr status:*)'] True" \
