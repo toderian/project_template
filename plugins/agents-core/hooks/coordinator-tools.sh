@@ -15,6 +15,12 @@ marker="${guard_dir}/${session}"
 if type marker_wellformed >/dev/null 2>&1 && marker_wellformed "${marker}"; then
   grep -Fxq $'meta\tcoordinator\ton' "${marker}" || exit 0
   grep -Fxq 'kind=DONE' "${marker}.status" 2>/dev/null && exit 0
+  # A standalone plan (state lines only) whose every state file has a current plan receipt is closed, before the Stop.
+  if ! grep -q $'^task\t' "${marker}"; then
+    closed=""
+    while IFS= read -r sf; do python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/plan_receipt.py" "${sf}" 2>/dev/null && closed=1 || { closed=""; break; }; done < <(sed -n $'s/^state\t//p' "${marker}")
+    [ -n "${closed}" ] && exit 0
+  fi
 fi
 jq -e '.agent_id | strings | length > 0' <<< "${input}" >/dev/null && exit 0
 

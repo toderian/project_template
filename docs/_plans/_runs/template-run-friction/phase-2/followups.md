@@ -1,0 +1,4 @@
+- test-hooks.sh:1425 new test runs only Bash; Write shares the gate path (low risk).
+- test-hooks.sh:1427 state-file-edited-after-receipt is covered via the Stop guard (line 1431), not the tool gate.
+- Security: plan_receipt.py:56-58 receipt is an unkeyed sha256, forgeable by any writer (pre-existing; the diff opens tools earlier).
+- Security: coordinator-tools.sh:18-23 fence may open while a background closeout worker runs (accepted race in the plan).

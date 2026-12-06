@@ -1422,7 +1422,9 @@ updated: 2026-12-01
 EOF
 "${CL_AT}" run-guard plan-receipt "${CL_STATE}" >> "${CL_STATE}"
 cl_guard arm --coordinator "${CL_STATE}"
+run_case "coordinator: a current plan receipt opens the tools before the Stop" "${CL_HOOK}" "$(cl_tool Bash)" 0
 printf 'Change the approved plan.\n' >> "${WORKDIR}/source-plan.md"
+run_case "coordinator: a stale plan receipt keeps the tools fenced" "${CL_HOOK}" "$(cl_tool Bash)" 2
 run_case "coordinator: receipt for a different version of the plan is stale" "${GUARD_HOOK}" "$(cl_stop 'Done.' '[]')" 2
 "${CL_AT}" run-guard plan-receipt "${CL_STATE}" >> "${CL_STATE}"
 printf 'Note: changed evidence\n' >> "${CL_STATE}"
