@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        codex-version: ["0.147.0", "0.173.0"]
+        codex-version: ["0.147.0", "0.174.0"]
     steps:
       - uses: actions/checkout@v4
 
