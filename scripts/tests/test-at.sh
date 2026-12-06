@@ -518,6 +518,12 @@ GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" at run-guard arm TST-003 2>&1)"
 assert_eq "$?" "3" "run-guard arm without a session id exits 3"
 assert_stdout_contains "$GUARD_OUT" "CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID" "the missing-session message names both harness variables"
 assert_stdout_contains "$GUARD_OUT" "Keep this turn open, wait for workers" "missing guard identity directs the coordinator to wait in its current turn"
+GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID=sess-peer at run-guard arm TST-003 2>&1)"
+assert_stdout_contains "$GUARD_OUT" "peer checks: not enabled" "arm says when no peer is configured"
+git config agents.peers codex
+GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID=sess-peer PATH="$(dirname "$(command -v at)"):/usr/bin:/bin" at run-guard arm TST-003 2>&1)"
+git config --unset agents.peers
+assert_stdout_contains "$GUARD_OUT" "codex, which is not on PATH" "arm names a configured peer that is unavailable"
 GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CODEX_SESSION_ID=codex-s at run-guard arm TST-003 2>&1)"
 assert_eq "$?" "0" "run-guard arm accepts CODEX_SESSION_ID: $GUARD_OUT"
 assert_contains "$GUARD_TMP/codex-s" "TST-003" "Codex arm writes its own session marker"

@@ -1,0 +1,2 @@
+- test-at.sh:521-526 two assertions in one block instead of "one test"; they cover the two plan cases.
+- test-at.sh:523-525 `agents.peers` config is unset after the arm call; leaks only if the call aborts (unrealistic).

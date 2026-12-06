@@ -1857,6 +1857,11 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
             job = "<live task or timer ID> <optional description>"
         waiting = f"the turn ends only on `Run: WAITING {job}` or `Run: BLOCKED <decision>` until they are done"
     print(f"run-guard: armed for this session ({len(lines) - len(meta)} target(s)); {waiting}")
+    import peer  # lib/peer.py, next to this file
+    peer_note = [t for level, t in peer.doctor_findings(repo_root()) if level != "OK"] or (
+        [] if peer.configured(repo_root()) else ["peer checks: not enabled"])
+    if peer_note:
+        print("run-guard: " + printable(peer_note[0]))
     if not want_watch:
         return 0
     if "pid" not in {x.split("\t")[1] for x in meta}:
