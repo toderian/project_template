@@ -20,7 +20,7 @@ updated: 2026-12-06T21:07:13
 | 3 | committed | 0 | — | — | — | 0 | 30a4404 | — |
 | 4 | committed | 0 | — | — | — | 0 | 7a856c3 | — |
 | 5 | committed | 0 | — | — | — | 0 | aa21d60 | — |
-| 6 | reviewing | 0 | — | — | — | 0 | — | — |
+| 6 | committed | 0 | — | — | — | 0 | dca071d | — |
 
 Decision: one commit on master after tag v1.29.0 is acceptable — accepted — why: the P1 closeout report commit cannot precede the release — cost if wrong: one extra push
 Decision: autocompact probe does not gate 1.30.0 — moved to Owner actions — why: no phase touches what it probes; the 110k budget shipped in 1.29.0 — cost if wrong: a later config change
