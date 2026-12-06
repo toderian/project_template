@@ -39,3 +39,8 @@ Decision: Phase 2: BLOCKED-message wording and unquoted path go to followups, re
 Note: Phase 4: implemented in worktree .claude/worktrees/p4, ported after review
 Note: Phase 4 fix 1: code net +0 (docs reworded, one test added); fix-only +5 -3 (tests +2, SKILL.md +2 -2, context-budget.md +1 -1); totals code net +18, docs net +3, tests net +27
 Decision: Phase 4: the "end on HANDOFF" docs were reworded to match the Stop hook, no hook change
+Note: PR size: code net +100, docs net +1229 (run records), tests net +143, generated net +9, 70 files; split candidate: none needed for code (code net under 600), file count is run records under docs/_plans/_runs
+Decision: peer final review unavailable (exit 3, peer not enabled for this checkout); a native anchored reviewer replaced it, report final-review-1.md
+Decision: final repair 1 made the code match the plan's Codex line instead of accepting the deviation, commit 1d70afa
+Decision: research-autocompact.md kept in RUN as owner-requested research, nothing applied
+Verified: PASS 2026-12-06T17:55:29+00:00 sha256:321f34848226e68da7d7f702a41c625eea7fb87114dec4c3549fcef58babdd34

@@ -1,0 +1,1 @@
+Goal: make the push-yes and context follow-ups land in agents-core (hooks, run guard, context budget), reviewed as the range 20a58a4..HEAD, whose diff is at docs/_plans/_runs/push-yes-and-context-followups/final/diff.patch.
