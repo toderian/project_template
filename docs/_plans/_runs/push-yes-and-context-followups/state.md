@@ -17,7 +17,7 @@ updated: 2026-12-06T00:00:00
 |---|---|---|---|---|---|---|---|---|
 | 0 | committed | 1 | PASS | PASS | n/a | 0 | c7972c3 | — |
 | 1 | committed | 3 | PASS | PASS | PASS | 0 | 99355b2 | — |
-| 2 | reviewing | 1 | — | — | n/a | 0 | — | — |
+| 2 | committed | 1 | PASS | PASS | n/a | 0 | 19c35e3 | — |
 | 3 | committed | 2 | PASS | PASS | n/a | 0 | 1870cf9 | — |
 | 4 | pending | 0 | — | — | — | 0 | — | — |
 
