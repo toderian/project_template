@@ -19,7 +19,7 @@ updated: 2026-12-06T00:00:00
 | 1 | committed | 3 | PASS | PASS | PASS | 0 | 99355b2 | — |
 | 2 | committed | 1 | PASS | PASS | n/a | 0 | 19c35e3 | — |
 | 3 | committed | 2 | PASS | PASS | n/a | 0 | 1870cf9 | — |
-| 4 | verified | 2 | PASS | PASS | n/a | 0 | — | — |
+| 4 | committed | 2 | PASS | PASS | n/a | 0 | 5f3b720 | — |
 
 Decision: release 1.29.0 and push — owner authorized release 1.29.0 via scripts/release.sh and push of master + tag after final review — why: owner approved at plan time 2026-12-06 — cost if wrong: a pushed release to revert
 Note: release gate: dry run exists but needs a clean tree; real gate = run-all.sh green
