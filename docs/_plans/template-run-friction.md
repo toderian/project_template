@@ -93,7 +93,7 @@ Files per wave (all under `plugins/agents-core/` unless a full path is given):
 Overlaps: `test-hooks.sh` (P2, P4, P6) is the only shared file; `execute-plan/SKILL.md` is P1 only; `at.py` is P5 only.
 Every phase is independently committable.
 
-### P1 (R1, R2) — Closeout leaves a clean tree
+### P1 (R1, R2) — Closeout leaves a clean tree [x] 92e9b96
 
 Shape: `execute-plan/SKILL.md` at most +4 lines; two existing files committed.
 
@@ -103,7 +103,7 @@ Shape: `execute-plan/SKILL.md` at most +4 lines; two existing files committed.
 - This phase commits the two untracked files named in the table (add those paths, then commit).
 - Check: `git status --porcelain` empty.
 
-### P2 (R3) — The tool gate ends on a plan receipt
+### P2 (R3) — The tool gate ends on a plan receipt [x] 064d4d8
 
 Shape: `coordinator-tools.sh` at most +6 lines; two tests.
 
@@ -115,7 +115,7 @@ Shape: `coordinator-tools.sh` at most +6 lines; two tests.
   `at run-guard plan-receipt` writes the line (it prints, the worker appends), and the coordinator cannot add it.
 - Tests: a receipt-closed plan lets Bash and Write through; no receipt, or a state file edited after it, stays fenced.
 
-### P3 (R8) — Codex gets no `Agent` matcher
+### P3 (R8) — Codex gets no `Agent` matcher [x] 30a4404
 
 Shape: `scripts/build.py` at most +3 lines; the generated file loses one group.
 
@@ -132,7 +132,7 @@ Shape: at most +6 lines in total; one test per code fix.
   pre-coordinator budget rule.
 - Rejected: the `context-guard.sh` `inflight` column change (documented format).
 
-### P5 (R7) — Peer state at arm time
+### P5 (R7) — Peer state at arm time [x] aa21d60
 
 Shape: `at.py` at most +8 lines; one test in `test-at.sh`.
 
