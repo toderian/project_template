@@ -234,11 +234,39 @@ def set_hub(path, on: bool, line: str) -> str:
         _write_all(key, {store_root() / key / "hub.json": {"hub": True, "repo": ident}}, "command", line)
         code = [f for f in (_git(root, "ls-files") or "").splitlines() if not f.startswith(("docs/", ".config/"))]
         warn = (f"\nWarning: this repo also tracks {len(code)} file(s) outside docs/ and .config/ (for example "
-                f"{', '.join(code[:3])}): every PR of {ident} now merges without a merge grant. If it holds code, "
+                f"{', '.join(code[:3])}): every PR of {ident} now merges without a merge grant and agents push any branch of it with no question. If it holds code, "
                 f"run `at grant unhub {root}`.") if code else ""
         return f"Recorded for {root}: this repo ({ident}) is the hub{warn}"
     (store_root() / key / "hub.json").unlink(missing_ok=True)
     return f"Recorded for {root}: not marked as the hub"
+
+
+def set_rule(identity: str, action: str, target: str, verdict: str | None) -> str:
+    """`at grant rule`: set (or, with verdict None, remove) one git rule in git-rules.json (lib/git_rules.py reads it).
+    `identity` is `host/owner/name` or `*`. A broken file is refused, never overwritten."""
+    import git_rules  # lazily: git_rules imports this module
+    if action not in git_rules.ACTIONS or not target or target.split() != [target] or verdict not in (*git_rules.VERDICTS, None):
+        raise GrantError(f"rule: <push|merge> <branch or glob, no spaces> <{'|'.join(git_rules.VERDICTS)}>; a force push has no rule")
+    rules, err = git_rules.load()
+    if rules is None:
+        raise GrantError(f"git rules file is broken, fix or remove it first: {err}")
+    rows = rules.setdefault(identity.lower(), {}).setdefault(action, {})
+    if verdict:
+        rows[target] = verdict
+    elif rows.pop(target, None) is None:
+        raise GrantError(f"no {action} rule {target!r} for {identity}")
+    rules = {r: {a: m for a, m in e.items() if m} for r, e in rules.items()}
+    f = git_rules.path()
+    f.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({r: e for r, e in rules.items() if e}, fh, indent=1)
+        os.replace(tmp, f)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return f"Recorded: {identity.lower()} {action} {target} " + (verdict or "removed")
 
 
 def hub_marked(pr_repo: str) -> bool:

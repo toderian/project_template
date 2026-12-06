@@ -1108,6 +1108,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if getattr(args, "usage", None) is not None:
         return doctor_task_usage(repo, args.usage)
     findings = _repo_doctor_findings(repo)
+    import git_rules, grants
+    ident = grants.repo_identity(grants._git(repo, "remote", "get-url", "origin") or "")
+    broken = git_rules.load()[0] is None
+    findings += [("ERROR" if broken else "OK", line) for line in git_rules.describe(ident)]
     stale = installed_behind(Path.home())
     if stale:
         findings.append(("WARN", stale))
@@ -1954,12 +1958,36 @@ def _opts(rest: list[str], names: tuple[str, ...], usage: str) -> dict[str, list
     return out
 
 
+def _rule_identity(who: str) -> tuple[str, str]:
+    """(identity the file keeps, where it came from): `.` (this checkout's origin push URL), `*`, a host/owner/name
+    identity, or a slug of the hub's .local/repos.map (its checkout's origin push URL)."""
+    import grants
+    if who == "*":
+        return who, "all other repos"
+    src, path, ident = who, None, None
+    if who == ".":
+        path = Path.cwd()
+    elif "/" in who:
+        ident = grants.repo_identity(who)
+    else:
+        import sup_workers
+        try:
+            path = sup_workers._repos(repo_root())[1].get(who)
+        except sup_workers.Refused as e:
+            raise grants.GrantError(str(e)) from None
+    if path:
+        ident, src = grants.repo_identity(grants._git(path, "remote", "get-url", "--push", "origin") or ""), f"{who} -> {path}"
+    if not ident:
+        raise grants.GrantError(f"{who!r} is not this checkout's origin, a host/owner/name or a slug of .local/repos.map")
+    return ident, src
+
+
 def cmd_grant(args: argparse.Namespace) -> int:
     """Owner grants (lib/grants.py). The owner runs the writes as `! at grant …`; the Bash hook denies them to an agent.
     Every refusal exits non-zero and says what is missing (fail closed)."""
     import grants  # lib/grants.py, next to this file
     usage = ("usage: at grant merge|revoke <scope> | level <strict|decide|full> <scope> | hub|unhub <path> | show [<TASK-ID>] "
-             "| check hub --repo DIR [--pr URL] [--state FILE]... (changed files on stdin) | check owner-only --reason R --line L\n"
+             "| rule [unset] <.|*|host/owner/name|slug> <push|merge> <branch|glob> [allow|ask|deny] | check hub --repo DIR [--pr URL] [--state FILE]... (changed files on stdin) | check owner-only --reason R --line L\n"
              "  <scope>: <TASK-ID> | pack <name> | profile <name>")
     rest = list(args.rest)
     try:
@@ -1972,6 +2000,14 @@ def cmd_grant(args: argparse.Namespace) -> int:
         elif rest[:1] in (["hub"], ["unhub"]) and len(rest) == 2:
             print(grants.set_hub(rest[1], rest[0] == "hub", "at grant " + " ".join(rest)))
             return 0
+        elif rest[:1] == ["rule"] and len(rest) == 5:
+            unset = rest[1] == "unset"
+            who, action, target, *val = rest[2:] if unset else rest[1:]
+            if unset == bool(val):
+                die(usage, code=2)
+            ident, src = _rule_identity(who)
+            print(grants.set_rule(ident, action, target, None if unset else val[0]) + f" (repo {ident} from {src})")
+            return 0
         elif rest[:1] == ["show"] and len(rest) <= 2:
             if len(rest) == 2:
                 name = grants.parse_scope(rest[1:2])[1]
@@ -1983,6 +2019,10 @@ def cmd_grant(args: argparse.Namespace) -> int:
                 print(f"grant {rest[1].upper()}: merge {'allowed' if eff['merge'] else 'not granted'}; "
                       f"level {eff['level'] or 'unset'}{runs}" + (f" ({', '.join(eff['from'])})" if eff["from"] else ""))
             for line in grants.status_lines(Path.cwd()) if len(rest) == 1 else []:
+                print(line)
+            import git_rules
+            rules, err = git_rules.load() if len(rest) == 1 else ({}, "")
+            for line in [f"git rules BROKEN, reads deny: {err}"] if err else [f"rule {r}: {json.dumps(e)}" for r, e in rules.items()]:
                 print(line)
             return 0
         elif rest[:2] == ["check", "hub"]:

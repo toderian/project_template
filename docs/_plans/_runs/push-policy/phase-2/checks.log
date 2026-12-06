@@ -1,0 +1,10 @@
+$ python3 -m unittest scripts/tests/test_git_rules.py
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 0.074s
+
+OK
+exit=0
+$ python3 scripts/build.py --check
+build: ok
+exit=0
