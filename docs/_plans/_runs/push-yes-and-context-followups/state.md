@@ -17,8 +17,8 @@ updated: 2026-12-06T00:00:00
 |---|---|---|---|---|---|---|---|---|
 | 0 | committed | 1 | PASS | PASS | n/a | 0 | c7972c3 | — |
 | 1 | committed | 3 | PASS | PASS | PASS | 0 | 99355b2 | — |
-| 2 | pending | 0 | — | — | n/a | 0 | — | — |
-| 3 | verified | 2 | PASS | PASS | n/a | 0 | — | — |
+| 2 | reviewing | 1 | — | — | n/a | 0 | — | — |
+| 3 | committed | 2 | PASS | PASS | n/a | 0 | 1870cf9 | — |
 | 4 | pending | 0 | — | — | — | 0 | — | — |
 
 Decision: release 1.29.0 and push — owner authorized release 1.29.0 via scripts/release.sh and push of master + tag after final review — why: owner approved at plan time 2026-12-06 — cost if wrong: a pushed release to revert
@@ -34,3 +34,4 @@ Note: grants.py growth exceeds the plan's +35 shape; justified by the stale mark
 Decision: P1 security advisories left after fix 2 go to phase-1/followups.md — rare forms, the owner sees the ref name in the question; no third round.
 Decision: P3 Shape ceiling read as net lines — require-subagent-status.sh is net +40 after fix 1 (re-review-1.md PASS).
 Note: P3 was implemented in a worktree at c7972c3 and ported onto f52b599.
+Note: Phase 2: implemented in worktree .claude/worktrees/p2, ported after P3 lands
