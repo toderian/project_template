@@ -1,0 +1,1 @@
+- block-dangerous-git.sh:275 a plugin path containing a single quote would break the quoted command; rare, documented, not fixed.

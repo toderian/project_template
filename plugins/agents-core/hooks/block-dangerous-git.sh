@@ -272,7 +272,7 @@ push_verdict() {
 # one the owner never types in only gets the refusal (park writes nothing). Never an `ask` decision to the harness: Codex
 # runs the command on one.
 require_confirmed() {
-  local def a d refs=("$1")  # refs: the branch and the tags of this push, for the owner's yes that names one
+  local def a d refs=("$1") at_cmd="python3 '$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/at.py' grant rule . push $1 allow"  # refs: the branch and the tags of this push, for the owner's yes that names one
   for a in "${positional[@]:1}"; do d="${a##*:}"; case "$d" in refs/tags/*) refs+=("${d#refs/tags/}") ;; esac; done
   plain_branch "$1" || deny_literal "$1"
   push_verdict "$1"
@@ -285,7 +285,7 @@ require_confirmed() {
     case "$1" in main|master|develop) deny_push "deleting '$1' is refused." ;; esac
   fi
   case "$PUSH_VERDICT" in
-    deny) deny_push "git rule ($PUSH_RULE) denies this push. Do not retry; the owner changes it with 'at grant rule' (agents-core:git-discipline)." ;;
+    deny) deny_push "git rule ($PUSH_RULE) denies this push. Do not retry; the owner changes it with: ! $at_cmd (agents-core:git-discipline)." ;;
     ask)
       if [ -z "$AGENT_ID" ] && python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" yes peek "$SID" "$PUSH_KEY"; then
         project_push_review "$PUSH_SRC" "$1"; require_review "$PUSH_SRC"
@@ -296,7 +296,7 @@ require_confirmed() {
       [ -z "$AGENT_ID" ] && why=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" park "$SID" "$PUSH_KEY" "${refs[@]}")
       local hint="Write 'Needs you: push to $1' in chat, park this push, go on with work that does not need it; on the owner's plain yes, retry it once."
       [ -z "$why" ] || hint="$why: park this push, report it at the end; the parent session pushes it."
-      echo "PARKED: '$COMMAND': git rule ($PUSH_RULE) asks the owner before this push. $hint To change the rule, the owner runs: ! python3 $(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/at.py grant rule . push $1 allow" >&2
+      echo "PARKED: '$COMMAND': git rule ($PUSH_RULE) asks the owner before this push. $hint To change the rule, the owner runs: ! $at_cmd" >&2
       exit 2 ;;
   esac
   project_push_review "$PUSH_SRC" "$1"

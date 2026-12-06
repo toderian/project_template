@@ -18,7 +18,7 @@ updated: 2026-12-06T21:07:13
 | 1 | committed | 0 | — | — | — | 0 | 92e9b96 | — |
 | 2 | committed | 0 | — | — | — | 0 | 064d4d8 | — |
 | 3 | committed | 0 | — | — | — | 0 | 30a4404 | — |
-| 4 | pending | 0 | — | — | — | 0 | — | — |
+| 4 | reviewing | 0 | — | — | — | 0 | — | — |
 | 5 | committed | 0 | — | — | — | 0 | aa21d60 | — |
 | 6 | pending | 0 | — | — | — | 0 | — | — |
 
@@ -30,3 +30,4 @@ Decision: defer R6 (plan paths for at task phase) — no phase — why: Runner._
 Decision: test-codex-live.sh joined P3's scope; its counts follow the generated file
 Note: waves: 1: P1, P2, P3, P5; 2: P4; 3: P6 (test-hooks.sh shared by P2, P4, P6)
 Note: release dry run (scripts/release.sh 1.30.0 --dry-run, HEAD 58b1565, untracked plan files present): refused, "release: working tree is not clean; commit or stash first"; expected, rerun after P1
+Note: P4 passed review (phase-4/review.md), committed in wave 2; one non-blocking finding in phase-4/followups.md

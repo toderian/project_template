@@ -43,3 +43,4 @@ Every wake re-reads the whole context, so a wait costs tokens per wake, not per 
   `at job run --name C -- sh -c 'f=1; while :; do o=$("$@" 2>&1) || { echo "$o"; exit 1; }; [ -z "$f" ] && [ "$o" != "$p" ] && { echo "$o"; exit 0; }; f=; p=$o; sleep S; done' check <cmd…>`.
   Then one background Bash `at job wait C --timeout <seconds>`; its notice wakes the thread. Read the output
   once, act, start the job again. The check prints only stable fields: no timestamps or elapsed time.
+- `context-guard.sh codex` sets `AGENTS_CODEX`, which keeps Codex on the pre-coordinator budget rule.
