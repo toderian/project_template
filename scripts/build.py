@@ -81,6 +81,10 @@ def render_codex_hooks(claude_hooks: dict) -> dict:
         group["hooks"] = [hook for hook in group["hooks"] if hook.get("command") not in claude_only]
     if "PreToolUse" in hooks["hooks"]:
         hooks["hooks"]["PreToolUse"] = [group for group in hooks["hooks"]["PreToolUse"] if group["hooks"]]
+    for group in hooks["hooks"].get("PreToolUse", []) + hooks["hooks"].get("PostToolUse", []):
+        for hook in group["hooks"]:  # the 110k coordinator budget is Claude only: context-guard.sh reads the marker
+            if "/hooks/context-guard.sh " in hook.get("command", ""):
+                hook["command"] += " codex"
     for group in hooks["hooks"].get("Stop", []):
         for hook in group.get("hooks", []):
             if hook.get("command") == '"${PLUGIN_ROOT}"/hooks/run-guard.sh':

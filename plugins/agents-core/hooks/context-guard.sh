@@ -18,6 +18,7 @@
 
 IFS= read -r -d '' INPUT || true  # read first, with a builtin: an unread payload breaks the writer's pipe
 MODE="${1:-}"
+[ "${2:-}" = codex ] && export AGENTS_CODEX=1  # hooks.codex.json adds the word; at keeps Codex on the pre-coordinator budget rule
 [ -z "${AGENTS_SUPERVISOR:-}" ] || exit 0
 case "${MODE}:${INPUT}" in
   post:*git*commit*|pre:*task*brief*|pre:*brief.md*|pre:*phase*start*|pre:*subagent_type*) ;;

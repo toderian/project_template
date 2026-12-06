@@ -1,6 +1,6 @@
 # Context budget (step 5)
 
-A coordinator armed with `at run-guard arm --coordinator` (Codex included) has a budget of about 110k even when
+A coordinator armed with `at run-guard arm --coordinator` on Claude Code has a budget of about 110k even when
 `autoCompactWindow` is set (a compaction restarts at 70k to 88k, a fresh session at about 55k). Other armed runs, in a repo that sets
 `autoCompactWindow`, have no budget stop unless `git config agents.contextBudget` is set explicitly; after a compaction,
 re-read `state.md` before the next row. Past ~150k tokens of context (110k for the coordinator; `git config agents.contextBudget` sets both), do not start

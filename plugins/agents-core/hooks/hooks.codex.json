@@ -14,7 +14,7 @@
           },
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh pre"
+            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh pre codex"
           }
         ]
       },
@@ -23,7 +23,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh pre"
+            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh pre codex"
           }
         ]
       },
@@ -40,7 +40,7 @@
           },
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh pre"
+            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh pre codex"
           }
         ]
       }
@@ -64,7 +64,7 @@
           },
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh post"
+            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh post codex"
           }
         ]
       }

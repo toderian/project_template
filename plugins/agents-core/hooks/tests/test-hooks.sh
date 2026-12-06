@@ -2107,6 +2107,10 @@ check "p4 context: an implementer dispatch inside a phase (row fixing) is not re
 printf 'state\t%s\n' "${P4_STATE}" > "${AGENTS_RUN_GUARD_DIR}/${CS}"
 check "p4 context: without the coordinator line autoCompactWindow still turns the budget off" "rc=0" \
   "$(ctx_hook pre "${WORKDIR}/ctx-110.jsonl" 'at task phase start GRD-001 2')"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${P4_STATE}" > "${AGENTS_RUN_GUARD_DIR}/${CS}"
+check "p4 context: an armed Codex coordinator keeps the pre-P4 rule (window set: no budget)" "rc=0" \
+  "$(jq -n --arg s "${CS}" --arg t "${WORKDIR}/ctx-110.jsonl" --arg d "${WORKDIR}" '{session_id: $s, transcript_path: $t, cwd: $d, tool_input: {command: "at task phase start GRD-001 2"}}' \
+    | GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "${BASH_BIN}" "${CTX_HOOK}" pre codex 2>&1; echo "rc=$?")"
 check "p4 context: hooks.json wires the PreToolUse Agent matcher to the context guard" "yes" \
   "$(jq -r '[.hooks.PreToolUse[] | select(.matcher == "Agent") | .hooks[].command | contains("context-guard.sh pre")] | any | if . then "yes" else "no" end' "${HOOKS_DIR}/hooks.json")"
 rm -rf "${WORKDIR}/.claude"; printf 'task\t%s\tGRD-001\nmeta\tcwd\t%s\n' "${GUARD_REPO}" "${WORKDIR}" > "${AGENTS_RUN_GUARD_DIR}/${CS}"

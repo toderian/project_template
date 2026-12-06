@@ -1682,7 +1682,7 @@ def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
     """`at run-guard context --transcript F` (hooks/context-guard.sh): exit 1 with the context on stdout only when the
     session is armed (a marker that is not DONE), not supervised (the supervisor has its own budget) and its context
     is past `git config agents.contextBudget` (default CONTEXT_BUDGET, 0 = off). Without an explicit budget,
-    a positive integer repo autoCompactWindow disables the budget, except for a --coordinator marker (COORDINATOR_BUDGET)."""
+    a positive integer repo autoCompactWindow disables the budget, except for a Claude --coordinator marker (COORDINATOR_BUDGET)."""
     if len(rest) != 2 or rest[0] != "--transcript":
         die(usage, code=2)
     import task_report  # lib/task_report.py, next to this file
@@ -1690,7 +1690,7 @@ def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
     if os.environ.get("AGENTS_SUPERVISOR") or not marker.is_file() or (stop and stop[1] == "DONE"):
         return 0
     from context_doctor import guard_budget
-    budget, _ = guard_budget(_git_context_budget(), _guard_windows(), 'meta\tcoordinator\ton' in marker.read_text('latin-1').split('\n'))
+    budget, _ = guard_budget(_git_context_budget(), _guard_windows(), 'meta\tcoordinator\ton' in marker.read_text('latin-1').split('\n') and not os.environ.get('AGENTS_CODEX'))
     import sup_digest  # lib/sup_digest.py, next to this file: the transcript tail reader
     ctx = sup_digest.last_context(rest[1]) if budget > 0 else None
     if ctx is None or ctx <= budget:
