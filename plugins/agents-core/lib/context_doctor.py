@@ -7,18 +7,21 @@ import stat
 from task_report_inputs import directory
 
 CONTEXT_BUDGET = 150000
+COORDINATOR_BUDGET = 110000  # an armed Claude coordinator: a compaction restarts at 70k to 88k, a fresh session at 55k
 CLAUDE_FILES = ("settings.local.json", "settings.json")
 WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 DISABLE = ("DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")
 ENV_KEYS = (WINDOW, *DISABLE, "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "CLAUDE_CODE_MAX_CONTEXT_TOKENS")
 
 
-def guard_budget(value, windows):
+def guard_budget(value, windows, coordinator=False):
     """The existing hook policy uses any positive checkout window, even if a client ignores it."""
     if value:
         if re.fullmatch(r"-?[0-9]{1,19}", value):
             return int(value), "git agents.contextBudget"
         return CONTEXT_BUDGET, "invalid git agents.contextBudget"
+    if coordinator:
+        return COORDINATOR_BUDGET, "coordinator"
     for source, window in windows:
         if type(window) is int and window > 0:
             return 0, f"positive {source} autoCompactWindow"

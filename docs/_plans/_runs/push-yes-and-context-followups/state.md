@@ -19,7 +19,7 @@ updated: 2026-12-06T00:00:00
 | 1 | committed | 3 | PASS | PASS | PASS | 0 | 99355b2 | — |
 | 2 | committed | 1 | PASS | PASS | n/a | 0 | 19c35e3 | — |
 | 3 | committed | 2 | PASS | PASS | n/a | 0 | 1870cf9 | — |
-| 4 | pending | 0 | — | — | — | 0 | — | — |
+| 4 | verified | 2 | PASS | PASS | n/a | 0 | — | — |
 
 Decision: release 1.29.0 and push — owner authorized release 1.29.0 via scripts/release.sh and push of master + tag after final review — why: owner approved at plan time 2026-12-06 — cost if wrong: a pushed release to revert
 Note: release gate: dry run exists but needs a clean tree; real gate = run-all.sh green
@@ -36,3 +36,6 @@ Decision: P3 Shape ceiling read as net lines — require-subagent-status.sh is n
 Note: P3 was implemented in a worktree at c7972c3 and ported onto f52b599.
 Note: Phase 2: implemented in worktree .claude/worktrees/p2, ported after P3 lands
 Decision: Phase 2: BLOCKED-message wording and unquoted path go to followups, review ruled them outside P2's "Done when"
+Note: Phase 4: implemented in worktree .claude/worktrees/p4, ported after review
+Note: Phase 4 fix 1: code net +0 (docs reworded, one test added); fix-only +5 -3 (tests +2, SKILL.md +2 -2, context-budget.md +1 -1); totals code net +18, docs net +3, tests net +27
+Decision: Phase 4: the "end on HANDOFF" docs were reworded to match the Stop hook, no hook change

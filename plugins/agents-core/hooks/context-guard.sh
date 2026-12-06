@@ -6,12 +6,13 @@
 #   post  after a command that ran `git commit`, an armed, unsupervised session past `git config agents.contextBudget`
 #         (`at run-guard context` decides; default 150000 without a positive integer autoCompactWindow, 0 = off) gets
 #         <guard dir>/<session>.ctx (the context) and the note below as additionalContext. Later commits recheck the budget.
-#   pre   while .ctx exists, opening a phase rechecks context: under budget clears .ctx; over budget refuses
-#         `at task brief` or a Write, Edit or apply_patch of `_runs/*/phase-*/brief.md` (exit 2).
+#   pre   opening a phase measures context, with or without .ctx: under budget clears .ctx; over budget writes it and refuses
+#         `at task phase start`, `at task brief`, a Write, Edit or apply_patch of `_runs/*/phase-*/brief.md`, or an
+#         implementer dispatch (Agent) while no state.md row is implementing, reviewing or fixing (exit 2).
 #
 # The session then ends on `Run: HANDOFF`, which hooks/run-guard.sh lets through only when .ctx exists.
-# Reads a Claude transcript or a Codex rollout. Fails open without .ctx: a supervised session, a command that matches
-# neither, no marker, no jq, no transcript, an unknown format or any `at` failure exits 0; pre with .ctx fails closed
+# Reads a Claude transcript or a Codex rollout. Fails open: a supervised session, a command that matches
+# none of these, no marker, no jq, no transcript, an unknown format or any `at` failure exits 0; pre with .ctx fails closed
 # when the recheck is unavailable. The first test is
 # a string match on the payload, so an ordinary Bash call costs no jq and no python.
 
@@ -19,7 +20,7 @@ IFS= read -r -d '' INPUT || true  # read first, with a builtin: an unread payloa
 MODE="${1:-}"
 [ -z "${AGENTS_SUPERVISOR:-}" ] || exit 0
 case "${MODE}:${INPUT}" in
-  post:*git*commit*|pre:*task*brief*|pre:*brief.md*) ;;
+  post:*git*commit*|pre:*task*brief*|pre:*brief.md*|pre:*phase*start*|pre:*subagent_type*) ;;
   *) exit 0 ;;
 esac
 GUARD_DIR="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/run-guard}"
@@ -47,17 +48,29 @@ context() {
   (cd "${cwd:-.}" 2>/dev/null && "${t[@]}" "${at}" run-guard context --session "${SESSION}" --transcript "${transcript}" 2>/dev/null)
 }
 
+# inflight: a row of the armed run's state.md is implementing, reviewing or fixing (a plain plan's dispatch inside a phase)
+inflight() {
+  local k a b
+  while IFS=$'\t' read -r k a b; do
+    case "${k}" in task) a="${a}/docs/tasks_manager/_runs/${b}/state.md" ;; state) ;; *) continue ;; esac
+    grep -qE '^\|[^|]*\|[[:space:]]*(implementing|reviewing|fixing)[[:space:]]*\|' "${a}" 2>/dev/null && return 0
+  done < "${MARKER}"
+  return 1
+}
+
 if [ "${MODE}" = pre ]; then
-  [ -f "${MARKER}.ctx" ] || exit 0
   FILE=$(printf '%s' "${INPUT}" | jq -r '.tool_input.file_path // ""' 2>/dev/null)
+  AGENT=$(printf '%s' "${INPUT}" | jq -r 'select(.tool_name == "Agent") | .tool_input.subagent_type // ""' 2>/dev/null)
   case "${FILE}" in */_runs/*/phase-*/brief.md) ;; *)
-    printf '%s\n' "${CMD}" | grep -qE "${WORD}at[[:space:]]+task[[:space:]]+brief([[:space:]]|\$)|^\*\*\* (Add|Update) File: .*_runs/[^/]+/phase-[^/]+/brief\.md\$" || exit 0 ;;
+    printf '%s\n' "${CMD}" | grep -qE "${WORD}at[[:space:]]+task[[:space:]]+(brief|phase[[:space:]]+start)([[:space:]]|\$)|^\*\*\* (Add|Update) File: .*_runs/[^/]+/phase-[^/]+/brief\.md\$" \
+      || { [ "${AGENT}" = implementer ] && ! inflight; } || exit 0 ;;
   esac
   N=$(context); rc=$?
   if [ "${rc}" -eq 0 ]; then rm -f "${MARKER}.ctx" && exit 0; fi
   if [ "${rc}" -eq 1 ] && printf '%s' "${N}" | grep -qxE '[0-9]{1,9}'; then
     printf '%s\n' "${N}" > "${MARKER}.ctx" 2>/dev/null || true
   fi
+  [ -f "${MARKER}.ctx" ] || exit 0  # no count to report: the recheck failed open
   note "$(tr -cd '0-9' < "${MARKER}.ctx" 2>/dev/null | cut -c1-9)" >&2
   exit 2
 fi

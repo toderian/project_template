@@ -1,15 +1,16 @@
 # Context budget (step 5)
 
-In a repo with `.claude/settings.json` or `.claude/settings.local.json` setting
-`autoCompactWindow`, Claude compacts and the run guard has no budget stop unless
-`git config agents.contextBudget` is set explicitly. After compaction, re-read `state.md` before
-the next row. Otherwise, past ~150k tokens of context (`git config agents.contextBudget`), do not start
+A coordinator armed with `at run-guard arm --coordinator` (Codex included) has a budget of about 110k even when
+`autoCompactWindow` is set (a compaction restarts at 70k to 88k, a fresh session at about 55k). Other armed runs, in a repo that sets
+`autoCompactWindow`, have no budget stop unless `git config agents.contextBudget` is set explicitly; after a compaction,
+re-read `state.md` before the next row. Past ~150k tokens of context (110k for the coordinator; `git config agents.contextBudget` sets both), do not start
 another phase. Finish the current one (commit, close the row), add `Note: handoff: <next row; open
 findings files; anything a fresh session needs that is not in the file yet>` to `state.md`, commit it,
 and end the turn on the line `Run: HANDOFF`. A fresh session resumes from the file
 ([run-state.md](run-state.md) §"Resume"). In an armed run the context guard
-enforces this: after a commit past the budget it says so, and from then on it refuses `at task brief`
-and a hand-written `brief.md` until compaction brings context under budget or a re-arm clears it.
+enforces this: it measures before every `at task phase start`, `at task brief`, hand-written `brief.md` and
+implementer dispatch that opens a phase, with no commit needed, and refuses while context is past the budget (reviews, fixes, handoff
+writes and stops are never refused); after a commit past the budget it also says so.
 Without a supervisor the owner is notified to clear the session and start
 `agents-core:execute-plan <TASK-ID>` again; under a supervisor (`AGENTS_SUPERVISOR` set) the supervisor starts the fresh session.
 Where the guard is not armed (`at run-guard arm` exited 3), keep the budget by hand: finish the

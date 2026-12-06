@@ -174,8 +174,10 @@ Continue at the first uncommitted phase. Four commands do the mechanics of steps
 ([references/briefs.md](references/briefs.md)), updates state itself, prints at most 8 lines and a digest line,
 and refuses with exit 3 and one line on stderr. `--check CMD` is the worker's: you omit it and the checks come
 from the phase's `Checks:` line. Without `agents-tasks`, do the steps by hand.
-Past the context budget (~150k tokens) do not start another phase: finish the current one and end on
-`Run: HANDOFF` ([references/context-budget.md](references/context-budget.md)).
+Past the context budget (~150k tokens; ~110k for the armed coordinator) do not start another phase: finish the
+current one and end on `Run: HANDOFF` ([references/context-budget.md](references/context-budget.md)).
+One plan per coordinator session: after closeout end the run normally and start the next plan in a fresh session
+(a compaction restarts at 70k to 88k, a fresh session at about 55k); `Run: HANDOFF` is for a reached budget only.
 
 1. **Gate.** `git status --short`. Under a supervisor, read `at sup inbox --task <TASK-ID>`: a context budget
    note means hand off instead of starting the phase, a token budget note means park.
