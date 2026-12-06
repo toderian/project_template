@@ -2,6 +2,26 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.29.0 — 2026-12-06
+
+- **A yes that names the push.** A parked push now keeps its branch and tag names. A short yes that names one of
+  them ("yes, push 1.28.0") releases it for 30 minutes, whatever the owner said in between. A bare yes still counts
+  only when no other prompt came after the park; after an unrelated prompt it releases nothing and the agent is told
+  to issue the push again. A `release.sh` push carries its tags, so the named yes covers the whole command.
+- **A grant command that runs.** The `PARKED:` message now ends with the rule command using the hook's own plugin
+  path, so it works before `at update` puts a current `at` on PATH. The printed command is a template: it names
+  this repo (`.`) and `allow`.
+- **Reply cap for subagents.** In a session with an armed run guard every subagent is held to 15 lines. An
+  over-cap reply is saved under the run directory (`_runs/<id>/replies/`), refused once, and the agent is asked for
+  status, verdict and the path. A second long reply passes with a warning, so no subagent can loop.
+- **Context budget on by default.** An armed Claude Code coordinator gets the 110k context budget on by default,
+  also when `autoCompactWindow` is set, and the guard also runs before an `Agent` dispatch. Codex keeps its
+  earlier rule.
+- **Known limits.** The `BLOCKED:` deny message still names the bare rule command. The plugin path in the
+  printed command is unquoted. A guessed word such as `do` can still be used as a tag name to make a yes count as
+  named; "go to master" counts as a named yes. The `Agent` matcher is probably dead in Codex. The live probe of
+  the context guard after `at update` has not run. Open items: `final/followups.md` of the run.
+
 ## 1.28.0 — 2026-12-06
 
 - **Git rules per repo.** The owner sets what an agent may push and merge with `! at grant rule <.|*|host/owner/name>
