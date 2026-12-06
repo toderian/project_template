@@ -314,6 +314,10 @@ agents-tasks"). Verify the final diff and commit scope before declaring closeout
 the grant precludes a required commit. Never squash early or remove run evidence before closeout consumes it;
 `agents-core:squash-workspace-commits` is optional afterwards.
 
+Before a release, commit every report written after the last commit (the release report, `final/release.md`) and
+every file under `RUN/replies/`, as `docs: record the <X.Y.Z> release`, so the clean-tree check in `release.sh` passes.
+No script writes these files.
+
 ## Limits
 
 - **One checkout per run.** A task whose `Repos` metadata spans repos is one run per repo, in the order the

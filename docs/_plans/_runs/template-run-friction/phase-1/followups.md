@@ -1,0 +1,3 @@
+- SKILL.md:318 `RUN/` is not defined in the skill; `_runs/<TASK-ID>/replies/` would be clearer at no extra lines.
+- The `abe1b051404beae68-2.md` file is not named in the plan; added to the P1 commit.
+- `git status --porcelain` empty is judged at the closeout commit, not per phase.
