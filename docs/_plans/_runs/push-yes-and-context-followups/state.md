@@ -35,3 +35,4 @@ Decision: P1 security advisories left after fix 2 go to phase-1/followups.md —
 Decision: P3 Shape ceiling read as net lines — require-subagent-status.sh is net +40 after fix 1 (re-review-1.md PASS).
 Note: P3 was implemented in a worktree at c7972c3 and ported onto f52b599.
 Note: Phase 2: implemented in worktree .claude/worktrees/p2, ported after P3 lands
+Decision: Phase 2: BLOCKED-message wording and unquoted path go to followups, review ruled them outside P2's "Done when"

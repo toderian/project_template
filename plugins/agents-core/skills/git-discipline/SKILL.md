@@ -88,6 +88,8 @@ Task progress files are part of the work. When implementing a tracked task, upda
 The owner's rules file decides what an agent may push and merge: `allow`, `ask` or `deny` per repo, action
 (`push`, `merge`) and branch or glob. Only the owner writes it: `! at grant rule <.|*|host/owner/name>
 <push|merge> <branch|glob> <allow|ask|deny>` (`rule unset ...` removes one); `at doctor` prints it.
+Before `at update` puts a current `at` on PATH, the `PARKED:` message prints the same command as
+`python3 <plugin>/lib/at.py grant rule ...`.
 Defaults: a push to `main`, `master` or `develop` asks, any other branch is allowed, a merge asks. A repo
 marked hub (`! at grant hub <path>`) allows a push on every branch. Force push is always refused. A push
 whose target the hook cannot resolve (bare `git push` after `cd`, `--all`, `--mirror`,

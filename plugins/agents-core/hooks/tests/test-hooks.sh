@@ -293,6 +293,7 @@ ok() { grep -q "exit=$2\$" <<< "$1" && { [ -z "${3:-}" ] || grep -q "$3" <<< "$1
 t() { if ok "$2" "$3" "${4:-}"; then echo "PASS: $1"; PASS_COUNT=$((PASS_COUNT + 1)); else echo "FAIL: $1: $2"; FAIL_COUNT=$((FAIL_COUNT + 1)); fi; }
 rm -f "${RSTORE}/git-rules.json"
 t "rules: default parks a push to main (exit 2, PARKED)" "$(hk 'git push origin main' s0)" 2 'PARKED: '
+t "rules: PARKED prints a rule command with the hook's own plugin path" "$(hk 'git push origin main' s0)" 2 "python3 ${GIT_HOOK%/hooks/*}/lib/at.py grant rule \\. push main allow"
 t "rules: default lets a feature branch through" "$(hk 'git push origin feat/x' s0)" 0
 put_rules '{"github.com/acme/code":{"push":{"develop":"allow","main":"deny"}}}'
 t "rules: allow passes develop with no phrase" "$(hk 'git push origin develop' s0)" 0

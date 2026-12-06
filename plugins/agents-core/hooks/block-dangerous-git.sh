@@ -296,7 +296,7 @@ require_confirmed() {
       [ -z "$AGENT_ID" ] && why=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" park "$SID" "$PUSH_KEY" "${refs[@]}")
       local hint="Write 'Needs you: push to $1' in chat, park this push, go on with work that does not need it; on the owner's plain yes, retry it once."
       [ -z "$why" ] || hint="$why: park this push, report it at the end; the parent session pushes it."
-      echo "PARKED: '$COMMAND': git rule ($PUSH_RULE) asks the owner before this push. $hint" >&2
+      echo "PARKED: '$COMMAND': git rule ($PUSH_RULE) asks the owner before this push. $hint To change the rule, the owner runs: ! python3 $(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/at.py grant rule . push $1 allow" >&2
       exit 2 ;;
   esac
   project_push_review "$PUSH_SRC" "$1"
