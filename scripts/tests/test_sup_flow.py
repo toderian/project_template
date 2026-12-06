@@ -298,7 +298,7 @@ sys.exit(at.main(sys.argv[1:]))
         self.assertEqual(description["env"]["AGENTS_SUPERVISOR"], "p")
         # Replay the installed Codex role hook while the supervisor remains idle.
         hooks = json.loads((LIB.parent / "hooks/hooks.codex.json").read_text())["hooks"]["SubagentStop"]
-        role_hook, = [h["command"] for entry in hooks if "implementer" in entry["matcher"].split("|")
+        role_hook, = [h["command"] for entry in hooks if entry["matcher"] in ("*", "implementer")
                       for h in entry["hooks"]]
         wt = Path(st.worker_for("p", task=b)["cwd"])
         report = f"docs/tasks_manager/_runs/{b}/report.md"

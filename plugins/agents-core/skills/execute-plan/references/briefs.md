@@ -4,7 +4,7 @@ A subagent inherits nothing from your session. The prompt text lives in code and
 context: `at task phase start|package|verdicts` write one prompt file per dispatch under
 `docs/tasks_manager/_runs/<TASK-ID>/phase-N/` and print its path. The prompt functions `implementer_prompt`,
 `reviewer_prompt`, `security_prompt` and `final_prompt` in `agents-core/lib/task_run.py` are the only copy of that
-text; without `agents-tasks`, write the same lines by hand from them. The report contract (`Report:` versus
+text; without `agents-tasks`, write the same lines by hand from them. Every brief asks for a reply within the reply cap (15 lines) and points at the plan, task or state file by path and heading, never pasted text. The report contract (`Report:` versus
 `Report path:`, the status block, the short reply) is defined once in `agents-core:subagent-protocol`.
 
 ## Prompt files

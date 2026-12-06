@@ -41,7 +41,7 @@ Do not commit or stage: the designated execution worker owns commits. Do not spa
 
 ## Report format
 
-When your dispatch prompt names `Report: <path>`, your reply is the full report (the stop hook saves it to that path), starting with `## Test plan` before any code (one row per behaviour in the phase checklist, the single lowest layer that proves it, the test names; a test outside the plan needs a one-line reason; fixtures listed with expected size, 500 lines or more needs a reason), then every check you ran with its result and anything the reviewer needs to verify your work, ending with this block plus a `Report: <path>` line. When it names a `Report path:` instead, write that same report to the file and keep your chat reply to at most 15 lines ending with this block. Without either, reply with the block alone:
+When your dispatch prompt names `Report: <path>`, your reply is the full report (the stop hook saves it to that path), starting with `## Test plan` before any code (one row per behaviour in the phase checklist, the single lowest layer that proves it, the test names; a test outside the plan needs a one-line reason; fixtures listed with expected size, 500 lines or more needs a reason), then every check you ran with its result and anything the reviewer needs to verify your work, ending with this block plus a `Report: <path>` line. When it names a `Report path:` instead, write that same report to the file and keep your chat reply to at most 15 lines ending with this block. Without either, reply with the block alone (reply cap: `agents-core:subagent-protocol`):
 
 ```
 ## Status: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED

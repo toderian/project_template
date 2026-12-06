@@ -29,19 +29,15 @@ STATUS_RE='^[[:space:]]*(#+[[:space:]]*)?Status:[[:space:]]*(DONE|DONE_WITH_CONC
 GUARD_DIR="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/run-guard}"
 AGENT_ID=$(printf '%s' "${INPUT}" | jq -r '.agent_id // ""' | tr -cd 'A-Za-z0-9._-')
 SAVED_DIR="${GUARD_DIR}/subagent-saved"
-if [ -n "${AGENT_ID}" ] && [ -f "${SAVED_DIR}/${AGENT_ID}" ]; then
-  rm -f "${SAVED_DIR}/${AGENT_ID}"
-  echo '{}'
-  exit 0
-fi
+# Cap: 15 lines or about 1.5k characters, defined in agents-core:subagent-protocol.
+over_cap() { [ "${#MESSAGE}" -gt 1500 ] || [ "$(printf '%s\n' "${MESSAGE}" | wc -l)" -gt 15 ]; }
+CAP_WARN='warning: reply is over the 15-line cap (agents-core:subagent-protocol); passed because it was already asked once'
 
-# armed_roots: checkouts named by `code_repo:` in the state.md files the session armed in run-guard.
-# The reply text never adds a root.
-armed_roots() {
-  local sid marker kind a b state base repo
+# armed_states: `<base>\t<state.md>` for each state file the session armed.
+armed_states() {
+  local sid kind a b state base
   sid=$(printf '%s' "${INPUT}" | jq -r '.session_id // ""' | tr -cd 'A-Za-z0-9._-')
-  marker="${GUARD_DIR}/${sid}"
-  [ -n "${sid}" ] && [ -f "${marker}" ] || return 0
+  [ -n "${sid}" ] && [ -f "${GUARD_DIR}/${sid}" ] || return 0
   while IFS=$'\t' read -r kind a b || [ -n "${kind}" ]; do
     case "${kind}" in
       task) base="${a}"; state="${a}/docs/tasks_manager/_runs/${b%$'\r'}/state.md" ;;
@@ -49,11 +45,54 @@ armed_roots() {
       *) continue ;;
     esac
     [ -f "${state}" ] || continue
+    printf '%s\t%s\n' "${base}" "${state}"
+  done < "${GUARD_DIR}/${sid}"
+}
+
+if [ -n "${AGENT_ID}" ] && [ -f "${SAVED_DIR}/${AGENT_ID}" ]; then
+  rm -f "${SAVED_DIR}/${AGENT_ID}"
+  ! over_cap || [ -z "$(armed_states)" ] || echo "${CAP_WARN}" >&2
+  echo '{}'
+  exit 0
+fi
+
+# armed_roots: checkouts named by `code_repo:` in the armed state.md files. The reply text never adds a root.
+armed_roots() {
+  local base state repo
+  while IFS=$'\t' read -r base state; do
     repo=$(head -c 1048576 "${state}" | sed -n 's/^code_repo:[[:space:]]*\([^#]*\).*/\1/p' | head -n1 | sed 's/[[:space:]]*$//; s/^"\(.*\)"$/\1/')
     case "${repo}" in "") continue ;; /*) ;; *) repo="${base}/${repo}" ;; esac
     (cd -P "${repo}" 2>/dev/null && pwd)
-  done < "${marker}"
+  done < <(armed_states)
 }
+
+# cap_check: in an armed session, any agent type over the cap has its reply saved under the last armed run
+# directory (replies/<agent-id>-<n>.md) and is refused once (exit 2); a second long reply passes with a warning.
+# Unarmed sessions and ids-less inputs (Codex) pass untouched.
+cap_check() {
+  over_cap || return 0
+  local dir out n=1
+  dir=$(armed_states | tail -n1 | cut -f2); [ -n "${dir}" ] || return 0
+  if [ "${ACTIVE}" = "true" ]; then echo "${CAP_WARN}" >&2; return 0; fi
+  [ -n "${AGENT_ID}" ] || return 0
+  dir="${dir%/*}/replies"
+  mkdir -p "${dir}" 2>/dev/null || return 0
+  while ! ( set -C; printf '%s' "${INPUT}" | jq -j '.last_assistant_message' > "${dir}/${AGENT_ID}-${n}.md" ) 2>/dev/null; do
+    n=$((n + 1)); [ "${n}" -le 99 ] || return 0
+  done
+  out="${dir}/${AGENT_ID}-${n}.md"
+  mkdir -p "${SAVED_DIR}" 2>/dev/null && : > "${SAVED_DIR}/${AGENT_ID}" 2>/dev/null || return 0
+  echo "Your reply is over the 15-line cap and is saved to ${out}; do not retype it." >&2
+  echo "Reply again with at most 15 lines: Status, Verdict, Summary, counts, then \`Saved: ${out}\` as the last line." >&2
+  exit 2
+}
+
+# The status rule is for the role cards (and an unknown type, as before); the cap is for every type.
+TYPE=$(printf '%s' "${INPUT}" | jq -r '.agent_type // ""')
+case "${TYPE#agents-core:}" in
+  implementer|execution-worker|reviewer|security-auditor|spec-validator|plan-critic|researcher|"") ;;
+  *) cap_check; echo '{}'; exit 0 ;;
+esac
 
 if printf '%s\n' "${MESSAGE}" | grep -qE "${STATUS_RE}"; then
   # Report save: the first `Report: <path>` line after the status line names where the whole reply
@@ -93,6 +132,7 @@ if printf '%s\n' "${MESSAGE}" | grep -qE "${STATUS_RE}"; then
     echo "the titles of blocking findings, then \`Saved: ${SAVED}\` as the last line. No \`Report:\` line." >&2
     exit 2
   fi
+  cap_check
   echo '{}'
   exit 0
 fi

@@ -1050,12 +1050,9 @@ check() {
   else echo "FAIL: $1 (expected '$2', got '$3')"; FAIL_COUNT=$((FAIL_COUNT + 1)); fi
 }
 
-# Claude Code matches a SubagentStop matcher of plain names against the whole agent type, and a plugin's agent
-# is `agents-core:<role>`. Each role is listed in both forms; with the bare name only, the hook never ran.
+# The SubagentStop matcher is `*`: the length cap covers every agent type; the script keeps the status rule for roles.
 for f in hooks.json hooks.codex.json; do
-  check "status: ${f} matches every role bare and plugin-prefixed" "" \
-    "$(jq -r '.hooks.SubagentStop[].matcher' "${HOOKS_DIR}/${f}" | tr '|' '\n' | sort > "${WORKDIR}/matcher.txt"
-       for a in "${HOOKS_DIR}"/../agents/*.md; do r=$(basename "${a}" .md); printf '%s\nagents-core:%s\n' "${r}" "${r}"; done | sort | comm -3 - "${WORKDIR}/matcher.txt" | tr -d '\t' | tr '\n' ' ')"
+  check "status: ${f} matches every agent type" "*" "$(jq -r '.hooks.SubagentStop[].matcher' "${HOOKS_DIR}/${f}" | tr '\n' ' ' | sed 's/ $//')"
 done
 
 # Report save: a valid `Report: <path>` after the status line gets the whole reply, byte for byte.
@@ -1169,12 +1166,48 @@ check "roots: a code_repo save is named by its absolute path" "1" \
 rm -f "${SR_CODE}/docs/_plans/_runs/z/phase-1/long.md" "${SR_GUARD}/subagent-saved/ag7" "${SR_GUARD}/subagent-saved/ag11"
 # a run dir that is a symlink out of the root's docs/ is refused
 mkdir -p "${WORKDIR}/sr-out"; ln -s "${WORKDIR}/sr-out" "${SR_CODE}/docs/_plans/_runs/esc"
-check "roots: a symlinked directory outside docs/ is not written" "exit=0:no" \
+# armed session, report refused: the cap now saves the long reply under the run dir and asks for the short form (exit 2)
+check "roots: a symlinked directory outside docs/ is not written" "exit=2:no" \
   "$(sr_hook "${SR_LONG//_runs\/x\/phase-1\//_runs/esc/}" ag12 false sr-sess):$([ -f "${WORKDIR}/sr-out/long.md" ] && echo yes || echo no)"
 # a root named only in the reply text is ignored
 sr_hook "${SR_LONG_Z}"$'\ncode_repo: '"${SR_CODE}" ag8 false other-sess >/dev/null
 check "roots: an unarmed session cannot reach the code_repo" "no" \
   "$([ -f "${SR_CODE}/docs/_plans/_runs/z/phase-1/long.md" ] && echo yes || echo no)"
+
+# Reply cap (P3): any agent type in an armed session; saved under <run dir>/replies, refused once, then passes.
+CAP_GUARD="${WORKDIR}/cap-guard"; CAP_REPO="${WORKDIR}/cap-repo"
+mkdir -p "${CAP_GUARD}" "${CAP_REPO}/docs/tasks_manager/_runs/CAP-1"
+: > "${CAP_REPO}/docs/tasks_manager/_runs/CAP-1/state.md"
+printf 'task\t%s\tCAP-1\n' "${CAP_REPO}" > "${CAP_GUARD}/cap-sess"
+CAP_LONG="$(head -c 2000 /dev/zero | tr '\0' 'a')"
+# cap_hook <agent_type> <message> <agent_id> <session_id> [stop_hook_active]: prints "exit=<code>", stderr in CAP_ERR
+cap_hook() {
+  CAP_ERR=$(jq -n --arg t "$1" --arg m "$2" --arg i "$3" --arg s "$4" --argjson a "${5:-false}" \
+    '{agent_type: $t, last_assistant_message: $m, agent_id: $i, session_id: $s, stop_hook_active: $a}' \
+    | AGENTS_RUN_GUARD_DIR="${CAP_GUARD}" "${BASH_BIN}" "${STATUS_HOOK}" 2>&1 >/dev/null; echo "exit=$?")
+  CAP_RC="${CAP_ERR##*exit=}"; CAP_ERR="${CAP_ERR%exit=*}"; echo "exit=${CAP_RC}"
+}
+cap_hook general-purpose "${CAP_LONG}" cg1 cap-sess >/dev/null
+check "cap: a long reply of an unlisted type in an armed session is refused and saved" "2:2000" \
+  "${CAP_RC}:$(wc -c < "${CAP_REPO}/docs/tasks_manager/_runs/CAP-1/replies/cg1-1.md")"
+check "cap: the refusal asks for 15 lines and a Saved: line" "1" "$(grep -c 'at most 15 lines.*Saved: .*cg1-1.md' <<<"${CAP_ERR}")"
+cap_hook general-purpose "${CAP_LONG}" cg1 cap-sess >/dev/null
+check "cap: the second long reply passes with a warning" "0:1" "${CAP_RC}:$(grep -c '^warning: reply is over' <<<"${CAP_ERR}")"
+check "cap: the marker is gone after the pass" "no" "$([ -f "${CAP_GUARD}/subagent-saved/cg1" ] && echo yes || echo no)"
+cap_hook general-purpose "$(printf 'x\n%.0s' {1..20})" cg2 cap-sess >/dev/null
+check "cap: more than 15 short lines is over the cap" "2" "${CAP_RC}"
+cap_hook general-purpose "${CAP_LONG}" cg3 cap-unarmed >/dev/null
+check "cap: an unarmed session passes untouched" "0" "${CAP_RC}"
+cap_hook general-purpose "short reply" cg4 cap-sess >/dev/null
+check "cap: a short reply passes" "0" "${CAP_RC}"
+cap_hook implementer "## Status: DONE"$'\n'"${CAP_LONG}" cg5 cap-sess >/dev/null
+check "cap: a role card reply with a status and no Report: line is capped too" "2" "${CAP_RC}"
+cap_hook implementer "${CAP_LONG}" cg6 cap-sess >/dev/null
+check "cap: the status rule still applies to role cards" "2:1" "${CAP_RC}:$(grep -c 'missing the report block' <<<"${CAP_ERR}")"
+cap_hook general-purpose "${CAP_LONG}" cg7 cap-sess true >/dev/null
+check "cap: an already-continued subagent passes with a warning" "0:1" "${CAP_RC}:$(grep -c '^warning' <<<"${CAP_ERR}")"
+cap_hook general-purpose "${CAP_LONG}" cg8 cap-unarmed true >/dev/null
+check "cap: an unarmed already-continued subagent passes silently" "0:0" "${CAP_RC}:$(grep -c . <<<"${CAP_ERR}")"
 
 # ---------------------------------------------------------------------------
 # run-guard.sh

@@ -90,7 +90,7 @@ The implementer may have finished quickly. Their report may be incomplete, inacc
 
 ## Report format
 
-You are read-only, so your reply **is** the report: put the routing block first, then the evidence, and stay under 40 lines.
+You are read-only, so your reply **is** the report: put the routing block first, then the evidence, and stay under 40 lines. The short chat reply follows the reply cap in `agents-core:subagent-protocol`.
 When your brief names `Report: <path>`, end the routing block with that `Report: <path>` line; the stop hook saves your whole reply there.
 
 ```
