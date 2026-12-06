@@ -19,15 +19,6 @@
         ]
       },
       {
-        "matcher": "Agent",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${PLUGIN_ROOT}\"/hooks/context-guard.sh pre codex"
-          }
-        ]
-      },
-      {
         "matcher": "Write|Edit|apply_patch",
         "hooks": [
           {

@@ -79,8 +79,8 @@ def render_codex_hooks(claude_hooks: dict) -> dict:
     claude_only = ('"${PLUGIN_ROOT}"/hooks/coordinator-tools.sh', '"${PLUGIN_ROOT}"/hooks/dispatch-mode.sh tool')
     for group in hooks["hooks"].get("PreToolUse", []):
         group["hooks"] = [hook for hook in group["hooks"] if hook.get("command") not in claude_only]
-    if "PreToolUse" in hooks["hooks"]:
-        hooks["hooks"]["PreToolUse"] = [group for group in hooks["hooks"]["PreToolUse"] if group["hooks"]]
+    if "PreToolUse" in hooks["hooks"]:  # Codex has no Agent tool, so that matcher never fires there
+        hooks["hooks"]["PreToolUse"] = [g for g in hooks["hooks"]["PreToolUse"] if g["hooks"] and g.get("matcher") != "Agent"]
     for group in hooks["hooks"].get("PreToolUse", []) + hooks["hooks"].get("PostToolUse", []):
         for hook in group["hooks"]:  # the 110k coordinator budget is Claude only: context-guard.sh reads the marker
             if "/hooks/context-guard.sh " in hook.get("command", ""):

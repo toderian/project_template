@@ -1,0 +1,1 @@
+- The test-codex-live.sh edit was missing from the first diff.patch; fixed by fix-1 (diff.patch and size.md regenerated).
