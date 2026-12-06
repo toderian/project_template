@@ -9,6 +9,7 @@
 # notification or teammate wrapper), outside sessions started by the supervisor or the watchdog
 # (AGENTS_NO_OWNER_INPUT, AGENTS_SUPERVISOR, AGENTS_SUP_TASK) and headless `claude -p` sessions
 # (CLAUDE_CODE_ENTRYPOINT sdk-*), for scopes of the payload cwd's repo.
+# A plain owner yes ("yes", "go ahead", ...) after a parked push or merge becomes the one-use yes of an `ask` git rule.
 # Each recorded grant is shown to the owner as a systemMessage and sent through `at notify` (title `Run GRANT: …`,
 # once per distinct set of recorded lines and session), so a forged one is seen at once. The authenticated path is
 # the owner's own `! at grant …`.

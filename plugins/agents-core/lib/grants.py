@@ -9,7 +9,8 @@ Store: ${XDG_STATE_HOME:-~/.local/state}/agents-template/grants/<repo-key>/<kind
   (`at grant hub <path>`); a PR is a marker-hub PR only when its url names that repo
 <repo-key>: <name>-<sha1 of the git common dir, 12 hex>, so every worktree of a checkout shares its grants.
 Writers: `at grant` (run by the owner as `! at grant …`; the Bash hook denies it to an agent) and
-hooks/owner-grant.sh (`python3 grants.py prompt <cwd>`, the prompt on stdin, filtered as below).
+hooks/owner-grant.sh (`python3 grants.py prompt <cwd>`, the prompt on stdin, filtered as below). The same hook also turns
+a plain owner yes into the one-use yes of an `ask` git rule (see "One-use yes" below; rules: lib/git_rules.py).
 Owner phrases (from_prompt, one per line, whole line): `allow merge <scope>`, `revoke merge <scope>`,
 `autonomy <strict|decide|full> <scope>`, `decide for <scope>` (= `autonomy decide <scope>`).
 A scope belongs to the repo of the cwd: a task is open in its docs/tasks_manager/_todos/, a pack or profile is a

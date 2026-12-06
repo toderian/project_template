@@ -84,6 +84,10 @@ class Reader(Base):
             self.assertEqual([self.verdict(i, "push", "topic") for i in (ME, None)], ["deny", "deny"])
             self.assertIn("BROKEN", git_rules.describe(ME)[0])
 
+    def test_describe_marks_a_hub_outside_the_merge_rule(self):
+        self.mark_hub(ME)
+        self.assertEqual(git_rules.describe(ME)[-1].split(": ", 1)[1], "hub: outside the merge rule")
+
     def test_unreadable_file_reads_deny(self):
         git_rules.path().parent.mkdir(parents=True)
         git_rules.path().symlink_to(self.tmp / "missing")  # dangling: broken, not "no file"

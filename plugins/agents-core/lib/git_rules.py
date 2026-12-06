@@ -89,8 +89,9 @@ def describe(identity: str | None) -> list[str]:
         return [f"git rules BROKEN, every push and merge reads deny: {err}"]
     out = [f"git rules: {path()} ({'present' if path().exists() else 'absent, defaults apply'})"]
     for action in ACTIONS:
-        out.append(f"git rules {identity or '*'} {action}: " + ", ".join(
-            f"{b}={check(identity, action, b)[0]}" for b in ("main", "master", "develop", "feature")))
+        hub = action == "merge" and identity and grants.hub_marked(identity)
+        out.append(f"git rules {identity or '*'} {action}: " + ("hub: outside the merge rule" if hub else ", ".join(
+            f"{b}={check(identity, action, b)[0]}" for b in ("main", "master", "develop", "feature"))))
     return out
 
 
@@ -98,9 +99,8 @@ def main(argv: list[str]) -> int:
     if len(argv) != 4 or argv[0] != "check":
         print("usage: git_rules.py check <identity|-> <action> <target>", file=sys.stderr)
         return 2
-    # the repo is a url or `host/owner/name`; "-" (destination unknown) reads the strictest entry; no identity (a path, a url that parses to none): strict too
+    # the repo is a url or `host/owner/name`; "-" or no identity (a path, a url that parses to none) is unresolved: strict
     identity = None if argv[1] == "-" else grants.repo_identity(argv[1])
-    # no identity (a url that parses to none) is unresolved too
     verdict, rule = check(identity, argv[2], argv[3]) if identity else strict(argv[2], argv[3])
     print(f"{verdict}\t{rule}")
     return 0

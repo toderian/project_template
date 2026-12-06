@@ -1,0 +1,15 @@
+revision: 1088062 (HEAD, base ba5e0bf; state.md has one uncommitted edit)
+
+python3 scripts/build.py --check
+build: ok   (exit 0)
+
+bash scripts/tests/run-all.sh   (exit 0; ran 180s+, moved to background by the harness)
+run-all: ok (release test: build check only)
+test-run-all-hook: ok
+unittest: Ran 10 tests OK; Ran 17 tests OK
+hook tests: 1183 PASS lines, 0 FAIL lines
+test-at: 855 passed, 0 failed
+test-codex-live: ok (Codex 0.173.0, 77 skills, 10 policies, 7 roles)
+SKIP: real release run (AT_RELEASE_TEST_FULL=0; run-all.sh sets it while the release files match HEAD)
+test-release: 17 passed, 0 failed
+run-all: ok

@@ -1,6 +1,6 @@
 # Plan: per-repo git rules, replacing the typed release phrase (1.28.0)
 
-Status: approved by the owner 2026-12-06; critique rounds 1-2 REVISE, both applied; executing next.
+Status: executed 2026-12-06 (P1 820ee85, P2 f1d1f1e, P3 336f892, P4 1088062, final fixes in the closeout commit); final review PASS after one ruling; release 1.28.0 pending the owner's go on the push.
 
 Source: the owner's direction (2026-12-06): "i don't like the thing with release push 1.27.1. i would prefer having
 in the config file where we set up and to tell for which repos in hub you can push and for which ones you cannot.
@@ -292,3 +292,8 @@ text net -20 lines; tests pruned to match.
   - Non-blocking all taken except the yes-word change (owner default kept, noted as the owner's to change).
   - Critique allowance exhausted after round 2; the findings were applied without a third critique (coordinator
     decision), per agents-core:planning-workflow step 5.
+
+## Execution notes
+
+- Unresolved push destinations take the strictest rule of the whole file (changed from "`*` only" on a P3 security finding).
+- `at pr merge --no-ask` added for subagents.

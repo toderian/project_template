@@ -1109,7 +1109,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         return doctor_task_usage(repo, args.usage)
     findings = _repo_doctor_findings(repo)
     import git_rules, grants
-    ident = grants.repo_identity(grants._git(repo, "remote", "get-url", "origin") or "")
+    ident = grants.repo_identity(grants._git(repo, "remote", "get-url", "--push", "origin") or "")
     broken = git_rules.load()[0] is None
     findings += [("ERROR" if broken else "OK", line) for line in git_rules.describe(ident)]
     stale = installed_behind(Path.home())

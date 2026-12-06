@@ -416,6 +416,15 @@ put_rules '{}'; git -C "${RR}" remote set-url origin https://x-access-token:ghp_
 FLOW=$(in_claude 'hk "git push origin main" s9 >/dev/null; cat "${RSTORE}"/git-rules/pending/s9.json; ownerp s9 yes; cat "${RSTORE}"/git-rules/yes/s9.json')
 assert_eq "$(grep -c 'ghp_SECRET' <<< "${FLOW}")" "0" "rules: a token in the remote url reaches no pending file, no yes file and no owner message"
 assert_eq "$(grep -c 'push|https://github.com/acme/code.git|main' <<< "${FLOW}")" "2" "rules: ... the key holds the url without its userinfo"
+# the exact line `scripts/release.sh <X.Y.Z> --push` prints: the tag refspec needs no rule of its own
+REL='git push --atomic origin refs/heads/master:refs/heads/master refs/tags/v9.8.7:refs/tags/v9.8.7'; export REL
+git -C "${RR}" remote set-url origin https://github.com/acme/code.git; rm -rf "${RSTORE}/git-rules"; put_rules '{}'
+t "release line: parked on master under the default rules" "$(hk "${REL}" s20)" 2 'PARKED: '
+t "release line: a one-use yes lets it through" "$(in_claude 'hk "$REL" s21 >/dev/null; ownerp s21 yes >/dev/null; hk "$REL" s21')" 0
+put_rules '{"github.com/acme/code":{"push":{"master":"allow"}}}'
+t "release line: an allow rule for master passes it" "$(hk "${REL}" s22)" 0
+put_rules '{"github.com/acme/code":{"push":{"master":"deny"}}}'
+t "release line: a deny rule blocks it" "$(hk "${REL}" s23)" 2 'BLOCKED: '
 unset XDG_STATE_HOME GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM
 for f in 'import git_rules' 'from git_rules import check' 'import grants, git_rules' 'git_rules.grants.set_rule("*","push","*","allow")' 'open(git_rules.path(),"w")' \
   'grants.set_rule(1)' 'import at; at.cmd_grant(1)'; do
