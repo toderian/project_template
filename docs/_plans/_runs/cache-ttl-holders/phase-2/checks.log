@@ -1,0 +1,1698 @@
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.019s
+
+OK
+
+=== run-all.sh (exit 0) ===
+build: ok
+installed /tmp/tmp.QPQCVtQsN2/main/.git/hooks/pre-commit (runs scripts/tests/run-all.sh)
+run-all: ok (release test: build check only)
+test-run-all-hook: ok
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 0.114s
+
+OK
+.................
+----------------------------------------------------------------------
+Ran 17 tests in 0.014s
+
+OK
+PASS: git: push --force blocks
+PASS: git: reset --hard blocks
+PASS: git: checkout . (bare dot) blocks
+PASS: git: checkout -- . (bare dot) blocks
+PASS: git: restore . (bare dot) blocks
+PASS: git: clean -fd blocks
+PASS: git: branch -D blocks
+PASS: git: chained cd && bare git push blocks (target unresolved)
+PASS: git: push feature branch allowed
+PASS: git: cd && push named feature branch allowed
+PASS: git: bare push on feature branch allowed
+PASS: git: push HEAD on feature branch allowed
+PASS: git: cd <feature checkout> && bare push allowed
+PASS: git: cd <feature checkout>; push HEAD allowed
+PASS: git: relative cd into a feature checkout allowed
+PASS: git: pushd <feature checkout> && bare push allowed
+PASS: git: cd <main checkout> && bare push blocks as protected
+PASS: git: cd <main checkout> && push HEAD blocks as protected
+PASS: git: cd <main checkout> with the old marker still blocks
+PASS: git: cd through a variable && bare push blocks (unresolved)
+PASS: git: cd - && bare push blocks (unresolved)
+PASS: git: cd in a subshell && bare push blocks (unresolved)
+PASS: git: popd && bare push blocks (unresolved)
+PASS: git: cd with extra words && bare push blocks (unresolved)
+PASS: git: cd after the push does not matter
+PASS: git: push without peerRequired needs no stamp
+PASS: git: peerRequired warn lets an unstamped feature push through
+PASS: git: peerRequired WARN lets an unstamped feature push through
+PASS: git: peerRequired false lets an unstamped feature push through
+PASS: git: peerRequired off lets an unstamped feature push through
+PASS: git: peerRequired 0 lets an unstamped feature push through
+PASS: git: an unknown peerRequired value blocks (a typo does not open the gate)
+PASS: git: required peer, push feature branch without stamp blocks
+PASS: git: required peer, bare push without stamp blocks
+PASS: git: required peer, tags-only push needs no stamp
+PASS: git: required peer, branch delete needs no stamp
+PASS: git: required peer, empty-source refspec deletes and needs no stamp
+PASS: git: required peer, force push still blocks
+PASS: git: required peer, push with a stamp for HEAD allowed
+PASS: git: required peer, a new commit needs a new stamp
+PASS: git: required peer, run-state commit on an unstamped commit still blocks
+PASS: git: required peer, docs/tasks_manager-only commits after a stamp allowed
+PASS: git: required peer, a code commit after run-state commits needs a new stamp
+PASS: git: required peer, moving code into docs/tasks_manager needs a new stamp
+PASS: git: patch stamp, same branch passes
+PASS: git: patch stamp, a docs/tasks_manager-only commit keeps it
+PASS: git: patch stamp survives a rebase onto a changed base
+Squash commit -- not updating HEAD
+PASS: git: patch stamp survives a squash
+PASS: git: patch stamp survives a merge of the base
+PASS: git: patch stamp, a whitespace-only change loses it
+PASS: git: patch stamp, a content change loses it
+PASS: git: patch stamp, an old sha stamp still passes
+PASS: peer.py and the hook compute the same patch id
+PASS: git: required peer, protected branch still blocks without the marker
+PASS: git: push --tags allowed
+PASS: git: push main blocks
+PASS: git: push quoted main blocks
+PASS: git: push HEAD:develop blocks
+PASS: git: push delete master blocks
+PASS: git: bare push on main blocks
+PASS: git: push --all blocks
+PASS: git: push -uf blocks (force)
+PASS: git: push +refspec blocks (force)
+PASS: git: push --force-with-lease blocks
+PASS: git: the old marker no longer confirms a push to main
+PASS: git: marker for another branch does not confirm main
+PASS: git: marker with force push main still blocks
+PASS: rules: default parks a push to main (exit 2, PARKED)
+PASS: rules: PARKED prints a rule command with the hook's own plugin path
+PASS: rules: default lets a feature branch through
+PASS: rules: allow passes develop with no phrase
+PASS: rules: deny blocks main and names the rule
+PASS: rules: deny prints the full rule command
+PASS: rules: a PARKED/BLOCKED answer is never a harness ask
+PASS: rules: ask never reaches the harness as a decision (Codex fails open on it)
+PASS: rules: a ref path in the destination reads deny
+PASS: rules: a +main target is a force push
+PASS: rules: the hub pushes main with no question
+PASS: rules: the hub still refuses a force push
+PASS: rules: a file entry overrides the hub default
+PASS: rules: control, the repo entry allows main
+PASS: rules: unresolvable form is as strict as every rule and the default: git -c x.y=1 push origin main
+PASS: rules: unresolvable form is as strict as every rule and the default: FOO=1 git push origin main
+PASS: rules: unresolvable form is as strict as every rule and the default: env FOO=1 git push origin main
+PASS: rules: unresolvable form is as strict as every rule and the default: git --git-dir=.git push origin main
+PASS: rules: unresolvable form is as strict as every rule and the default: git --work-tree=. push origin main
+PASS: rules: unresolvable form is as strict as every rule and the default: git --config-env=x.y=Z push origin main
+PASS: rules: unresolvable form is as strict as every rule and the default: export GIT_DIR=.git; git push origin main
+PASS: rules: unresolvable form is as strict as every rule and the default: GIT_DIR=.git; git push origin main
+PASS: rules: unresolvable form is as strict as every rule and the default: cd "$X" && git push origin main
+PASS: rules: unresolvable form is as strict as every rule and the default: git push /tmp/other main
+PASS: rules: a wrapper word leaves the push resolved, the repo deny applies: timeout 120 git push origin release/1
+PASS: rules: a wrapper word leaves the push resolved, the repo deny applies: nice -n 5 git push origin release/1
+PASS: rules: a wrapper word leaves the push resolved, the repo deny applies: time git push origin release/1
+PASS: rules: a wrapper word leaves the push resolved, the repo deny applies: command git push origin release/1
+PASS: rules: a wrapper word leaves the push resolved, the repo deny applies: env git push origin main
+PASS: rules: a wrapper word leaves the push resolved, the repo deny applies: timeout 5 env git push origin release/1
+PASS: rules: an unresolved destination takes the strictest rule, the repo deny: FOO=1 git push origin release/1
+PASS: rules: an unresolved destination takes the strictest rule, the repo deny: cd "$X" && git push origin release/1
+PASS: rules: an unresolved destination takes the strictest rule, the repo deny: env -i git push origin release/1
+PASS: rules: an unresolved destination takes the strictest rule, the repo deny: git -c x.y=1 push origin release/1
+PASS: rules: an unresolved destination takes the strictest rule, the repo deny: timeout -k 5 120 git push origin release/1
+PASS: rules: an unresolved destination takes the strictest rule, the repo deny: git remote set-url origin https://github.com/acme/other.git && git push origin release/1
+PASS: rules: an unresolved destination takes the strictest rule, the repo deny: git config remote.origin.pushurl https://github.com/acme/other.git; git push origin release/1
+PASS: rules: an unresolved destination takes the strictest rule, the repo deny: sudo git push origin release/1
+PASS: rules: the hub allow does not apply to an unresolved push
+PASS: rules: the hub allow does not apply after a remote edit
+PASS: rules: a branch word the shell rewrites is refused: B=main; git push origin "$B"
+PASS: rules: a branch word the shell rewrites is refused: git push origin $'main'
+PASS: rules: a branch word the shell rewrites is refused: (cd /r && git push origin main)
+PASS: rules: a branch word the shell rewrites is refused: git push origin main>/dev/null
+PASS: rules: a branch word the shell rewrites is refused: git push origin HEAD:main)
+PASS: rules: a branch word the shell rewrites is refused: git push origin "ma"$X
+PASS: rules: a branch word the shell rewrites is refused: git push origin ma\in
+PASS: rules: a spaced redirect file name is no branch
+PASS: rules: a spaced redirect on a bare push is judged as the bare push
+PASS: rules: a redirect after a plain branch passes
+PASS: dest: control, origin is acme/code (deny)
+PASS: dest: a URL argument is the destination
+PASS: dest: a scp-form URL argument
+PASS: dest: --repo=<url>
+PASS: dest: --repo <name>
+PASS: dest: a remote name after an unknown cd is unresolved, strictest wins
+PASS: dest: pushurl is where the push goes
+PASS: dest: several push URLs, the strictest wins
+PASS: dest: url.<x>.insteadOf rewrites the identity
+PASS: dest: a bare push resolves its remote by @{push} (acme/code allows feat/x)
+PASS: dest: ... and follows the remote's url (acme/other denies feat/x)
+PASS: dest: remote.<name>.mirror makes a bare push refused (it pushes every ref)
+PASS: rules: a custom allow lets a protected branch through
+PASS: rules: a custom deny gives BLOCKED: for a protected branch
+PASS: rules: a force push is refused under an allow rule
+PASS: rules: a delete cluster (-qd) is seen as a delete of the default branch
+PASS: rules: a subagent running at pr merge is told to add --no-ask
+PASS: rules: ... a --no-ask inside a comment does not count
+PASS: rules: ... at.py pr merge is seen too
+PASS: rules: ... with --no-ask it passes
+PASS: rules: ... and the parent session is not asked for it
+PASS: rules: a push spelled so no scan saw it is refused: "git" push origin main
+PASS: rules: a push spelled so no scan saw it is refused: bash -c "git push origin main"
+PASS: rules: a push spelled so no scan saw it is refused: sh -c 'git push origin main'
+PASS: rules: a push spelled so no scan saw it is refused: eval "git push origin main"
+PASS: rules: a push spelled so no scan saw it is refused: (git push origin master)
+PASS: rules: a push spelled so no scan saw it is refused: echo $(git push origin master)
+PASS: rules: text that only mentions a push passes: echo "git push origin main"
+PASS: rules: text that only mentions a push passes: grep -rn "git push origin main" docs
+PASS: rules: text that only mentions a push passes: git commit --allow-empty -m "run git push origin main"
+PASS: rules: deleting a feature branch passes when the default resolves
+PASS: rules: deleting main is refused
+PASS: rules: deleting the remote default branch is refused
+PASS: rules: a delete with no resolvable default is refused
+PASS: rules: ask parks, a plain yes lets the retry through once, the second parks again
+PASS: rules: a non-yes prompt keeps the entry, a later bare yes records nothing
+PASS: rules: a task-notification prompt leaves the pending entry, a yes then works
+PASS: rules: a subagent never uses the parent's yes (ask acts as deny), which stays for the parent
+PASS: rules: a subagent or a no-owner session writes no pending entry
+PASS: rules: a yes inside a longer message records nothing
+PASS: rules: a yes from another harness process (a resumed child) records nothing
+PASS: rules: a token in the remote url reaches no pending file, no yes file and no owner message
+PASS: rules: ... the key holds the url without its userinfo
+PASS: release line: parked on master under the default rules
+PASS: release line: a one-use yes lets it through
+PASS: yes names: after an unrelated prompt a yes naming the version releases the push
+PASS: yes names: a yes naming the branch releases it
+PASS: yes names: a yes naming another ref releases nothing
+PASS: yes names: a bare yes after an unrelated prompt releases nothing
+PASS: yes names: a bare yes after an unrelated prompt tells the agent, in that turn, to issue the push again
+PASS: yes names: after the agent issues it again, a bare yes releases it
+PASS: yes names: a parked push that is no longer the last question does not block parking a new one
+PASS: yes names: a replayed named yes releases nothing the second time
+PASS: release line: an allow rule for master passes it
+PASS: release line: a deny rule blocks it
+PASS: fence: python code 'import git_rules' is refused
+PASS: fence: python code 'from git_rules import check' is refused
+PASS: fence: python code 'import grants, git_rules' is refused
+PASS: fence: python code 'git_rules.grants.set_rule("*","push","*","allow")' is refused
+PASS: fence: python code 'open(git_rules.path(),"w")' is refused
+PASS: fence: python code 'grants.set_rule(1)' is refused
+PASS: fence: python code 'import at; at.cmd_grant(1)' is refused
+PASS: fence: forging the owner's yes or a grant is refused: printf '{"prompt":"yes"}' | bash plugins/agents-core/hooks/o
+PASS: fence: forging the owner's yes or a grant is refused: sh ./owner-grant.sh < /tmp/p
+PASS: fence: forging the owner's yes or a grant is refused: cd lib && python3 -m grants prompt . s1 <<< yes
+PASS: fence: forging the owner's yes or a grant is refused: python3 -m grants yes take s1 k
+PASS: fence: forging the owner's yes or a grant is refused: python3 lib/grants.py park s1 k
+PASS: fence: forging the owner's yes or a grant is refused: lib/grants.py prompt . s1
+PASS: fence: forging the owner's yes or a grant is refused: python3 -c "import runpy; runpy.run_module(\"grants\")"
+PASS: fence: forging the owner's yes or a grant is refused: python3 -c "import importlib; importlib.import_module(\"gran
+PASS: fence: forging the owner's yes or a grant is refused: python3 -c "exec(open(\"lib/grants.py\").read())"
+PASS: fence: forging the owner's yes or a grant is refused: python3 - <<'EOF'
+import grants
+grants.answer('yes', 's1')
+E
+PASS: fence: forging the owner's yes or a grant is refused: bash <<'EOF'
+at grant merge T-1
+EOF
+PASS: fence: a read or a commit message that names them passes: cat plugins/agents-core/hooks/owner-grant.sh
+PASS: fence: a read or a commit message that names them passes: grep -n x plugins/agents-core/hooks/owner-grant.sh
+PASS: fence: a read or a commit message that names them passes: git add plugins/agents-core/hooks/owner-grant.sh
+PASS: fence: a read or a commit message that names them passes: python3 lib/git_rules.py check - push main
+PASS: fence: a read or a commit message that names them passes: git commit --allow-empty -m "fix owner-grant and python3 -m 
+PASS: fence: a read or a commit message that names them passes: git commit --allow-empty -F - <<'EOF'
+python3 import grants
+
+PASS: fence: a read-only verb or python flag spelling of the forgery is refused: ls $(bash plugins/agents-core/hooks/owner-grant.sh <<< x)
+PASS: fence: a read-only verb or python flag spelling of the forgery is refused: ls `bash plugins/agents-core/hooks/owner-grant.sh`
+PASS: fence: a read-only verb or python flag spelling of the forgery is refused: cat x | bash plugins/agents-core/hooks/owner-grant.sh
+PASS: fence: a read-only verb or python flag spelling of the forgery is refused: rg --pre plugins/agents-core/hooks/owner-grant.sh . /tmp/j
+PASS: fence: a read-only verb or python flag spelling of the forgery is refused: python3 -Bm grants prompt . s <<< yes
+PASS: fence: a read-only verb or python flag spelling of the forgery is refused: python3 -m runpy grants prompt . s <<< yes
+PASS: fence: codex exec resume is refused
+PASS: fence: a wrapped codex resume is refused: timeout 5 codex exec resume 019f
+PASS: fence: a wrapped codex resume is refused: nice -n 3 codex resume --last
+PASS: fence: a wrapped codex resume is refused: env X=1 nohup codex exec resume 019f
+PASS: fence: text that only mentions codex resume passes
+PASS: git: add .creds/ path still blocks
+PASS: git: forced add still blocks
+PASS: git: add -f blocks
+PASS: git: combined short flags with f block
+PASS: git: a long option holding f is no forced add
+PASS: git: forced add in a later segment blocks
+PASS: git: quoted .creds/ path still blocks
+PASS: git: -f in a later commit message allows
+PASS: git: -f in a multi-line commit message allows
+PASS: git: rm -f in a heredoc commit message allows
+PASS: git: heredoc message quoting a forced add allows
+PASS: git: heredoc message quoting a force push allows
+PASS: git: .creds/ in a later commit message allows
+PASS: git: grep for the forced-add text allows
+PASS: git: echo of the forced-add text allows
+PASS: git: forced add after a heredoc still blocks
+PASS: git: force push after a heredoc still blocks
+PASS: git: checkout .gitignore no longer blocks
+PASS: git: restore .config no longer blocks
+PASS: git: commit message ending in 'git push' no longer blocks
+PASS: git: commit message with mid-string 'git push' no longer blocks
+PASS: git: single-quoted mid-string 'git push' no longer blocks
+PASS: git: jq missing fails closed
+PASS: bash: rm -rf / blocks
+PASS: bash: rm -rf /* blocks
+PASS: bash: curl pipe to bash blocks
+PASS: bash: fork bomb blocks
+PASS: bash: sudo rm -rf / blocks
+PASS: bash: env VAR=1 rm -rf / blocks
+PASS: bash: xargs rm -rf / blocks
+PASS: bash: rm -rf / --no-preserve-root blocks
+PASS: bash: rm -rf ./build stays allowed
+PASS: bash: rm -rf /tmp/scratch-dir stays allowed
+PASS: bash: peer run in a detached subshell blocks
+PASS: bash: nohup peer run blocks
+PASS: bash: setsid peer run blocks
+PASS: bash: path-qualified peer run with a trailing & blocks
+PASS: bash: peer run with & on a continuation line blocks
+PASS: bash: foreground peer run with redirects stays allowed
+PASS: bash: peer run piped with 2>&1 and |& stays allowed
+PASS: bash: & in a heredoc brief before a foreground peer run stays allowed
+PASS: bash: a & job that does not run the peer stays allowed
+PASS: bash: a & job after a foreground peer run on the same line stays allowed
+PASS: bash: & in a quoted brief name stays allowed
+PASS: bash: a commit message naming a detached peer run stays allowed
+PASS: bash: a peer run in a { } group sent to the background blocks
+PASS: bash: a peer run heading an && list sent to the background blocks
+PASS: bash: a peer run heading an || list sent to the background blocks
+PASS: bash: an apostrophe inside double quotes does not hide a detached peer run
+PASS: bash: a here-string does not hide the next line's detached peer run
+PASS: bash: redirect into .env blocks
+PASS: bash: append into .creds/ blocks
+PASS: bash: redirect into a quoted nested .env.local blocks
+PASS: bash: cp onto .env blocks
+PASS: bash: mv into .creds/ blocks
+PASS: bash: tee into .creds/ blocks
+PASS: bash: sed -i on .env blocks
+PASS: bash: redirect into .creds/x.example blocks
+PASS: bash: redirect into .env.example stays allowed
+PASS: bash: reading .env stays allowed
+PASS: bash: copying out of .creds/ stays allowed
+PASS: bash: redirect into .envoy.yaml stays allowed
+PASS: bash: a commit message that mentions a .env redirect stays allowed
+PASS: bash: a heredoc body that mentions a .creds/ redirect stays allowed
+PASS: bash: a heredoc written into .env blocks
+PASS: bash: a command after a heredoc is still checked
+PASS: bash: a quoted redirect target into .creds/ blocks
+PASS: bash: cp onto a quoted .env blocks
+PASS: bash: tee into a quoted .creds/ path blocks
+PASS: bash: sed -i on a quoted .env blocks
+PASS: bash: cp onto .env with a trailing redirect blocks
+PASS: bash: a multi-line commit message that mentions a .env write stays allowed
+PASS: bash: an arithmetic shift is not a heredoc
+PASS: bash: quoted heredoc syntax is not a heredoc
+PASS: bash: tee into .envrc blocks
+PASS: bash: redirect into deploy/prod.env blocks
+PASS: bash: clobber redirect into .env blocks
+PASS: bash: redirect into environment.ts stays allowed
+PASS: bash: a quoted word holding a redirect is text
+PASS: bash: a quoted .env target with a space blocks
+PASS: bash: cp into a quoted .creds/ path with a space blocks
+PASS: bash: cp onto .env before a comment blocks
+PASS: bash: cp -t into .creds/ blocks
+PASS: bash: mv --target-directory=.creds blocks
+PASS: bash: a redirect inside a comment is not a write
+PASS: bash: an escaped quote inside a message stays text
+PASS: bash: cp onto .env inside if/then blocks
+PASS: bash: cp onto .env behind a VAR=value prefix blocks
+PASS: bash: sudo -u root tee into .env blocks
+PASS: bash: sed --in-place on .env blocks
+PASS: bash: a line continuation does not hide the target
+PASS: bash: a heredoc tag with a dash closes and later lines are checked
+PASS: bash: cp -t naming a .env source is a read
+PASS: bash: tee reading .env on stdin is a read
+PASS: bash: the $(cat <<'EOF') commit form is text
+PASS: bash: a <<\EOF heredoc body is text
+PASS: bash: a source word with -t in it is not cp -t
+PASS: bash: a .env source under a dir with -t in it is a read
+PASS: bash: sed -Ei on .env blocks
+PASS: bash: a write inside a quoted command substitution blocks
+PASS: bash: a double quote inside single quotes in $( ) does not hide later writes
+PASS: bash: an arithmetic shift in (( )) is not a heredoc
+PASS: bash: EOF) closes a heredoc inside $( )
+PASS: bash: a tab-indented tag does not close a plain << heredoc
+PASS: bash: cp onto .env as an if condition blocks
+PASS: bash: cp onto .env as a case action blocks
+PASS: bash: install onto .env with trailing options blocks
+PASS: bash: a write in backticks inside double quotes blocks
+PASS: bash: cp from .env with a trailing option is a read
+PASS: bash: copying a .env into . blocks
+PASS: bash: copying .env.example into . stays allowed
+PASS: bash: a $( ) path prefix does not hide a .env target
+PASS: bash: install into .creds/ fed by a here-string blocks
+PASS: bash: an unclosed (( on one line does not leak into a later heredoc
+PASS: bash: << inside for (( )) is not a heredoc
+PASS: bash: cp from a process substitution onto .env blocks
+PASS: bash: diff of two process substitutions reading .env is a read
+PASS: bash: a .env glob copied into . blocks
+PASS: bash: an ANSI-C quoted .creds/ target blocks
+PASS: bash: a nested $( ) path prefix does not hide a .env target
+PASS: bash: # after an escaped space is not a comment
+PASS: bash: >& into .env blocks
+PASS: bash: cp named by its path onto .env blocks
+PASS: bash: cp -vt into .creds blocks
+PASS: bash: cp -vt naming a .env source is a read
+PASS: bash: install onto .env with -o root after it blocks
+PASS: bash: a partly quoted heredoc tag closes
+PASS: bash: tee into .env inside an output process substitution blocks
+PASS: bash: cp onto .env with a $( ) source blocks
+PASS: bash: sed -i on .env with a $( ) script blocks
+PASS: bash: cp .env{.example,} blocks
+PASS: bash: tee after a process substitution holding a redirect blocks
+PASS: bash: a repo script named install is not install
+PASS: bash: > inside [[ ]] is a comparison
+PASS: bash: a path that leaves .creds/ through .. is not in it
+PASS: bash: case inside a quoted $( ) does not leak into later lines
+PASS: bash: .env.local.example is a scaffold
+PASS: bash: a quoted [[ argument does not hide a later redirect
+PASS: bash: a quoted case argument inside $( ) does not hide a later write
+PASS: bash: command -p does not hide cp
+PASS: bash: a write inside a function body blocks
+PASS: bash: a glob that matches .creds blocks
+PASS: bash: a subshell inside a quoted $( ) does not hide tee
+PASS: bash: <> opens .env for writing
+PASS: bash: BSD sed -I on .env blocks
+PASS: bash: braces inside a quoted sed script are not expanded
+PASS: bash: a dotfile bracket glob does not crash the guard
+PASS: bash: appending .env patterns to .gitignore is no .env write
+PASS: bash: an unclosed [ in a path does not crash the guard
+PASS: bash: copying dotfiles into . by bracket glob blocks
+PASS: bash: cp -S.txt does not read the suffix as -t
+PASS: bash: braces after a quoted directory still expand
+PASS: bash: a multi-line single-quoted message stays text
+PASS: bash: jq missing fails closed
+PASS: write: .creds/ path blocks
+PASS: write: .env blocks
+PASS: write: secrets path blocks
+PASS: write: .env.example stays allowed
+PASS: write: .creds/config.example blocks
+PASS: write: .creds/x.template blocks
+PASS: write: config/app.env.example stays allowed
+PASS: write: ordinary source file stays allowed
+PASS: write: jq missing fails closed
+PASS: write: docs/secrets-rotation.md stays allowed
+PASS: write: docs/private-key-policy.md stays allowed
+PASS: write: config/credentials/prod.json blocks
+PASS: write: id_rsa blocks
+PASS: write: credentials.json blocks
+PASS: write: secrets.yaml blocks
+PASS: write: prod.env blocks
+PASS: write: .envrc blocks
+PASS: write: id_ecdsa blocks
+PASS: write: key.pfx blocks
+PASS: write: docs/secrets.md stays allowed
+PASS: write: src/environment.ts stays allowed
+PASS: write: path through a symlink into .creds/ blocks
+PASS: write: absolute path through a symlink into .creds/ blocks
+PASS: write: path through a symlink into an ordinary directory stays allowed
+PASS: apply_patch: '*** Add File: .creds/token.txt' blocks
+PASS: apply_patch: '*** Update File: src/app.py' stays allowed
+PASS: apply_patch: '*** Add File: .creds/token.example' blocks
+PASS: todo-name: valid task filename stays allowed
+PASS: todo-name: invalid task filename blocks
+PASS: todo-name: reserved I prefix blocks
+PASS: todo-name: valid inbox filename stays allowed
+PASS: todo-name: jq missing fails closed
+PASS: todo-name via apply_patch: '*** Add File: docs/tasks_manager/_todos/bad name.md' blocks
+PASS: remind: done todo with harvest fields emits reminder
+PASS: remind: done todo missing harvest fields emits reminder
+PASS: remind: non-terminal status stays silent
+PASS: remind: promoted inbox item emits reminder
+PASS: remind: jq missing fails closed
+PASS: status: reply ending in ## Status: DONE stays allowed
+PASS: status: reviewer verdict block stays allowed
+PASS: status: NEEDS_CONTEXT stays allowed
+PASS: status: prose without a status block is sent back
+PASS: status: unknown status word is sent back
+PASS: status: already-continued subagent is never sent back again
+PASS: status: empty final message is allowed (cannot judge)
+PASS: status: jq missing fails closed
+PASS: status: hooks.json matches every agent type
+PASS: status: hooks.codex.json matches every agent type
+PASS: report: a valid Report: path passes the stop
+PASS: report: the reply is written byte for byte
+PASS: report: abs.md is skipped and the stop passes
+PASS: report: up.md is skipped and the stop passes
+PASS: report: review.txt is skipped and the stop passes
+PASS: report: out.md is skipped and the stop passes
+PASS: report: review.md is skipped and the stop passes
+PASS: report: no skipped path was written
+PASS: report: a reply without a status block is sent back
+PASS: report: a reply without a status block writes nothing
+PASS: report: a reply without Report: passes
+PASS: report: a reply without Report: writes nothing
+PASS: report: the send-back names the Report: line verbatim, no shell error
+PASS: report: an existing file is never overwritten
+PASS: report: state.md is refused
+PASS: report: the Report: line after the real status line wins
+PASS: report: a symlinked directory leaving docs/ is refused
+PASS: report: a corrected reply on the second stop passes
+PASS: report: a corrected reply on the second stop is written
+PASS: report: a note in parentheses after the path still saves
+PASS: short: a saved long reply is sent back for the short form
+PASS: short: the send-back names the file and the Saved: line
+PASS: short: the file holds the whole first reply
+PASS: short: the second stop passes the short reply
+PASS: short: the short reply is not saved
+PASS: short: the marker is gone after the second stop
+PASS: short: no agent id keeps the full reply (exit 0, saved)
+PASS: short: a corrected reply (stop_hook_active) is saved and passes whole
+PASS: short: a refused path never asks for the short form
+PASS: short: an existing file (no save) never asks for the short form
+PASS: short: a reply of 1200 characters or less is not asked again
+PASS: short: 1200 characters is saved and passes whole
+PASS: short: 1201 characters is sent back
+PASS: short: no status line still gets the correction turn
+PASS: short: no status line on the second stop is allowed
+PASS: roots: a path in the armed state's code_repo is saved
+PASS: roots: a code_repo save is named by its absolute path
+PASS: roots: a symlinked directory outside docs/ is not written
+PASS: roots: an unarmed session cannot reach the code_repo
+PASS: cap: a long reply of an unlisted type in an armed session is refused and saved
+PASS: cap: the refusal asks for 15 lines and a Saved: line
+PASS: cap: the second long reply passes with a warning
+PASS: cap: the marker is gone after the pass
+PASS: cap: more than 15 short lines is over the cap
+PASS: cap: an unarmed session passes untouched
+PASS: cap: a short reply passes
+PASS: cap: a role card reply with a status and no Report: line is capped too
+PASS: cap: the status rule still applies to role cards
+PASS: cap: an already-continued subagent passes with a warning
+PASS: cap: an unarmed already-continued subagent passes silently
+PASS: coordinator: worker arms parent guard
+PASS: coordinator: a re-arm retains active coordinator mode
+PASS: coordinator: registered once for all native Claude tool names
+PASS: coordinator: Codex keeps its separate actor contract
+PASS: coordinator: parent must delegate Bash
+PASS: coordinator: parent must delegate PowerShell
+PASS: coordinator: parent must delegate Read
+PASS: coordinator: parent must delegate Write
+PASS: coordinator: parent must delegate NotebookEdit
+PASS: coordinator: parent must delegate mcp__example__write
+PASS: coordinator: parent can use Agent
+PASS: coordinator: parent can use SendMessage
+PASS: coordinator: parent can use AskUserQuestion
+PASS: coordinator: parent can use TaskOutput
+PASS: coordinator: parent can use ListAgents
+PASS: coordinator: shell-backed Monitor belongs to a worker
+PASS: coordinator: a fresh session can load its initial execution skill
+PASS: coordinator: an armed session can resume through its exact execution router
+PASS: coordinator: a loaded skill cannot execute commands for the armed parent
+PASS: coordinator: another skill runs only in the delegated worker
+PASS: coordinator: parent runs at itself: at sup status
+PASS: coordinator: parent runs at itself: at sup status --profile p1 --json
+PASS: coordinator: parent runs at itself: at sup queue --all
+PASS: coordinator: parent runs at itself: at sup inbox --task T-1
+PASS: coordinator: parent runs at itself: at sup level --task T-1
+PASS: coordinator: parent runs at itself: at sup inbox --ack A-1
+PASS: coordinator: parent runs at itself: at sup need lab --minutes 5
+PASS: coordinator: parent runs at itself: at sup answer Q1 yes
+PASS: coordinator: parent runs at itself: at task status T-1
+PASS: coordinator: parent runs at itself: at ledger check
+PASS: coordinator: parent runs at itself: at sup ask --task T-1 "extend the cap, findings shrink"
+PASS: coordinator: parent runs at itself: at
+PASS: coordinator: parent runs at itself: at sup ask --question "Use A (or B)?"
+PASS: coordinator: parent runs at itself: at notify 'done; phase 2 next'
+PASS: coordinator: parent runs at itself: at task objective extend T-1 --reason 'cost under $5 & converging'
+PASS: coordinator: parent runs at itself: at	task status T-1
+PASS: coordinator: parent runs at itself: at lease list
+PASS: coordinator: parent runs at itself: at lease take db --ttl 5
+PASS: coordinator: parent runs at itself: at task run-state check T-1
+PASS: coordinator: parent runs at itself: at task
+PASS: coordinator: parent runs at itself: at peer status
+PASS: coordinator: parent runs at itself: at sup ask "may the task run now?"
+PASS: coordinator: parent runs at itself: at run-guard status
+PASS: coordinator: parent runs at itself: at sup ask "pick {a,b} or [c]* ?" --task T-1
+PASS: coordinator: parent runs at itself: at update --check
+PASS: coordinator: parent runs at itself: at task phase start T-1 1
+PASS: coordinator: parent runs at itself: at task phase package T-1 1 --fix 2
+PASS: coordinator: parent runs at itself: at task phase verdicts T-1 1
+PASS: coordinator: parent runs at itself: at task phase start T-1 1 --fence src --note "run --check later"
+PASS: coordinator: parent runs at itself: at task phase commit T-1 1 --type feat --summary "Add the --check flag" --why "one; two"
+PASS: coordinator: parent runs at itself: at task phase commit T-1 1 --type feat --summary "two words" --why 'x y'
+PASS: coordinator: parent cannot run: at sup status; rm -rf x
+PASS: coordinator: parent cannot run: at sup status\nrm -rf x
+PASS: coordinator: parent cannot run: at sup status > f
+PASS: coordinator: parent cannot run: at sup status $(x)
+PASS: coordinator: parent cannot run: at sup status | sh
+PASS: coordinator: parent cannot run: at sup status && git push
+PASS: coordinator: parent cannot run: at sup status `x`
+PASS: coordinator: parent cannot run: atx status
+PASS: coordinator: parent cannot run: git status
+PASS: coordinator: parent cannot run: bash -c "at sup status"
+PASS: coordinator: parent cannot run: at lease run db -- rm -rf build
+PASS: coordinator: parent cannot run: at job run --name x -- sh -c "rm x"
+PASS: coordinator: parent cannot run: at job 'run' --name x -- id
+PASS: coordinator: parent cannot run: at task run T-1 --driver-cmd /tmp/x
+PASS: coordinator: parent cannot run: at sup ask "x $(rm x)"
+PASS: coordinator: parent cannot run: at sup ask "a" ; rm x
+PASS: coordinator: parent cannot run: at x 'a' | sh
+PASS: coordinator: parent cannot run: at x 'unbalanced
+PASS: coordinator: parent cannot run: at task run T-1
+PASS: coordinator: parent cannot run: at task run T-1 --check 'rm -rf x'
+PASS: coordinator: parent cannot run: at task run T-1 --chec x
+PASS: coordinator: parent cannot run: at 'lease' run db -- rm -rf build
+PASS: coordinator: parent cannot run: at lease 'run' db -- rm -rf build
+PASS: coordinator: parent cannot run: at "task" run T-1
+PASS: coordinator: parent cannot run: at task 'run' T-1
+PASS: coordinator: parent cannot run: at lease -- run db
+PASS: coordinator: parent cannot run: at task -- run T-1
+PASS: coordinator: parent cannot run: at task --x run T-1
+PASS: coordinator: parent cannot run: at task phase start T-1 1 --check 'rm -rf x'
+PASS: coordinator: parent cannot run: at task phase commit T-1 1 --type feat --summary S --check x
+PASS: coordinator: parent cannot run: at task phase commit T-1 1 --type feat --summary S --chec x
+PASS: coordinator: parent cannot run: at task phase start T-1 1 --check=x
+PASS: coordinator: parent cannot run: at task phase start T-1 1 --{check=id,}
+PASS: coordinator: parent cannot run: at task phase start T-1 1 -{-check=id,}
+PASS: coordinator: parent cannot run: at task phase start T-1 1 --ch{eck=id,}
+PASS: coordinator: parent cannot run: at x "'" ; echo PWNED "'"
+PASS: coordinator: parent cannot run: at lease ru''n db -- id
+PASS: coordinator: parent cannot run: at lease r"u"n db -- id
+PASS: coordinator: parent cannot run: at job run'' -- id
+PASS: coordinator: parent cannot run: at task ru''n T-1
+PASS: coordinator: parent cannot run: at task ph''ase start T-1 1 --check=id
+PASS: coordinator: parent cannot run: at task phase start T-1 1 --note=--summary '--check=id'
+PASS: coordinator: parent cannot run: at task phase start T-1 1 --note=--summary "--check=id"
+PASS: coordinator: parent cannot run: at task phase start T-1 1 --fence '--check=id'
+PASS: coordinator: parent cannot run: at task phase start T-1 1 --fence 'src' '--check=id'
+PASS: coordinator: parent cannot run: at sup ask 'a'b
+PASS: coordinator: parent cannot run: at run-guard disarm
+PASS: coordinator: parent cannot run: at run-guard 'disarm'
+PASS: coordinator: parent cannot run: at run-guard --x disarm
+PASS: coordinator: parent cannot run: at run-guard disarm --all
+PASS: coordinator: parent cannot run: at lease ru{n,} db -- id
+PASS: coordinator: parent cannot run: at task ru? T-1
+PASS: coordinator: parent cannot run: at lease ru[n] db -- id
+PASS: coordinator: parent cannot run: at lease r* db -- id
+PASS: coordinator: parent cannot run: at task phase commit T-1 1 --type feat --summary S "--check" 'rm -rf x'
+PASS: coordinator: parent cannot run: at task phase start T-1 1 --'c'heck x
+PASS: coordinator: parent cannot run: at task phase start T-1 1 '-'-check x
+PASS: coordinator: parent cannot run: at task 'phase' start T-1 1 --check x
+PASS: coordinator: parent cannot run: at task phase	start T-1 1 --check x
+PASS: coordinator: parent cannot run: at	lease	run db -- x
+PASS: coordinator: parent cannot run: at -h
+PASS: coordinator: parent cannot run: at 'x'
+PASS: coordinator: every at verb is classified for the coordinator fence
+PASS: coordinator: parent still runs: at task brief X-1 --phase 1
+PASS: coordinator: parent still runs: at sup land X-1
+PASS: coordinator: parent still runs: at sup land X-1 --dry-run
+PASS: coordinator: parent still runs: at run-guard status
+PASS: coordinator: parent still runs: at run-guard arm --coordinator X-1
+PASS: coordinator: parent still runs: at run-guard arm --watch --budget-usd 4 X-1
+PASS: coordinator: parent still runs: at reserve task AUTH F fix-login
+PASS: coordinator: parent still runs: at explore build
+PASS: coordinator: parent still runs: at sup worktree X-1 --base main
+PASS: coordinator: parent still runs: at status
+PASS: coordinator: parent still runs: at update --check
+PASS: coordinator: parent still runs: at sup status --profile p1
+PASS: coordinator: parent still runs: at sup --profile p1 land X-1 --dry-run
+PASS: coordinator: parent still runs: at sup ask --reason x
+PASS: coordinator: parent cannot run: at bootstrap
+PASS: coordinator: parent cannot run: at update
+PASS: coordinator: parent cannot run: at update --claude
+PASS: coordinator: parent cannot run: at update --check=1
+PASS: coordinator: parent cannot run: at update --chec
+PASS: coordinator: parent cannot run: at init --with-tasks
+PASS: coordinator: parent cannot run: at migrate --commit
+PASS: coordinator: parent cannot run: at migrate
+PASS: coordinator: parent cannot run: at sup land X-1 --allow-claude-files
+PASS: coordinator: parent cannot run: at sup land X-1 --allow-claude-files=1
+PASS: coordinator: parent cannot run: at sup land X-1 --allow-c
+PASS: coordinator: parent cannot run: at sup land X-1 --al
+PASS: coordinator: parent cannot run: at sup land --a X-1
+PASS: coordinator: parent cannot run: at run-guard arm --session other X-1
+PASS: coordinator: parent cannot run: at run-guard arm --session=other X-1
+PASS: coordinator: parent cannot run: at run-guard arm --sess other X-1
+PASS: coordinator: parent cannot run: at run-guard arm --s=other X-1
+PASS: coordinator: parent cannot run: at run-guard status --session other
+PASS: coordinator: parent cannot run: at reserve --root /tmp/x inbox idea
+PASS: coordinator: parent cannot run: at reserve --root=/tmp/x inbox idea
+PASS: coordinator: parent cannot run: at reserve --ro /tmp/x inbox idea
+PASS: coordinator: parent cannot run: at reserve task A F x --r=/y
+PASS: coordinator: parent cannot run: at sup land X-1 '--allow-claude-files'
+PASS: coordinator: parent cannot run: at run-guard arm --coordinator '--session' victim a
+PASS: coordinator: parent cannot run: at reserve inbox x '--root' /dir
+PASS: coordinator: parent cannot run: at explore '--dir' /x build
+PASS: coordinator: parent cannot run: at explore build '--root=/x'
+PASS: coordinator: parent cannot run: at sup --profile p land X-1 --allow-claude-files
+PASS: coordinator: parent cannot run: at sup --repo /x land X-1 --al
+PASS: coordinator: parent cannot run: at sup --profile p 'land' X-1 --a
+PASS: coordinator: parent cannot run: at sup --repo /other land X-1
+PASS: coordinator: parent cannot run: at sup --repo=/other land X-1
+PASS: coordinator: parent cannot run: at sup --hub /other land X-1
+PASS: coordinator: parent cannot run: at sup --hub=/o status
+PASS: coordinator: parent cannot run: at sup land X-1 --rep /o
+PASS: coordinator: parent cannot run: at sup --re /o land X-1
+PASS: coordinator: parent cannot run: at sup --r /o land X-1
+PASS: coordinator: parent cannot run: at sup preflight --checkout /x --resource r
+PASS: coordinator: parent cannot run: at sup preflight --revision abc --resource r
+PASS: coordinator: parent cannot run: at sup preflight --checkout=/x
+PASS: coordinator: parent cannot run: at sup preflight --rev=abc
+PASS: coordinator: parent cannot run: at sup --profile p preflight --che /x
+PASS: coordinator: parent cannot run: at sup preflight --resource r --c /x
+PASS: coordinator: parent cannot run: at sup preflight '--checkout' /x
+PASS: coordinator: parent cannot run: at explore --dir /tmp/x build
+PASS: coordinator: parent cannot run: at explore --dir=/tmp/x build
+PASS: coordinator: parent cannot run: at explore --di /tmp/x build
+PASS: coordinator: parent cannot run: at explore build --d=/x
+PASS: coordinator: parent cannot run: at explore --root /x build
+PASS: coordinator: parent cannot run: at explore build --root=/x
+PASS: coordinator: parent still runs: at sup preflight --resource full-suite
+PASS: coordinator: parent still runs: at peer run --role reviewer --brief b.md --out r.md
+PASS: coordinator: parent still runs: at peer status
+PASS: coordinator: parent still runs: at dispatch status
+PASS: coordinator: parent still runs: at addon list
+PASS: coordinator: parent still runs: at addon status
+PASS: coordinator: parent still runs: at review-policy --from claude --gate final --evidence d --criterion t.md
+PASS: coordinator: parent cannot run: at addon enable browser
+PASS: coordinator: parent cannot run: at addon disable browser
+PASS: coordinator: parent cannot run: at peer enable codex
+PASS: coordinator: parent cannot run: at peer disable
+PASS: coordinator: parent cannot run: at peer enable codex --required
+PASS: coordinator: parent cannot run: at dispatch enable
+PASS: coordinator: parent cannot run: at dispatch disable
+PASS: coordinator: parent cannot run: at addon 'enable' browser
+PASS: coordinator: parent cannot run: at review-policy --from claude --record /x --perspective spec
+PASS: coordinator: parent cannot run: at review-policy --record=/x --from claude
+PASS: coordinator: parent cannot run: at review-policy --rec /x --from claude
+PASS: coordinator: parent cannot run: at review-policy --from claude --recor=/x
+PASS: coordinator: marker m-empty keeps the fence on
+PASS: coordinator: marker m-garbage keeps the fence on
+PASS: coordinator: marker m-coord keeps the fence on
+PASS: coordinator: marker m-halfbad keeps the fence on
+PASS: coordinator: a missing marker is not armed
+PASS: coordinator: a well-formed marker without the coordinator line is off
+PASS: coordinator: marker m-crlf (CRLF) keeps the fence on
+PASS: coordinator: marker m-crlf-plain (CRLF) keeps the fence on
+PASS: coordinator: a DONE status does not open an emptied marker
+PASS: coordinator: a DONE status does not open a CRLF marker
+PASS: coordinator: a DONE status opens a well-formed coordinator marker
+PASS: guard: stop with marker sess-emptied
+PASS: guard: stop with marker sess-nostate
+PASS: guard: stop with marker sess-crlf-fin
+PASS: guard: stop with marker sess-fin
+PASS: guard: marker sess-emptied is never marked DONE
+PASS: guard: marker sess-nostate is never marked DONE
+PASS: guard: marker sess-crlf-fin is never marked DONE
+PASS: guard: a well-formed finished marker is marked DONE
+PASS: coordinator: parent can read a background task's output file
+PASS: coordinator: a tasks/*.output file inside the checkout stays a worker's read
+PASS: coordinator: parent can consult installed runtime guide
+PASS: coordinator: native child can edit in the same session
+PASS: coordinator: role name or nested arguments cannot impersonate a child
+PASS: coordinator: unrelated session can work in the same checkout
+PASS: coordinator: a manually armed session keeps its tools
+PASS: coordinator: pending phase after summary requires continuation
+PASS: coordinator: empty handoff with no live worker cannot strand the next phase
+PASS: coordinator: native handoff can await an in-flight child without parent text
+PASS: coordinator: named running worker can wake the parent
+PASS: coordinator: unrelated id with two workers in flight cannot justify a wait
+PASS: coordinator: the send-back lists the live ids
+PASS: coordinator: the one subagent in flight wakes the parent whatever the line names
+PASS: coordinator: a live id anywhere on the line is accepted
+PASS: coordinator: completed worker with no other wake requires follow-through
+PASS: coordinator: a finished subagent does not count as the one in flight
+PASS: coordinator: absent registry leaves an unsupported wait in-turn
+PASS: coordinator: a timer id after a description is accepted
+PASS: coordinator: an unknown timer id is sent back
+PASS: coordinator: retry shows the form and the live timer id
+PASS: coordinator: registered session timer can wake the parent
+PASS: coordinator: postponing one phase cannot park an active sibling
+PASS: coordinator: disarm restores the session tools
+PASS: coordinator: committed phases alone cannot skip final review
+PASS: coordinator: checkout writes still belong to workers before final review
+PASS: coordinator: receipt refuses malformed or incomplete run state
+PASS: coordinator: a current plan receipt opens the tools before the Stop
+PASS: coordinator: a stale plan receipt keeps the tools fenced
+PASS: coordinator: receipt for a different version of the plan is stale
+PASS: coordinator: changing the evidence invalidates its receipt
+PASS: coordinator: a committed row cannot close before the active child finishes
+PASS: coordinator: verified local-only plan can finish after rearm
+PASS: coordinator: a subsequent unrelated request can use the tools
+PASS: coordinator: manual arm after DONE keeps ordinary tool access
+PASS: guard: a phase summary with open rows is sent back
+PASS: guard: Codex Stop without Run declaration is sent back
+PASS: guard: Codex Stop with BLOCKED declaration passes
+PASS: guard: delegated arm accepts both tasks under the coordinator session
+PASS: guard: child has no independent marker
+PASS: guard: unrelated session in same checkout can stop
+PASS: guard: Codex final before any status question sends coordinator back
+PASS: guard: Codex status final cannot park on worker completion
+PASS: guard: Codex stays active after only one accepted task completes
+PASS: guard: Codex closes out when both tasks finish
+PASS: guard: Codex completion is recorded for coordinator
+PASS: guard: one blocked task leaves its sibling in-turn
+PASS: guard: declaring the first task blocked cannot abandon the implementing sibling
+PASS: guard: an explicit owner pause allows an open turn to end
+PASS: guard: resuming restores both outstanding checkpoints
+PASS: guard: after the independent task finishes the owner decision can end the turn
+PASS: guard: completing an independent task never marks the blocked task done
+PASS: guard: strict owner-only stop reconciles later fixing phase in same ledger
+PASS: guard: strict owner-only stop reconciles later reviewing phase in same ledger
+PASS: guard: Claude keeps its existing strict stop for the same ledger
+PASS: guard: dependent future phases can share a genuine owner-only blocker
+PASS: guard: archived task's stale phase does not hold current blocked work
+PASS: guard: Run: WAITING with a named job is allowed
+PASS: guard: Run: BLOCKED with a decision is allowed
+PASS: guard: a bare Run: BLOCKED names nothing and is sent back
+PASS: guard: Run: DONE with open rows is sent back
+PASS: guard: a session that never armed is untouched
+PASS: guard: a state-file target with a pending row is sent back
+PASS: guard: empty final message is allowed (cannot judge)
+PASS: guard: jq missing lets the stop through
+PASS: guard: the sixth sent-back in a row is let through
+PASS: guard: an archived task ends the guard
+PASS: guard: the marker is kept and marked DONE once nothing is open
+PASS: guard: a DONE marker lets a stop through even if a target is open again
+PASS: guard: status WAITING run
+PASS: guard: .status kind WAITING
+PASS: guard: .status text of a declaration
+PASS: guard: .status transcript
+PASS: guard: .status mode
+PASS: guard: status BLOCKED run
+PASS: guard: .status kind BLOCKED
+PASS: guard: status EMPTY run
+PASS: guard: .status kind EMPTY
+PASS: guard: status GAVE_UP run
+PASS: guard: .status kind GAVE_UP
+PASS: guard: .status has a last_stop time
+PASS: guard: WAITING that mentions BLOCKED
+PASS: guard: .status kind is the keyword, WAITING
+PASS: guard: a long non-ASCII declaration
+PASS: guard: .status text is at most 300 characters
+PASS: guard: .status text has no non-ASCII byte
+PASS: guard: .status has one kind line, the forged DONE is inert
+PASS: guard: the send-back starts the instruction on its own line
+PASS: guard: the first send-back prints nothing before its own text
+PASS: guard: a CRLF marker is read fully
+PASS: guard: a marker without a trailing newline is read fully
+PASS: guard: a missing state file lets the stop through
+PASS: guard: the note names the missing state file
+PASS: guard: it is recorded as GAVE_UP, not DONE
+PASS: guard: it lets every later stop through too
+PASS: guard: a missing state file next to an open one still sends back
+PASS: guard: a count file with shell syntax is not evaluated
+PASS: guard: nothing ran from the count file
+PASS: guard: an unwritable count file lets the stop through
+PASS: guard: a missing lib lets the stop through quietly
+PASS: guard: paths with spaces work
+PASS: guard: a BLOCKED stop exits 0 and prints only {}
+PASS: guard: a BLOCKED stop notifies with the task id and the decision
+PASS: guard: the body carries the task id and the reason
+PASS: guard: the same decision is sent once
+PASS: guard: another decision is another message
+PASS: guard: a WAITING stop sends nothing; model text reached the log as text (title and body)
+PASS: guard: a WAITING stop sends nothing
+PASS: guard: model text is never run as a command
+PASS: guard: the title is capped at 200 characters
+PASS: guard: GAVE_UP notifies
+PASS: guard: GAVE_UP never carries the model's message
+PASS: guard: no command configured, exit 0 and silent
+PASS: guard: a failing command never changes the stop
+PASS: guard: a failing or missing command leaves no key, so a later command sends
+PASS: guard: the same event is sent once a command works
+PASS: guard: the payload cwd's git config command runs
+PASS: guard: a marker cwd with its own agents.notifyCommand does not run it
+PASS: guard: a payload cwd that is not a directory sends nothing
+PASS: guard: an unwritable .sent still lets the stop through
+PASS: guard: a slow notify command does not delay the hook
+PASS: guard: DONE sends one 'Run finished'
+PASS: guard: an empty last message notifies EMPTY
+PASS: guard: a Needs you line notifies the question once
+PASS: guard: the ASK key is ask-<cksum of ASK and the question>
+PASS: guard: a Needs you stop keeps .status kind WAITING
+PASS: guard: the same question again sends nothing
+PASS: guard: a different question notifies again
+PASS: guard: Codex keeps the turn open while an independent task needs the owner
+PASS: guard: Codex still notifies the owner about that question
+PASS: guard: a supervised Needs you line sends nothing
+PASS: guard: a read-only guard dir prints no shell error
+PASS: typed: strict run, BLOCKED owner: <text> is sent back with the grant hint
+PASS: typed: strict run, BLOCKED owner-only: release with Owner only: release is let through
+PASS: typed: strict run, the generic data item as a reason is sent back
+PASS: typed: strict run, a data-loss: reason naming the path is let through
+PASS: typed: strict run, WAITING is unchanged
+PASS: typed: a grant record alone makes the run strict
+PASS: typed: after a revoked merge, BLOCKED owner: x stops as today
+PASS: typed: an Owner only: item starting with merge lets that stop through
+PASS: typed: ... a merge word that is no item of the line is still a merge
+PASS: typed: a plan's state.md target reads Owner only: from its task_file
+PASS: typed: no section and no grant: BLOCKED owner: <text> stops as today
+PASS: typed: AGENTS_SUPERVISOR set, no profile state (level unknown): no strict check
+PASS: typed: supervised at decide, BLOCKED owner: x is sent back with the at sup ask hint
+PASS: typed: supervised at decide, BLOCKED owner-only: release (on the task's line) is let through
+PASS: typed: supervised at decide, a data-loss item is let through
+PASS: typed: supervised at decide, an owner-only stop waits on an open decide park
+PASS: typed: supervised, a failing level lookup (no profile state) fails open (stops as today)
+PASS: typed: supervised at decide, an item not on the line is sent back
+PASS: typed: supervised at decide, a merge gets the at pr stack and the at sup ask hints
+PASS: typed: supervised at full, an Owner only: item is sent back (the tick decides it)
+PASS: typed: supervised at full, a data-loss item is let through
+PASS: typed: supervised at strict, BLOCKED owner: x stops as today
+PASS: typed: a child of a strict task is strict, held to its parent's line
+PASS: typed: any run sends back a merge with the at pr stack hint: Run: BLOCKED merge: https://github.com/a/code/pull/7
+PASS: typed: any run sends back a merge with the at pr stack hint: Run: BLOCKED owner needs to look at https://github.com/a/code/pull/7
+PASS: typed: any run sends back a merge with the at pr stack hint: Run: BLOCKED owner-only: code-repo merge (unless granted)
+PASS: typed: a merge send-back is counted like any send-back
+PASS: typed: a supervised merge stop is sent back too
+PASS: typed: a strict task with no Owner only: line uses the default line (deploy is let through)
+PASS: typed: level decide, an owner-only stop with an open decide park is sent back listing it
+PASS: typed: level decide, an owner-only park does not hold the owner-only stop
+PASS: typed: level decide, a decide park whose row moved on is closed
+PASS: typed: level decide, a task-level decide park is open while a row is parked or blocked
+PASS: typed: an armed run with no level record runs as decide, so its decide park holds the owner-only stop
+PASS: typed: an owner-only item that names a PR url is matched before the url
+PASS: typed: a code-repo merge item of the Owner only: line is still a merge
+PASS: typed: a merge conflict is not a merge stop
+PASS: typed: a merge-conflict (hyphen) is not a merge stop
+PASS: typed: an owner-only item over 300 characters gets no match
+PASS: typed: a strict send-back shows the owner-only form, not the generic one
+PASS: typed: a strict run sent back for a missing Run: line shows the owner-only form
+PASS: typed: a run that is not strict keeps the generic form
+PASS: typed: a real stop the Owner only: line misses gets through after the cap
+PASS: typed: an unreadable task file fails open
+PASS: typed: an at grant check timeout fails open
+PASS: typed: the at grant check is bounded
+PASS: typed: an at grant check that fails (not 124 or 127) is no match: sent back
+PASS: typed: an at grant show timeout fails open (not strict, the stop goes through as today)
+PASS: typed: the at grant show is bounded
+PASS: typed: a FIFO task file is not read
+PASS: typed: only Merge pending: left, the run is DONE
+PASS: typed: the DONE notice counts the waiting merges
+PASS: typed: the DONE notice lists the pending PRs, not the merged one
+PASS: typed: the DONE list keeps only PR-url tokens
+PASS: typed: a task target awaiting only the owner's merges is DONE
+PASS: typed: its DONE notice lists the PR
+PASS: typed: ... with the url in the body
+PASS: typed: once the PR is merged the task still needs its closeout (sent back)
+PASS: typed: a pending merge without the Awaiting merge: line keeps the task open
+PASS: guard: a bare WAITING supervisor line without AGENTS_SUPERVISOR is sent back as before
+PASS: guard: no event without AGENTS_SUPERVISOR
+PASS: guard: a WAITING supervisor line is allowed to stop
+PASS: guard: it is recorded as WAITING supervisor
+PASS: guard: it emits waiting
+PASS: guard: the registry row is waiting for the resource
+PASS: guard: the Run: prefix form parks too, with the event and the row
+PASS: guard: markup around the line is stripped from the id
+PASS: guard: Run: WAITING supervisor without the variable stops as an ordinary WAITING, with no event
+PASS: guard: a marker line followed by more text is sent back
+PASS: guard: a bullet is not the marker
+PASS: guard: the phrase inside a line is not the marker
+PASS: guard: a marker with trailing words is not the marker
+PASS: guard: a marker in a code block that the message goes on after is sent back
+PASS: guard: none of these wrote an event or a status
+PASS: guard: no open request for the id: sent back, nothing written
+PASS: guard: a closed question is no open request
+PASS: guard: a path as the id is sent back, nothing written
+PASS: guard: a quoted old marker then a real BLOCKED is BLOCKED, with its event
+PASS: guard: a BLOCKED declared before the marker line wins
+PASS: guard: BLOCKED stops and emits stopped
+PASS: guard: an empty message emits stopped EMPTY
+PASS: guard: Run: HANDOFF as the last line stops, emits stopped HANDOFF and sets the row
+PASS: guard: a HANDOFF with no live watcher notifies the owner
+PASS: guard: Run: HANDOFF without AGENTS_SUPERVISOR, or followed by more text, is sent back
+PASS: guard: Run: HANDOFF from a worker that got no context budget note is sent back
+PASS: guard: Run: HANDOFF from an unregistered session is sent back
+PASS: guard: with the watcher alive a HANDOFF does not notify the owner
+PASS: guard: an unwritable supervisor state never changes a BLOCKED stop
+PASS: guard: an unwritable supervisor state does not park: sent back
+PASS: guard: a Run: WAITING supervisor that could not park is an ordinary WAITING (the watchdog may restart it)
+PASS: guard: a held profile lock does not park the stop
+PASS: guard: the wait for a held lock is bounded
+PASS: guard: without timeout on PATH the park still writes its event
+PASS: guard: DONE emits done and sets the row
+PASS: guard: the DONE event asks the registry to close the session's open questions as moot
+PASS: guard: GAVE_UP emits stopped
+PASS: guard: a supervised BLOCKED with no watcher notifies the owner
+PASS: guard: with the watcher alive the event is written and the owner is not notified by the hook
+PASS: guard: a watch.pid with a reused pid is no watcher: the owner is notified
+PASS: sup-note: no note: silent
+PASS: sup-note: not a worker (no AGENTS_SUP_TASK): silent, the note stays
+PASS: sup-note: a path as the task is refused
+PASS: sup-note: the note is shown once as additionalContext
+PASS: sup-note: then it is marked delivered and the next call is silent
+PASS: context: under the budget a commit gets no note
+PASS: context: a Codex rollout past the budget gives the note
+PASS: context: the Codex rollout writes .ctx
+PASS: context: a Codex rollout past the budget refuses a new brief
+PASS: context: a missing transcript fails open
+PASS: context: over the budget a command that is not a commit gets no note
+PASS: context: under AGENTS_SUPERVISOR there is no note
+PASS: context: over the budget a commit gets the note
+PASS: context: and .ctx holds the context
+PASS: context: the note repeats after a later over-budget commit while .ctx exists
+PASS: context: under budget post clears a stale .ctx without a note
+PASS: context: under budget post removes .ctx
+PASS: context: over budget post restores .ctx
+PASS: context: then at task brief is refused with the same text
+PASS: context: over budget pre refreshes .ctx
+PASS: context: over budget pre rewrites stale .ctx
+PASS: context: refreshed .ctx holds current count
+PASS: context: missing transcript with .ctx refuses using old count
+PASS: context: a command that is not a brief passes
+PASS: context: under AGENTS_SUPERVISOR a brief is not refused
+PASS: context: a Write of a phase brief is refused while .ctx exists
+PASS: context: an apply_patch adding a phase brief is refused while .ctx exists
+PASS: context: a Write of another file passes
+PASS: context: under budget pre allows a brief
+PASS: context: under budget pre deletes .ctx
+PASS: context: without .ctx a Write of a phase brief passes
+PASS: context: a hook started by a relative path still runs at run-guard context
+PASS: p4 context: a coordinator over 110k is refused at phase start although autoCompactWindow is set
+PASS: p4 context: that refusal needed no commit and left .ctx
+PASS: p4 context: a coordinator under 110k starts the phase
+PASS: p4 context: an implementer dispatch that opens a phase is refused
+PASS: p4 context: a reviewer dispatch is never refused
+PASS: p4 context: an implementer dispatch inside a phase (row fixing) is not refused
+PASS: p4 context: without the coordinator line autoCompactWindow still turns the budget off
+PASS: p4 context: an armed Codex coordinator keeps the pre-P4 rule (window set: no budget)
+PASS: p4 context: hooks.json wires the PreToolUse Agent matcher to the context guard
+PASS: guard: an unsupervised Run: HANDOFF without .ctx is sent back
+PASS: guard: an unsupervised Run: HANDOFF with .ctx is let through as HANDOFF
+PASS: guard: and the owner is told to clear and resume
+PASS: guard: under AGENTS_SUPERVISOR a .ctx does not let a HANDOFF through (the supervisor branch decides)
+PASS: remind: an open run exits 0
+PASS: remind: names the first open row and the skill
+PASS: remind: no marker is silent
+PASS: remind: a DONE marker is silent
+PASS: remind: a finished run is silent
+PASS: remind: the same open run prints with jq (so the missing-jq case below ran the hook)
+PASS: remind: missing jq is silent and exits 0
+PASS: remind: the status cell is plain and capped
+PASS: drift: a repo that matches the seed is silent
+PASS: drift: one missing routing row prints one line
+PASS: drift: missing ask rules join the same line
+PASS: drift: a peer-check session (at peer run) is silent
+PASS: drift: an empty PATH (no jq, no python3) stays silent and exits 0
+PASS: drift: a repo that was never seeded is silent
+PASS: drift: outside a git repository is silent
+PASS: drift: a cwd that does not exist is silent
+PASS: grant: allow merge prints the systemMessage
+PASS: grant: allow merge writes the task file, by the owner, from chat
+PASS: grant: the grant is sent to the owner (Run GRANT)
+PASS: grant: autonomy (any case and spacing) sets the level and keeps the merge
+PASS: grant: revoke sets merge false
+PASS: grant: the same grant twice in a session is notified once
+PASS: grant: a typed pack scope writes the pack file
+PASS: grant: a typed autonomy on a profile writes the profile file
+PASS: grant: decide for <scope> sets the level through the hook
+PASS: grant: release push <X.Y.Z> is no phrase any more: records nothing
+PASS: grant: a phrase with other text in the prompt records nothing
+PASS: grant: a phrase inside a sentence records nothing
+PASS: grant: a <task-notification> wrapper records nothing
+PASS: grant: a teammate tag records nothing
+PASS: grant: AGENTS_NO_OWNER_INPUT=1 records nothing
+PASS: grant: AGENTS_SUPERVISOR set records nothing
+PASS: grant: a headless claude -p session (CLAUDE_CODE_ENTRYPOINT=sdk-cli) records nothing
+PASS: grant: a task of another repo records nothing
+PASS: grant: one bad line among good ones records nothing
+PASS: grant: a merge on a profile is no phrase
+PASS: grant: no jq records nothing and exits 0
+PASS: grant: a bad payload exits 0 silently
+PASS: grant: an unwritable store dir exits 0 silently
+PASS: grant: ... and records nothing
+PASS: fence: agent Bash at grant merge is denied
+PASS: fence: at grant after another command is denied
+PASS: fence: at grant show stays allowed
+PASS: fence: allowed: at grant --help
+PASS: fence: allowed: at grant -h
+PASS: fence: allowed: grep -n 'at grant\|x' notes.md | head
+PASS: fence: allowed: rg "at grant merge" plugins/
+PASS: fence: allowed: echo "at grant merge X" > notes.md
+PASS: fence: still denied: at grant --help merge X
+PASS: fence: still denied: at grant --help; at grant merge X
+PASS: fence: still denied: grep 'x|y' f; at grant merge X
+PASS: fence: still denied: echo "at grant merge X" | bash
+PASS: fence: still denied: cat f; at grant level full X
+PASS: fence: still denied: grep x $(at grant merge X)
+PASS: fence: still denied: bash -c "x|at grant merge X"
+PASS: fence: still denied: LESSOPEN="|at grant show;at grant merge X %s" less f
+PASS: fence: still denied: cat <(at grant merge X)
+PASS: fence: a commit message naming at grant stays allowed
+PASS: fence: denied: "at" grant merge GRT-001
+PASS: fence: denied: bash -c "at grant merge GRT-001"
+PASS: fence: denied: python3 "$P/lib/at.py" grant merge GRT-001
+PASS: fence: denied: echo grant merge GRT-001 | xargs at
+PASS: fence: denied: python3 -c "import grants; grants.record(1)"
+PASS: fence: denied: python3 -c "from grants import record"
+PASS: fence: denied: claude -p "allow merge GRT-001"
+PASS: fence: denied: /usr/bin/codex exec "autonomy full GRT-001"
+PASS: fence: denied: echo "revoke merge GRT-001" | claude -p
+PASS: fence: denied: at grant hub .
+PASS: fence: denied: git commit -m "$(at grant merge Z)"
+PASS: fence: denied: git commit -m "`at grant merge Z`"
+PASS: fence: denied: timeout 600 codex exec "allow merge T-1"
+PASS: fence: denied: bash -c "codex exec 'allow merge T-1'"
+PASS: fence: denied: script -qc "claude allow merge T-1" /dev/null
+PASS: fence: denied: python3 -c "__import__('grants').record(1)"
+PASS: fence: denied: a\t grant merge T-1
+PASS: fence: denied: git commit -m x; bash -c -m "at grant merge Z"
+PASS: fence: denied: git commit --allow-empty -m wip && sh -c -m "at grant merge Z"
+PASS: fence: denied: bash -c -m "at grant merge Z" git commit
+PASS: fence: allowed: git commit -m "add at grant merge docs"
+PASS: fence: allowed: git commit -m 'add at grant merge docs'
+PASS: fence: allowed: codex exec "fix tests"
+PASS: fence: allowed: claude -p "summarize"
+PASS: fence: a commit message naming the store path stays allowed
+PASS: fence: claude without a grant phrase stays allowed
+PASS: fence: 'decide for' as plain words in a child prompt stays allowed
+PASS: fence: a decide-for grant handed to a child is refused
+PASS: fence: a command naming the store path is denied
+PASS: fence: running grants.py directly is denied
+PASS: fence: Write to the grant store is denied
+PASS: fence: Write to a pending question or a one-use yes is denied
+PASS: merge fence: armed run denies: gh pr merge 7 --squash
+PASS: merge fence: armed run denies: gh -R acme/code pr merge 7
+PASS: merge fence: armed run denies: bash -c "gh pr merge 7"
+PASS: merge fence: armed run denies: gh api -X PUT repos/acme/code/pulls/7/merge
+PASS: merge fence: armed run denies: gh api repos/acme/code/merges -f base=main -f head=x
+PASS: merge fence: armed run denies: gh api graphql -f query="mutation { mergePullRequest(input: {}) { clientMutationId } }"
+PASS: merge fence: unarmed session is untouched
+PASS: merge fence: a run marked DONE is untouched
+PASS: merge fence: a supervised session is denied without a marker
+PASS: merge fence: at pr merge stays allowed in an armed run
+PASS: merge fence: gh pr view stays allowed in an armed run
+PASS: merge fence: a grep for the words stays allowed in an armed run
+PASS: merge fence: a pipe into bash -c with the words is denied
+PASS: merge fence: a commit message naming gh pr merge stays allowed
+PASS: merge fence: armed run denies: awk 'BEGIN{system("gh pr merge 1")}'
+PASS: merge fence: armed run denies: sed -n "1e gh pr merge 1" notes.md
+PASS: merge fence: armed run denies: echo gh pr merge 1 | bash
+PASS: merge fence: armed run denies: printf 'gh pr merge 1' | sh
+PASS: merge fence: armed run denies: gh api -X PUT repos/o/r/pulls/1/$(echo merge)
+PASS: merge fence: armed run denies: gh api -X PUT repos/o/r/pulls/1/`echo merge`
+PASS: merge fence: armed run denies: python3 -c "import subprocess; subprocess.run(['gh','pr','merge','1'])"
+PASS: merge fence: armed run denies: node -e "require(1)" /merge
+PASS: merge fence: armed run denies: gh alias set m "pr merge"
+PASS: merge fence: armed run denies: curl -H "Authorization: token $(gh auth token)" -X PUT https://api.github.com/x
+PASS: merge fence: armed run denies: g=gh; $g pr merge 1
+PASS: merge fence: armed run denies: gh api -X PUT repos/o/r/pulls/1/merg${x}e
+PASS: merge fence: echo of the words into a notes file stays allowed
+PASS: merge fence: at pr merge with a variable url stays allowed
+PASS: merge fence: a gh command with a variable argument stays allowed: gh pr view "$url"
+PASS: merge fence: a gh command with a variable argument stays allowed: gh pr create --base "$b"
+PASS: merge fence: a gh command with a variable argument stays allowed: gh run view $id
+PASS: merge fence: armed run denies: a variable in command position
+PASS: merge fence: armed run denies a variable command next to a merge word: $X pr merge 7
+PASS: merge fence: armed run denies a variable command next to a merge word: "$GH" api repos/o/r/pulls/1/merge
+PASS: merge fence: armed run denies a variable command next to a merge word: { $G graphql -f x=1; }
+PASS: merge fence: armed run denies a variable command next to a merge word: cd x && ${G} api repos/o/r/pulls
+PASS: merge fence: armed run denies a variable command next to a merge word: G=gh; A=pr; B=merge; $G $A $B 1
+PASS: merge fence: armed run denies a variable command next to a merge word: c="gh pr mer"; $c"ge" 1
+PASS: merge fence: armed run denies a variable command next to a merge word: c="gh pr mer"; "$c"ge 1
+PASS: merge fence: armed run denies a variable command next to a merge word: a=g; b=h; $a$b $c $d 1
+PASS: merge fence: the variable-command denial names its rule
+PASS: merge fence: stays allowed in an armed run (variable command, no merge word): R=docs/_plans/_runs/owner-grants-and-merge/phase-3; F="a b";
+PASS: merge fence: stays allowed in an armed run (variable command, no merge word): R=docs/_plans/_runs/owner-grants-and-merge; { echo "# Run si
+PASS: merge fence: stays allowed in an armed run (variable command, no merge word): cd x && "$VIRTUAL_ENV/bin/python" -m pytest
+PASS: merge fence: stays allowed in an armed run (variable command, no merge word): grep -n 'a\|b' f; ${AT} x
+PASS: merge fence: stays allowed in an armed run (variable command, no merge word): grep -n 'GA_CODE=\|"\$GA_CODE"' t.sh | head
+PASS: merge fence: stays allowed in an armed run (variable command, no merge word): $X docs/_plans/_runs/owner-grants-and-merge/x
+PASS: merge fence: stays allowed in an armed run (no merge word segment): cd x && "$VENV/bin/python" -m pytest tests/app/api/
+PASS: merge fence: stays allowed in an armed run (no merge word segment): grep -n -E "pr|$PAT" notes.md
+PASS: merge fence: stays allowed in an armed run (no merge word segment): rg 'merge|$HOME' docs | head
+PASS: merge fence: armed run still denies: G=gh; A=pr; B=merge; $G $A $B 1
+PASS: merge fence: armed run still denies: a=g; b=h; $a$b
+PASS: merge fence: armed run still denies: grep "x|y" f; $G pr merge 1
+PASS: merge fence: armed run still denies: echo 'x; $G api y
+PASS: merge fence: armed run still denies: bash -c 'a=g;b=h;$a$b api x'
+PASS: merge fence: armed run still denies: cat <(gh pr merge 1)
+PASS: merge fence: armed run denies a built graphql query: gh api graphql -f query="mutation{${m}PullRequest(input:{pullRequestId:1}){clientMutationId}}"
+PASS: merge fence: armed run denies a built graphql query: gh api graphql -F "query=$Q"
+PASS: merge fence: armed run denies a built graphql query: gh api graphql --raw-field=query="$Q"
+PASS: merge fence: armed run denies a built graphql query: gh api graphql -fquery="`cat q`"
+PASS: merge fence: armed run denies a built graphql query: gh api graphql -f "q$x=mutation { a }"
+PASS: merge fence: stays allowed in an armed run: gh api graphql -F query=@q.graphql -f owner=$O
+PASS: merge fence: stays allowed in an armed run: gh api graphql -f query='{ viewer { login } }'
+PASS: merge fence: armed run denies a built word: x=merge; gh pr $x 1
+PASS: merge fence: armed run denies a built word: x=merge; gh pr "$x" 1
+PASS: merge fence: armed run denies a built word: gh pr m${x}erge 1
+PASS: merge fence: armed run denies a built word: gh pr `echo merge` 1
+PASS: merge fence: armed run denies a built word: gh pr -R o/r merge 1
+PASS: merge fence: armed run denies a built word: gh pr "mer"ge 1
+PASS: merge fence: armed run denies a built word: gh pr m\erge 1
+PASS: merge fence: armed run denies a built word: echo $(gh pr merge 1)
+PASS: merge fence: armed run denies a built word: m=merge; gh api -X PUT repos/o/r/pulls/1/$m
+PASS: merge fence: armed run denies a built word: gh api --method PUT repos/o/r/pulls/1/x
+PASS: merge fence: armed run denies a built word: gh api -XPUT repos/o/r/pulls/1/x
+PASS: merge fence: armed run denies a built word: gh api --method=put repos/o/r/x
+PASS: merge fence: armed run denies a built word: gh api repos/o/r/pulls/1/$m
+PASS: merge fence: armed run denies a built word: gh api -H "Accept: x" "repos/o/r/pulls/$n/x"
+PASS: merge fence: stays allowed in an armed run: gh api repos/o/r/pulls/1
+PASS: merge fence: stays allowed in an armed run: gh api -X GET repos/o/r/pulls/1 --jq .state
+PASS: merge fence: stays allowed in an armed run: gh api graphql -f query="{ viewer { login } }" -f id=$ID
+PASS: merge fence: stays allowed in an armed run: gh pr create --base "$b" --body "use `at pr merge`"
+PASS: stack lease: the pinned form passes for a Stack: branch of the armed run
+PASS: stack lease: the unpinned form is denied
+PASS: stack lease: a pinned form with a mismatched destination is denied
+PASS: stack lease: --force is denied
+PASS: stack lease: a +refspec is denied
+PASS: stack lease: a lease with another refspec is denied
+PASS: stack lease: a branch with no Stack: line is denied
+PASS: stack lease: the default branch is denied
+PASS: stack lease: an integration branch is denied
+PASS: stack lease: an unarmed session is denied
+PASS: stack lease: a full ref name of the default branch is denied
+PASS: stack lease: heads/<default> is denied
+PASS: stack lease: tags/<tag> is denied
+PASS: stack lease: a branch named after a remote (upstream/x) is denied
+PASS: stack lease: an unknown push directory (cd /tmp) is denied
+PASS: stack lease: a checkout with no origin/HEAD is denied
+PASS: trust inputs: armed run denies: git remote set-head origin work
+PASS: trust inputs: armed run denies: git remote set-head origin -d
+PASS: trust inputs: armed run denies: git config agents.protectedBranches none
+PASS: trust inputs: armed run denies: git config --global Agents.ProtectedBranches x
+PASS: trust inputs: armed run denies: git config --unset agents.protectedBranches
+PASS: trust inputs: armed run denies: git config set agents.protectedBranches get
+PASS: trust inputs: armed run denies: git -C /x config --local --add agents.protectedBranches y
+PASS: trust inputs: armed run denies: git config --remove-section agents
+PASS: trust inputs: armed run denies: git config --edit
+PASS: trust inputs: armed run denies: git remote set-head origin --auto --no-auto main
+PASS: trust inputs: armed run denies: git remote set-head origin -a main
+PASS: trust inputs: armed run denies: git remote set-head --auto origin
+PASS: trust inputs: stays allowed in an armed run: git remote set-head origin --auto
+PASS: trust inputs: stays allowed in an armed run: git remote set-head origin -a
+PASS: trust inputs: stays allowed in an armed run: git -C /x remote set-head origin --auto
+PASS: trust inputs: stays allowed in an armed run: cd x && git remote set-head origin -a
+PASS: trust inputs: stays allowed in an armed run: git config --get agents.protectedBranches
+PASS: trust inputs: stays allowed in an armed run: git config agents.protectedBranches
+PASS: trust inputs: stays allowed in an armed run: git config --local --get agents.protectedBranches
+PASS: trust inputs: stays allowed in an armed run: git config user.name x
+PASS: trust inputs: an unarmed session may set them
+PASS: prompt: an armed run exits 0 and prints only {}
+PASS: prompt: an armed run notifies the owner with the message
+PASS: prompt: the key is prompt-<cksum of session and message>-<bucket>
+PASS: prompt: the same prompt in the same bucket sends nothing
+PASS: prompt: the same prompt in a later bucket sends again
+PASS: prompt: a session that is not armed exits 0
+PASS: prompt: a session that is not armed sends nothing
+PASS: prompt: another notification type sends nothing
+PASS: prompt: a supervised worker exits 0
+PASS: prompt: a supervised worker queues one watcher notice of kind prompt
+PASS: prompt: a supervised worker's prompt reaches the owner, naming the queue entry
+PASS: prompt: the same supervised prompt in the same bucket queues and sends nothing
+PASS: prompt: another worker with the same prompt queues its own notice
+PASS: prompt: a supervised worker with no registry row notifies the owner directly
+PASS: prompt: no jq exits 0 and prints only {}
+PASS: prompt: no jq sends nothing
+PASS: dispatch: PreToolUse is registered on the direct work tools only
+PASS: dispatch: SessionStart (every source) and UserPromptSubmit are registered
+PASS: dispatch: Codex gets the injection and the phrases but not the nudge
+PASS: dispatch: off, session start prints nothing
+PASS: dispatch: off, a prompt prints nothing
+PASS: dispatch: off, ten direct calls all pass
+PASS: dispatch: on, session start injects the rules as SessionStart additionalContext
+PASS: dispatch: on, a prompt adds one line of context
+PASS: dispatch: on, the 7th direct call is refused once, later calls pass
+PASS: dispatch: the next owner turn resets the count
+PASS: dispatch: the refusal names the choice: dispatch the rest or continue directly
+PASS: dispatch: Agent is never counted
+PASS: dispatch: SendMessage is never counted
+PASS: dispatch: TaskStop is never counted
+PASS: dispatch: AskUserQuestion is never counted
+PASS: dispatch: Skill is never counted
+PASS: dispatch: Task is never counted
+PASS: dispatch: a plain at command is not counted
+PASS: dispatch: an at command chained with other work is counted
+PASS: dispatch: a subagent's calls are neither counted nor refused
+PASS: dispatch: agent_type or a nested agent_id does not make a subagent
+PASS: dispatch: supervised session, no injection
+PASS: dispatch: supervised session, no refusal
+PASS: dispatch: peer session, no refusal
+PASS: dispatch: headless session, no injection
+PASS: dispatch: an armed run guard silences the injection
+PASS: dispatch: an armed run guard silences the nudge
+PASS: dispatch: a finished run lets the nudge back
+PASS: dispatch: typed off is confirmed and recorded
+PASS: dispatch: typed off wins over the checkout default at session start
+PASS: dispatch: typed off wins over the checkout default for tools
+PASS: dispatch: typed on (any case and spacing) is confirmed with the rules
+PASS: dispatch: typed on works in a checkout that is off
+PASS: dispatch: 'please dispatch on' is not a phrase
+PASS: dispatch: 'dispatch on\nand fix it' is not a phrase
+PASS: dispatch: '<task-notification>dispatch on' is not a phrase
+PASS: dispatch: 'dispatch on now' is not a phrase
+PASS: dispatch: 'dispatch' is not a phrase
+PASS: dispatch: a supervised session records no phrase
+PASS: dispatch: a bad payload prints nothing
+PASS: dispatch: no session id prints nothing
+PASS: dispatch: a session id with a path prints nothing
+PASS: dispatch: no jq prints nothing
+PASS: dispatch: an unknown event prints nothing
+PASS: dispatch: an unwritable state dir never refuses
+
+Summary: 1220 passed, 0 failed.
+.......................
+----------------------------------------------------------------------
+Ran 23 tests in 10.502s
+
+OK
+...Six maintenance handoffs passed.
+.[{"task": "LOC-001", "stdout_bytes": 2038, "checks": "passed"}, {"task": "DOC-001", "stdout_bytes": 2040, "checks": "passed"}]
+....................fatal: Not a valid object name 912d1da^{commit}
+.
+----------------------------------------------------------------------
+Ran 25 tests in 112.554s
+
+OK
+........
+----------------------------------------------------------------------
+Ran 8 tests in 18.915s
+
+OK
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 75.146s
+
+OK
+..
+----------------------------------------------------------------------
+Ran 2 tests in 33.239s
+
+OK
+.....................Switched to branch 'main'
+.......
+----------------------------------------------------------------------
+Ran 28 tests in 49.861s
+
+OK
+peer: run 1 of 3 in this push gate
+peer: run 3 of 3 in this push gate
+at task objective: /tmp/tmpz11voxlz/code: fatal: Needed a single revision
+{"wave": 1, "key": "k1", "task": "AB-1", "policy": "a6e442d497d36e77274482a6680004174e6d2e425134cccd5beede3e65bec1de"}
+peer: run 1 of 3 in this push gate
+peer codex (reviewer): FAIL, 0 finding(s), 0 critical -> /tmp/tmpgmcci3h_/code/docs/_plans/_runs/reply
+BLOCKED: /tmp/tmppzkt8iky/code: push requires codex: not enabled for this checkout; run: at peer enable <claude|codex|oc-glm>; check local consent with at peer status --from claude
+peer: run 1 of 1 in this push gate
+peer codex (reviewer): PASS, 0 finding(s), 0 critical -> /tmp/tmppzkt8iky/code/docs/_plans/_runs/reply
+at peer run: this push gate already had 1 peer runs; report unresolved items to the owner
+......
+----------------------------------------------------------------------
+Ran 6 tests in 1.225s
+
+OK
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 16.173s
+
+OK
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.011s
+
+OK
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.037s
+
+OK
+................................................
+----------------------------------------------------------------------
+Ran 48 tests in 246.458s
+
+OK
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 27.489s
+
+OK
+/tmp/tmpqzg8w1q6/docs/tasks_manager/_runs/TST-003/state.md
+..............................
+----------------------------------------------------------------------
+Ran 30 tests in 102.140s
+
+OK
+...at task run: opened docs/tasks_manager/_runs/TST-003/state.md
+at task run: phase 1: implementer
+at task run: phase 1: reviews (both)
+at task run: phase 1: committed 6ccb99a
+at task run: phase 2: implementer
+at task run: phase 2: reviews (both)
+at task run: phase 2: committed 3981a04
+at task run: phase 3: implementer
+at task run: phase 3: reviews (both)
+at task run: phase 3: committed 42164ec
+at task run: final review (1)
+at task run: interrupted; running harnesses terminated, lock released; rerun to resume
+at task run: opened docs/tasks_manager/_runs/TST-003/state.md
+at task run: phase 1: implementer
+at task run: phase 1: reviews (both)
+at task run: phase 1: committed b3ee745
+at task run: phase 2: implementer
+at task run: phase 2: reviews (both)
+at task run: phase 2: committed cc7676f
+at task run: phase 3: implementer
+at task run: phase 3: reviews (both)
+at task run: phase 3: committed a425461
+at task run: final review (1)
+at task run: interrupted; running harnesses terminated, lock released; rerun to resume
+.........
+----------------------------------------------------------------------
+Ran 12 tests in 108.670s
+
+OK
+....................
+----------------------------------------------------------------------
+Ran 20 tests in 149.922s
+
+OK
+.....................
+----------------------------------------------------------------------
+Ran 21 tests in 145.883s
+
+OK
+....
+----------------------------------------------------------------------
+Ran 4 tests in 38.129s
+
+OK
+.............warning: in the working copy of 'state.md', LF will be replaced by CRLF the next time Git touches it
+..................................
+----------------------------------------------------------------------
+Ran 47 tests in 138.225s
+
+OK
+.................
+----------------------------------------------------------------------
+Ran 17 tests in 31.235s
+
+OK
+.........................
+----------------------------------------------------------------------
+Ran 25 tests in 7.426s
+
+OK
+......../home/vi/work/vitalii/repos/project_template/scripts/tests/test_sup_state.py:43: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpviz8pn_m/p/events.jsonl' mode='a' encoding='UTF-8'>
+  (st.profile_dir("p") / "events.jsonl").open("a").write("not json\n"); self.assertEqual(st.emit("p", "dead"), 3)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.../home/vi/work/vitalii/repos/project_template/scripts/tests/test_sup_state.py:54: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpgsb9jbzj/p/events.jsonl' mode='a' encoding='UTF-8'>
+  d = st.profile_dir("p"); st.emit("p", "dead"); (d / "events.jsonl").open("a").write('{"id": 2, "ki')
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.......
+----------------------------------------------------------------------
+Ran 18 tests in 0.985s
+
+OK
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 13.097s
+
+OK
+..............................................................................
+----------------------------------------------------------------------
+Ran 78 tests in 142.203s
+
+OK
+.........................
+----------------------------------------------------------------------
+Ran 25 tests in 15.855s
+
+OK
+..................................
+----------------------------------------------------------------------
+Ran 34 tests in 10.192s
+
+OK
+....
+----------------------------------------------------------------------
+Ran 4 tests in 2.091s
+
+OK
+....................................
+----------------------------------------------------------------------
+Ran 36 tests in 23.845s
+
+OK
+at: sup: tick left 1 events unhandled; cursor stops before the first
+.at: sup: tick left 1 events unhandled; cursor stops before the first
+..at: sup: another tick is running
+.at: sup: tick failed: timed out after 3s; cursor stays
+.at: sup: tick left 2 events unhandled; cursor stops before the first
+...at: sup: tick left 2 events unhandled; cursor stops before the first
+at: sup: refused: at level decide the owner keeps only a whole `Owner only:` item (`<item>: <details>`) or `data-loss: <path or command>`; decide it yourself: at sup answer <Q-id> 'Decision: <choice>, because <reason> (level decide)'. The owner can still be asked directly in the chat, or set `autonomy strict` for the task
+at: sup: tick left 2 events unhandled; cursor stops before the first
+..at: sup: only the owner's chat may run this
+.at: sup: cannot read the profile source: local entry '../lab/' must be a relative path with no empty, '.' or '..' part, not starting with ':', not .local/repos.map
+at: sup: cannot read the profile source: local entry 'src/' is not ignored by git in /tmp/tmppkjguzvk/hub (write `src`, not `src/`, in .gitignore)
+at: sup: cannot read the profile source: local entry '.local/repos.map' must be a relative path with no empty, '.' or '..' part, not starting with ':', not .local/repos.map
+at: sup: cannot read the profile source: local entry 'a\\b' must be a relative path with no empty, '.' or '..' part, not starting with ':', not .local/repos.map
+at: sup: cannot read the profile source: local entry 'a\x01b' must be a relative path with no empty, '.' or '..' part, not starting with ':', not .local/repos.map
+at: sup: cannot read the profile source: local entry 'lab' is a parent of another entry
+at: sup: cannot read the profile source: local entry ':lab' must be a relative path with no empty, '.' or '..' part, not starting with ':', not .local/repos.map
+.at: sup: cannot read the profile source: worker_model must be a model name, e.g. opus
+at: sup: cannot read the profile source: reviewer_model must be a model name, e.g. opus
+at: sup: cannot read the profile source: token_budget_per_task must be a positive integer (input-equivalent tokens)
+at: sup: cannot read the profile source: token_budget_per_task must be a positive integer (input-equivalent tokens)
+at: sup: cannot read the profile source: context_budget must be a non-negative integer (tokens of context; 0 = off)
+at: sup: cannot read the profile source: context_budget must be a non-negative integer (tokens of context; 0 = off)
+.at: sup: cannot read the profile source: every resource needs a name matching [a-z0-9][a-z0-9-]*
+at: sup: cannot read the profile source: resource lab: scripts must be a list of absolute paths
+at: sup: cannot read the profile source: resource lab: ttl must be a finite number of minutes above 0, not '-1'
+.at: sup: refused: this command is for the owner or the supervisor, not a worker session
+at: sup: refused: this command is for the owner or the supervisor, not a worker session
+at: sup: refused: this command is for the owner or the supervisor, not a worker session
+at: sup: refused: this command is for the owner or the supervisor, not a worker session
+.at: sup: refusing to overwrite (use --force): /tmp/tmp84sekf8t/sup/rm/conf/profile.json, /tmp/tmp84sekf8t/sup/rm/conf/settings.json, /tmp/tmp84sekf8t/sup/rm/conf/tables.json, /tmp/tmp84sekf8t/sup/rm/conf/.claude/agents/rm-supervisor.md, /tmp/tmp84sekf8t/sup/rm/conf/.claude/agents/rm-adviser.md, /tmp/tmp84sekf8t/sup/rm/conf/.claude/agents/rm-operator.md
+..at: sup: other.sh is not one script of lab (known: scan.sh)
+at: sup: /bin/true is not one script of lab (known: scan.sh)
+at: sup: full-suite is not a resource of profile rm
+at: sup: nope is not a resource of profile rm
+at: sup: resource '../x' must match [a-z0-9][a-z0-9-]*
+lease: lab is held, holder session someone-else, task -, 4 min left
+..at: sup: no chat token of profile rm: start a chat with `at sup chat --profile rm`
+...at: sup: tick left 1 events unhandled; cursor stops before the first
+....at: sup: tick failed: exit 0, no `TICK done:` line; cursor stays
+at: sup: tick failed: exit 1, no `TICK done:` line; cursor stays
+at: sup: tick failed: timed out after 0.5s; cursor stays
+...
+----------------------------------------------------------------------
+Ran 29 tests in 26.977s
+
+OK
+initialised rm: 6 files in /tmp/tmpd6t6_1r8/sup/rm/conf; hub /tmp/tmpd6t6_1r8/hub
+initialised rm: 6 files in /tmp/tmpg4ud9024/sup/rm/conf; hub /tmp/tmpg4ud9024/hub
+tick: 1 events handled; cursor at 2
+initialised rm: 6 files in /tmp/tmpc0l4n1rw/sup/rm/conf; hub /tmp/tmpc0l4n1rw/hub
+tick: 1 events needed no judgement; cursor at 1
+initialised rm: 6 files in /tmp/tmppfhf7tv1/sup/rm/conf; hub /tmp/tmppfhf7tv1/hub
+tick: 1 events handled; cursor at 1
+initialised rm: 6 files in /tmp/tmp5i8uql1y/sup/rm/conf; hub /tmp/tmp5i8uql1y/hub
+initialised rm: 6 files in /tmp/tmpum9g7kx8/sup/rm/conf; hub /tmp/tmpum9g7kx8/hub
+tick: 2 events handled; cursor at 2
+initialised rm: 6 files in /tmp/tmp60jptu7v/sup/rm/conf; hub /tmp/tmp60jptu7v/hub
+initialised rm: 6 files in /tmp/tmpezfi_yd1/sup/rm/conf; hub /tmp/tmpezfi_yd1/hub
+initialised rm: 6 files in /tmp/tmpleg6qzzw/sup/rm/conf; hub /tmp/tmpleg6qzzw/hub
+answered: Q1 by sup
+Q2
+tick: 2 events handled; cursor at 3
+initialised rm: 6 files in /tmp/tmppkjguzvk/sup/rm/conf; hub /tmp/tmppkjguzvk/hub
+warning: the hub /tmp/tmppkjguzvk/hub has 1 uncommitted change(s); `at sup land` refuses until they are committed or removed
+initialised rm: 6 files in /tmp/tmppkjguzvk/sup/rm/conf; hub /tmp/tmppkjguzvk/hub
+warning: the hub /tmp/tmppkjguzvk/hub has 1 uncommitted change(s); `at sup land` refuses until they are committed or removed
+initialised rm: 6 files in /tmp/tmppkjguzvk/sup/rm/conf; hub /tmp/tmppkjguzvk/hub
+warning: the hub /tmp/tmppkjguzvk/hub has 1 uncommitted change(s); `at sup land` refuses until they are committed or removed
+initialised rm: 6 files in /tmp/tmp_ep54b10/sup/rm/conf; hub /tmp/tmp_ep54b10/hub
+initialised rm: 6 files in /tmp/tmp_ep54b10/sup/rm/conf; hub /tmp/tmp_ep54b10/hub
+initialised rm: 6 files in /tmp/tmps1141z5h/sup/rm/conf; hub /tmp/tmps1141z5h/hub
+initialised rm: 6 files in /tmp/tmp84sekf8t/sup/rm/conf; hub /tmp/tmp84sekf8t/hub
+initialised rm: 6 files in /tmp/tmp84sekf8t/sup/rm/conf; hub /tmp/tmp84sekf8t/hub
+initialised rm: 6 files in /tmp/tmpdsjx1jm1/sup/rm/conf; hub /tmp/tmpdsjx1jm1/hub
+tick: 4 events handled; cursor at 4
+initialised rm: 6 files in /tmp/tmps_m4bcu2/sup/rm/conf; hub /tmp/tmps_m4bcu2/hub
+initialised rm: 6 files in /tmp/tmpkjchmzx3/sup/rm/conf; hub /tmp/tmpkjchmzx3/hub
+initialised rm: 6 files in /tmp/tmphb9g3fn6/sup/rm/conf; hub /tmp/tmphb9g3fn6/hub
+initialised rm: 6 files in /tmp/tmptd4qelr2/sup/rm/conf; hub /tmp/tmptd4qelr2/hub
+initialised rm: 6 files in /tmp/tmphc_2k_5k/sup/rm/conf; hub /tmp/tmphc_2k_5k/hub
+tick: 1 events handled; cursor at 4
+initialised rm: 6 files in /tmp/tmpp0uq7psw/sup/rm/conf; hub /tmp/tmpp0uq7psw/hub
+initialised rm: 6 files in /tmp/tmp2z5gugpm/sup/rm/conf; hub /tmp/tmp2z5gugpm/hub
+initialised rm: 6 files in /tmp/tmpf97j7xmf/sup/rm/conf; hub /tmp/tmpf97j7xmf/hub
+tick: 1 events handled; cursor at 1
+initialised rm: 6 files in /tmp/tmpet1le5pg/sup/rm/conf; hub /tmp/tmpet1le5pg/hub
+initialised rm: 6 files in /tmp/tmpcs5v3ztu/sup/rm/conf; hub /tmp/tmpcs5v3ztu/hub
+tick: 1 events handled; cursor at 2
+initialised rm: 6 files in /tmp/tmpiwlicmp2/sup/rm/conf; hub /tmp/tmpiwlicmp2/hub
+tick: 2 events needed no judgement; cursor at 2
+/usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 2577695 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 2578869 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+at: sup: a watcher is already running for p (pid 2578869)
+........../usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 2597005 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+....................................at: sup: this command is for the supervisor and the owner, not for a worker session
+at: sup: this command is for the supervisor and the owner, not for a worker session
+at: sup: this command is for the supervisor and the owner, not for a worker session
+at: sup: this command is for the supervisor and the owner, not for a worker session
+.......
+----------------------------------------------------------------------
+Ran 54 tests in 88.463s
+
+OK
+watcher started for p (pid 2577695)
+watcher stopped for p
+watcher not running for p
+watcher started for p (pid 2578869)
+watcher running for p (pid 2578869)
+watcher stopped for p
+watcher not running for p
+no watcher running for p
+......./usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 2586219 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+............................./usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 2606206 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.12/subprocess.py:1127: ResourceWarning: subprocess 2606280 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+..................../home/vi/work/vitalii/repos/project_template/scripts/tests/test_sup_workers.py:216: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpylp1uvry/sessions' mode='r' encoding='UTF-8'>
+  self.assertEqual(open(self.t / "sessions").read().split(), [row["session"]])
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.............
+----------------------------------------------------------------------
+Ran 69 tests in 79.573s
+
+OK
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 19.621s
+
+OK
+........
+----------------------------------------------------------------------
+Ran 8 tests in 100.191s
+
+OK
+.......
+----------------------------------------------------------------------
+Ran 7 tests in 121.588s
+
+OK
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 15.392s
+
+OK
+......
+----------------------------------------------------------------------
+Ran 6 tests in 2.564s
+
+OK
+..........................
+----------------------------------------------------------------------
+Ran 26 tests in 84.058s
+
+OK
+...............
+----------------------------------------------------------------------
+Ran 15 tests in 49.053s
+
+OK
+......
+----------------------------------------------------------------------
+Ran 6 tests in 36.440s
+
+OK
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.001s
+
+OK
+........
+----------------------------------------------------------------------
+Ran 8 tests in 0.001s
+
+OK
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 44.356s
+
+OK
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 19.345s
+
+OK
+..
+----------------------------------------------------------------------
+Ran 2 tests in 14.011s
+
+OK
+usage: at doctor [-h] [--claude | --codex | --all | --usage TASK-ID]
+                 [--context] [--drift]
+at doctor: error: argument --claude: not allowed with argument --codex
+OK    repository only
+OK    git rules: /home/vi/.local/state/agents-template/grants/git-rules.json (present)
+OK    git rules * push: main=ask, master=ask, develop=ask, feature=allow
+OK    git rules * merge: main=ask, master=ask, develop=ask, feature=ask
+at doctor: 4 ok, 0 warning(s), 0 problem(s)
+at: npx is not on PATH — the caveman skill for Codex was skipped (install Node, then re-run `at update --codex`)
+at update: --codex requested, but no Codex agents-template installation was found.
+agents-core shipping this `at`: 1.30.0
+  claude:
+    agents-core      1.1.0
+
+at update --check: read-only. Run `at update` to refresh the marketplace and update these plugins, then restart the CLI to load them.
+For the repo side: `at doctor` reports routing-table drift; agents-core:setup-project adopts it.
+agents-core shipping this `at`: 1.30.0
+  claude:
+    agents-core      1.2.0
+
+companion caveman@caveman (JuliusBrussee/caveman) for claude: installed
+Restart the CLI to load the updated plugins — a running session keeps the old ones.
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+agents-core shipping this `at`: 1.30.0
+  claude:
+    agents-core      1.2.0
+
+companion caveman@caveman (JuliusBrussee/caveman) for claude: installed
+Restart the CLI to load the updated plugins — a running session keeps the old ones.
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+agents-core shipping this `at`: 1.30.0
+  codex:
+    agents-core      1.2.0
+
+companion caveman@caveman (JuliusBrussee/caveman) for codex: installed
+Restart the CLI to load the updated plugins — a running session keeps the old ones.
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+agents-core shipping this `at`: 1.30.0
+  claude:
+    agents-core      1.2.0
+  codex:
+    agents-core      1.2.0
+
+companion caveman@caveman (JuliusBrussee/caveman) for claude: installed
+companion caveman@caveman (JuliusBrussee/caveman) for codex: installed
+Restart the CLI to load the updated plugins — a running session keeps the old ones.
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+at update: no agents-template plugins are installed on this machine.
+Install them first: at bootstrap
+agents-core shipping this `at`: 1.30.0
+  claude:
+    agents-core      1.2.0
+  codex:
+    agents-core      1.2.0
+
+Restart the CLI to load the updated plugins — a running session keeps the old ones.
+Then, in each downstream repo: `at doctor` reports routing-table drift, and agents-core:setup-project adopts it.
+test-at: 857 passed, 0 failed
+npm notice
+npm notice New minor version of npm available! 11.11.0 -> 11.21.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v11.21.3
+npm notice To update run: npm install -g npm@11.21.3
+npm notice
+WARNING: inbox holds 1 untriaged idea(s), oldest I-001 captured 97 days ago (promote or drop them: agents-tasks:triage-inbox)
+test-codex-live: ok (Codex 0.174.0, 77 skills, 10 policies, 7 roles)
+test-release: 39 passed, 0 failed
+run-all: ok
