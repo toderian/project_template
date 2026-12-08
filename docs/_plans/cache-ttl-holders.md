@@ -1,7 +1,6 @@
 # Plan: measure, then give a 1-hour cache only to threads that are resumed
 
-Status: PROCEED at plan-critic round 2, 2026-12-08; owner approved D1 (RedMesh) and D2 (keep
-300000) on 2026-12-08. Awaiting owner go to execute.
+Status: executing since 2026-12-08. P1 PASS, P2 committed (c1cafe9). P3 waits on the owner re-pin of RedMesh.
 
 Source: the transcript study of 2026-12-08 (9 downstream repos, 2026-11-03 to 2026-12-08, 1,494 Claude
 subagents) plus a docs check of Claude Code's cache and resume rules. The per-repo numbers name downstream
@@ -189,3 +188,5 @@ Shape: one frontmatter line per qualifying card, `CHANGELOG.md`, a release; noth
 - [x] P2 done. Base 979be81. Files: scripts/study/session_spend.py, scripts/tests/test_session_spend.py,
   scripts/tests/run-all.sh. Review PASS (0 blocking, 3 minor, see docs/_plans/_runs/cache-ttl-holders/phase-2/followups.md).
   Checks passed (test_session_spend.py, run-all.sh).
+- [x] P1 done: PASS, see docs/_plans/_runs/cache-ttl-holders/p1-probe.md. 1h card resumes read 99.6% and 99.9% of ~80k context from cache (writes under 400); the 5m control re-wrote ~77k per resume.
+- [ ] P3: baseline recorded (p3-baseline.md); waiting on owner re-pin of RedMesh.
