@@ -78,7 +78,7 @@ TASKS_CACHE="$CACHE_BASE/agents-tasks/$VERSION"
   fail "installed task reservation helper is missing or not executable"
 
 SKILL_COUNT="$(find "$CACHE_BASE" -path '*/skills/*/SKILL.md' -type f | wc -l | tr -d ' ')"
-[[ "$SKILL_COUNT" == "77" ]] || fail "installed payload exposes $SKILL_COUNT skills, expected 77"
+[[ "$SKILL_COUNT" == "78" ]] || fail "installed payload exposes $SKILL_COUNT skills, expected 78"
 POLICY_COUNT="$(find "$CACHE_BASE" -path '*/skills/*/agents/openai.yaml' -type f | wc -l | tr -d ' ')"
 [[ "$POLICY_COUNT" == "10" ]] || fail "installed payload exposes $POLICY_COUNT Codex policies, expected 10"
 while IFS= read -r policy; do
@@ -149,4 +149,4 @@ export PATH="$CORE_CACHE/bin:$PATH"
   HOME="$TEST_HOME" at repos-check >/dev/null || fail "seeded repo registry failed validation"
 )
 
-echo "test-codex-live: ok (Codex $ACTUAL_VERSION, 77 skills, 10 policies, 7 roles)"
+echo "test-codex-live: ok (Codex $ACTUAL_VERSION, 78 skills, 10 policies, 7 roles)"

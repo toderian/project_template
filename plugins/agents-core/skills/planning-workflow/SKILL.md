@@ -68,6 +68,11 @@ Default to subtraction. Every new file, abstraction, or dependency needs a reaso
 
 ### 5. Adversarial critique
 
+For a large or important plan, settle its central choice by debate first: run `agents-core:colloquium`
+on the question the rest of the plan hangs on, and write the judge's decision and dissent into the
+plan. A plan is large or important when it has three or more phases, touches more than one repo, is
+hard to reverse, or the owner calls it important. The critique below then scores the plan that came out.
+
 Run the plan through the rubric in the `agents-core:planning-workflow` skill (references/plan-critique.md). The reviewer scores it on five axes (assumption audit, scope creep, existing solutions, minimalism, uncertainty), then issues PROCEED, REVISE, or BLOCKED. Plans below the PROCEED threshold are revised, not waved through.
 
 Dispatch an independent `plan-critic` for formal review. When planning belongs to an execute-task

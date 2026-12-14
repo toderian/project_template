@@ -101,6 +101,7 @@ available skills and pick from that instead of guessing another prefix.
 | Something behaves unexpectedly | `agents-core:diagnose` |
 | Plan before code, or scope unclear | `agents-core:planning-workflow`; `agents-tasks:add-task` (spec sections) for a tracked task; `agents-core:spec-workflow` only for multi-session spec artifacts |
 | Stress-test a plan or decision with the user | `agents-core:grilling` (+ `agents-extras:domain-modeling` when the glossary matters) |
+| A judgment call on a large or important plan, a keep-or-cut ruling, or finding triage | `agents-core:colloquium` (opposed seats, two rounds, a judge) |
 | Effort too big for one session, way ahead unclear | `agents-tasks:wayfinder` |
 | Facts needed from docs, APIs, or the web | a `researcher` dispatch per `agents-core:subagent-protocol` |
 | Auth, input handling, crypto, or AI surfaces | `agents-core:security-review-owasp` |
