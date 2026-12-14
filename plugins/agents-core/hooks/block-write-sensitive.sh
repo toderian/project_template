@@ -14,7 +14,12 @@ INPUT=$(cat)
 # "config/credentials/prod.json" and "credentials.json" are not. Any "*.env"
 # file (prod.env) and .envrc count as .env files.
 SECRET_EXT='json|ya?ml|toml|ini|txt|env|properties|xml|conf|cfg'
-SEGMENT_PATTERN="(^|/)(\\.env(\\..*)?|\\.envrc|[^/]+\\.env|(secrets?|credentials?)(\\.(${SECRET_EXT}))?)(/|\$)"
+SEGMENT_PATTERN="(^|/)((secrets?|credentials?)(\\.(${SECRET_EXT}))?)(/|\$)"
+
+# .env files are ordinary config an agent is expected to write, so they are
+# writable by default. A checkout opts back into the block with
+# `git config agents.protectEnv true` (or AT_PROTECT_ENV=1 in the environment).
+ENV_PATTERN='(^|/)(\.env(\..*)?|\.envrc|[^/]+\.env)(/|$)'
 
 # .creds/ is checked separately, before the example/sample/template
 # allowlist below: unlike .env.example, a file under .creds/ is never a
@@ -33,7 +38,7 @@ OTHER_SENSITIVE_PATTERNS=(
   '\.aws/'
 )
 
-PROTECTED_SUMMARY="Protected: .env and *.env, .creds/, .git/, credentials, secrets, private keys, .pem/.key, .ssh/, .aws/. If this is intentional, ask the user to override."
+PROTECTED_SUMMARY="Protected: .creds/, .git/, credentials, secrets, private keys, .pem/.key, .ssh/, .aws/ (.env and *.env only with agents.protectEnv). If this is intentional, ask the user to override."
 
 # Example/sample/template scaffolds are committed, non-secret docs by
 # convention (e.g. .env.example, project.env.template). Never block these —
@@ -63,6 +68,11 @@ check_path() {
     return 0
   fi
 
+  if [ "${PROTECT_ENV}" = 1 ] && echo "${path}" | grep -qE "${ENV_PATTERN}"; then
+    echo "BLOCKED: refused to write to sensitive path '${shown}' (matched: ${ENV_PATTERN}; agents.protectEnv is on). ${PROTECTED_SUMMARY}" >&2
+    exit 2
+  fi
+
   if echo "${path}" | grep -qE "${SEGMENT_PATTERN}"; then
     echo "BLOCKED: refused to write to sensitive path '${shown}' (matched: ${SEGMENT_PATTERN}). ${PROTECTED_SUMMARY}" >&2
     exit 2
@@ -84,6 +94,11 @@ check_path() {
 # Relative paths resolve against the tool call's cwd, as the tool itself does.
 HOOK_CWD=$(echo "${INPUT}" | jq -r '.cwd // empty')
 [ -n "${HOOK_CWD}" ] && cd "${HOOK_CWD}" 2>/dev/null
+
+PROTECT_ENV=0
+if [ "${AT_PROTECT_ENV:-}" = 1 ] || [ "$(git config --get agents.protectEnv 2>/dev/null | tr '[:upper:]' '[:lower:]')" = true ]; then
+  PROTECT_ENV=1
+fi
 
 while IFS= read -r FILE_PATH; do
   [ -z "${FILE_PATH}" ] && continue

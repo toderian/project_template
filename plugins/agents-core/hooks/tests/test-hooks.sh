@@ -457,6 +457,9 @@ for f in 'ls $(bash plugins/agents-core/hooks/owner-grant.sh <<< x)' 'ls `bash p
   'rg --pre plugins/agents-core/hooks/owner-grant.sh . /tmp/j' 'python3 -Bm grants prompt . s <<< yes' 'python3 -m runpy grants prompt . s <<< yes'; do
   run_case "fence: a read-only verb or python flag spelling of the forgery is refused: ${f:0:60}" "${GIT_HOOK}" "$(git_payload "${f}")" 2
 done
+for f in "docker ps --format '{{.Names}}' | python3 -c 'import sys; print(sys.stdin.read())'" 'git log --format=%h | python3 x.py' 'python3 x.py --format at'; do
+  run_case "fence: --format beside python is not a module run: ${f:0:50}" "${GIT_HOOK}" "$(git_payload "${f}")" 0
+done
 run_case "fence: codex exec resume is refused" "${GIT_HOOK}" "$(git_payload 'codex exec resume 019f --last')" 2
 for f in 'timeout 5 codex exec resume 019f' 'nice -n 3 codex resume --last' 'env X=1 nohup codex exec resume 019f'; do
   run_case "fence: a wrapped codex resume is refused: ${f}" "${GIT_HOOK}" "$(git_payload "${f}")" 2
@@ -589,6 +592,8 @@ run_case "bash: a here-string does not hide the next line's detached peer run" "
   "$(git_payload "cat <<<done
 ${PR} > l 2>&1 &")" 2
 
+# The .env half of both guards is opt-in; these cases run with it on.
+export AT_PROTECT_ENV=1
 # Shell writes into .creds/ or a .env file block; reads and scaffolds do not.
 run_case "bash: redirect into .env blocks" "${BASH_HOOK}" \
   "$(git_payload 'printf x > .env')" 2
@@ -891,6 +896,34 @@ run_case "write: prod.env blocks" "${WRITE_HOOK}" \
   "$(file_payload 'deploy/prod.env')" 2
 run_case "write: .envrc blocks" "${WRITE_HOOK}" \
   "$(file_payload '.envrc')" 2
+
+unset AT_PROTECT_ENV
+
+# Default (agents.protectEnv unset): .env files are ordinary config and writable; .creds/ and secrets stay blocked.
+run_case "bash: redirect into .env passes by default" "${BASH_HOOK}" \
+  "$(git_payload 'printf x > .env')" 0
+run_case "bash: cp onto .env passes by default" "${BASH_HOOK}" \
+  "$(git_payload 'cp .env.example .env')" 0
+run_case "bash: sed -i on prod.env passes by default" "${BASH_HOOK}" \
+  "$(git_payload "sed -i 's/a/b/' deploy/prod.env")" 0
+run_case "bash: redirect into .creds/ still blocks by default" "${BASH_HOOK}" \
+  "$(git_payload 'printf x > .creds/token')" 2
+run_case "write: .env passes by default" "${WRITE_HOOK}" \
+  "$(file_payload '.env')" 0
+run_case "write: prod.env passes by default" "${WRITE_HOOK}" \
+  "$(jq -n '{tool_input: {file_path: "deploy/prod.env"}}')" 0
+run_case "write: .envrc passes by default" "${WRITE_HOOK}" \
+  "$(file_payload '.envrc')" 0
+run_case "write: secrets.env still blocks by default" "${WRITE_HOOK}" \
+  "$(file_payload 'config/secrets.env')" 2
+run_case "write: .creds/ still blocks by default" "${WRITE_HOOK}" \
+  "$(file_payload '.creds/api.env')" 2
+PE_REPO="$(mktemp -d)"; git -C "${PE_REPO}" init -q; git -C "${PE_REPO}" config agents.protectEnv true
+run_case "bash: agents.protectEnv true blocks a .env redirect" "${BASH_HOOK}" \
+  "$(git_payload_in "${PE_REPO}" 'printf x > .env')" 2
+run_case "write: agents.protectEnv true blocks .env" "${WRITE_HOOK}" \
+  "$(jq -n --arg c "${PE_REPO}" '{cwd: $c, tool_input: {file_path: ".env"}}')" 2
+rm -rf "${PE_REPO}"
 run_case "write: id_ecdsa blocks" "${WRITE_HOOK}" \
   "$(file_payload 'id_ecdsa')" 2
 run_case "write: key.pfx blocks" "${WRITE_HOOK}" \
@@ -1254,6 +1287,12 @@ run_case "coordinator: an armed session can resume through its exact execution r
   "$(cl_tool Skill | jq '.tool_input={skill:"agents-core:execute-plan",args:"resume RUN-002"}')" 0
 run_case "coordinator: a loaded skill cannot execute commands for the armed parent" "${CL_HOOK}" \
   "$(cl_tool Skill | jq '.tool_input={skill:"local:export",args:"write fixture"}')" 2
+for sk in execute-parallel unattended-run ask subagent-protocol git-discipline colloquium; do
+  run_case "coordinator: an armed session can load agents-core:${sk}" "${CL_HOOK}" \
+    "$(cl_tool Skill | jq --arg s "agents-core:${sk}" '.tool_input={skill:$s}')" 0
+done
+run_case "coordinator: a coordination skill with an extra input key is refused" "${CL_HOOK}" \
+  "$(cl_tool Skill | jq '.tool_input={skill:"agents-core:execute-parallel",run:"x"}')" 2
 run_case "coordinator: another skill runs only in the delegated worker" "${CL_HOOK}" \
   "$(cl_tool Skill | jq '.agent_id="child-a" | .tool_input.skill="local:export"')" 0
 for cmd in 'at sup status' 'at sup status --profile p1 --json' 'at sup queue --all' 'at sup inbox --task T-1' 'at sup level --task T-1' \
@@ -2055,6 +2094,12 @@ check "context: under budget post removes .ctx" "no" "$([ -f "${AGENTS_RUN_GUARD
 check "context: over budget post restores .ctx" "${CTX_TEXT}" "$(ctx_note "${WORKDIR}/ctx-big.jsonl" 'git commit -m y')"
 check "context: then at task brief is refused with the same text" "${CTX_TEXT} rc=2" \
   "$(ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'at task brief GRD-001 --phase 3' | tr '\n' ' ' | sed 's/ $//')"
+check "context: over budget the handoff note that quotes the next command is written" "rc=0" \
+  "$(ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'at task run-state set GRD-001 --phase 2 --line "Note: handoff: phase 2 done. Next: at task phase start GRD-001 3"')"
+check "context: over budget a single-quoted handoff note is written" "rc=0" \
+  "$(ctx_hook pre "${WORKDIR}/ctx-big.jsonl" "at task run-state set GRD-001 --phase 2 --line 'Note: handoff: next at task brief GRD-001 --phase 3'")"
+check "context: over budget a phase start after a handoff note is still refused" "rc=2" \
+  "$(ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'at task run-state set GRD-001 --phase 2 --line "Note: handoff: x" && at task phase start GRD-001 3' | tail -1)"
 check "context: over budget pre refreshes .ctx" "200010" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx")"
 echo 123 > "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
 check "context: over budget pre rewrites stale .ctx" "${CTX_TEXT} rc=2" \

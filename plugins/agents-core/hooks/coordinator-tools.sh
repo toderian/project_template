@@ -26,11 +26,16 @@ case "${tool}" in
     echo "Monitor runs a shell command. Wait for the worker's completion notification or use TaskOutput for its tracked task. Delegate any repository check to a scoped worker." >&2
     exit 2 ;;
   Skill)
-    # On resume the coordinator can reload this router, which reads its args as
-    # task text. Other skills may run commands while loading.
-    jq -e '.tool_input | type == "object" and .skill == "agents-core:execute-plan"
+    # On resume the coordinator can reload its router, which reads its args as
+    # task text, and the coordination skills that router sends it to: these are
+    # prose only. Other skills may run commands while loading.
+    jq -e '.tool_input | type == "object"
+      and (.skill | IN("agents-core:execute-plan", "agents-core:execute-parallel", "agents-core:unattended-run",
+        "agents-core:ask", "agents-core:subagent-protocol", "agents-core:git-discipline", "agents-core:colloquium"))
       and ((keys - ["skill", "args"]) | length == 0)
       and (if has("args") then (.args | type == "string") else true end)' <<< "${input}" >/dev/null && exit 0
+    echo "This execute-task session is the coordinator: it loads only its coordination skills (agents-core:execute-plan, execute-parallel, unattended-run, ask, subagent-protocol, git-discipline, colloquium). Read any other agents-core skill as a file (its SKILL.md and references/*.md are readable), or dispatch a worker that loads it." >&2
+    exit 2
     ;;
   Bash)
     # The coordinator manages the run with `at`: any one `at` command. One command only: no newline and none of

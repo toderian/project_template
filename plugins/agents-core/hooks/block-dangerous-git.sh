@@ -510,7 +510,7 @@ fi
 # grants.py run as a program, python running it (`-m grants`, runpy, exec) or importing it (`-c "...; import grants"` spans `;`)
 if echo "$GRANT_TEXT" | grep -qE '(^|[^A-Za-z0-9_])grants\.py[[:space:]]+(prompt|yes|park|answer)([[:space:]]|$)' \
   || { echo "$GRANT_TEXT" | grep -qE '(^|[[:space:]/])python[0-9.]*([[:space:]]|$)' && echo "$GRANT_TEXT" | grep -qE \
-    'import[[:space:]]+([^;]*[[:space:],])?(grants|git_rules|at)([[:space:],;.]|$)|from[[:space:]]+(grants|git_rules)[[:space:]]|(^|[^A-Za-z0-9_])(grants|at)\.(record|set_hub|set_rule|from_prompt|park|yes|answer|cmd_grant)|git_rules\.path|(__import__|import_module)[[:space:]]*\([[:space:]]*(grants|git_rules|at)|-[A-Za-z]*m[[:space:]]*(grants|git_rules|at|runpy)([[:space:].]|$)|(^|[^A-Za-z0-9_])grants\.py|(run_module|run_path|spec_from_file_location|exec)[[:space:]]*\(.*(grants|git_rules)'; }; then
+    'import[[:space:]]+([^;]*[[:space:],])?(grants|git_rules|at)([[:space:],;.]|$)|from[[:space:]]+(grants|git_rules)[[:space:]]|(^|[^A-Za-z0-9_])(grants|at)\.(record|set_hub|set_rule|from_prompt|park|yes|answer|cmd_grant)|git_rules\.path|(__import__|import_module)[[:space:]]*\([[:space:]]*(grants|git_rules|at)|(^|[^A-Za-z0-9_-])-[A-Za-z]*m[[:space:]]*(grants|git_rules|at|runpy)([[:space:].]|$)|(^|[^A-Za-z0-9_])grants\.py|(run_module|run_path|spec_from_file_location|exec)[[:space:]]*\(.*(grants|git_rules)'; }; then
   deny_grant "runs or imports grants.py, git_rules.py or at.py"
 fi
 # a push as the first word of a bash -c, sh -c or eval string is read by no push check

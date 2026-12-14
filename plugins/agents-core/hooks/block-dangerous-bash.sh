@@ -85,7 +85,8 @@ if grep -qE "${PEER_RUN}[^;&|()]*[;)}[:blank:]]*&|(^|[^[:alnum:]_-])(nohup|setsi
   exit 2
 fi
 
-# Writes into .creds/ or a .env file. block-write-sensitive.sh guards the file
+# Writes into .creds/, and into a .env file when the checkout set agents.protectEnv.
+# block-write-sensitive.sh guards the file
 # tools; this is the same guardrail for the common shell forms: an output
 # redirect (`>`, `>>`, `>|`, `>&`, `&>`, `<>`), tee, the destination of
 # cp/mv/install (also `-t DIR`, and a protected name copied into `.`),
@@ -110,7 +111,14 @@ fi
 # a brace word with a quoted part after the braces (`.env{.example,}''`), a
 # target spelled with `$'\NNN'` escapes, a `case` inside `( )` inside "$( )".
 # A quoted `'.env*'` is treated as a glob and blocked.
-SCAN_BLOCK=$(printf '%s\n' "$COMMAND" | tr -d '\r' | awk '
+# .env files are writable by default; `git config agents.protectEnv true` (or
+# AT_PROTECT_ENV=1) turns the .env half of this guard back on. .creds/ is always protected.
+PROTECT_ENV=0
+ENV_CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
+if [ "${AT_PROTECT_ENV:-}" = 1 ] || [ "$(git -C "${ENV_CWD:-.}" config --get agents.protectEnv 2>/dev/null | tr '[:upper:]' '[:lower:]')" = true ]; then
+  PROTECT_ENV=1
+fi
+SCAN_BLOCK=$(printf '%s\n' "$COMMAND" | tr -d '\r' | awk -v penv="$PROTECT_ENV" '
   function prot(p,   n, s, i, o, k, b, r) {
     n = split(p, s, "/"); k = 0
     for (i = 1; i <= n; i++) {
@@ -119,7 +127,7 @@ SCAN_BLOCK=$(printf '%s\n' "$COMMAND" | tr -d '\r' | awk '
       o[++k] = s[i]
     }
     for (i = 1; i <= k; i++) if (gm(o[i], ".creds")) return 1
-    if (k == 0) return 0
+    if (k == 0 || !penv) return 0
     b = o[k]
     if (b ~ /[*?[]/ && (gm(b, ".env") || gm(b, ".envrc"))) return 1
     if (b == ".envrc") return 1
@@ -358,7 +366,7 @@ SCAN_BLOCK=$(printf '%s\n' "$COMMAND" | tr -d '\r' | awk '
   }')
 
 if [[ "$SCAN_BLOCK" == BLOCK ]]; then
-  echo "BLOCKED: '$COMMAND' writes to a sensitive path (.creds/ or a .env file). If this is intentional, ask the user to do it." >&2
+  echo "BLOCKED: '$COMMAND' writes to a sensitive path (.creds/, or a .env file while agents.protectEnv is on). If this is intentional, ask the user to do it." >&2
   exit 2
 fi
 

@@ -62,8 +62,11 @@ inflight() {
 if [ "${MODE}" = pre ]; then
   FILE=$(printf '%s' "${INPUT}" | jq -r '.tool_input.file_path // ""' 2>/dev/null)
   AGENT=$(printf '%s' "${INPUT}" | jq -r 'select(.tool_name == "Agent") | .tool_input.subagent_type // ""' 2>/dev/null)
+  # The handoff note this guard asks for names the next command (`--line "Note: handoff: ... Next: at task phase
+  # start ..."`): drop a quoted --line value before the match, so the note is never read as the command it quotes.
+  SCAN=$(printf '%s\n' "${CMD}" | sed -E ":a;\$!{N;ba};s/(--line[[:space:]=]+)\"[^\"]*\"/\1/g;s/(--line[[:space:]=]+)'[^']*'/\1/g")
   case "${FILE}" in */_runs/*/phase-*/brief.md) ;; *)
-    printf '%s\n' "${CMD}" | grep -qE "${WORD}at[[:space:]]+task[[:space:]]+(brief|phase[[:space:]]+start)([[:space:]]|\$)|^\*\*\* (Add|Update) File: .*_runs/[^/]+/phase-[^/]+/brief\.md\$" \
+    printf '%s\n' "${SCAN}" | grep -qE "${WORD}at[[:space:]]+task[[:space:]]+(brief|phase[[:space:]]+start)([[:space:]]|\$)|^\*\*\* (Add|Update) File: .*_runs/[^/]+/phase-[^/]+/brief\.md\$" \
       || { [ "${AGENT}" = implementer ] && ! inflight; } || exit 0 ;;
   esac
   N=$(context); rc=$?
