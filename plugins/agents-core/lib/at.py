@@ -18,7 +18,8 @@ Subcommands:
   notify       `<title> [--event KEY --session ID]`: send title + stdin body through the owner's notify command
   lease        `take <res> --ttl MIN [--for ID] [--restore] [--wait MIN]` | `release` | `list [--json]` | `clear <res> --restored` | `run <res> [--wait MIN] -- CMD` | `resources [--json]`: host-wide single-holder leases with a waiting queue; `.agents/resources.json` declares resources
   check        `[--base REV] [--skip-commands] [--json]`: the gate before a push of a code checkout: the commands of `.agents/checks.json`
-               plus flags on what the branch adds (modules only tests import, round-named tests, large fixtures); a pass stamps HEAD
+               plus flags on what the branch adds (modules only tests import, round-named tests, large fixtures); a pass stamps HEAD.
+               `--install-hook` | `--uninstall-hook`: the git pre-push hook that asks for that stamp on every push
   worktrees    `[prune [--yes]]`: this repo's worktrees; `prune --yes` removes the clean ones whose branch is merged or whose upstream is gone
   job          `run --name N [--wait] -- CMD` | `wait N` | `list` | `stop N`: named detached jobs; one blocking wait (540 s, exit 124 = wait again)
   wait         `--file F --match RE [--fail RE]`: block until a line of a job log or run-folder file matches
@@ -1552,6 +1553,7 @@ def cmd_lease(args: argparse.Namespace) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     import check  # lib/check.py, next to this file
     rest = (["--base", args.base] if args.base else []) + ["--skip-commands"] * args.skip_commands + ["--json"] * args.json
+    rest += [f"--{name}-hook" for name in ("install", "uninstall", "print") if getattr(args, f"{name}_hook")]
     return check.main(rest, Path.cwd())
 
 
@@ -2297,6 +2299,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--base", metavar="REV")
     p_check.add_argument("--skip-commands", action="store_true")
     p_check.add_argument("--json", action="store_true")
+    p_check.add_argument("--install-hook", action="store_true")
+    p_check.add_argument("--uninstall-hook", action="store_true")
+    p_check.add_argument("--print-hook", action="store_true")
     p_check.set_defaults(func=cmd_check)
 
     p_wt = sub.add_parser("worktrees", help="[prune [--yes]]: list this repo's worktrees; prune removes the clean ones whose "

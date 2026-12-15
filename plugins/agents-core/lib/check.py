@@ -1,4 +1,4 @@
-"""`at check [--base REV] [--skip-commands] [--json]` — the deterministic gate a code checkout passes before a push.
+"""`at check [--base REV] [--skip-commands] [--json]` | `at check --install-hook|--uninstall-hook` — the deterministic gate a code checkout passes before a push.
 
 Two parts, both on the commit that is checked out (HEAD, with no uncommitted change to a tracked file):
 
@@ -14,6 +14,10 @@ Two parts, both on the commit that is checked out (HEAD, with no uncommitted cha
 A flag fails the check unless an `accept` entry of the list names it with a reason. On a pass the command writes a
 stamp for the commit under <git-common-dir>/agents/checked/; the push hook (block-dangerous-git.sh) asks for that
 stamp when the pushed commit carries `.agents/checks.json`.
+
+That hook sees only a push an agent issues. `at check --install-hook` writes a git `pre-push` hook into the checkout,
+which asks for the same stamp on every push, the owner's own shell included; `--uninstall-hook` removes it. The hook
+is plain sh and needs no plugin at push time. `git push --no-verify` skips it; the push hook still holds an agent.
 
 `.agents/checks.json`:
 
@@ -449,6 +453,65 @@ def render(result: dict) -> list[str]:
     return out
 
 
+# ---------- the git pre-push hook ----------
+
+HOOK_MARK = "# agents-template pre-push check"
+HOOK = f"""#!/bin/sh
+{HOOK_MARK} (written by `at check --install-hook`; `at check --uninstall-hook` removes it)
+# Refuses a push of a commit that carries {CONFIG} and has no stamp of a passing `at check`.
+case "$(git config --get agents.checkRequired 2>/dev/null | tr '[:upper:]' '[:lower:]')" in false|0|no|off) exit 0 ;; esac
+common=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
+while read -r _ref sha _rest; do
+  case "$sha" in *[!0]*) ;; *) continue ;; esac
+  commit=$(git rev-parse --verify --quiet "$sha^{{commit}}" 2>/dev/null) || continue
+  git cat-file -e "$commit:{CONFIG}" 2>/dev/null || continue
+  [ -e "$common/agents/checked/$commit" ] && continue
+  short=$(git rev-parse --short "$commit")
+  echo "pre-push: $short carries {CONFIG} and has no passing check." >&2
+  echo "pre-push: check out $short with a clean tree, run \`at check\`, fix what it reports, then push again." >&2
+  echo "pre-push: the owner switches this off with: git config agents.checkRequired false" >&2
+  exit 1
+done
+exit 0
+"""
+
+
+def hook_path(repo: Path) -> Path:
+    return (repo / git(repo, "rev-parse", "--git-path", "hooks/pre-push").strip()).resolve()
+
+
+def hook_state(repo: Path) -> str:
+    """`ours`, `foreign` (another pre-push hook is there) or `none`."""
+    try:
+        text = hook_path(repo).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "none"
+    return "ours" if HOOK_MARK in text else "foreign"
+
+
+def install_hook(repo: Path, remove: bool = False) -> int:
+    top = git(repo, "rev-parse", "--show-toplevel", check=False).strip()
+    if not top:
+        raise CheckError(f"{repo} is not a git checkout")
+    repo = Path(top)
+    path, state = hook_path(repo), hook_state(repo)
+    if state == "foreign":
+        raise CheckError(f"{path} is another pre-push hook; it stays as it is. To chain the check, save the hook text "
+                         f"to a file with `at check --print-hook` and call that file from {path.name}")
+    if remove:
+        if state == "ours":
+            path.unlink()
+        print(f"at check: {'removed' if state == 'ours' else 'no hook at'} {path}")
+        return 0
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(HOOK, encoding="utf-8")
+    path.chmod(0o755)
+    print(f"at check: {'updated' if state == 'ours' else 'installed'} {path}")
+    if not (repo / CONFIG).is_file():
+        print(f"note: no {CONFIG} here yet; the hook asks for nothing until a pushed commit carries one")
+    return 0
+
+
 def doctor_findings(repo: Path) -> list[tuple[str, str]]:
     """`at doctor`: each checkout of `.local/repos.map` without a check list, so the push gate is off there. Nothing
     without a map; the hub itself (no product code) is not listed."""
@@ -466,6 +529,13 @@ def doctor_findings(repo: Path) -> list[tuple[str, str]]:
             continue
         if (checkout / CONFIG).is_file():
             out.append(("OK", f"code repo {slug} has {CONFIG}"))
+            try:
+                hooked = hook_state(checkout) == "ours"
+            except CheckError:
+                hooked = True  # git could not answer: nothing to report
+            if not hooked:
+                out.append(("WARN", f"code repo {slug} has no pre-push check hook: a push from the owner's shell is not "
+                                    f"checked (run `at check --install-hook` in {checkout})"))
         else:
             out.append(("WARN", f"code repo {slug} has no {CONFIG}: `at check` runs no commands there and a push "
                                 "needs no check (add the file to turn the gate on)"))
@@ -477,7 +547,19 @@ def main(argv: list[str], repo: Path) -> int:
     p.add_argument("--base", metavar="REV", help="base branch or revision (default: `base` in the list, else the default branch)")
     p.add_argument("--skip-commands", action="store_true", help="only measure the diff; writes no stamp when the list has commands")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--install-hook", action="store_true", help="write the git pre-push hook that asks for the stamp on every push")
+    p.add_argument("--uninstall-hook", action="store_true", help="remove that hook")
+    p.add_argument("--print-hook", action="store_true", help="print the hook text, to chain it from another pre-push hook")
     args = p.parse_args(argv)
+    if args.print_hook:
+        sys.stdout.write(HOOK)
+        return 0
+    if args.install_hook or args.uninstall_hook:
+        try:
+            return install_hook(repo, remove=args.uninstall_hook)
+        except CheckError as exc:
+            print(f"at check: {exc}", file=sys.stderr)
+            return 2
     try:
         result = run(repo, args.base, args.skip_commands)
     except CheckError as exc:

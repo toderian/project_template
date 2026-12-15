@@ -210,7 +210,67 @@ class Doctor(Base):
         self.assertEqual([(lvl, text.split(":")[0]) for lvl, text in check.doctor_findings(hub)],
                          [("WARN", "code repo code has no .agents/checks.json")])
         self.config(commands=[])
+        self.assertEqual([(lvl, text.split(":")[0]) for lvl, text in check.doctor_findings(hub)],
+                         [("OK", "code repo code has .agents/checks.json"), ("WARN", "code repo code has no pre-push check hook")])
+        self.assertEqual(self.check("--install-hook").returncode, 0)
         self.assertEqual(check.doctor_findings(hub), [("OK", "code repo code has .agents/checks.json")])
+
+
+class PrePushHook(Base):
+    def setUp(self):
+        super().setUp()
+        self.remote = pathlib.Path(self.tmp.name) / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.remote)], env=self.env, check=True)
+        self.git("remote", "add", "origin", str(self.remote))
+        self.hook = self.repo / ".git" / "hooks" / "pre-push"
+
+    def push(self, *refs):
+        return subprocess.run(["git", "-C", str(self.repo), "push", "-q", "origin", *(refs or ["feat/x"])],
+                              env=self.env, capture_output=True, text=True)
+
+    def test_the_hook_asks_for_the_stamp_of_the_pushed_commit(self):
+        r = self.check("--install-hook")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("installed", r.stdout)
+        self.assertIn("no .agents/checks.json here yet", r.stdout)
+        self.assertEqual(self.push().returncode, 0)  # no check list: nothing asked
+        self.config(commands=[{"name": "lint", "run": "true"}])
+        self.commit()
+        r = self.push()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("has no passing check", r.stderr)
+        self.assertEqual(self.check().returncode, 0)
+        self.assertEqual(self.push().returncode, 0, "a stamped commit is pushed")
+        self.write("app/core.py", "def run():\n    return 2\n")
+        self.commit()
+        self.assertEqual(self.push().returncode, 1, "a new commit needs a new check")
+        self.assertEqual(self.push(":feat/x").returncode, 0, "a delete asks for nothing")
+        self.git("config", "agents.checkRequired", "false")
+        self.assertEqual(self.push().returncode, 0, "the owner's switch turns the hook off")
+
+    def test_install_is_repeatable_and_leaves_another_hook_alone(self):
+        self.check("--install-hook")
+        self.assertIn("updated", self.check("--install-hook").stdout)
+        self.assertIn("removed", self.check("--uninstall-hook").stdout)
+        self.assertFalse(self.hook.exists())
+        self.hook.write_text("#!/bin/sh\nexit 0\n")
+        for flag in ("--install-hook", "--uninstall-hook"):
+            r = self.check(flag)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("another pre-push hook", r.stderr)
+        self.assertEqual(self.hook.read_text(), "#!/bin/sh\nexit 0\n")
+        self.assertIn("agents-template pre-push check", self.check("--print-hook").stdout)
+
+    def test_a_linked_worktree_shares_the_hook_and_the_stamps(self):
+        self.check("--install-hook")
+        self.config(commands=[])
+        self.commit()
+        tree = pathlib.Path(self.tmp.name) / "tree"
+        self.git("worktree", "add", "-q", "-b", "feat/y", str(tree))
+        push = lambda: subprocess.run(["git", "-C", str(tree), "push", "-q", "origin", "feat/y"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(push().returncode, 1)
+        self.assertEqual(subprocess.run([AT, "check"], cwd=tree, env=self.env, capture_output=True, text=True).returncode, 0)
+        self.assertEqual(push().returncode, 0)
 
 
 if __name__ == "__main__":

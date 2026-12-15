@@ -113,7 +113,9 @@ repo and branch. A push needs both. The `block-dangerous-git` hook answers with 
 - `BLOCKED:` (a `deny` rule, or force push): do not retry. The owner changes the rule.
 
 **The check before a push.** A code checkout that carries `.agents/checks.json` passes `at check` on the
-commit it pushes; the hook refuses the push without that commit's stamp. `at check` runs the list's
+commit it pushes; the hook refuses the push without that commit's stamp. That hook sees an agent's push
+only: `at check --install-hook`, run once per code checkout, adds a git `pre-push` hook that asks for the
+stamp on every push, the owner's shell included. `at check` runs the list's
 commands (lint, typecheck, build, the fast tests) and flags what the branch adds since its base: a module
 only tests import, a test file named after a review round or a task, a fixture over 1,000 lines, tests
 and fixtures over three times the runtime code. For each flag, delete the code or wire it in. A flag that
