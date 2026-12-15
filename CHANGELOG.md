@@ -2,6 +2,27 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## Unreleased
+
+- **Tool-owned stops reach the owner.** Every `Owner only:` line now carries five acts the tools refuse to
+  every agent: `review cap`, `new gate`, `provider login`, `peer disable` and `token budget`. At any
+  autonomy level a worker stops on `Run: BLOCKED owner-only: <act>: <details>`, `at sup escalate` takes
+  them, and the tick escalates them instead of answering "stay parked".
+- **A spent gate can land.** A FAIL-AT-CAP stamp from `at peer cap` counts as the peer's evidence for the
+  final and closeout checks and for `at sup land` when every follow-up id it names is in the task file.
+  The native reviews still need their PASS.
+- **Budget per task, not per session.** The watcher sums a task's spend over all its sessions.
+  `token_budget_per_task` defaults to 5M (0 = off). Past it the worker stops for the owner on
+  `token budget` instead of closing out.
+- **The owner overrules an answer.** `at sup answer <Q-id> '<text>' --owner` on a question the supervisor
+  already answered replaces that answer and reaches the worker.
+- **Instructions by number.** `at sup instructions` numbers the standing instructions;
+  `at sup drop-instruction <N>` removes one.
+- **Landing refusals name the paths.** A dirty hub or task worktree refusal lists the uncommitted paths.
+- **Known limits.** Landing still needs a clean hub checkout, and hub commits by other sessions can still
+  stale a task's evidence. The FAIL-AT-CAP credit reads a stamp in the local git directory, so it holds
+  only on the machine that ran the gate. These changes ran in tests only.
+
 ## 1.34.0 — 2026-12-15
 
 - **A check on every push.** `at check --install-hook` writes a git `pre-push` hook into a code checkout. It
