@@ -110,6 +110,12 @@ def is_dirty(path: Path) -> bool:
     return bool(git_out(path, "status", "--porcelain"))
 
 
+def dirty_paths(path: Path, limit: int = 5) -> str:
+    """The first `limit` paths `git status` reports, then "+N more": a refusal names what to commit or remove."""
+    rows = [r[3:] for r in git_out(path, "status", "--porcelain").splitlines() if len(r) > 3]
+    return ", ".join(rows[:limit]) + (f" +{len(rows) - limit} more" if len(rows) > limit else "")
+
+
 def _with_lease(name: str, fn, tid: str):
     import lease  # lib/lease.py
     if lease.take(name, ttl=10, task=tid, reason="sup land", own_pid=True):
@@ -357,9 +363,10 @@ def cmd_land(args) -> int:
         raise Refuse(f"task {tid} is not closed out on {branch}: no file in {ARCHIVED}/")
     wt = worktree_of(main, branch)
     if wt and is_dirty(wt):
-        raise Refuse(f"task worktree {wt} has uncommitted changes")
+        raise Refuse(f"task worktree {wt} has uncommitted changes: {dirty_paths(wt)}")
     if is_dirty(main):
-        raise Refuse(f"landing checkout {main} has uncommitted changes")
+        raise Refuse(f"landing checkout {main} has uncommitted changes: {dirty_paths(main)}; the session that wrote "
+                     "them commits or removes them, then the landing is retried")
     if hidden := [e[2:] for e in git_z(main, "ls-files", "-v") if e[0].islower()]:  # assume-unchanged: `status` does not show an edit
         index = {e.split("\t", 1)[1]: e.split()[1] for e in git_z(main, "ls-files", "-s")}
         for f in hidden:

@@ -153,7 +153,7 @@ class Land(Base):
         self.task("TST-001", archived=False); self.refused("TST-001", "not closed out")
         wt = self.task("TST-002")
         write(wt / "stray.txt", "x"); self.refused("TST-002", "task worktree"); (wt / "stray.txt").unlink()
-        write(self.hub / "dirty.txt", "x"); self.refused("TST-002", "landing checkout"); (self.hub / "dirty.txt").unlink()
+        write(self.hub / "dirty.txt", "x"); self.refused("TST-002", "has uncommitted changes: dirty.txt; the session that wrote"); (self.hub / "dirty.txt").unlink()
         self.refused("TST-404", "no branch")
 
     def test_landing_checkout_off_default_branch_is_refused(self):
