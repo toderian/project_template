@@ -2096,6 +2096,7 @@ check "sup-note: then it is marked delivered and the next call is silent" "yes r
 
 # context-guard.sh (PreToolUse + PostToolUse, Bash): the context budget of an unsupervised run, from the transcript tail
 CTX_HOOK="${HOOKS_DIR}/context-guard.sh"; CS=sess-ctx
+export AT_CONTEXT_GUARD=strict  # the refusal is opt-in; the default (advice) is checked after the strict cases
 usage_line() { jq -cn --argjson r "$1" '{type: "assistant", message: {id: "m1", model: "opus-x", usage: {input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: $r, output_tokens: 5}}}'; }
 usage_line 1000 > "${WORKDIR}/ctx-small.jsonl"; usage_line 200000 > "${WORKDIR}/ctx-big.jsonl"
 CODEX_ROLLOUT="${HOOKS_DIR}/../../../scripts/tests/fixtures/transcripts/codex-rollout.jsonl"
@@ -2194,6 +2195,18 @@ check "p4 context: an armed Codex coordinator keeps the pre-P4 rule (window set:
 check "p4 context: hooks.json wires the PreToolUse Agent matcher to the context guard" "yes" \
   "$(jq -r '[.hooks.PreToolUse[] | select(.matcher == "Agent") | .hooks[].command | contains("context-guard.sh pre")] | any | if . then "yes" else "no" end' "${HOOKS_DIR}/hooks.json")"
 rm -rf "${WORKDIR}/.claude"; printf 'task\t%s\tGRD-001\nmeta\tcwd\t%s\n' "${GUARD_REPO}" "${WORKDIR}" > "${AGENTS_RUN_GUARD_DIR}/${CS}"
+# the default: past the budget the phase start runs and carries the advice; `git config agents.contextGuard strict` refuses
+unset AT_CONTEXT_GUARD; rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
+check "context: by default a phase start past the budget runs with an advice note" "PreToolUse|context 200010 past the budget (advice, this step runs) rc=0" \
+  "$(ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'at task phase start GRD-001 2' | { IFS= read -r j; read -r rc; echo "$(printf '%s' "${j}" | jq -r '.hookSpecificOutput.hookEventName + "|" + (.hookSpecificOutput.additionalContext | split(":")[0])') ${rc}"; })"
+check "context: the advice still leaves .ctx, so a handoff may end the turn" "200010" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" 2>/dev/null)"
+check "context: AT_CONTEXT_GUARD=strict refuses the same phase start" "rc=2" \
+  "$(AT_CONTEXT_GUARD=strict ctx_hook pre "${WORKDIR}/ctx-big.jsonl" 'at task phase start GRD-001 2' | tail -1)"
+CG_REPO="${WORKDIR}/cg-repo"; mkdir -p "${CG_REPO}"; git -C "${CG_REPO}" init -q; git -C "${CG_REPO}" config agents.contextGuard strict
+check "context: git config agents.contextGuard strict refuses it too" "rc=2" \
+  "$(jq -n --arg s "${CS}" --arg t "${WORKDIR}/ctx-big.jsonl" --arg d "${CG_REPO}" '{session_id: $s, transcript_path: $t, cwd: $d, tool_input: {command: "at task phase start GRD-001 2"}}' \
+    | { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "${BASH_BIN}" "${CTX_HOOK}" pre 2>&1; echo "rc=$?"; } | tail -1)"
+rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
 # the Stop side: Run: HANDOFF is let through for an unsupervised session only while .ctx exists
 note_setup sess-ctx2; : > "${NOTE_LOG}"
 check "guard: an unsupervised Run: HANDOFF without .ctx is sent back" "exit=2" "$(note_hook sess-ctx2 $'Phase 2 committed.\nRun: HANDOFF' | tail -1)"

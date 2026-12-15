@@ -552,7 +552,9 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
       echo "A guarded phase is still recorded as implementing, reviewing or fixing. Reconcile its worker."
       echo "Continue active work. If the owner decision blocks it too, have the execution worker checkpoint that phase as blocked." ;;
     merge)
-      echo "A merge waiting for the owner does not stop the run. Run \`at pr merge\`; if it refuses, the owner is notified."
+      echo "A merge waiting for the owner does not stop the run, and the run does not merge a code PR on its own."
+      echo "Record it with \`at pr merge <url> --task <ID>\`: it merges only a hub PR or a code PR the owner granted"
+      echo "(\`allow merge <ID>\`), and otherwise notes \`Merge pending:\` and notifies the owner. Never merge with gh or git."
       echo "Stack the next work on the PR branch with \`at pr stack <url>\` and continue." ;;
     strict)
       if [ -n "${SUP_LEVEL}" ]; then

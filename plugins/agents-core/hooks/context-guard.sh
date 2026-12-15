@@ -6,14 +6,15 @@
 #   post  after a command that ran `git commit`, an armed, unsupervised session past `git config agents.contextBudget`
 #         (`at run-guard context` decides; default 150000 without a positive integer autoCompactWindow, 0 = off) gets
 #         <guard dir>/<session>.ctx (the context) and the note below as additionalContext. Later commits recheck the budget.
-#   pre   opening a phase measures context, with or without .ctx: under budget clears .ctx; over budget writes it and refuses
+#   pre   opening a phase measures context, with or without .ctx: under budget clears .ctx; over budget writes it and, at
 #         `at task phase start`, `at task brief`, a Write, Edit or apply_patch of `_runs/*/phase-*/brief.md`, or an
-#         implementer dispatch (Agent) while no state.md row is implementing, reviewing or fixing (exit 2).
+#         implementer dispatch (Agent) while no state.md row is implementing, reviewing or fixing, adds an advice note
+#         (exit 0). With `git config agents.contextGuard strict` (or AT_CONTEXT_GUARD=strict) it refuses instead (exit 2).
 #
 # The session then ends on `Run: HANDOFF`, which hooks/run-guard.sh lets through only when .ctx exists.
 # Reads a Claude transcript or a Codex rollout. Fails open: a supervised session, a command that matches
-# none of these, no marker, no jq, no transcript, an unknown format or any `at` failure exits 0; pre with .ctx fails closed
-# when the recheck is unavailable. The first test is
+# none of these, no marker, no jq, no transcript, an unknown format or any `at` failure exits 0; a strict pre with .ctx
+# fails closed when the recheck is unavailable. The first test is
 # a string match on the payload, so an ordinary Bash call costs no jq and no python.
 
 IFS= read -r -d '' INPUT || true  # read first, with a builtin: an unread payload breaks the writer's pipe
@@ -37,6 +38,24 @@ WORD='(^|[^[:alnum:]_.-])'  # the command word starts here: `git`, `/path/to/at`
 note() {
   echo "context $1 past the budget: start no new phase; finish this one, write \`Note: handoff:\` in state.md," \
     "commit, end the turn on \`Run: HANDOFF\` (or run \`/compact\`, then re-read state.md and continue)."
+}
+
+# advice: the same budget as a note that refuses nothing (the default). A refusal stopped runs nobody watched
+# until the owner cleared the session; the note lets the run choose its phase boundary.
+advice() {
+  echo "context $1 past the budget (advice, this step runs): keep this session lean, workers do the reading." \
+    "At the next phase boundary write \`Note: handoff:\` in state.md and commit, so a fresh session can resume." \
+    "End on \`Run: HANDOFF\` only when someone can start that session (the owner is present, or \`Watch: on\`); else continue."
+}
+
+# strict: the owner chose the refusal (`git config agents.contextGuard strict`, or AT_CONTEXT_GUARD=strict)
+strict() {
+  local v="${AT_CONTEXT_GUARD:-}" cwd
+  if [ -z "${v}" ]; then
+    cwd=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""' 2>/dev/null)
+    v=$(cd "${cwd:-.}" 2>/dev/null && git config agents.contextGuard 2>/dev/null)
+  fi
+  [ "${v}" = strict ]
 }
 
 context() {
@@ -75,8 +94,13 @@ if [ "${MODE}" = pre ]; then
     printf '%s\n' "${N}" > "${MARKER}.ctx" 2>/dev/null || true
   fi
   [ -f "${MARKER}.ctx" ] || exit 0  # no count to report: the recheck failed open
-  note "$(tr -cd '0-9' < "${MARKER}.ctx" 2>/dev/null | cut -c1-9)" >&2
-  exit 2
+  N=$(tr -cd '0-9' < "${MARKER}.ctx" 2>/dev/null | cut -c1-9)
+  if strict; then
+    note "${N}" >&2
+    exit 2
+  fi
+  jq -cn --arg t "$(advice "${N}")" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $t}}'
+  exit 0
 fi
 
 printf '%s\n' "${CMD}" | grep -qE "${WORD}git[[:space:]]([^;&|]*[[:space:]])?commit([[:space:]]|\$)" || exit 0

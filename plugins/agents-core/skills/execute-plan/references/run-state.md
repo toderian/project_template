@@ -132,7 +132,7 @@ unsupervised session past `git config agents.contextBudget` (default 150000 toke
 `autoCompactWindow`, 0 = off) is held by
 the `context-guard.sh` Bash hook: after a `git commit` it writes `<session id>.ctx` and tells the session
 to finish the phase and hand off or compact; while `.ctx` exists it re-checks before `at task brief` or a
-Write or Edit of a `phase-*/brief.md`, clears `.ctx` once context is under budget, and otherwise refuses the brief;
+Write or Edit of a `phase-*/brief.md`, clears `.ctx` once context is under budget, and otherwise adds a note (with `git config agents.contextGuard strict`, refuses the brief);
 `Run: HANDOFF` as
 the last line is let through as `kind=HANDOFF`, with the owner notified to clear the session and start
 `agents-core:execute-plan <ids>` again. The `--watch` watchdog never restarts a `HANDOFF` stop. It never touches another session and lets the stop through after five

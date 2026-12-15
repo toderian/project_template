@@ -69,8 +69,15 @@ you can describe in one sentence skips Frame and Critique — never Test.
   dangerous shell. A block is a guardrail: ask, do not
   route around it. Task-file conventions are reminders only; `at ledger check` is the gate. A role
   subagent that finishes without its `## Status:` block is sent back once to add it.
+- **An authorisation in chat counts.** When the owner tells you to finish, continue or run work ("go on",
+  "finish it", "do everything remaining"), that work is authorised up to merge-ready: checks pass, the
+  branch is committed and, where the git rules allow it, pushed with its PR open. Before that, end a turn
+  only on an owner-only decision (`agents-core:unattended-run`, "Decision classes") or on a verified wake.
+  A phase summary, a proposal, "should I continue?" or "ready for you to test" with known fixes open is
+  not a stop: do what you would recommend and report it. The owner testing in parallel does not hold
+  your fixes. An ad-hoc request outside such work stays as asked: do it, propose anything more.
 - In a tracked run, a verified wake uses `Run: WAITING <live task or timer ID> <optional description>`.
-  Without a verified wake, wait in-turn or report `Run: BLOCKED <decision>` once
+  Without a verified wake, wait in-turn or report `Run: BLOCKED <owner-only decision>` once
   everything else is committed or parked; the run guard sends a phase summary back. A run marked
   `Execution: unattended` writes its report with `at task report <TASK-ID>` to
   `docs/tasks_manager/_reports/`, and a watched run (`Watch: on`) may be restarted with `claude

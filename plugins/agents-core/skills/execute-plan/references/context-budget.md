@@ -7,10 +7,13 @@ re-read `state.md` before the next row. Past ~150k tokens of context (110k for t
 another phase. Finish the current one (commit, close the row), add `Note: handoff: <next row; open
 findings files; anything a fresh session needs that is not in the file yet>` to `state.md`, commit it,
 and end the turn on the line `Run: HANDOFF`. A fresh session resumes from the file
-([run-state.md](run-state.md) §"Resume"). In an armed run the context guard
-enforces this: it measures before every `at task phase start`, `at task brief`, hand-written `brief.md` and
-implementer dispatch that opens a phase, with no commit needed, and refuses while context is past the budget (reviews, fixes, handoff
-writes and stops are never refused); after a commit past the budget it also says so.
+([run-state.md](run-state.md) §"Resume"). End on `Run: HANDOFF` only when someone can start that fresh session:
+the owner is present, the run is watched (`Watch: on`) or a supervisor runs it. In a run nobody watches, write the
+handoff note at the phase boundary and continue, because a stop there waits for the owner. In an armed run the
+context guard measures before every `at task phase start`, `at task brief`, hand-written `brief.md` and
+implementer dispatch that opens a phase, with no commit needed, and adds a note while context is past the budget;
+after a commit past the budget it also says so. With `git config agents.contextGuard strict` it refuses those
+steps instead (reviews, fixes, handoff writes and stops are never refused).
 Without a supervisor the owner is notified to clear the session and start
 `agents-core:execute-plan <TASK-ID>` again; under a supervisor (`AGENTS_SUPERVISOR` set) the supervisor starts the fresh session.
 Where the guard is not armed (`at run-guard arm` exited 3), keep the budget by hand: finish the
