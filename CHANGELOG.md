@@ -2,6 +2,30 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.34.0 — 2026-12-15
+
+- **A check on every push.** `at check --install-hook` writes a git `pre-push` hook into a code checkout. It
+  refuses a push of a commit that carries `.agents/checks.json` and has no stamp of a passing `at check`, from
+  an agent or from the owner's shell. `--uninstall-hook` removes it; another pre-push hook is never
+  overwritten. `at doctor` warns when a code repo has the check list and no hook.
+- **`at task brief --check FILE`.** Names each line a hand-written implementer brief lacks: `Scope fence:`,
+  `Out of scope:`, `Delete:`, `Size:`, `Check:` and `Report:`. `agents-core:subagent-protocol` asks for it
+  before the dispatch.
+- **A model after a usage limit.** `at models resolve <role> --fallback` prints the same provider's next
+  model, stronger first and never `frontier`. A dispatch that a limit stops is re-dispatched once on it.
+- **Delivered means pushed with a pull request open.** `at sup done` ends each branch line with
+  `pushed to <remote>` or `NOT PUSHED` and the push line. `agents-tasks:complete-task` checks both before the
+  archive.
+- **Settings adoption removes dropped rules.** `at init` removes the ask rule for `agents.allowProtectedPush`,
+  which made an owner confirm a push twice; `at doctor` warns while a repo carries it.
+- **Ship checklist.** The seed's Commands slot names a `ship checklist` line; `agents-core:git-discipline`
+  does every line of it before a pull request.
+- **Migration.** Run `at check --install-hook` once in each code checkout that has `.agents/checks.json`, and
+  `at init` in a repo that `at doctor` warns about. `git config agents.checkRequired false` switches the hook
+  off in one checkout.
+- **Known limits.** `git push --no-verify` skips the git hook. The push state of `at sup done` reads the
+  remote-tracking refs without a fetch. These changes ran in tests only, not yet in a live downstream run.
+
 ## 1.33.0 — 2026-12-15
 
 - **A review stamp means a clean PASS.** `at peer run` writes the push stamp only when the reply is a clean
