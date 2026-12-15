@@ -10,6 +10,10 @@ Resources a repo or host declares (`.agents/resources.json` up from the working 
 hooks/resource-lease.sh before a shell command, gives the session that runs a matching command an automatic lease,
 renews it on every later matching command and frees it after `idle_minutes` without one; a session that does not
 hold the resource is refused with the holder and the queue.
+Takeover, declared resources only (their use is visible): a `take` lease that is overdue and saw no matching command
+for `idle_minutes`, or an owed one, passes to the next taker. The entry's `restore` command runs first, in the
+directory that holds `.agents/`; when it fails the resource is owed. A lease taken with `--restore` passes only when
+the entry has a `restore` command. `at lease run` leases never pass: their process is the use.
 Exit codes: 0 ok, 2 usage, 3 refused. stdlib only.
 """
 from __future__ import annotations
@@ -76,6 +80,8 @@ def alive(rec: dict) -> bool:
 
 
 def state_of(rec: dict) -> str:
+    if rec.get("owed"):  # a takeover's restore command failed
+        return "owed"
     if rec.get("auto"):  # taken by `guard`: lives by use, not by a process
         return "held" if time.time() < rec.get("last_use", rec["start"]) + rec["ttl"] * 60 else "free"
     if alive(rec):
@@ -176,6 +182,35 @@ def queue_text(q: list) -> str:
     return f"; {len(q)} waiting ({', '.join(str(w.get('task') or w.get('session') or w.get('pid')) for w in q)})" if q else ""
 
 
+def stale(rec: dict, st: str, entry) -> bool:
+    """May another taker have this lease? See the module text, Takeover."""
+    if not entry or rec.get("auto") or rec.get("bound"):
+        return False
+    if (rec.get("restore") or st == "owed") and not entry.get("restore"):
+        return False
+    if st == "owed":
+        return True
+    idle = time.time() - max(rec.get("last_use", 0), rec["start"])
+    return st == "overdue" and idle >= entry["idle_minutes"] * 60
+
+
+def run_restore(res: str, entry: dict, old: dict) -> bool:
+    """The entry's restore command after a takeover; on failure the resource becomes owed. True when it may be used."""
+    if not entry.get("restore"):
+        return True
+    try:
+        ok = subprocess.run(["sh", "-c", entry["restore"]], cwd=entry["root"], stdin=subprocess.DEVNULL,
+                            stdout=sys.stderr, timeout=entry["restore_timeout"] * 60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    if not ok:
+        with locked() as d:
+            write(d, res, {**old, "owed": True, "restore": True})
+        print(f"lease: {res} could not be restored (`{entry['restore']}` failed); it is owed. The owner restores it, "
+              f"then `at lease clear {res} --restored`", file=sys.stderr)
+    return ok
+
+
 def take(res: str, ttl: float, task=None, reason=None, restore=False, own_pid=False, wait: float = 0) -> int:
     """Take <res>, or with `wait` (minutes) queue for it. The waiter is this process: a killed wait leaves the queue."""
     w = {**me(True), "session": session_id() or None, "task": task, "since": time.time()}
@@ -185,17 +220,31 @@ def take(res: str, ttl: float, task=None, reason=None, restore=False, own_pid=Fa
     except ValueError:
         poll = 5.0
     told = False
+    entry = resources(os.getcwd())[0].get(res)
     while True:
+        taken_from = None
         with locked() as d:
             rec, st = read(d, res)
             q = waiters(d, res)
             first = not q or (q[0]["pid"], q[0].get("pid_start")) == (w["pid"], w["pid_start"])
             # the holder may re-take its own lease to renew the TTL; a free resource goes to the head of the queue
             mine_auto = rec and rec.get("auto") and rec.get("session") and rec["session"] == session_id()
-            if (rec and (is_holder(rec, own_pid) or mine_auto)) or (rec is None and first):
-                write(d, res, {**me(own_pid), "task": task, "reason": reason, "start": time.time(), "ttl": ttl, "restore": restore})
+            if (rec and not rec.get("owed") and (is_holder(rec, own_pid) or mine_auto)) or (rec is None and first):
+                write(d, res, {**me(own_pid), "task": task, "reason": reason, "start": time.time(), "ttl": ttl, "restore": restore,
+                               **({"bound": True} if own_pid else {})})
                 waiters(d, res, drop=w)
                 return 0
+            if rec and first and stale(rec, st, entry):
+                taken_from = rec
+                write(d, res, {**me(own_pid), "task": task, "reason": reason, "start": time.time(), "ttl": ttl, "restore": restore,
+                               "took_from": rec.get("session"), **({"bound": True} if own_pid else {})})
+                waiters(d, res, drop=w)
+        if taken_from:
+            print(f"lease: {res} taken over: " + describe(res, taken_from).split(" is ", 1)[1], file=sys.stderr, flush=True)
+            return 0 if run_restore(res, entry, taken_from) else 3
+        with locked() as d:
+            rec, st = read(d, res)
+            q = waiters(d, res)
             if time.time() >= deadline:
                 q = waiters(d, res, drop=w)
                 print((describe(res, rec) if rec else f"lease: {res} is free") + queue_text(q)
@@ -307,7 +356,15 @@ def resources(cwd: str):
                 errors.append(f"{f}: {name}: `idle_minutes` must be a number above 0")
             else:
                 try:
-                    out[name] = {"what": str(e.get("what") or ""), "match": [re.compile(x) for x in pats], "idle_minutes": idle}
+                    rt = e.get("restore_timeout_minutes", 10)
+                    if e.get("restore") is not None and not (isinstance(e["restore"], str) and e["restore"].strip()):
+                        errors.append(f"{f}: {name}: `restore` must be a command line")
+                    elif isinstance(rt, bool) or not isinstance(rt, (int, float)) or not (math.isfinite(rt) and rt > 0):
+                        errors.append(f"{f}: {name}: `restore_timeout_minutes` must be a number above 0")
+                    else:
+                        out[name] = {"what": str(e.get("what") or ""), "match": [re.compile(x) for x in pats], "idle_minutes": idle,
+                                     "restore": e.get("restore"), "restore_timeout": rt,
+                                     "root": str(f.parent.parent if f.parent.name == ".agents" else Path.home())}
                 except re.error as err:
                     errors.append(f"{f}: {name}: bad pattern: {err}")
     return out, errors
@@ -336,8 +393,14 @@ def guard(payload: dict) -> int:
                 write(d, name, {"session": session, "pid": os.getpid(), "pid_start": None, "task": None,
                                 "reason": "auto: " + " ".join(cmd.split())[:80], "start": now, "last_use": now,
                                 "ttl": e["idle_minutes"], "restore": False, "auto": True})
+            elif rec and not q and not e.get("restore") and stale(rec, _st, e):
+                write(d, name, {"session": session, "pid": os.getpid(), "pid_start": None, "task": None,
+                                "reason": "auto: " + " ".join(cmd.split())[:80], "start": now, "last_use": now,
+                                "ttl": e["idle_minutes"], "restore": False, "auto": True, "took_from": rec.get("session")})
             else:
-                refused.append((describe(name, rec) if rec else f"lease: {name} is free") + queue_text(q)
+                passed = (f"Your lease on {name} was overdue and unused, so it passed to the next session. "
+                          if rec and rec.get("took_from") == session else "")
+                refused.append(passed + (describe(name, rec) if rec else f"lease: {name} is free") + queue_text(q)
                                + f". Queue for it: `at job run --name {name}-lease -- at lease run {name} --wait <minutes> "
                                f"--ttl <minutes> -- <command>`, then `at job wait {name}-lease`; for several commands "
                                f"`at lease take {name} --ttl <minutes> --wait <minutes>` and `at lease release {name}` after. "

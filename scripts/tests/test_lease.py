@@ -186,13 +186,84 @@ class Lease(Base):
         self.assertEqual(self.at("run", "lab", "--", "true", env={"CLAUDE_CODE_SESSION_ID": "s1"}).returncode, 0)
         self.assertEqual(self.states(), {})
 
+    def overdue(self, name, session, restore=False, unused_min=60):
+        """An explicit lease of `session` whose TTL passed `unused_min` ago, holder alive."""
+        self.assertEqual(self.at("take", name, "--ttl", "5", "--for", "OLD-1", *(["--restore"] if restore else []),
+                                 env={"CLAUDE_CODE_SESSION_ID": session, "CLAUDE_PID": str(self.child().pid)}).returncode, 0)
+        f = self.dir / f"{name}.json"
+        rec = json.loads(f.read_text()); rec["start"] -= (5 + unused_min) * 60
+        f.write_text(json.dumps(rec))
+
+    def test_takeover_of_an_overdue_unused_lease(self):
+        r = self.repo({"lab": {"match": ["lab1"], "idle_minutes": 10}})
+        new = {"CLAUDE_CODE_SESSION_ID": "s2", "CLAUDE_PID": str(self.child().pid)}
+        self.overdue("lab", "s1")
+        f = self.dir / "lab.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "last_use": time.time() - 300}))  # overdue, but used 5 min ago
+        self.assertEqual(self.at("take", "lab", "--ttl", "5", env=new, cwd=r).returncode, 3)
+        self.assertEqual(self.guard("s1", "ssh lab1", r).returncode, 0)  # the holder's use renews it
+        rec = json.loads((self.dir / "lab.json").read_text()); rec["last_use"] -= 3600; rec["start"] -= 3600
+        (self.dir / "lab.json").write_text(json.dumps(rec))
+        self.assertEqual(self.at("take", "lab", "--ttl", "5", env=new).returncode, 3)  # outside the repo: not declared, no takeover
+        t = self.at("take", "lab", "--ttl", "5", "--for", "NEW-2", env=new, cwd=r)
+        self.assertEqual(t.returncode, 0)
+        self.assertIn("taken over: overdue, holder session s1, task OLD-1", t.stderr)
+        rec = json.loads((self.dir / "lab.json").read_text())
+        self.assertEqual((rec["session"], rec["task"], rec["took_from"]), ("s2", "NEW-2", "s1"))
+        g = self.guard("s1", "ssh lab1", r)
+        self.assertEqual(g.returncode, 3)
+        self.assertIn("Your lease on lab was overdue and unused", g.stderr)
+
+    def test_guard_takes_over_only_without_a_restore_command(self):
+        r = self.repo({"lab": {"match": ["lab1"]}, "box": {"match": ["box1"], "restore": "true"}})
+        self.overdue("lab", "s1"); self.overdue("box", "s1")
+        self.assertEqual(self.guard("s2", "ssh lab1", r).returncode, 0)
+        self.assertEqual(json.loads((self.dir / "lab.json").read_text())["took_from"], "s1")
+        self.assertEqual(self.guard("s2", "ssh box1", r).returncode, 3)
+
+    def test_takeover_runs_restore_and_a_failed_restore_leaves_it_owed(self):
+        mark = pathlib.Path(self.tmp.name) / "restored"
+        r = self.repo({"lab": {"match": ["lab1"], "restore": f"pwd > {mark}"}, "box": {"match": ["box1"], "restore": "exit 4"},
+                       "bare": {"match": ["bare1"]}})
+        new = {"CLAUDE_CODE_SESSION_ID": "s2", "CLAUDE_PID": str(self.child().pid)}
+        self.overdue("lab", "s1", restore=True)
+        self.assertEqual(self.at("run", "lab", "--", "true", env=new, cwd=r).returncode, 0)
+        self.assertEqual(mark.read_text().strip(), str(r.resolve()))
+        self.overdue("bare", "s1", restore=True)  # the holder asked for a restore and the entry has none
+        self.assertEqual(self.at("take", "bare", "--ttl", "5", env=new, cwd=r).returncode, 3)
+        self.overdue("box", "s1")
+        t = self.at("take", "box", "--ttl", "5", env=new, cwd=r)
+        self.assertEqual(t.returncode, 3)
+        self.assertIn("could not be restored", t.stderr)
+        self.assertEqual(self.states()["box"], "owed")
+        self.assertEqual(self.at("take", "box", "--ttl", "5", env={"CLAUDE_CODE_SESSION_ID": "s1"}).returncode, 3)
+
+    def test_owed_resource_with_a_restore_command_recovers_and_run_leases_never_pass(self):
+        r = self.repo({"lab": {"match": ["lab1"], "restore": "true"}})
+        c = self.child()
+        self.at("take", "lab", "--ttl", "5", "--restore", env={"CLAUDE_PID": str(c.pid)})
+        c.kill(); c.wait()
+        self.assertEqual(self.states(), {"lab": "owed"})
+        self.assertEqual(self.at("run", "lab", "--", "true", cwd=r).returncode, 0)
+        p = subprocess.Popen([AT, "lease", "run", "lab", "--", "sleep", "30"], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        for _ in range(100):
+            if (self.dir / "lab.json").exists():
+                break
+            time.sleep(0.05)
+        rec = json.loads((self.dir / "lab.json").read_text()); rec["start"] -= 7200
+        (self.dir / "lab.json").write_text(json.dumps(rec))
+        self.assertEqual(self.states(), {"lab": "overdue"})
+        self.assertEqual(self.at("take", "lab", "--ttl", "5", cwd=r).returncode, 3)
+
     def test_bad_resource_entries_are_reported_and_skipped(self):
-        r = self.repo({"ok": {"match": ["x1"]}, "Bad": {"match": ["x"]}, "nopat": {}, "re": {"match": ["("]}, "idle": {"match": ["y"], "idle_minutes": 0}})
+        r = self.repo({"ok": {"match": ["x1"]}, "Bad": {"match": ["x"]}, "nopat": {}, "re": {"match": ["("]}, "idle": {"match": ["y"], "idle_minutes": 0},
+                       "rs": {"match": ["z"], "restore": ""}})
         out = self.at("resources", "--json", cwd=r)
         self.assertEqual(out.returncode, 2)
         data = json.loads(out.stdout)
         self.assertEqual([x["resource"] for x in data["resources"]], ["ok"])
-        self.assertEqual(len(data["errors"]), 4)
+        self.assertEqual(len(data["errors"]), 5)
         self.assertEqual(self.guard("s1", "y", r).returncode, 0)
 
     def test_clear_rules(self):

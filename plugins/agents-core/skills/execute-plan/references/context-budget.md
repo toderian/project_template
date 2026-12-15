@@ -48,7 +48,11 @@ Every wake re-reads the whole context, so a wait costs tokens per wake, not per 
   command that uses it>"], "idle_minutes": 15}}`. `at lease resources` lists them with holder and queue. A
   command that matches gives its session an automatic lease, renewed by each later matching command and freed
   after `idle_minutes` without one; a second session is refused with the holder and the line to queue with.
-  A job that uses the resource without sending commands (a long scan) holds it with `at lease run`. Add the
+  A job that uses the resource without sending commands (a long scan) holds it with `at lease run`.
+  An `at lease take` lease of a declared resource that is past its TTL and saw no matching command for
+  `idle_minutes` passes to the next taker, so a stalled session never keeps a resource; the entry's optional
+  `"restore": "<command>"` runs first (in the repo root) and, when it fails, the resource is owed and the
+  owner restores it. Declare `restore` for a resource a half-finished run leaves unusable. Add the
   entry in the commit that creates a resource other sessions can reach; patterns cover the commands that
   change or load it, not the ones that only read (`docker logs`).
 - A check that repeats (CI status, a fleet command) is one job that loops it and speaks only on a change or
