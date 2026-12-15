@@ -2,6 +2,40 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.30.0 — 2026-12-15
+
+- **Shared resources.** A repo lists the things only one session may use at a time (a lab container, a scan
+  target, a shared checkout) in `.agents/resources.json`; the host list is
+  `~/.config/agents-template/resources.json`. Each entry has a name, the regular expressions of the commands that
+  use it and `idle_minutes`. The new hook `resource-lease.sh` gives the first session that runs a matching command
+  an automatic lease, renews it on every later matching command and frees it after `idle_minutes` without one.
+  Another session is refused with the holder, the queue and the line to queue with. `at lease resources` lists
+  them.
+- **A queue.** `at lease take|run` accept `--wait MIN`: first come, first served, and a taker without `--wait`
+  is refused while others queue. `at lease list` shows who waits. This replaces `pgrep` and `sleep` loops.
+- **A stuck session no longer blocks a resource.** An `at lease take` lease of a declared resource that is past
+  its TTL and unused for `idle_minutes` passes to the next taker. An entry's `restore` command runs first; when
+  it fails the resource is owed and the owner clears it. `at lease run` leases never pass.
+- **Colloquium.** New skill `agents-core:colloquium`: three to five subagent seats argue fixed, opposed positions
+  over two rounds, then a separate judge writes the decision and keeps the dissent. It is the planning default
+  for large, multi-repo, hard-to-reverse or owner-marked important work.
+- **Base sync scaled to the conflict.** `agents-core:git-discipline` gains "Syncing a branch with its base":
+  with no file overlap and only mechanical conflicts, run the targeted tests and push; the full gate and the peer
+  review are for overlap or a behaviour conflict. A dispatch brief splits a quick fix from its long proof and
+  names the lease of each shared resource.
+- **Hooks that refused ordinary work.** An agent may write `.env` files by default; the guard is opt-in
+  (`git config agents.protectEnv true` or `AT_PROTECT_ENV=1`). `.creds/`, secrets, credentials, private keys,
+  `.git/`, `.ssh/` and `.aws/` stay refused. An armed coordinator may load the skills `agents-core:execute-plan`
+  hands off to. A `--format` flag next to a python command no longer reads as a call into the grant modules.
+  A handoff note that quotes `at task phase start` passes the context guard.
+- **Codex.** The current Codex CLI pin is 0.177.4.
+- **Migration.** A repo that relied on the `.env` guard sets `git config agents.protectEnv true`. A repo with a
+  lab adds `.agents/resources.json`; without it nothing changes.
+- **Known limits.** A resource has one holder: no counted leases. A long job that sends no commands must run
+  under `at lease run`, or its automatic lease frees under it. A coordinator and its subagents are one holder.
+  A supervised session skips the hook and keeps `at sup need`. The resource hook, the queue and the takeover
+  ran in tests only, not yet in a live multi-session lab; the colloquium has not run on a real planning question.
+
 ## 1.29.0 — 2026-12-06
 
 - **A yes that names the push.** A parked push now keeps its branch and tag names. A short yes that names one of
