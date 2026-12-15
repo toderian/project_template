@@ -2,6 +2,43 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.33.0 — 2026-12-15
+
+- **A review stamp means a clean PASS.** `at peer run` writes the push stamp only when the reply is a clean
+  PASS. A push gate holds three saved replies; a dispatch that saves no reply uses no run. A push of the
+  reviewed branch does not start a new budget; the reviewed commit reaching a protected branch does.
+- **`at peer cap`.** With the runs spent and findings still open, `at peer cap --report <reply> --followup
+  <ID>...` stamps the commit as `FAIL-AT-CAP`, records the follow-up tasks and prints the open findings for the
+  pull request, criticals first.
+- **An unavailable required peer parks the push, not the run.** `at peer run` prints `PARKED:` and writes
+  `Parked: peer review, retry after <time>` for the run state. It retries hourly, notifies the owner at once and
+  asks after 24 hours whether to keep waiting or switch the checkout to `warn`. In `warn` the push goes ahead
+  and the pull request says the peer review was skipped; no other reviewer takes the peer's place.
+- **One reviewer per phase, two fix rounds.** Small mode sends one `Stage: both` reviewer per phase; large mode
+  keeps its spec and quality reviewers. The phase fix cap is two rounds. A run adds a round only where a
+  committed review policy sets `repair_ceiling` above the cap.
+- **Final review.** `agents-core:spec-validator` runs before the final reviewers and adds 5 to 10
+  fault-injection probes on the public interface; a crash, hang, data loss or broken criterion is a `[C]`
+  finding with its reproducing command. New `at peer brief --goal G --out F` writes the final peer brief with
+  fixed relevance, reproduce and consequence lines.
+- **Authorised runs keep going.** Past the context budget, a phase start, a brief or an implementer dispatch
+  runs with an advice note; `git config agents.contextGuard strict` keeps the refusal. An authorisation given
+  in chat covers the work up to merge-ready.
+- **Worker cards.** The implementer deletes what its change makes obsolete, names tests after behaviour and
+  reports `git diff --stat`. The execution worker verifies checkout, branch and HEAD before it acts, runs
+  `at check` before a push and writes no product code. `at doctor` warns on a code repo without
+  `.agents/checks.json`.
+- **Worktrees.** New `at worktrees` lists a repo's worktrees and marks the finished ones; `prune --yes` removes
+  them. `agents-core:git-discipline`: one branch and one pull request per repo for a parent task.
+- **Fixes.** A text tool that only reads the words `at pr merge` passes the push hook. A migration commit
+  carries no agent trailer.
+- **Migration.** A review that is not a clean PASS no longer lets a push through: fix and re-run with
+  `--rerun`, or use `at peer cap` at the cap. `at review-policy` loses `--prepare` and `--before`; `--record`
+  needs no token. A script that matched `BLOCKED:` from a required `at peer run` matches `PARKED:` now. A repo
+  that wants a third phase fix round sets `fix_cap` in `.agents/review-policy.json`.
+- **Known limits.** `at peer cap` checks the form of a follow-up ID, not that the task exists. The stamp,
+  budget, park and probe changes ran in tests only, not yet in a live downstream run.
+
 ## 1.32.0 — 2026-12-15
 
 - **A check before a push.** New command `at check`. A code repo lists its checks in `.agents/checks.json`: the
