@@ -11,7 +11,8 @@ A model or effort that neither the call nor `agents.peers` sets comes from the m
 Exit codes of `at peer run` / `at peer status`: 0 a reply was saved (whatever its verdict) or a peer
 is available; 3 no peer available, with one reason line; 2 usage error. A caller treats 3 as "go on
 without the peer", never as a failed review, unless this checkout set `agents.peerRequired=true`
-(`at peer enable <cli> --required`): then 3 is also followed by a `BLOCKED` line and a gate must stop.
+(`at peer enable <cli> --required`): then a review run that gets 3 also prints a `PARKED` line with a
+retry time and notifies the owner once; the caller holds only that push and goes on with other work.
 `agents.peerRequired=warn` (the default where a peer is listed) prints a `WARN` line instead. When the
 calling CLI is the only one listed, a reviewer run uses a fresh read-only session of that CLI (self-peer).
 4 a reply was saved but its findings count disagrees with its lines (no stamp).
@@ -49,6 +50,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
+from datetime import datetime
 from pathlib import Path
 
 import model_policy  # lib/model_policy.py, next to this file
@@ -65,6 +68,8 @@ UNAVAILABLE = 3
 MISMATCH = 4  # reply saved, but its findings header and the parsed lines disagree: no stamp
 CAPPED = 5  # required checkout: a --rerun after the gate's first review and GATE_RERUNS re-runs
 MOVED_HEAD = 6  # the implementer committed or moved HEAD; its reply is saved, the caller inspects
+PARK_RETRY = 3600  # seconds until a required review that found no peer is tried again
+PARK_ASK = 24 * 3600  # parked this long, the owner decides: keep waiting, or switch the checkout to warn
 GATE_RERUNS = 2  # peer-check.md "Push stamp in a required checkout": at most two runs after the first
 SCOPE_FENCE = "Scope fence: read-only; do not edit files, commit, or start agents.\n\n"
 IMPLEMENTER_FENCE = ("Scope fence: edit only the files the brief allows; do not commit, push, reset, stash, "
@@ -346,14 +351,56 @@ def doctor_findings(repo: Path) -> list[tuple[str, str]]:
             for cli, _, _ in configured(repo)]
 
 
-def _unavailable(reason: str, repo: Path, advisory: bool = False) -> int:
+def _park_file(repo: Path) -> Path | None:
+    common = _git_out(repo, "rev-parse", "--git-common-dir")
+    return (repo / common) / "agents" / "peer-parked.json" if common else None
+
+
+def _park(repo: Path, reason: str, core_root: Path) -> tuple[float, float, bool]:
+    """A required review found no peer: keep (since, retry_after, ask) in <git-common-dir>/agents/peer-parked.json
+    and notify the owner once when the park begins and once when it reaches PARK_ASK. A saved reply removes it."""
+    path, now = _park_file(repo), time.time()
+    try:
+        data = json.loads(path.read_text())
+        since = float(data["since"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        data, since = {}, now
+    ask = now - since >= PARK_ASK
+    event = "ask" if ask else "parked"
+    if data.get("notified") != event:
+        title = f"peer review parked: {repo.name}" if not ask else f"peer review parked for 24 h: {repo.name}"
+        body = (f"No peer answered a required review in {repo}: {' '.join(reason.split())}\n"
+                + ("Decide: keep waiting, or switch this checkout to warn (git config agents.peerRequired warn).\n" if ask
+                   else "The run holds only this push, retries every hour and goes on with other work.\n"))
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run([str(core_root / "bin" / "at"), "notify", title], input=body, text=True, cwd=str(repo),
+                           capture_output=True, timeout=60, check=False)
+    if path:
+        with contextlib.suppress(OSError):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(dict(since=since, retry_after=now + PARK_RETRY, reason=reason, notified=event)))
+    return since, now + PARK_RETRY, ask
+
+
+def _unavailable(reason: str, repo: Path, advisory: bool = False, core_root: Path | None = None) -> int:
+    """`core_root` is passed by a review run only: a status call or an advisory run never parks."""
     if mode(repo) == "warn" and not advisory:  # before the reason line: callers read the last line as the reason
         print(f"WARN: no peer review ({REQUIRED_KEY}=warn); a feature-branch push goes through. Say "
-              "`peer review: skipped (<reason>)` in the PR description.")
+              "`peer review: skipped (<reason>)` in the PR description. Send no other reviewer in the peer's place.")
     print(f"peer: unavailable ({' '.join(reason.split())})")
     if required(repo) and not advisory:  # an advisory peer is never a gate
-        print(f"BLOCKED: peer review is required in this checkout ({REQUIRED_KEY}); fix the peer setup, "
-              "or turn it off on purpose with `at peer disable`. Do not skip the gate.")
+        if core_root is None:
+            print(f"BLOCKED: peer review is required in this checkout ({REQUIRED_KEY}) and no peer is available; "
+                  "fix the peer setup. Do not skip the gate.")
+            return UNAVAILABLE
+        since, retry, ask = _park(repo, reason, core_root)
+        clock = lambda t: datetime.fromtimestamp(t).isoformat(timespec="minutes")
+        print(f"PARKED: peer review is required in this checkout ({REQUIRED_KEY}) and no peer answered. Hold this "
+              f"push only and finish the other work. Write `Parked: peer review, retry after {clock(retry)}` in the "
+              "run state and run this command again then; the push goes once a stamp exists. The owner was notified. "
+              "Do not skip the gate and do not run `at peer disable`."
+              + (f" No peer since {clock(since)}: ask the owner whether to keep waiting or to switch this checkout "
+                 f"to warn (`git config {REQUIRED_KEY} warn`)." if ask else ""))
     return UNAVAILABLE
 
 
@@ -596,7 +643,7 @@ def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts
                       "Inspect that entire range and return a single PASS or FAIL verdict.")
         peer, reason = pick(repo, args.from_cli, allow_self=not args.advisory, advisory=args.advisory)
         if not peer:
-            return _unavailable(reason, repo, args.advisory)
+            return _unavailable(reason, repo, args.advisory, core_root)
         cli, model, effort = peer[0], args.model or peer[1], args.effort or peer[2]
         if cli in GATE_CLIS:  # the model policy fills what the call and the peer setting leave unset
             model, effort, _ = _defaults(repo, args.role, cli, model, effort)
@@ -647,9 +694,9 @@ def run_review(args, repo, core_root, brief, cli, model, effort, gate, saved=Non
                         with contextlib.suppress(OSError):
                             os.write(args.usage_fd, data)
         except task_run.RunError as exc:
-            return _unavailable(str(exc), repo, args.advisory)
+            return _unavailable(str(exc), repo, args.advisory, core_root)
     if not message.strip():
-        return _unavailable(f"{cli} returned an empty reply", repo, args.advisory)
+        return _unavailable(f"{cli} returned an empty reply", repo, args.advisory, core_root)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     advisory = ", advisory" if args.advisory else ""
@@ -658,6 +705,8 @@ def run_review(args, repo, core_root, brief, cli, model, effort, gate, saved=Non
                    f"{task_run.now_iso()}\n\n"
                    f"{message.rstrip()}\n", encoding="utf-8")
     left = saved(reviewed) if saved else None  # a reply is on disk: this run now counts toward the push gate
+    if not args.advisory and (parked := _park_file(repo)):
+        parked.unlink(missing_ok=True)  # the peer answered: the park, if any, is over
     verdicts = ANY_VERDICT_RE.findall(message)
     found = list(dict.fromkeys(task_run.findings(message)))  # a reply may list a finding twice
     critical = sum(1 for severity, _ in found if severity == "C")

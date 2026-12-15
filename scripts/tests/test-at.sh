@@ -1313,7 +1313,29 @@ assert_eq "$(git -C "$PEER_REPO" config --get agents.peerRequired)" "true" "enab
 assert_stdout_contains "$(peer 1 ok status)" ", required" "status prints required"
 PEER_OUT="$(peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/e.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "3" "required mode keeps exit 3"
-assert_stdout_contains "$PEER_OUT" "BLOCKED: peer review is required" "required mode prints BLOCKED on unavailability"
+assert_stdout_contains "$PEER_OUT" "PARKED: peer review is required" "required mode parks the push when no peer answers"
+assert_stdout_contains "$PEER_OUT" "Parked: peer review, retry after " "the park names the run-state line and the retry time"
+assert_contains "$PEER_REPO/.git/agents/peer-parked.json" '"notified": "parked"' "the park is recorded in the checkout"
+assert_stdout_lacks "$PEER_OUT" "ask the owner whether to keep waiting" "a fresh park does not ask the owner yet"
+# The owner hears once when the park begins and once at 24 h; a saved reply ends the park.
+PEER_NOTES="$WORKDIR/peer-notes.txt"; : > "$PEER_NOTES"
+printf '#!/bin/sh\ncat >/dev/null\nfor a; do t=$a; done\necho "$t" >> %s\n' "$PEER_NOTES" > "$PEER_BIN/note"; chmod +x "$PEER_BIN/note"
+rm "$PEER_REPO/.git/agents/peer-parked.json"
+peer_err() { AGENTS_NOTIFY_CMD="$PEER_BIN/note" peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/e.md"; }
+peer_err >/dev/null; peer_err >/dev/null
+assert_eq "$(wc -l < "$PEER_NOTES" | tr -d ' ')" "1" "two failed tries of one park notify the owner once"
+python3 - "$PEER_REPO/.git/agents/peer-parked.json" <<'PY'
+import json, sys, time
+data = json.load(open(sys.argv[1])); data["since"] = time.time() - 25 * 3600
+json.dump(data, open(sys.argv[1], "w"))
+PY
+PEER_OUT="$(peer_err)"
+assert_stdout_contains "$PEER_OUT" "ask the owner whether to keep waiting or to switch this checkout to warn" "after 24 h the park asks the owner"
+peer_err >/dev/null
+assert_eq "$(wc -l < "$PEER_NOTES" | tr -d ' ')" "2" "the 24 h mark notifies once more, and only once"
+assert_contains "$PEER_NOTES" "peer review parked for 24 h" "the second notice names the 24 h mark"
+peer 1 ok run --role plan-critic --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/pk.md" >/dev/null
+assert_missing "$PEER_REPO/.git/agents/peer-parked.json" "a saved reply ends the park"
 # Push gate budget: three saved replies. A dispatch that saves no reply uses no run; a fourth run exits 5.
 peer_rev() { peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" "$@"; }
 assert_stdout_contains "$PEER_OUT" "peer: run 1 of 3 in this push gate" "the gate announces the run before the dispatch"

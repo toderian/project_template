@@ -7,8 +7,8 @@ Read this before the first review dispatch of a run (step 5.6) and before any re
 The execution worker resolves each gate in the actual code checkout and hub using
 `at review-policy --from <claude|codex> --gate <gate> --code-repo <checkout> --code-rev <base> --hub-rev <base>`.
 Include the changed paths and criteria. Keep each policy fingerprint and its sources. Honor
-owner-written instructions in addition to the resolver. A required unavailable peer blocks before
-dispatch. Use the same gate and trusted revisions on resume. A code-aware reviewer cannot satisfy
+owner-written instructions in addition to the resolver. A required peer that is unavailable parks
+that push (§"Final peer"). Use the same gate and trusted revisions on resume. A code-aware reviewer cannot satisfy
 blind acceptance. Capture a `--prepare` token before review, then use `--record`, `--before`,
 `--criterion`, `--perspective`, `--provider` and `--report` for the worker's exact coverage.
 Use `--dedicated` or `--blind` only for dispatches meeting those obligations. Query `--evidence`
@@ -59,8 +59,11 @@ A report-producing reviewer is read-only and sized to the phase (`agents-core:su
 
 Every rung that ends with code commits gets the peer at the final review, small mode too. Run it with cwd = the
 checkout that holds the code diff, because `--required` is set per checkout. If it exits 3 and that checkout is
-`required`, the review is BLOCKED: fix the setup, do not skip it. In `warn` mode (the default where a peer is
-listed) exit 3 prints a `WARN` line: the anchored `reviewer` replaces the peer and the closeout report says so.
+`required`, the push is parked, not the run: the `PARKED:` line gives the retry time, the owner was notified, and
+the run writes `Parked: peer review, retry after <time>` in `state.md`, finishes every lane that does not need that
+push, and runs the peer again at that time. In `warn` mode (the default where a peer is listed) exit 3 prints a
+`WARN` line: the push goes ahead, the PR description says `peer review: skipped (<reason>)`, and no other reviewer
+takes the peer's place.
 `at task run-state check <TASK-ID> --final` fails when phases are committed, `final-review-peer.md` is missing
 and the `code_repo` checkout requires the peer.
 

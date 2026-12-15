@@ -289,7 +289,7 @@ uses:
 
 A separate simplicity pass (`Stage: simplicity` → `final-review-simplicity.md`) or an architecture pass runs only
 when the task or plan asks for it. **Every rung that ends with code commits** (small mode too) gets the peer, run
-with cwd = the checkout that holds the code diff; exit 3 on a `required` checkout blocks the review
+with cwd = the checkout that holds the code diff; exit 3 on a `required` checkout parks that push
 ([references/review-gates.md](references/review-gates.md) §"Final peer"). Before closeout run
 `at task run-state check <TASK-ID> --final`.
 

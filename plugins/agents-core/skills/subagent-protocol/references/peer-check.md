@@ -61,8 +61,8 @@ file-only reviewer requests.
 | Code | Meaning | What you do |
 |---|---|---|
 | 0 | A reply was saved, whatever its verdict; only a clean PASS writes the stamp (rules below the table) | Weigh it, below |
-| 3 | No peer available; the reason is the last line on stdout. In `warn` mode a `WARN:` line precedes it | Not required: record `Note: peer check unavailable: <reason>`, name it in the report to the owner at a final or task-end review, and go on. Never wait or retry in a loop |
-| 3, checkout is `required` (a `BLOCKED:` line follows) | Same, but the gate is BLOCKED | Stop at the gate. Fix the peer setup (CLI on PATH, login, `at peer enable` in the checkout that holds the code) and rerun; only the owner skips it, with `at peer disable` or a `Ruling:` in chat |
+| 3 | No peer available; the reason is the last line on stdout. In `warn` mode a `WARN:` line precedes it | Not required: record `Note: peer check unavailable: <reason>`, write `peer review: skipped (<reason>)` in the PR description and go on. Send no other reviewer in the peer's place. Never wait or retry in a loop |
+| 3, checkout is `required` (a `PARKED:` line follows) | No peer answered a required review; the owner was notified | Hold only that push: write `Parked: peer review, retry after <time>` in the run state, finish the other work, run the same command again at that time (hourly). The push goes once a stamp exists. After 24 h the line asks the owner: keep waiting, or switch the checkout to `warn`. Never `at peer disable` |
 | 4 | A reply was saved, but its `## Findings: N` header and the parsed finding lines disagree (`, count mismatch`) | Have the execution worker check the saved reply; no review stamp is written, so a required checkout cannot push until a clean run |
 | 5 | Required checkout: the push gate already holds three saved replies; no peer was started | File each open finding as a follow-up task, then `at peer cap` (§"Push stamp in a required checkout") |
 | 2 | Usage error | Fix the command |
