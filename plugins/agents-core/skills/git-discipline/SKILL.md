@@ -35,6 +35,14 @@ or `task/<short-kebab-case-slug>` for an untracked plan. Record the chosen name 
 reuse it on resume. A routine name needs no owner confirmation. Check an existing branch's
 association with the task before reusing it. Create nested branches only on explicit request.
 
+One branch and one pull request per repo for a parent task. Its child tasks and parallel lanes commit to
+that branch; a lane's local branch is merged into it and deleted, never pushed as its own pull request.
+The owner reviews one diff per repo, and a branch per child leaves stacks nobody merges. A task on a
+branch is delivered when the branch is pushed and its pull request is open, or, where the rules ask
+or deny, when a `Needs you:` line names the push: a finished branch that exists only locally is not
+done. `at worktrees` lists the repo's worktrees; with the owner's yes, `at worktrees prune --yes` removes
+the clean ones whose branch is merged or whose upstream is gone.
+
 For a new task branch, use the requested base, otherwise the repo's configured integration
 branch or, when unspecified, its default branch. In `ask` mode, use any work-mode and base
 decisions already supplied by the user or task.

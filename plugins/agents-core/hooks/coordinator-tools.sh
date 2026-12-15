@@ -100,6 +100,8 @@ case "${tool}" in
       [[ "${words[1]}" =~ ^(bootstrap|init|migrate)$ ]] && ok=""
       # `at check` runs the commands of the checkout's `.agents/checks.json`: a worker's job, like any test run
       [ "${words[1]}" = check ] && ok=""
+      # `at worktrees prune --yes` removes worktrees: a worker's job on the owner's word
+      [ "${words[1]}" = worktrees ] && ok=""
       # `at update --check` only reports; any other `at update` installs
       if [ "${words[1]}" = update ]; then
         chk=""
@@ -132,7 +134,7 @@ case "${tool}" in
       [ -n "${pick}" ] && [ -n "${pre}" ] && ok=""
     fi
     [ -n "${ok}" ] && exit 0
-    echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) { } * ? [ ] or newline outside quotes; a quote only around a whole word; the verb unquoted; not \`at lease run\`, \`at task run\`, \`at job run\` \`at task phase\` with \`--check\`, \`at run-guard disarm\`, \`at bootstrap|init|migrate\`, \`at check\`, \`at update\` without --check, \`at sup land --allow-claude-files\`, \`at sup preflight --checkout|--revision\`, \`at addon|peer|dispatch enable|disable\`, \`at review-policy --record\`, or a quoted word starting with \`-\`, or a \`--session\`, \`--root\`, \`--dir\`, \`--repo\` or \`--hub\` option on run-guard, reserve, explore or sup). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2
+    echo "The coordinator runs \`at\` commands itself, one plain command per call (no ; | & \$ \` < > ( ) { } * ? [ ] or newline outside quotes; a quote only around a whole word; the verb unquoted; not \`at lease run\`, \`at task run\`, \`at worktrees\`, \`at job run\` \`at task phase\` with \`--check\`, \`at run-guard disarm\`, \`at bootstrap|init|migrate\`, \`at check\`, \`at update\` without --check, \`at sup land --allow-claude-files\`, \`at sup preflight --checkout|--revision\`, \`at addon|peer|dispatch enable|disable\`, \`at review-policy --record\`, or a quoted word starting with \`-\`, or a \`--session\`, \`--root\`, \`--dir\`, \`--repo\` or \`--hub\` option on run-guard, reserve, explore or sup). Dispatch other repository commands, edits, tests and commits to a scoped worker." >&2
     exit 2 ;;
   Read)
     # A coordinator can consult the installed plugin's own skill instructions, and a background task's output file

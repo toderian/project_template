@@ -1359,8 +1359,8 @@ for cmd in 'at sup status; rm -rf x' $'at sup status\nrm -rf x' 'at sup status >
   run_case "coordinator: parent cannot run: ${cmd//$'\n'/\\n}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
 done
 # Each top-level `at` verb was read for "runs command text the caller supplies". Only `lease run` and `task run` do
-# (refused above), and `check` runs the checkout's check list (refused whole); the rest start fixed programs or none. A new verb fails here until it is read and listed.
-cl_verbs='addon bootstrap check design dispatch doctor explore grant init job lease ledger migrate models notify peer pr repos-check reserve review-policy run-guard seed-path sup task update version wait'
+# (refused above), `check` runs the checkout's check list and `worktrees` removes worktrees (both refused whole); the rest start fixed programs or none. A new verb fails here until it is read and listed.
+cl_verbs='addon bootstrap check design dispatch doctor explore grant init job lease ledger migrate models notify peer pr repos-check reserve review-policy run-guard seed-path sup task update version wait worktrees'
 check "coordinator: every at verb is classified for the coordinator fence" "${cl_verbs}" \
   "$("${CL_AT}" -h | tr -d ' \n' | grep -o '{[^}]*}' | head -n 1 | tr -d '{}' | tr ',' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
 for cmd in 'at task brief X-1 --phase 1' 'at sup land X-1' 'at sup land X-1 --dry-run' 'at run-guard status' 'at run-guard arm --coordinator X-1' \
@@ -1368,7 +1368,7 @@ for cmd in 'at task brief X-1 --phase 1' 'at sup land X-1' 'at sup land X-1 --dr
   'at sup worktree X-1 --base main' 'at status' 'at update --check' 'at sup status --profile p1' 'at sup --profile p1 land X-1 --dry-run' 'at sup ask --reason x'; do
   run_case "coordinator: parent still runs: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
 done
-for cmd in 'at check' 'at check --skip-commands' 'at bootstrap' 'at update' 'at update --claude' 'at update --check=1' 'at update --chec' 'at init --with-tasks' 'at migrate --commit' 'at migrate' \
+for cmd in 'at check' 'at check --skip-commands' 'at worktrees prune --yes' 'at bootstrap' 'at update' 'at update --claude' 'at update --check=1' 'at update --chec' 'at init --with-tasks' 'at migrate --commit' 'at migrate' \
   'at sup land X-1 --allow-claude-files' 'at sup land X-1 --allow-claude-files=1' 'at sup land X-1 --allow-c' 'at sup land X-1 --al' 'at sup land --a X-1' \
   'at run-guard arm --session other X-1' 'at run-guard arm --session=other X-1' 'at run-guard arm --sess other X-1' 'at run-guard arm --s=other X-1' \
   'at run-guard status --session other' \

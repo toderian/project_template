@@ -19,6 +19,7 @@ Subcommands:
   lease        `take <res> --ttl MIN [--for ID] [--restore] [--wait MIN]` | `release` | `list [--json]` | `clear <res> --restored` | `run <res> [--wait MIN] -- CMD` | `resources [--json]`: host-wide single-holder leases with a waiting queue; `.agents/resources.json` declares resources
   check        `[--base REV] [--skip-commands] [--json]`: the gate before a push of a code checkout: the commands of `.agents/checks.json`
                plus flags on what the branch adds (modules only tests import, round-named tests, large fixtures); a pass stamps HEAD
+  worktrees    `[prune [--yes]]`: this repo's worktrees; `prune --yes` removes the clean ones whose branch is merged or whose upstream is gone
   job          `run --name N [--wait] -- CMD` | `wait N` | `list` | `stop N`: named detached jobs; one blocking wait (540 s, exit 124 = wait again)
   wait         `--file F --match RE [--fail RE]`: block until a line of a job log or run-folder file matches
   sup          `worktree|land|ready <TASK_ID>` and the supervisor commands (`at sup --help`): one worktree per task, a squash
@@ -1554,6 +1555,11 @@ def cmd_check(args: argparse.Namespace) -> int:
     return check.main(rest, Path.cwd())
 
 
+def cmd_worktrees(args: argparse.Namespace) -> int:
+    import worktrees  # lib/worktrees.py, next to this file
+    return worktrees.main((["prune"] if args.action == "prune" else []) + ["--yes"] * args.yes, Path.cwd())
+
+
 def cmd_job(args: argparse.Namespace) -> int:
     import job  # lib/job.py, next to this file
     return job.main(list(args.rest))
@@ -2292,6 +2298,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--skip-commands", action="store_true")
     p_check.add_argument("--json", action="store_true")
     p_check.set_defaults(func=cmd_check)
+
+    p_wt = sub.add_parser("worktrees", help="[prune [--yes]]: list this repo's worktrees; prune removes the clean ones whose "
+                                             "branch is merged or whose upstream is gone (without --yes it only lists them)")
+    p_wt.add_argument("action", nargs="?", choices=["prune"])
+    p_wt.add_argument("--yes", action="store_true")
+    p_wt.set_defaults(func=cmd_worktrees)
 
     p_job = sub.add_parser("job", help="run --name N [--wait] -- CMD | wait N | list | stop N: named detached jobs, one blocking wait")
     p_job.add_argument("rest", nargs=argparse.REMAINDER)
