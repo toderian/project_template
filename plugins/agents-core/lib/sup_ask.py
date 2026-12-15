@@ -307,6 +307,24 @@ def _close_linked(profile: str, qid: str, by: str) -> None:
             st.queue_close(profile, r["id"], f"answered in {qid}", by)
 
 
+def _override(profile: str, q: dict, text: str, live: bool) -> int:
+    """The owner answers a question the supervisor (or the watcher) already answered: the owner's text replaces that
+    answer in the queue, keeping the old one under `overridden`, reaches the worker as a new inbox entry, and wakes it
+    when it waits on that question. A stopped worker is named so the owner can start it."""
+    qid, task = q["id"], q.get("task")
+    st.queue_mark(profile, qid, answer=text, by="owner", answered=st.now(), overridden=q.get("answer"))
+    if task and live:
+        st.inbox_add(profile, task, f"Owner ruling, replaces the earlier answer to {qid}: {text}", by="owner", q=qid)
+        _wake(profile, task, qid)
+    st.emit(profile, "answered", task=task, q=qid, by="owner", override=True)
+    st.touch(profile, f"answer {qid}")
+    print(f"answered: {qid} by owner (replaces the answer by {q.get('by') or 'sup'})")
+    row = st.worker_for(profile, task=task) if task else None
+    if task and live and (row is None or row.get("state") in ("done", "dead")):
+        print(f"{task} has no live worker: start one with `at sup start-worker {task}`; it reads this ruling first")
+    return 0
+
+
 def _answer(profile: str, _task, a) -> int:
     """The inbox entry comes first and the close second, so a kill between them leaves a question that a rerun finishes:
     the entry already written decides the text (the first answer wins). Without --owner only a worker question may be
@@ -330,6 +348,8 @@ def _answer(profile: str, _task, a) -> int:
     prior = next((e for e in st.inbox(profile, task) if e.get("q") == asked), None) if task else None
     text = prior["text"] if prior else a.text
     closed = q.get("answer") is not None
+    if closed and a.owner and q.get("by") != "owner":
+        return _override(profile, q, a.text, live)
     if closed and (q["answer"] != text or _answered_event(profile, asked)):
         return _err(f"{asked} is already answered")
     if task and live and prior is None:

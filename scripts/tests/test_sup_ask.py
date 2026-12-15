@@ -151,6 +151,21 @@ class Ask(unittest.TestCase):
         self.assertEqual(len(st.inbox(P, "TASK-1")), 1)
         self.assertEqual(self.at("answer", "Q9", "x")[0], 3)
 
+    def test_the_owner_overrides_an_answer_the_supervisor_gave(self):
+        self.at("ask", "Which db?")
+        self.assertEqual(self.at("answer", "Q1", "stay parked")[0], 0)
+        st.set_worker(P, WS, state="waiting", waiting_for="Q1")
+        code, out, _ = self.at("answer", "Q1", "use pg", "--owner", env=self.chat_token())
+        self.assertEqual(code, 0, out); self.assertIn("by owner (replaces the answer by sup)", out)
+        q = st.queue(P, open_only=False)[0]
+        self.assertEqual((q["answer"], q["by"], q["overridden"]), ("use pg", "owner", "stay parked"))
+        self.assertEqual([(i["by"], i["text"]) for i in st.inbox(P, "TASK-1")][-1],
+                         ("owner", "Owner ruling, replaces the earlier answer to Q1: use pg"))
+        self.assertEqual(st.worker_for(P, task="TASK-1")["state"], "stopped")  # woken
+        self.assertTrue(st.events_since(P, 0)[-1].get("override"))
+        # the owner's own answer stands: a second owner text is refused like any second answer
+        self.assertEqual(self.at("answer", "Q1", "use sqlite", "--owner", env=self.chat_token())[0], 3)
+
     def test_a_kill_between_inbox_and_close_is_finished_by_a_rerun(self):
         self.at("ask", "Which db?")
         st.inbox_add(P, "TASK-1", "pg", by="sup", q="Q1")  # the state a kill after the inbox write leaves
