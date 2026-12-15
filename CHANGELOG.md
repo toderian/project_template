@@ -2,7 +2,7 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
-## Unreleased
+## 1.35.0 — 2026-12-15
 
 - **Tool-owned stops reach the owner.** Every `Owner only:` line now carries five acts the tools refuse to
   every agent: `review cap`, `new gate`, `provider login`, `peer disable` and `token budget`. At any
