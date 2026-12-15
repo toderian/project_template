@@ -75,7 +75,7 @@ SCOPE_FENCE = "Scope fence: read-only; do not edit files, commit, or start agent
 IMPLEMENTER_FENCE = ("Scope fence: edit only the files the brief allows; do not commit, push, reset, stash, "
                      "or start agents. The caller reviews and commits your work.\n\n")
 IMPLEMENTER_TIMEOUT = 3600
-IMPLEMENTER_RUNS = 4  # first run + three fix rounds per phase; a fifth counted dispatch exits CAPPED
+IMPLEMENTER_RUNS = 3  # first run + two fix rounds per phase; a fourth counted dispatch exits CAPPED
 UNCOUNTED = ("NEEDS_CONTEXT", "BLOCKED")  # replies that did no implementer work do not count
 # `## Verdict: PASS`, `## Plan verdict: REVISE`, `## Architecture verdict: PROCEED` ...
 ANY_VERDICT_RE = re.compile(r"^\s*(?:#+\s*)?(?:\w+ )?[Vv]erdict:\s*([A-Z_]+)\b", re.M)
@@ -821,7 +821,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--usage-fd", type=int, help=argparse.SUPPRESS)
     run.add_argument("--state", help="--role implementer only: the run's state.md; its frontmatter must say "
                                      "`implementer: <cli>`, written only when the owner asked for that CLI")
-    run.add_argument("--phase", type=int, help=f"--role implementer only: the phase; a fifth counted run of one "
+    run.add_argument("--phase", type=int, help=f"--role implementer only: the phase; a fourth counted run of one "
                                                 f"phase exits {CAPPED} (fix-loop cap)")
     run.add_argument("--model", help="model for this call; default is the one in agents.peers, else the CLI's own")
     run.add_argument("--effort", help="reasoning effort for this call, as the peer CLI names it (e.g. low, medium, "

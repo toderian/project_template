@@ -607,12 +607,12 @@ class Harness:
 
 def implementer_prompt(runs_rel: str, n: int, project: str, round_no: int = 0, strong: bool = False,
                        structural: str | None = None) -> str:
-    """`structural` names the file(s) two fix rounds each grew: round 3 then restructures instead of
-    adding one more guard (the execute-plan structural-round rule)."""
+    """`structural` names the file(s) two fix rounds each grew: a third round, where a review policy allows one,
+    then restructures instead of adding one more guard (the execute-plan structural-round rule)."""
     base = f"{runs_rel}/phase-{n}"
     head = ""
     if round_no:
-        head = (f"Fix round {round_no} of 3 for phase {n}.\n"
+        head = (f"Fix round {round_no} for phase {n}.\n"
                 f"Open findings: {base}/findings-{round_no}.md — address every numbered item, nothing else.\n"
                 f"What was already done: {base}/report.md (append a '## Fix round {round_no}' section to it).\n"
                 "Prefer a fix that restructures or deletes over one that adds a flag, ref, effect, lock or retry; "

@@ -112,7 +112,7 @@ class TaskRun(unittest.TestCase):
         tmp = repo(); p = run(tmp, "--phase", "1", scenario="fail-once"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertTrue((tmp / "docs/tasks_manager/_runs/TST-003/phase-1/findings-1.md").exists())
         calls = (tmp.parent / (tmp.name + ".calls")).read_text()
-        self.assertIn("implementer||1|claude|resume=True", calls); self.assertIn("fix round 1/3", (tmp / STATE).read_text())
+        self.assertIn("implementer||1|claude|resume=True", calls); self.assertIn("fix round 1/2", (tmp / STATE).read_text())
         self.assertIn("Decision: phase 1 accepted — blocking 1→0; follow-ups 0", (tmp / STATE).read_text())
     def test_adjacent_critical_and_important_findings_become_follow_ups_without_a_repair(self):
         tmp = repo(); p = run(tmp, "--phase", "1", scenario="adjacent"); self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -122,7 +122,10 @@ class TaskRun(unittest.TestCase):
         self.assertIn("[C] (adjacent) src/other.py:4 — neighbour races", follow); self.assertIn("[I] (diff) src/phase.py:1 — vague name", follow)
         self.assertIn("Decision: phase 1 accepted — blocking 0; follow-ups 2 in docs/tasks_manager/_runs/TST-003/phase-1/followups.md", s)
     def test_two_growing_fix_rounds_trigger_a_structural_round_then_block(self):
-        tmp = repo(); p = run(tmp, "--phase", "1", "--mode", "large", scenario="grow"); self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        tmp = repo()  # the default phase cap is two rounds; a committed policy that allows a third gets the structural round
+        (tmp / ".agents").mkdir(exist_ok=True); (tmp / ".agents/review-policy.json").write_text('{"version":1,"gates":{"phase":{"fix_cap":3}}}\n')
+        subprocess.run(["git", "-C", str(tmp), "add", "-A"], check=True); subprocess.run(["git", "-C", str(tmp), "commit", "-q", "-m", "policy"], check=True)
+        p = run(tmp, "--phase", "1", "--mode", "large", scenario="grow"); self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         calls = (tmp.parent / (tmp.name + ".calls")).read_text().splitlines(); impl = [c for c in calls if c.startswith("implementer|")]
         self.assertEqual(len(impl), 4, impl); self.assertNotIn("structural", impl[2]); self.assertIn("|structural", impl[3])
         s = (tmp / STATE).read_text(); self.assertIn("| 1 | blocked |", s); self.assertIn("structural round still grew phase1.py", s)

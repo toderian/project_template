@@ -59,11 +59,10 @@ down each point where you would have to choose or be allowed:
   to; what it may do to another session's work; what always waits for the owner.
 
 - **Asked every time, each through `agents-core:ask` with its recommended default:**
-  1. At the review cap (a phase still failing review after the fix rounds): the coordinator first
-     extends the repair rounds itself while the blocking findings shrink, within the gate's repair ceiling
-     (a decide-class item, step 5; default 5 repairs for a phase, 3 for the final review). Once they stop
-     shrinking, or at the ceiling: park the phase, or continue with the open findings recorded (never with
-     a critical one, and only in a task marked `Execution: unattended`).
+  1. At the review cap (a phase still failing review after its two fix rounds): park the phase with each open
+     finding filed as a follow-up, or continue with the open findings recorded (never with a critical one, and
+     only in a task marked `Execution: unattended`). The coordinator adds no rounds on its own; a gate is
+     extended only where the committed review policy sets a `repair_ceiling` above its cap.
      Recommend park: never self-rule a critical finding.
   2. Lane cap for the night, for a plan with independent phases (`at task run --lanes N`). Recommend 2.
   3. The model refuses, or a safety classifier stops a step. Recommend running that one phase on the
@@ -172,8 +171,8 @@ hold the `Run:` rule by hand.
 worker, the supervisor's tick, and a direct coordinator running `agents-core:execute-plan` with no
 supervisor, whether or not the task carries the mark.
 
-- **Decide, never ask:** another repair or review round while the open findings shrink, within the
-  run's repair ceiling; dropping a step whose criterion existing evidence already covers (never a
+- **Decide, never ask:** another repair round where the committed review policy leaves room under its
+  `repair_ceiling` and the open findings shrink; dropping a step whose criterion existing evidence already covers (never a
   `Required` step, a security or data-migration check, or a criterion whose only evidence is that
   step); a choice between options that keep the agreed scope and acceptance; retries, order, lanes,
   and the model or harness of a phase; a follow-up task for an out-of-scope finding; anything

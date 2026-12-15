@@ -135,7 +135,7 @@ Never ignore an escalation or force the same approach without changes.
 
 ## Fix loop
 
-When a review returns `FAIL` or blocking findings, the parent runs at most **three** fix rounds per
+When a review returns `FAIL` or blocking findings, the parent runs at most **two** fix rounds per
 slice, within the resolved gate allowance, then adjudicates. Consumed rounds survive resume and escalation. Each round hands the implementer the numbered open-findings list verbatim
 (never a paraphrase, never the whole review) and is followed by a re-review scoped to those findings
 and the fix diff only. A new finding a re-review raises outside those findings joins the loop only
@@ -169,11 +169,10 @@ parent's to accept: it needs the owner's ruling in chat, quoted in the line. Wit
 stays open.
 
 A failed required check or unresolved blocker at cap needs a decision, and the parent takes it. Preserve the
-failing case, evidence and worktree. While the blocking findings shrink, the parent (or the supervisor) extends the fix
-rounds itself within the run's repair ceiling and logs a `Decision:` line; once they stop shrinking, or at the
-ceiling, it parks the item and keeps working. More rounds under the ceiling are never an owner question. The ceiling
-(default 5 repairs for a phase, 3 for the final review; `repair_ceiling` in the review policy) and the extend command:
-`agents-core:execute-plan` references/scripted-driver.md §"Scripted resume and objective budgets".
+failing case, evidence and worktree. At the cap the parent files each open finding as a follow-up task, parks the item and keeps working; it does
+not add rounds on its own. A gate has room past its cap only where the committed review policy sets a
+`repair_ceiling` for it: `agents-core:execute-plan` references/scripted-driver.md §"Scripted resume and objective
+budgets".
 
 ## Escape ratchet
 

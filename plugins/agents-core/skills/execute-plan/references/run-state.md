@@ -20,7 +20,6 @@ docs/tasks_manager/_runs/<TASK-ID>/
   phase-N/size.md          `at task size --phase N`: lines per file before/after, code/test/docs split, Flagged:
   phase-N/size-fix-R.md    `at task size --phase N --fix R`: what fix round R alone changed
   phase-N/review.md        Stage: both reviewer reply (a small phase, or small mode)
-  phase-N/review-2.md      small mode, a phase that is not small: the second reviewer
   phase-N/review-spec.md, review-quality.md   large mode, a phase that is not small
   phase-N/review-security.md   security-auditor, only when the phase touched an external boundary
   phase-N/findings-R.md    numbered blocking findings handed to fix round R

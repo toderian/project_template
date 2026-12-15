@@ -213,8 +213,9 @@ extension for an already pinned run or a mixed-purpose repository.
 
 Each review round records its blocking-finding count in the objective record (`blocking_history` of the gate,
 beside its `ceiling`), so the trail survives resume: `4→1→0` reads "4 after the first review, then 1, then 0".
-The repair ceiling is how far a gate may be extended without the owner: 5 repairs for a phase and 3 for the
-final review, or the smallest `repair_ceiling` a committed review policy sets for the gate.
+The repair ceiling is how far a gate may be extended without the owner. By default it equals the gate's cap
+(two repairs for a phase, one for the final review), so nothing is extended; a committed review policy opts in
+with a `repair_ceiling` above the cap, and the smallest one set for the gate applies.
 
 At the cap the driver prints the next step. While the last round left strictly fewer blocking findings and
 the allowance is under the ceiling, the row is parked as `decide` and a supervisor at level `decide` or `full`

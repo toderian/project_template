@@ -69,8 +69,8 @@ that action. Honor an explicit run-wide stop.
   and on a refusal stack the next work with `at pr stack <url>`. A `PARKED:` push is a parked row, not a stop. Under an owner grant (an `### Unattended run`
   section or `at grant`) the only stop is `Run: BLOCKED owner-only: <one item of the task's Owner only: line>`;
   `Run: BLOCKED owner: <text>` is for a run with neither. `Merge pending:` PRs never keep a run open.
-- Every run applies the decision classes of `agents-core:unattended-run` step 5: a decide-class item (another
-  round while findings shrink, a step existing evidence covers, a scope-preserving choice) you decide and log as
+- Every run applies the decision classes of `agents-core:unattended-run` step 5: a decide-class item (a retry,
+  a step existing evidence covers, a scope-preserving choice) you decide and log as
   a `Decision:` line; an owner-only item you park, and continue with what does not depend on it. An owner-started
   run reads level `decide` unless the owner set another.
 - Only an owner-only item reaches the owner, through `agents-core:ask` once, never as a bare sentence; under a
@@ -215,25 +215,25 @@ One plan per coordinator session: after closeout end the run normally and start 
    open count) and records each `Verdict`. While a verdict is `FAIL` or a blocking finding is open (`(diff)`
    origin only, `agents-core:subagent-protocol` §"Fix loop") it reserves the repair against its gate, writes
    `findings-R.md` and the fix prompt, and sets the row `fixing`. Other findings go to `phase-N/followups.md`.
-7. **Fix loop**, effective gate cap, default three rounds. The execution worker snapshots the pre-fix worktree
+7. **Fix loop**, effective gate cap, default two rounds. The execution worker snapshots the pre-fix worktree
    and groups open items by invariant, failing behavior and affected path. Hand `findings-R.md` to the scoped
    implementer with the fix prompt; then `at task phase package <TASK-ID> N --fix R` writes `size-fix-R.md` and
    the re-review prompt. Add `Note: Phase N fix R: code net +N (<files>)`. One re-review reads only
    `findings-R.md`, the fix diff and that size file (`re-review-R.md`; a security finding goes to the
    `security-auditor` → `re-review-R-security.md`). Reopen another perspective when the repair changes its
    boundary. Admit only newly demonstrated critical regressions or unmet criteria; record each disposition; then
-   run `verdicts` again. **Structural-round rule:** when rounds 1 and 2 each grew the same code file, round 3
+   run `verdicts` again. **Structural-round rule** (only where a review policy allows a third round): when rounds 1 and 2 each grew the same code file, round 3
    uses the structural prompt (briefs.md §"Fix prompts") on the strongest model; if it still grows the file, row
    → `blocked` with a note naming the shape problem, and ask the user; never adjudicate it away with a `Ruling:`.
-8. **Adjudicate at the cap.** While the blocking count shrank in the last round and the gate is under its repair
-   ceiling, extend by one repair with a `Decision:` line
+8. **Adjudicate at the cap.** Two rounds is the whole loop: a third round re-argues the second. File each
+   still-open finding as a follow-up (`phase-N/followups.md`; closeout turns them into tasks), then decide each
+   and record a `Ruling:` line in `state.md` through the execution worker. A gate is extended only where the
+   committed review policy sets a `repair_ceiling` above its cap
    ([references/scripted-driver.md](references/scripted-driver.md) §"Scripted resume and objective budgets").
-   Otherwise decide each still-open finding and record a `Ruling:` line in `state.md` through the execution
-   worker. A remaining required failure stays blocking. A finding whose acceptance loses data or evidence needs
+   A remaining required failure stays blocking. A finding whose acceptance loses data or evidence needs
    the owner's ruling in chat (`agents-core:subagent-protocol` §"Fix loop"), not yours. If every path forward is
-   a guess, row → `blocked`, preserve the failing input, worktree and smallest decision needed. Once the blocking
-   count stops shrinking, park the item and go on with the work that does not depend on it; never loop on
-   findings that do not shrink. Escalating mode retains the consumed allowance.
+   a guess, row → `blocked`, preserve the failing input, worktree and smallest decision needed. Park the item and
+   go on with the work that does not depend on it. Escalating mode retains the consumed allowance.
 9. **Verify and record.** After a repair, run the failing case first. The execution worker then runs the
    required phase checks and the required suite, records revision and output, and shares the evidence with
    reviewers; rerun affected checks after later repairs. The implementer returns any command over two minutes to

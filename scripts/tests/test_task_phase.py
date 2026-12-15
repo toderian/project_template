@@ -100,7 +100,7 @@ class TaskPhase(unittest.TestCase):
         review(tmp, 1, FAIL, stages=("spec",))
         review(tmp, 1, stages=("quality",))
         out = ok(self, phase(tmp, "verdicts", 1))
-        self.assertIn("fix round 1/3", out)
+        self.assertIn("fix round 1/2", out)
         self.assertIn("missing newline", (tmp / RUNS / "phase-1/findings-1.md").read_text())
         self.assertIn("fixing", (tmp / RUNS / "state.md").read_text())
         refused(self, phase(tmp, "commit", 1, "--type", "feat", "--summary", "x"), "needs it reviewing")

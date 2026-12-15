@@ -12,9 +12,7 @@ import sys
 import tempfile
 
 POLICY = ".agents/review-policy.json"
-GATES = {"plan": 1, "phase": 3, "final": 1, "closeout": 1, "push": 2, "integration": 1}
-# Repairs a supervisor may extend a gate to while its blocking findings shrink; past it only the owner extends.
-CEILINGS = {"phase": 5, "final": 3}
+GATES = {"plan": 1, "phase": 2, "final": 1, "closeout": 1, "push": 2, "integration": 1}
 PHASE = {"spec", "quality", "security"}
 PERSPECTIVES = PHASE | {"blind", "simplicity", "unanchored"}
 PROVIDERS = {"claude", "codex", "peer"}
@@ -123,8 +121,9 @@ def resolve(code, hub=None, *, code_rev="HEAD", hub_rev="HEAD", gate="final", pa
             blockers.append(f"{code}: {gate} requires {name}: {why}; check local consent with at peer status --from {caller}")
     effective = dict(separate_native=separate_native, perspectives=sorted(perspectives), providers=sorted(providers),
                      fix_cap=min(caps) if caps else GATES[gate])
-    # The ceiling stays out of the fingerprint: raising it never invalidates recorded review evidence.
-    ceiling = min(ceilings) if ceilings else CEILINGS.get(gate, GATES[gate])
+    # A gate has no room past its cap unless a committed policy sets `repair_ceiling`: the owner opts in to the
+    # supervisor extension. The ceiling stays out of the fingerprint: raising it never invalidates recorded evidence.
+    ceiling = min(ceilings) if ceilings else (min(caps) if caps else GATES[gate])
     return dict(**effective, fingerprint=digest(effective), repair_ceiling=ceiling, gate=gate, code=str(code), hub=str(hub),
                 revisions=revisions, caller=caller, selected_peer=selected[0] if selected else None,
                 blockers=blockers, sources=sources)

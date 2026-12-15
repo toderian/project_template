@@ -1460,18 +1460,18 @@ impl_state "implementer: codex" "code_repo: ../impl-code" "branch: feat-x"
 PEER_OUT="$(peer_impl 1 hang --timeout 1 --phase 4 --state "$IMPL_STATE")"; PEER_RC=$?
 assert_eq "$PEER_RC" "3" "a timed-out implementer is unavailable"
 assert_contains "$IMPL_DIR/phase-4/implementer-runs" "FAILED" "a timed-out implementer run is counted"
-# Fix-loop cap: four counted runs per phase; NEEDS_CONTEXT is not counted.
+# Fix-loop cap: three counted runs per phase (the first and two fix rounds); NEEDS_CONTEXT is not counted.
 assert_eq "$(wc -l < "$IMPL_DIR/phase-3/implementer-runs" | tr -d ' ')" "1" "a DONE run is counted for its phase"
-printf 'r\nr\nr\n' > "$IMPL_DIR/phase-3/implementer-runs"
+printf 'r\nr\n' > "$IMPL_DIR/phase-3/implementer-runs"
 PEER_OUT="$(peer_impl 1 implneeds --phase 3 --state "$IMPL_STATE")"; PEER_RC=$?
 assert_eq "$PEER_RC" "0" "a NEEDS_CONTEXT implementer run exits 0: $PEER_OUT"
 assert_stdout_contains "$PEER_OUT" "peer codex (implementer): NEEDS_CONTEXT" "the NEEDS_CONTEXT status is reported"
-assert_eq "$(wc -l < "$IMPL_DIR/phase-3/implementer-runs" | tr -d ' ')" "3" "a NEEDS_CONTEXT reply is not counted"
+assert_eq "$(wc -l < "$IMPL_DIR/phase-3/implementer-runs" | tr -d ' ')" "2" "a NEEDS_CONTEXT reply is not counted"
 PEER_OUT="$(peer_impl 1 implement --phase 3 --state "$IMPL_STATE")"; PEER_RC=$?
-assert_eq "$(wc -l < "$IMPL_DIR/phase-3/implementer-runs" | tr -d ' ')" "4" "a DONE reply is counted"
+assert_eq "$(wc -l < "$IMPL_DIR/phase-3/implementer-runs" | tr -d ' ')" "3" "a DONE reply is counted"
 rm -f "$PEER_CALLS"
 PEER_OUT="$(peer_impl 1 implement --phase 3 --state "$IMPL_STATE")"; PEER_RC=$?
-assert_eq "$PEER_RC" "5" "a fifth counted implementer run is refused"
+assert_eq "$PEER_RC" "5" "a fourth counted implementer run is refused"
 assert_stdout_contains "$PEER_OUT" "fix-loop cap reached: rule on the open findings (\`Ruling:\` lines), do not re-dispatch" "the cap says what to do"
 assert_missing "$PEER_CALLS" "no CLI is started past the cap"
 rm -rf "$PEER_REPO/_runs"

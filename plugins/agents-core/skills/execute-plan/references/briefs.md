@@ -56,25 +56,6 @@ Model hint: `at models resolve plan-critic`. Reply in at most 40 lines ending in
 Report: docs/tasks_manager/_runs/<TASK-ID>/architecture-review.md
 ```
 
-## Second reviewer (small mode, a phase that is not small, step 5.6, `reviewer`, read-only)
-
-The prompt files hold the checklist reviewer; this one looks for what breaks. Send it with the
-`prompt-reviewer-quality.md` lines plus:
-
-```text
-Stage: quality
-You are one of two independent reviewers of this phase; the other checks the phase checklist. Your
-focus is what breaks: find it, do not confirm the design.
-Focus:
-- each new or changed test or check: name the input that makes it fail for its bug class; flag a
-  test that still passes with the fix reverted;
-- failure paths: what is logged, persisted or published on error, before or after redaction; when
-  one instance of a bad pattern is found, sweep the tree for the same pattern;
-- every caller of a changed function and every path the change makes newly reachable.
-Model hint: `at models resolve reviewer --variant cross` (a cross-family second reviewer), else `at models resolve reviewer`.
-Report: docs/tasks_manager/_runs/<TASK-ID>/phase-N/review-2.md
-```
-
 ## Fix prompts (step 5.7)
 
 `findings-R.md` is the concatenated numbered `[C|I|M] path:line — one line` items from the reviewer replies, spec
