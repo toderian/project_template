@@ -550,7 +550,15 @@ class Done(Base):
         st.write_pack(P, {**st.read_pack(P, "pk"), "tips": {"sib": subprocess.run([*GIT, "-C", str(pw), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()}})
         (pw / "half.py").write_text("x"); self.assertIn("has uncommitted changes", dg.done_check(P, "pk", self.hub)[0]); (pw / "half.py").unlink()
         code, out, _ = self.cli("done", "pk", "--profile", P, "--hub", str(self.hub))
-        self.assertEqual(code, 0); self.assertIn("sib: feat/x, 1 commit(s) over dev, ready for PR", out)
+        self.assertEqual(code, 0); self.assertIn("sib: feat/x, 1 commit(s) over dev, ready for PR\n", out)  # no remote: nothing to say about a push
+        bare = self.hub.parent / "sib.git"; subprocess.run([*GIT, "init", "-q", "--bare", str(bare)], check=True); g("remote", "add", "origin", str(bare))
+        out = self.cli("done", "pk", "--profile", P, "--hub", str(self.hub))[1]
+        self.assertIn(f"ready for PR; NOT PUSHED: run `git push -u origin feat/x` in {sib}, then open the PR", out)
+        g("push", "-q", "origin", "feat/x")
+        self.assertIn("ready for PR; pushed to origin\n", self.cli("done", "pk", "--profile", P, "--hub", str(self.hub))[1])
+        subprocess.run([*GIT, "-C", str(pw), "commit", "-q", "--allow-empty", "-m", "later"], check=True)
+        st.write_pack(P, {**st.read_pack(P, "pk"), "tips": {"sib": subprocess.run([*GIT, "-C", str(pw), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()}})
+        self.assertIn("NOT PUSHED", self.cli("done", "pk", "--profile", P, "--hub", str(self.hub))[1])  # the pushed copy is behind
 
     def test_unknown_pack_is_a_usage_error(self):
         self.assertEqual(self.cli("done", "nope", "--profile", P, "--hub", str(self.hub))[0], 2)

@@ -212,10 +212,24 @@ def _pack_ready_lines(hub: Path, pack: dict) -> list[str]:
             if w._valid_branch(base):
                 n = w._git(w._checkout(hub, slug, mp), "rev-list", "--count", f"refs/heads/{base}..refs/heads/{branch}")
             count = f", {n.stdout.strip()} commit(s) over {base}" if n is not None and n.returncode == 0 else ""
-            out.append(f"{slug}: {branch}{count}, ready for PR")
+            out.append(f"{slug}: {branch}{count}, ready for PR{_push_state(w, w._checkout(hub, slug, mp), branch)}")
     except w.Refused as e:
         out.append(str(e))
     return out
+
+
+def _push_state(w, checkout, branch: str) -> str:
+    """`; pushed to <remote>` or `; NOT PUSHED: ...` for a pack branch, read from the remote-tracking refs without a
+    fetch. Empty in a checkout with no remote. A branch that only exists here is lost with the checkout, and
+    `close-pack` removes its worktree, so the line says which state the owner is closing."""
+    remotes = w._git(checkout, "remote").stdout.split()
+    if not remotes:
+        return ""
+    tip = w._tip(checkout, branch)
+    for remote in remotes:
+        if tip and w._git(checkout, "rev-parse", "--verify", "-q", f"refs/remotes/{remote}/{branch}^{{commit}}").stdout.strip() == tip:
+            return f"; pushed to {remote}"
+    return f"; NOT PUSHED: run `git push -u {remotes[0]} {branch}` in {checkout}, then open the PR"
 
 
 def _capped(rows: list[str], limit: int, urgent: str = "") -> list[str]:

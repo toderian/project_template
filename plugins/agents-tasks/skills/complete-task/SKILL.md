@@ -119,7 +119,12 @@ phase and task-attributed fix commits, current passing review references and a c
 under `docs/tasks_manager/_reports/`. Include that bundle in the closeout commit. Keep the live run
 when either check reports a missing requirement.
 
-### 6a. Merges
+### 6a. Delivery and merges
+
+A task whose work is on a branch is delivered when that branch is pushed and its pull request is open. For each
+checkout that holds the task's commits: `git status -sb` shows no `ahead`, and `gh pr view` shows a pull request
+that is open or merged. Otherwise push (the owner's git rules decide) and open the pull request before step 7.
+A branch that exists only in one checkout is lost with it, and "landed" on a local branch is not delivered.
 
 When `docs/tasks_manager/_runs/<TASK-ID>/state.md` exists: open the hub PR if the hub branch is not the
 default one, record it in `state.md` as `PR: <url>`, and run `at pr merge <PR-URL> --task <TASK-ID>` on it

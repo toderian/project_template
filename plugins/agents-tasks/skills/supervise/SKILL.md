@@ -116,7 +116,8 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
 - Landing a task squash-merges it into the hub and records, in the hub commit, the commit range it added to each pack
   repo. The owner reviews the branches and pushes them.
 - When a pack is finished: `at sup done <pack>` (exit 0 when every task is landed and nothing is live; it lists each
-  pack branch that is ready for PR), then `at sup close-pack <pack>`. `close-pack` removes the pack worktrees and
+  pack branch that is ready for PR and says `pushed to <remote>` or `NOT PUSHED` with the push line; push and open
+  the pull request first), then `at sup close-pack <pack>`. `close-pack` removes the pack worktrees and
   keeps every branch. It keeps a worktree that has uncommitted changes, is not at the landed tip or holds ignored
   files, and says why.
   When a pack branch has a commit of its own above its landed tip or was rewritten off it (an owner fixup, rebase or
