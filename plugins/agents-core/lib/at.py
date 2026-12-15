@@ -23,7 +23,7 @@ Subcommands:
   wait         `--file F --match RE [--fail RE]`: block until a line of a job log or run-folder file matches
   sup          `worktree|land|ready <TASK_ID>` and the supervisor commands (`at sup --help`): one worktree per task, a squash
                landing on the default branch, the readiness check, packs, workers, questions, the watcher
-  models       `show` | `resolve <role> [--provider P] [--variant V]`: the provider, model and effort a role runs on
+  models       `show` | `resolve <role> [--provider P] [--variant V] [--tier T]`: the provider, model and effort a role runs on
   dispatch     `enable` | `disable` | `status`: dispatch-first mode as this checkout's default (hooks/dispatch-mode.sh)
   addon        `list` | `status` | `enable <name>...` | `disable <name>...`: optional tools per repo
   reserve      wrapper: reserve an inbox idea or task filename
@@ -2328,7 +2328,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_peer.add_argument("rest", nargs=argparse.REMAINDER)
     p_peer.set_defaults(func=cmd_peer)
 
-    p_models = sub.add_parser("models", help="show | resolve <role> [--provider P] [--variant V]: the provider, model and "
+    p_models = sub.add_parser("models", help="show | resolve <role> [--provider P] [--variant V] [--tier T]: the provider, model and "
                                              "effort a role runs on (model-policy.json, overridden by .agents/model-policy.json)")
     p_models.add_argument("rest", nargs=argparse.REMAINDER)
     p_models.set_defaults(func=cmd_models)

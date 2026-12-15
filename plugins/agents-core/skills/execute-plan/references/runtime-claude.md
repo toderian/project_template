@@ -36,6 +36,7 @@ Set the model and the effort on the spawn itself; both outrank the card. Take bo
 `model-policy.json`, overridden by the repo's `.agents/model-policy.json`). The shipped Claude cards carry the
 policy's `model:` and `effort:` for their role, whatever model your own session runs. Never pass `inherit` and
 never pick "the strongest available": the orchestrating session may run a top-tier model that is reserved for it.
+The `elite` tier (`--tier elite`) runs only on the owner's request, as in `agents-core:subagent-protocol`.
 
 | Dispatch | Role to resolve |
 |---|---|

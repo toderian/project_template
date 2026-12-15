@@ -4,10 +4,11 @@
     "A repo overrides any key in .agents/model-policy.json (merged per provider and per role); a CLI flag outranks both.",
     "Resolve with `at models resolve <role> [--provider P] [--variant V]`. The agent cards' `model:`/`effort:` must match",
     "the claude resolution of their role (scripts/build.py --check). Defaults come from the 2026-12-03 model lab:",
-    "small slices pass on Sonnet medium, high effort bought nothing over medium, Opus is for hard or round-3 work."
+    "small slices pass on Sonnet medium, high effort bought nothing over medium, Opus is for hard or round-3 work.",
+    "`elite` sits above `top` and no role names it: it runs only when the owner asks (`at models resolve <role> --tier elite`)."
   ],
   "tiers": {
-    "claude": {"top": "opus", "strong": "opus", "standard": "sonnet", "cheap": "haiku"},
+    "claude": {"elite": "fable", "top": "opus", "strong": "opus", "standard": "sonnet", "cheap": "haiku"},
     "codex": {"top": "gpt-6.2-astra", "strong": "gpt-6.2-sol", "standard": "gpt-6.1-terra", "cheap": "gpt-6.1-terra"},
     "glm": {"standard": "glm-5.3", "cheap": "glm-5.3"}
   },

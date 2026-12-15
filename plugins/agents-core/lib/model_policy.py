@@ -16,7 +16,8 @@ from pathlib import Path
 
 PLUGIN_FILE = Path(__file__).resolve().parent.parent / "model-policy.json"
 REPO_FILE = Path(".agents") / "model-policy.json"
-TIER_ORDER = ("top", "strong", "standard", "cheap")
+TIER_ORDER = ("elite", "top", "strong", "standard", "cheap")
+ON_REQUEST = "elite"  # above top: no role names it; only `--tier elite`, which the owner asks for, reaches it
 FALLBACK_CLAUDE = "opus"  # never the owner's default, which may be a top-tier or 1M-context model
 EFFORT_ENV = "CLAUDE_CODE_EFFORT_LEVEL"
 
@@ -72,24 +73,27 @@ def load(repo: Path | None = None, plugin_file: Path | None = None) -> dict:
 
 
 def _tier_model(tiers: dict, provider: str, tier: str) -> tuple[str | None, str]:
-    """(model, tier used): the named tier, else the nearest cheaper one, else the nearest stronger one."""
+    """(model, tier used): the named tier, else the nearest cheaper one, else the nearest stronger one.
+
+    The search for a stronger tier never reaches ON_REQUEST: that tier runs only when it is named."""
     ids = tiers.get(provider) or {}
     if tier not in TIER_ORDER:
         raise PolicyError(f"model policy: unknown tier {tier!r} (use {', '.join(TIER_ORDER)})")
     i = TIER_ORDER.index(tier)
-    for name in TIER_ORDER[i:] + TIER_ORDER[:i][::-1]:
+    for name in TIER_ORDER[i:] + tuple(t for t in TIER_ORDER[:i][::-1] if t != ON_REQUEST):
         if isinstance(ids.get(name), str) and ids[name]:
             return ids[name], name
     return None, tier
 
 
 def resolve(role: str, provider: str | None = None, variant: str | None = None, *,
-            repo: Path | None = None, policy: dict | None = None) -> dict:
+            repo: Path | None = None, policy: dict | None = None, tier: str | None = None) -> dict:
     """{"role", "provider", "model", "effort", "tier"} for `role`.
 
     `provider` runs the role on another CLI at the role's tier (a role's `providers.<cli>` entry may
     change tier or effort there); `variant` applies the role's `variants.<name>` (budget, risky, cross)
-    first. A role with `only` refuses other providers. `model` is None when the policy names no model
+    first; `tier` then replaces the role's tier for this one dispatch (the owner's request for `elite`).
+    A role with `only` refuses other providers. `model` is None when the policy names no model
     for that provider (the CLI's own default); a claude role then gets FALLBACK_CLAUDE."""
     policy = load(repo) if policy is None else policy
     roles = policy.get("roles") or {}
@@ -109,7 +113,7 @@ def resolve(role: str, provider: str | None = None, variant: str | None = None, 
     if only and chosen not in only:
         raise PolicyError(f"role {role!r} runs only on {', '.join(only)}, not {chosen}")
     entry.update((spec.get("providers") or {}).get(chosen) or {})
-    tier = entry.get("tier") or "standard"
+    tier = tier or entry.get("tier") or "standard"
     model, used = _tier_model(policy.get("tiers") or {}, chosen, tier)
     if model is None and chosen == "claude":
         model = FALLBACK_CLAUDE
@@ -214,11 +218,15 @@ def show(policy: dict) -> list[str]:
     esc = policy.get("escalation")
     if isinstance(esc, dict):
         out.append(f"escalation: after {esc.get('after_rounds')} failed rounds -> {esc.get('to')} tier")
+    elite = {p: ids[ON_REQUEST] for p, ids in sorted((policy.get("tiers") or {}).items()) if isinstance(ids.get(ON_REQUEST), str)}
+    if elite:
+        out.append(f"{ON_REQUEST} tier (only when the owner asks; `at models resolve <role> --tier {ON_REQUEST}`): "
+                   + ", ".join(f"{p} {m}" for p, m in elite.items()))
     return out
 
 
 def main(argv: list[str], repo: Path) -> int:
-    """`at models show [--json]` | `at models resolve <role> [--provider P] [--variant V] [--json]`."""
+    """`at models show [--json]` | `at models resolve <role> [--provider P] [--variant V] [--tier T] [--json]`."""
     import argparse
     p = argparse.ArgumentParser(prog="at models")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -228,6 +236,7 @@ def main(argv: list[str], repo: Path) -> int:
     r.add_argument("role")
     r.add_argument("--provider", help="run the role on this CLI (claude, codex, glm)")
     r.add_argument("--variant", help="a role variant, e.g. budget, risky, cross")
+    r.add_argument("--tier", choices=TIER_ORDER, help="run the role on this tier for one dispatch; `elite` only when the owner asked for it")
     r.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     try:
@@ -235,7 +244,7 @@ def main(argv: list[str], repo: Path) -> int:
         if args.cmd == "show":
             print(json.dumps(policy, indent=2) if args.json else "\n".join(show(policy)))
             return 0
-        got = resolve(args.role, args.provider, args.variant, policy=policy)
+        got = resolve(args.role, args.provider, args.variant, policy=policy, tier=args.tier)
     except PolicyError as exc:
         print(f"at models: {exc}", file=sys.stderr)
         return 2
