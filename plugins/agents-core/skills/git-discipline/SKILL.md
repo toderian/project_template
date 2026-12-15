@@ -104,6 +104,16 @@ repo and branch. A push needs both. The `block-dangerous-git` hook answers with 
   that one action: retry it once. A subagent cannot ask: report the parked action to the parent session.
 - `BLOCKED:` (a `deny` rule, or force push): do not retry. The owner changes the rule.
 
+**The check before a push.** A code checkout that carries `.agents/checks.json` passes `at check` on the
+commit it pushes; the hook refuses the push without that commit's stamp. `at check` runs the list's
+commands (lint, typecheck, build, the fast tests) and flags what the branch adds since its base: a module
+only tests import, a test file named after a review round or a task, a fixture over 1,000 lines, tests
+and fixtures over three times the runtime code. For each flag, delete the code or wire it in. A flag that
+is right as it stands (a module loaded by name) gets an `accept` entry with a `reason` in the list, in
+the same commit, where the reviewer and the owner read it. Keep the list's commands under about ten
+minutes; the long suite stays a task check. The format is in the header of `lib/check.py` in the
+agents-core plugin.
+
 No typed phrase exists: the rule decides, and under `ask` a plain yes releases the push. In the
 agents-template repo `scripts/release.sh <X.Y.Z> --push` prints the push command; the agent issues it.
 The hook also refuses `reset --hard`, `clean -f*`, `branch -D`, `checkout .` / `restore .`, forced

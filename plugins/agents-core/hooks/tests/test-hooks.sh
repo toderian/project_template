@@ -253,6 +253,34 @@ PS_STAMP "$(git -C "${PS_REPO}" rev-parse HEAD)"
 PS_PUSH "git: patch stamp, an old sha stamp still passes" 0
 PS_HOOK_ID=$(git -C "${PS_REPO}" diff "$(git -C "${PS_REPO}" merge-base main HEAD)" HEAD -- :/ ':(top,exclude)docs/tasks_manager/' | git -C "${PS_REPO}" patch-id --verbatim | cut -d' ' -f1)
 assert_eq "$(PS_ID)" "${PS_HOOK_ID}" "peer.py and the hook compute the same patch id"
+# Required check: a pushed commit that carries .agents/checks.json needs the stamp `at check` writes for it.
+CK_REPO="${WORKDIR}/check-repo"
+CK() { git -C "${CK_REPO}" -c user.name=t -c user.email=t@t "$@"; }
+CK_PUSH() { run_case "$1" "${GIT_HOOK}" "$(git_payload_in "${CK_REPO}" "${3:-git push origin feat/c}")" "$2"; }
+git init -q -b main "${CK_REPO}"
+printf 'def f():\n    return 1\n' > "${CK_REPO}/c.py"; CK add c.py; CK commit -q -m base
+CK checkout -q -b feat/c
+printf 'x = 1\n' >> "${CK_REPO}/c.py"; CK commit -q -am c1
+CK_PUSH "git: check gate, no check list needs no stamp" 0
+mkdir -p "${CK_REPO}/.agents"; printf '{"commands": [{"name": "lint", "run": "true"}]}\n' > "${CK_REPO}/.agents/checks.json"
+CK_PUSH "git: check gate, an uncommitted check list asks for nothing" 0
+CK add .agents; CK commit -q -m list
+CK_PUSH "git: check gate, a pushed check list without a stamp blocks" 2
+(cd "${CK_REPO}" && python3 "${HOOKS_DIR}/../lib/check.py" >/dev/null)
+assert_eq "$?" "0" "check.py passes in the check repo"
+CK_PUSH "git: check gate, a passing at check opens the push" 0
+printf 'y = 2\n' >> "${CK_REPO}/c.py"; CK commit -q -am c2
+CK_PUSH "git: check gate, a new commit needs a new check" 2
+printf '{"commands": [{"name": "lint", "run": "false"}]}\n' > "${CK_REPO}/.agents/checks.json"; CK commit -q -am failing
+(cd "${CK_REPO}" && python3 "${HOOKS_DIR}/../lib/check.py" >/dev/null)
+assert_eq "$?" "1" "check.py fails when a command fails"
+CK_PUSH "git: check gate, a failed check writes no stamp" 2
+for v in false off 0 no; do
+  git -C "${CK_REPO}" config agents.checkRequired "${v}"
+  CK_PUSH "git: check gate, agents.checkRequired ${v} switches it off" 0
+done
+git -C "${CK_REPO}" config agents.checkRequired true
+CK_PUSH "git: check gate, agents.checkRequired true keeps it on" 2
 git -C "${REVIEW_REPO}" branch -q main
 run_case "git: required peer, protected branch still blocks without the marker" "${GIT_HOOK}" \
   "$(git_payload_in "${REVIEW_REPO}" 'git push origin main')" 2
@@ -1328,8 +1356,8 @@ for cmd in 'at sup status; rm -rf x' $'at sup status\nrm -rf x' 'at sup status >
   run_case "coordinator: parent cannot run: ${cmd//$'\n'/\\n}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
 done
 # Each top-level `at` verb was read for "runs command text the caller supplies". Only `lease run` and `task run` do
-# (refused above); the rest start fixed programs or none. A new verb fails here until it is read and listed.
-cl_verbs='addon bootstrap design dispatch doctor explore grant init job lease ledger migrate models notify peer pr repos-check reserve review-policy run-guard seed-path sup task update version wait'
+# (refused above), and `check` runs the checkout's check list (refused whole); the rest start fixed programs or none. A new verb fails here until it is read and listed.
+cl_verbs='addon bootstrap check design dispatch doctor explore grant init job lease ledger migrate models notify peer pr repos-check reserve review-policy run-guard seed-path sup task update version wait'
 check "coordinator: every at verb is classified for the coordinator fence" "${cl_verbs}" \
   "$("${CL_AT}" -h | tr -d ' \n' | grep -o '{[^}]*}' | head -n 1 | tr -d '{}' | tr ',' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
 for cmd in 'at task brief X-1 --phase 1' 'at sup land X-1' 'at sup land X-1 --dry-run' 'at run-guard status' 'at run-guard arm --coordinator X-1' \
@@ -1337,7 +1365,7 @@ for cmd in 'at task brief X-1 --phase 1' 'at sup land X-1' 'at sup land X-1 --dr
   'at sup worktree X-1 --base main' 'at status' 'at update --check' 'at sup status --profile p1' 'at sup --profile p1 land X-1 --dry-run' 'at sup ask --reason x'; do
   run_case "coordinator: parent still runs: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
 done
-for cmd in 'at bootstrap' 'at update' 'at update --claude' 'at update --check=1' 'at update --chec' 'at init --with-tasks' 'at migrate --commit' 'at migrate' \
+for cmd in 'at check' 'at check --skip-commands' 'at bootstrap' 'at update' 'at update --claude' 'at update --check=1' 'at update --chec' 'at init --with-tasks' 'at migrate --commit' 'at migrate' \
   'at sup land X-1 --allow-claude-files' 'at sup land X-1 --allow-claude-files=1' 'at sup land X-1 --allow-c' 'at sup land X-1 --al' 'at sup land --a X-1' \
   'at run-guard arm --session other X-1' 'at run-guard arm --session=other X-1' 'at run-guard arm --sess other X-1' 'at run-guard arm --s=other X-1' \
   'at run-guard status --session other' \

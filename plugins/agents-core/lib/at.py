@@ -17,6 +17,8 @@ Subcommands:
                `status --task ID`: the run's merge gate (hub PRs merge, code PRs need an owner merge grant), stacking
   notify       `<title> [--event KEY --session ID]`: send title + stdin body through the owner's notify command
   lease        `take <res> --ttl MIN [--for ID] [--restore] [--wait MIN]` | `release` | `list [--json]` | `clear <res> --restored` | `run <res> [--wait MIN] -- CMD` | `resources [--json]`: host-wide single-holder leases with a waiting queue; `.agents/resources.json` declares resources
+  check        `[--base REV] [--skip-commands] [--json]`: the gate before a push of a code checkout: the commands of `.agents/checks.json`
+               plus flags on what the branch adds (modules only tests import, round-named tests, large fixtures); a pass stamps HEAD
   job          `run --name N [--wait] -- CMD` | `wait N` | `list` | `stop N`: named detached jobs; one blocking wait (540 s, exit 124 = wait again)
   wait         `--file F --match RE [--fail RE]`: block until a line of a job log or run-folder file matches
   sup          `worktree|land|ready <TASK_ID>` and the supervisor commands (`at sup --help`): one worktree per task, a squash
@@ -1543,6 +1545,12 @@ def cmd_lease(args: argparse.Namespace) -> int:
     return lease.main(list(args.rest))
 
 
+def cmd_check(args: argparse.Namespace) -> int:
+    import check  # lib/check.py, next to this file
+    rest = (["--base", args.base] if args.base else []) + ["--skip-commands"] * args.skip_commands + ["--json"] * args.json
+    return check.main(rest, Path.cwd())
+
+
 def cmd_job(args: argparse.Namespace) -> int:
     import job  # lib/job.py, next to this file
     return job.main(list(args.rest))
@@ -2274,6 +2282,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_lease = sub.add_parser("lease", help="take|release|list|clear|run: host-wide single-holder leases on shared resources")
     p_lease.add_argument("rest", nargs=argparse.REMAINDER)
     p_lease.set_defaults(func=cmd_lease)
+
+    p_check = sub.add_parser("check", help="[--base REV] [--skip-commands] [--json]: the gate before a push of a code checkout "
+                                           "(.agents/checks.json commands, flags on added code); a pass stamps HEAD")
+    p_check.add_argument("--base", metavar="REV")
+    p_check.add_argument("--skip-commands", action="store_true")
+    p_check.add_argument("--json", action="store_true")
+    p_check.set_defaults(func=cmd_check)
 
     p_job = sub.add_parser("job", help="run --name N [--wait] -- CMD | wait N | list | stop N: named detached jobs, one blocking wait")
     p_job.add_argument("rest", nargs=argparse.REMAINDER)

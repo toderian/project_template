@@ -61,8 +61,10 @@ For each acceptance criterion, in three steps, stopping at the first that fails:
    tree at `<head>`.
 2. **Substantive** — it is not a stub: no `TODO`/`FIXME` placeholder, no `pass`/`return None`/
    `throw new Error("not implemented")` body, no test that asserts nothing.
-3. **Wired** — it is reachable: imported and called, registered, routed, or covered by a test that
-   exercises it through the public interface.
+3. **Wired** — runtime code reaches it: imported and called, registered or routed from code that ships. A
+   test that exercises it proves it works, not that anything uses it: an artifact only tests reach is a
+   finding (`not wired`), unless the criterion asks for a library surface or a test helper and says so.
+   `at check --skip-commands` in the code checkout lists the added modules no runtime file imports.
 
 Record the evidence as one `path:line` per step.
 

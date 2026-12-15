@@ -202,6 +202,24 @@ require_review() {
   deny_push "peer review is required in this checkout (agents.peerRequired) and ${sha:0:9} has none. Run from this checkout: at peer run --role reviewer --brief <file> --out <file inside a run folder or .local/> (brief names the diff range). After a fix commit the re-run (--rerun) reviews the fix diff only and adds no fix rounds; every run counts, at most 2 after the first per push. At the cap with no stamp on HEAD, or with an open [C] finding, stop and report to the owner (peer-check.md, Push stamp in a required checkout)."
 }
 
+# Required check: when the pushed commit carries `.agents/checks.json`, the push needs the stamp `at check` writes
+# on a pass under <git-common-dir>/agents/checked/<sha> (lib/check.py): the list's commands ran and every flag on the
+# added code has a written reason. The stamp is for that exact commit; a new commit runs the check again. The owner
+# switches the gate off for a checkout with `git config agents.checkRequired false`.
+require_check() {
+  local ref="${1:-HEAD}" sha common off
+  [ -z "$PUSH_DELETE" ] || return 0
+  off=$(git -C "$dir" config --get agents.checkRequired 2>/dev/null | tr '[:upper:]' '[:lower:]')
+  case "$off" in false|0|no|off) return 0 ;; esac
+  sha=$(git -C "$dir" rev-parse --verify --quiet "${ref}^{commit}" 2>/dev/null) \
+    || sha=$(git -C "$dir" rev-parse --verify --quiet "HEAD^{commit}" 2>/dev/null) || return 0
+  git -C "$dir" cat-file -e "${sha}:.agents/checks.json" 2>/dev/null || return 0
+  common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) || return 0
+  case "$common" in /*) ;; *) common="$dir/$common" ;; esac
+  [ -e "$common/agents/checked/$sha" ] && return 0
+  deny_push "this checkout has a check list (.agents/checks.json) and ${sha:0:9} has no passing check. Check out that commit with a clean tree and run: at check. It runs the list's commands and flags added code nothing uses; fix what it reports (delete or wire the code, or add an accept entry with a reason), commit, run it again, then push. Only the owner switches the gate off (git config agents.checkRequired false)."
+}
+
 # plain_branch <b>: a short branch name git reads as refs/heads/<b> and nothing else. A ref path (`refs/heads/main`,
 # `heads/main`, `tags/v1`, `origin/main`, any `<remote>/…` of the checkout `dir`) or `HEAD`/`@` would reach another ref
 # than the name the checks below compare. The push itself pins the destination to refs/heads/<b> too.
@@ -288,7 +306,7 @@ require_confirmed() {
     deny) deny_push "git rule ($PUSH_RULE) denies this push. Do not retry; the owner changes it with: ! $at_cmd (agents-core:git-discipline)." ;;
     ask)
       if [ -z "$AGENT_ID" ] && python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" yes peek "$SID" "$PUSH_KEY"; then
-        project_push_review "$PUSH_SRC" "$1"; require_review "$PUSH_SRC"
+        project_push_review "$PUSH_SRC" "$1"; require_review "$PUSH_SRC"; require_check "$PUSH_SRC"
         python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" yes take "$SID" "$PUSH_KEY" || deny_push "the owner's yes for this push was just used."
         return 0
       fi
@@ -301,6 +319,7 @@ require_confirmed() {
   esac
   project_push_review "$PUSH_SRC" "$1"
   require_review "$PUSH_SRC"
+  require_check "$PUSH_SRC"
 }
 
 check_push_segment() {
@@ -324,6 +343,7 @@ check_push_segment() {
     PUSH_REMOTE=origin
     project_push_review "$lease_branch" "$lease_branch"
     require_review "$lease_branch"
+    require_check "$lease_branch"
     return 0
   fi
 

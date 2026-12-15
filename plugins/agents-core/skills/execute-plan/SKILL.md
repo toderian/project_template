@@ -254,6 +254,13 @@ One plan per coordinator session: after closeout end the run normally and start 
 12. **Re-validate the remaining plan.** After a row closes, after a scope change, and before any `Cost: high`
     step: drop each remaining step that existing evidence covers or whose `Needed-if:` is false, with a
     `Decision: drop` line, as in [references/revalidate.md](references/revalidate.md).
+    **A scope change re-baselines the code, in the same turn as the plan.** When the owner narrows or replaces
+    the design, dispatch a worker to list every file the branch adds or changes against the new scope
+    (`git diff --stat <base_rev>`): `keep` or `drop` per file, logged as `Decision:` lines. Dropped code leaves
+    the branch before any further phase starts: copy the tip to a local `park/<TASK-ID>` branch, then delete the
+    dropped files, their tests and their fixtures in one commit. `at check --skip-commands` in the code checkout
+    shows what nothing uses any more. Rewriting only the plan leaves the old design's code on the branch, where
+    every later review reads it as intended.
 
 ### 6. Final validation
 
