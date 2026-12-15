@@ -198,5 +198,20 @@ class Flags(Base):
         self.assertEqual(self.flags(), [])
 
 
+class Doctor(Base):
+    def test_doctor_names_a_code_repo_without_a_check_list(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
+        import check
+        hub = pathlib.Path(self.tmp.name) / "hub"
+        (hub / ".local").mkdir(parents=True)
+        self.assertEqual(check.doctor_findings(hub), [])
+        (hub / ".local/repos.map").write_text(f"# map\ncode: {self.repo}\ngone: {hub}/nowhere\n")
+        self.assertEqual([(lvl, text.split(":")[0]) for lvl, text in check.doctor_findings(hub)],
+                         [("WARN", "code repo code has no .agents/checks.json")])
+        self.config(commands=[])
+        self.assertEqual(check.doctor_findings(hub), [("OK", "code repo code has .agents/checks.json")])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -98,7 +98,6 @@ PRE_MIGRATION_DIR = ".no-commit"
 README_STUB = ("# {name}\n\n<!-- TODO-FILL: one paragraph on what this project is -->\n\n"
                "Agent contract: see AGENTS.md (agents-template plugins).\n")
 COMMIT_SUBJECT = "chore: migrate to agents-template plugins"
-COMMIT_TRAILER = "Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 # Legacy rules that survive migration may still point at deleted `_base/` scripts.
 LEGACY_PATH_REWRITES = (
     ("_base/scripts/sync-todo-ledgers.sh --check", "at ledger check"),
@@ -818,7 +817,6 @@ def cmd_migrate(args: argparse.Namespace, core) -> int:
             "Checks: at doctor", "",
             "Removed:", *[f"- {entry}" for entry in removed], "",
             "Added or updated:", *[f"- {entry}" for entry in added], "",
-            COMMIT_TRAILER, "",
         ])
         # Never `git add -A`: that would sweep up untracked paths the caller
         # explicitly asked to leave alone (--allow-untracked). Stage tracked

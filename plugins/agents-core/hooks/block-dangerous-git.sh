@@ -537,11 +537,6 @@ fi
 if echo "$GRANT_TEXT" | grep -qE '((ba|z|da|k)?sh[[:space:]]+-[a-z]*c|eval)[[:space:]]+git[[:space:]]+push([[:space:]]|$)'; then
   deny_push "a push inside bash -c, sh -c or eval is not checked; issue the push as a plain \`git push\` command."
 fi
-# a subagent shares its parent's session and so its yes: at pr merge there never asks (--no-ask), the parent merges it
-if [ -n "$AGENT_ID" ] && echo "$GRANT_TEXT" | grep -E '(^|[^A-Za-z0-9_.-])at(\.py)?[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)' | sed 's/#.*//' | grep -qv -e '--no-ask'; then
-  echo "BLOCKED: '$COMMAND': a subagent runs 'at pr merge' with --no-ask, so an ask rule never uses the parent's yes." >&2
-  exit 2
-fi
 # `codex ... resume` starts a child that keeps the parent's session id, the one id a one-use yes is bound to
 if echo "$GRANT_TEXT" | grep -qE '^[[:space:]]*(((timeout[[:space:]]+[0-9.]+[smhd]?|nice([[:space:]]+-n[[:space:]]+-?[0-9]+)?|nohup|time|command|env)|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:]]*/)?codex([[:space:]]+[^[:space:]]+)*[[:space:]]+resume([[:space:]]|$)'; then
   deny_grant "resumes a Codex session (a resumed child keeps this session's id)"
@@ -564,6 +559,13 @@ grant_reads() {
     | grep -vqE '[[:space:]]grant[[:space:]]+(show|check)$'
 }
 while IFS= read -r segment; do
+  # a subagent shares its parent's session and so its yes: at pr merge there never asks (--no-ask), the parent merges
+  # it. A text tool that only reads the words (`grep -rn 'at pr merge' docs`) is not a merge.
+  if [ -n "$AGENT_ID" ] && ! { [ -n "$QSPLIT_OK" ] && echo "$segment" | grep -qE "$TEXT_TOOL"; } \
+    && echo "$segment" | grep -E '(^|[^A-Za-z0-9_.-])at(\.py)?[[:space:]]+pr[[:space:]]+merge([[:space:]]|$)' | sed 's/#.*//' | grep -qv -e '--no-ask'; then
+    echo "BLOCKED: '$COMMAND': a subagent runs 'at pr merge' with --no-ask, so an ask rule never uses the parent's yes." >&2
+    exit 2
+  fi
   if echo "$segment" | grep -qE '(^|[[:space:](|;&!])([^[:space:]]*/)?at(\.py)?[[:space:]]+grant([[:space:]]|$)' \
     && ! grant_reads "$segment" \
     && ! { [ -n "$QSPLIT_OK" ] && echo "$segment" | grep -qE "$TEXT_TOOL"; }; then

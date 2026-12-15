@@ -772,6 +772,9 @@ def _repo_doctor_findings(repo: Path) -> list[tuple[str, str]]:
     findings.extend(model_policy.doctor_findings(repo, extra_codex=[m for cli, m, _ in peer.configured(repo)
                                                                      if cli == "codex" and m]))
 
+    import check  # lib/check.py: a code repo of .local/repos.map without a check list
+    findings.extend(check.doctor_findings(repo))
+
     # a run that stops on an owner question tells the owner only through this command (see `at notify`)
     run_dirs = (repo / "docs" / "tasks_manager" / "_runs", repo / "docs" / "_plans" / "_runs")
     if any(any(path.glob("*/state.md")) for path in run_dirs) and not os.environ.get("AGENTS_NOTIFY_CMD", "").strip():

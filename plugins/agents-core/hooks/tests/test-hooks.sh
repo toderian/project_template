@@ -403,6 +403,9 @@ t "rules: a delete cluster (-qd) is seen as a delete of the default branch" "$(h
 t "rules: a subagent running at pr merge is told to add --no-ask" "$(hk 'at pr merge https://github.com/a/b/pull/7 --task T-1' s0 agent-1)" 2 'no-ask'
 t "rules: ... a --no-ask inside a comment does not count" "$(hk 'at pr merge https://github.com/a/b/pull/7 --task T-1 # --no-ask' s0 agent-1)" 2 'no-ask'
 t "rules: ... at.py pr merge is seen too" "$(hk 'python3 lib/at.py pr merge https://github.com/a/b/pull/7 --task T-1' s0 agent-1)" 2 'no-ask'
+t "rules: ... a grep for the words is not a merge" "$(hk "grep -rn 'at pr merge' docs" s0 agent-1)" 0
+t "rules: ... a cat next to a real merge is still refused" "$(hk 'cat notes.md; at pr merge https://github.com/a/b/pull/7 --task T-1' s0 agent-1)" 2 'no-ask'
+t "rules: ... an echo piped to a shell is still refused" "$(hk "echo 'at pr merge https://github.com/a/b/pull/7 --task T-1' | bash" s0 agent-1)" 2
 t "rules: ... with --no-ask it passes" "$(hk 'at pr merge https://github.com/a/b/pull/7 --task T-1 --no-ask' s0 agent-1)" 0
 t "rules: ... and the parent session is not asked for it" "$(hk 'at pr merge https://github.com/a/b/pull/7 --task T-1' s0)" 0
 put_rules '{"github.com/acme/code":{"push":{"main":"deny","master":"deny"}}}'

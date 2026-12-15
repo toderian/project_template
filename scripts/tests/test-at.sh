@@ -1951,7 +1951,7 @@ if [[ -d "$LIGHT_SRC/.git" ]] && clone_legacy "$LIGHT_SRC" "$LIGHT" "$LIGHT_REF"
   assert_eq "$(git status --porcelain | wc -l | tr -d ' ')" "0" "migrate --commit leaves a clean tree"
   assert_eq "$(git log -1 --format=%s)" "chore: migrate to agents-template plugins" \
     "migrate --commit uses the documented subject"
-  assert_stdout_contains "$(git log -1 --format=%B)" "Co-Authored-By" "the migration commit carries the trailer"
+  assert_stdout_lacks "$(git log -1 --format=%B)" "Co-Authored-By" "the migration commit carries no agent trailer"
   at doctor >/dev/null 2>&1
   assert_eq "$?" "0" "at doctor exits 0 on the migrated light downstream"
 else

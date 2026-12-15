@@ -449,6 +449,29 @@ def render(result: dict) -> list[str]:
     return out
 
 
+def doctor_findings(repo: Path) -> list[tuple[str, str]]:
+    """`at doctor`: each checkout of `.local/repos.map` without a check list, so the push gate is off there. Nothing
+    without a map; the hub itself (no product code) is not listed."""
+    try:
+        rows = (repo / ".local" / "repos.map").read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+    out = []
+    for row in rows:
+        if ":" not in row or row.lstrip().startswith("#"):
+            continue
+        slug, path = (x.strip() for x in row.split(":", 1))
+        checkout = Path(path).expanduser()
+        if not (checkout / ".git").exists() or checkout.resolve() == repo.resolve():
+            continue
+        if (checkout / CONFIG).is_file():
+            out.append(("OK", f"code repo {slug} has {CONFIG}"))
+        else:
+            out.append(("WARN", f"code repo {slug} has no {CONFIG}: `at check` runs no commands there and a push "
+                                "needs no check (add the file to turn the gate on)"))
+    return out
+
+
 def main(argv: list[str], repo: Path) -> int:
     p = argparse.ArgumentParser(prog="at check", description=__doc__.split("\n\n")[0])
     p.add_argument("--base", metavar="REV", help="base branch or revision (default: `base` in the list, else the default branch)")
