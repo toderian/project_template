@@ -1,6 +1,8 @@
 """`at lease`: host-wide single-holder leases on shared resources (a port, a device, the full suite).
 
 One JSON file per resource under AGENTS_LEASE_DIR, every read and write under flock on a lock file there.
+A taker that passes `--wait MIN` joins the resource's queue (`<resource>.queue`, first come first served) and
+gets the lease when it is free and nobody queued before it; a taker without `--wait` is refused while others queue.
 States: held, overdue (TTL passed, holder alive: still held), owed (holder gone, restore flag: stays
 unavailable until `clear --restored`), free (no file, or holder gone without restore flag).
 Exit codes: 0 ok, 2 usage, 3 refused. stdlib only.
@@ -139,14 +141,62 @@ def write(d: Path, res: str, rec: dict) -> None:
         raise
 
 
-def take(res: str, ttl: float, task=None, reason=None, restore=False, own_pid=False) -> int:
-    with locked() as d:
-        rec, st = read(d, res)
-        if rec and not is_holder(rec, own_pid):  # the holder may re-take its own lease to renew the TTL
-            print(describe(res, rec), file=sys.stderr)
-            return 3
-        write(d, res, {**me(own_pid), "task": task, "reason": reason, "start": time.time(), "ttl": ttl, "restore": restore})
-    return 0
+def waiters(d: Path, res: str, drop=None, add=None) -> list:
+    """The live queue of <res>, oldest first, after removing `drop` and appending `add`; dead waiters are pruned."""
+    p = d / f"{res}.queue"
+    try:
+        old = json.loads(p.read_text())
+    except (OSError, ValueError):
+        old = []
+    same = lambda a, b: a.get("pid") == b.get("pid") and a.get("pid_start") == b.get("pid_start")
+    q = [w for w in old if isinstance(w, dict) and alive(w) and not (drop and same(w, drop))]
+    if add and not any(same(w, add) for w in q):
+        q.append(add)
+    if q != old:
+        if q:
+            fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-")
+            with os.fdopen(fd, "w") as fh:
+                json.dump(q, fh)
+            os.replace(tmp, p)
+        else:
+            p.unlink(missing_ok=True)
+    return q
+
+
+def queue_text(q: list) -> str:
+    return f"; {len(q)} waiting ({', '.join(str(w.get('task') or w.get('session') or w.get('pid')) for w in q)})" if q else ""
+
+
+def take(res: str, ttl: float, task=None, reason=None, restore=False, own_pid=False, wait: float = 0) -> int:
+    """Take <res>, or with `wait` (minutes) queue for it. The waiter is this process: a killed wait leaves the queue."""
+    w = {**me(True), "session": session_id() or None, "task": task, "since": time.time()}
+    deadline = time.time() + wait * 60
+    try:
+        poll = max(0.05, float(os.environ.get("AGENTS_LEASE_POLL", "5")))
+    except ValueError:
+        poll = 5.0
+    told = False
+    while True:
+        with locked() as d:
+            rec, st = read(d, res)
+            q = waiters(d, res)
+            first = not q or (q[0]["pid"], q[0].get("pid_start")) == (w["pid"], w["pid_start"])
+            # the holder may re-take its own lease to renew the TTL; a free resource goes to the head of the queue
+            if (rec and is_holder(rec, own_pid)) or (rec is None and first):
+                write(d, res, {**me(own_pid), "task": task, "reason": reason, "start": time.time(), "ttl": ttl, "restore": restore})
+                waiters(d, res, drop=w)
+                return 0
+            if time.time() >= deadline:
+                q = waiters(d, res, drop=w)
+                print((describe(res, rec) if rec else f"lease: {res} is free") + queue_text(q)
+                      + ("" if not wait else f"; gave up after {wait:g} min"), file=sys.stderr)
+                return 3
+            q = waiters(d, res, add=w)
+            if not told:
+                told = True
+                print((describe(res, rec) if rec else f"lease: {res} is free") + queue_text(q)
+                      + f"; waiting up to {wait:g} min", file=sys.stderr, flush=True)
+        time.sleep(min(poll, max(0.0, deadline - time.time())))
 
 
 def release(res: str, own_pid: bool = False) -> int:
@@ -185,17 +235,17 @@ def list_all(as_json: bool) -> int:
         for p in sorted(d.glob("*.json")):
             rec, st = read(d, p.stem)
             if rec:
-                rows.append({"resource": p.stem, "state": st, **rec})
+                rows.append({"resource": p.stem, "state": st, **rec, "waiting": waiters(d, p.stem)})
     if as_json:
         print(json.dumps(rows))
     for r in rows:
         if not as_json:
-            print(describe(r["resource"], r))
+            print(describe(r["resource"], r) + queue_text(r["waiting"]))
     return 0
 
 
-def run(res: str, ttl: float, cmd: list) -> int:
-    code = take(res, ttl, own_pid=True)
+def run(res: str, ttl: float, cmd: list, task=None, wait: float = 0) -> int:
+    code = take(res, ttl, task=task, own_pid=True, wait=wait)
     if code:
         return code
     child = []
@@ -237,6 +287,10 @@ def main(argv: list) -> int:
     r = sub.add_parser("run", help="take, run the command after --, release; exit 3 with 'lease: <resource> is held' "
                        "on stderr means refused before the command ran")
     r.add_argument("--ttl", type=ttl_arg, default=30)
+    r.add_argument("--for", dest="task")
+    for p in (t, r):
+        p.add_argument("--wait", type=ttl_arg, default=0, metavar="MIN",
+                       help="queue for a held resource for up to MIN minutes (first come first served) instead of exit 3")
     c = sub.add_parser("clear")
     c.add_argument("--restored", action="store_true")
     ls = sub.add_parser("list")
@@ -251,9 +305,9 @@ def main(argv: list) -> int:
     if a.verb != "run" and cmd:
         ap.error("unexpected --")
     if a.verb == "take":
-        return take(a.resource, a.ttl, a.task, a.reason, a.restore)
+        return take(a.resource, a.ttl, a.task, a.reason, a.restore, wait=a.wait)
     if a.verb == "run":
-        return run(a.resource, a.ttl, cmd)
+        return run(a.resource, a.ttl, cmd, a.task, a.wait)
     if a.verb == "release":
         return release(a.resource)
     if a.verb == "clear":

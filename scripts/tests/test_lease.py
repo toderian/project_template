@@ -94,6 +94,50 @@ class Lease(Base):
         r = self.at("run", "suite", "--", "true")
         self.assertEqual(r.returncode, 3)
 
+    def test_wait_queues_in_order_and_takes_on_release(self):
+        fast = {"AGENTS_LEASE_POLL": "0.1"}
+        holder = self.child()
+        self.assertEqual(self.at("take", "lab", "--ttl", "5", "--for", "A-1", env={"CLAUDE_CODE_SESSION_ID": "s1", "CLAUDE_PID": str(holder.pid)}).returncode, 0)
+        out = pathlib.Path(self.tmp.name) / "order"
+        ws = []
+        for name in ("B-2", "C-3"):
+            ws.append(subprocess.Popen([AT, "lease", "run", "lab", "--wait", "1", "--for", name, "--", "sh", "-c", f"echo {name} >> {out}; sleep 0.3"],
+                                       env={**self.env, **fast}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            for _ in range(100):  # until this waiter is in the queue, so the order is fixed
+                rows = json.loads(self.at("list", "--json").stdout)
+                if rows and [w["task"] for w in rows[0]["waiting"]][-1:] == [name]:
+                    break
+                time.sleep(0.05)
+        r = self.at("list")
+        self.assertIn("2 waiting (B-2, C-3)", r.stdout)
+        late = self.at("take", "lab", "--ttl", "5", env={"CLAUDE_CODE_SESSION_ID": "s9"})
+        self.assertEqual(late.returncode, 3)
+        self.assertEqual(self.at("release", "lab", env={"CLAUDE_CODE_SESSION_ID": "s1"}).returncode, 0)
+        self.assertEqual([p.wait(timeout=30) for p in ws], [0, 0])
+        self.assertEqual(out.read_text().split(), ["B-2", "C-3"])
+        self.assertEqual(self.states(), {})
+        self.assertFalse((self.dir / "lab.queue").exists())
+
+    def test_free_resource_is_refused_to_a_taker_that_jumps_the_queue(self):
+        w = self.child()
+        self.dir.mkdir(parents=True)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("lease", ROOT / "plugins/agents-core/lib/lease.py")
+        lease = importlib.util.module_from_spec(spec); spec.loader.exec_module(lease)
+        (self.dir / "lab.queue").write_text(json.dumps([{"pid": w.pid, "pid_start": lease.start_time(w.pid), "task": "B-2", "since": time.time()}]))
+        r = self.at("take", "lab", "--ttl", "5")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("lab is free; 1 waiting (B-2)", r.stderr)
+        w.kill(); w.wait()
+        self.assertEqual(self.at("take", "lab", "--ttl", "5", env={"CLAUDE_PID": str(self.child().pid)}).returncode, 0)
+
+    def test_wait_gives_up_and_leaves_the_queue(self):
+        self.at("take", "lab", "--ttl", "5", env={"CLAUDE_PID": str(self.child().pid)})
+        r = self.at("run", "lab", "--wait", "0.01", "--", "true", env={"AGENTS_LEASE_POLL": "0.1"})
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("gave up after 0.01 min", r.stderr)
+        self.assertEqual(json.loads(self.at("list", "--json").stdout)[0]["waiting"], [])
+
     def test_clear_rules(self):
         c = self.child()
         self.at("take", "dev", "--ttl", "5", "--restore", env={"CLAUDE_PID": str(c.pid)})

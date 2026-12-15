@@ -47,7 +47,8 @@ you can describe in one sentence skips Frame and Critique — never Test.
 - **Wait for long jobs** — the worker runs a long suite or build as one background job. Use a
   completion notification that wakes the coordinator, or wait in the open turn if the client
   cannot demonstrate that wake. A resource another session may also use
-  is taken with `at lease run <resource> --ttl <minutes> -- <command>`, never arranged by messages.
+  is taken with `at lease run <resource> --ttl <minutes> --wait <minutes> -- <command>` (it queues behind
+  the holder; `at lease list` shows holders and waiters), never arranged by messages.
 - **Ratchet failures into rules** — turn a repeated mistake into a durable control (hook, test, skill
   step) at the narrowest layer that catches it, and prune rules that became redundant.
 - **Simplicity first** — no feature, option, abstraction, or error handling the request did not ask

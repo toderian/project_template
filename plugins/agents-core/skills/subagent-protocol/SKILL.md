@@ -87,6 +87,7 @@ When dispatching a subagent, the parent must construct a self-contained prompt w
 5. **Context files**: explicit list of files to read — not "read everything"
 6. **Model and effort hint**: suggested model class and reasoning effort (see model selection below)
 7. **Thread limits**: One module or question per thread; a follow-up on the same module goes to the same thread. Write findings to the result file as you go. Past about 150k context, save progress and return `## Status: DONE_WITH_CONCERNS` with the saved path.
+8. **Shared resources**: the lease name of each resource another session may use (a lab container, a shared checkout, the full suite) and the wait the subagent may spend on it: `at lease run <resource> --for <TASK-ID> --ttl <minutes> --wait <minutes> -- <command>`
 
 Do not assume the subagent inherits any context from the parent session. The briefing prompt is the sole data channel.
 
@@ -100,6 +101,10 @@ whole context on every poll, and its context only grows. So the parent coordinat
   `BLOCKED` and `Blocking on: job <name>, log <path>, done when <line>`.
 - The execution worker arranges one completion notification. The parent waits on that notification and
   dispatches the same thread, or a fresh one in the cases of `agents-core:dispatch-first`, with a small brief to read the result and take the next step.
+- Split the fix from its proof. When the change takes minutes and its proof takes a long job (a conflict
+  resolution, a one-line fix, a version bump), the brief asks for the change and its targeted tests only,
+  and the subagent returns with the result. The parent reports that result to the owner, then starts the
+  long proof as a job. One brief that orders both keeps a one-minute answer waiting for the whole suite.
 - A step that needs several jobs gets one subagent per job result, not one subagent for the whole
   step. Brief it with paths, never with the history of earlier steps.
 - The parent waits once (a subagent: the longest timeout the harness allows; a job: `at job wait`, which ends

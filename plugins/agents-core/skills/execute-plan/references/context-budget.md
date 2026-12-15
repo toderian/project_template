@@ -34,10 +34,16 @@ Every wake re-reads the whole context, so a wait costs tokens per wake, not per 
   `at task status` (checkpoints), `at sup status --json` (a supervised pack), `at sup worktree <TASK-ID>`
   and `at sup land <TASK-ID>` (a supervised task's worktree and landing), `at pr status|merge|stack`
   (pull requests).
-- A resource another session may use is taken with `at lease run <resource> --ttl <estimate × 1.5, minutes> --
-  <command>`. Exit 3 means held: retry only on 3, as a job (`at job run --name <resource>-lease -- sh -c 'while :;
-  do at lease run …; rc=$?; [ "$rc" -ne 3 ] && exit "$rc"; sleep 60; done'`, then `at job wait <resource>-lease`,
-  again on exit 124), never by messaging the holder.
+- A resource another session may use (a lab container or host, a device, a port, a checkout several
+  worktrees link to, a suite the host can run only once at a time) is taken with `at lease run <resource>
+  --for <TASK-ID> --ttl <estimate × 1.5, minutes> --wait <minutes> -- <command>`; several commands in a row
+  hold it with `at lease take <resource> --for <TASK-ID> --ttl <minutes> --wait <minutes>` and end with
+  `at lease release <resource>`. `--wait` queues first come first served, so run it as a job (`at job run
+  --name <resource>-lease -- at lease run …`, then `at job wait <resource>-lease`, again on exit 124) and do
+  other work meanwhile. Exit 3 means held and not waited for, or the wait ran out: report the holder line it
+  prints. `at lease list` shows every holder, its task, the time left and who waits. Use the resource names
+  the repo's `AGENTS.md` lists; never find out who uses a resource with `pgrep` or `docker ps`, and never
+  arrange it by messaging the holder.
 - A check that repeats (CI status, a fleet command) is one job that loops it and speaks only on a change or
   failure (exit 1: the check failed; exit 0: its output changed), so the main thread takes no turn between changes. Pass the check as arguments so its quotes survive:
   `at job run --name C -- sh -c 'f=1; while :; do o=$("$@" 2>&1) || { echo "$o"; exit 1; }; [ -z "$f" ] && [ "$o" != "$p" ] && { echo "$o"; exit 0; }; f=; p=$o; sleep S; done' check <cmd…>`.
