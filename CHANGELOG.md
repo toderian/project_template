@@ -2,6 +2,29 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.32.0 — 2026-12-15
+
+- **A check before a push.** New command `at check`. A code repo lists its checks in `.agents/checks.json`: the
+  commands to run (`commands`, each with a `name`, a `run` line and `timeout_minutes`), the base branch, limits
+  and accepted exceptions. `at check` runs the commands on the committed tree and reads the diff against the
+  base. It fails on a new module that no runtime code imports, a test named after a review round or a task ID,
+  a fixture over `fixture_lines`, and test lines over `test_ratio` times the source lines. A pass writes a stamp
+  for that commit. The push hook refuses a push of a commit whose tree carries `.agents/checks.json` and has no
+  stamp. `accept` entries keep a named exception with a reason.
+- **Scope changes re-baseline the code.** `agents-core:execute-plan` step 5.12: when the scope narrows, the
+  coordinator decides keep or drop for each file in the same turn as the plan, parks dropped work on
+  `park/<TASK-ID>` and runs `at check --skip-commands`.
+- **Wired means runtime reach.** `agents-tasks:verify-task` counts a criterion as wired only when runtime code
+  reaches it; reach from tests alone is a finding.
+- **A `frontier` model tier.** `model-policy.json` gains a tier above `top` (Claude: `fable`). No role uses it and
+  the upward fallback never reaches it; only `at models resolve <role> --tier frontier` does, when the owner asks.
+- **Migration.** A code repo adds `.agents/checks.json` to turn the gate on; without the file nothing changes.
+  `git config agents.checkRequired false` turns the push requirement off in one checkout.
+- **Known limits.** `at check` finds unused modules in Python and TypeScript/JavaScript only; a module loaded by
+  name (a plugin) needs an `accept` entry. A coordinator may not run `at check`; a worker does. The peer review
+  stamp still records that a review ran, not that it passed. `at check` ran in tests and on one past downstream
+  commit, not yet in a live downstream run.
+
 ## 1.31.0 — 2026-12-15
 
 - **Shared resources.** A repo lists the things only one session may use at a time (a lab container, a scan
@@ -35,6 +58,7 @@ Notable changes to agents-template. All four plugins share the version of the re
   under `at lease run`, or its automatic lease frees under it. A coordinator and its subagents are one holder.
   A supervised session skips the hook and keeps `at sup need`. The resource hook, the queue and the takeover
   ran in tests only, not yet in a live multi-session lab; the colloquium has not run on a real planning question.
+
 ## 1.30.0 — 2026-12-06
 
 - **Standalone plans close cleanly.** The execute-plan closeout now commits the run's replies and late reports and
