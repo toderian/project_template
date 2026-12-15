@@ -1363,7 +1363,7 @@ done
 cl_verbs='addon bootstrap check design dispatch doctor explore grant init job lease ledger migrate models notify peer pr repos-check reserve review-policy run-guard seed-path sup task update version wait worktrees'
 check "coordinator: every at verb is classified for the coordinator fence" "${cl_verbs}" \
   "$("${CL_AT}" -h | tr -d ' \n' | grep -o '{[^}]*}' | head -n 1 | tr -d '{}' | tr ',' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
-for cmd in 'at task brief X-1 --phase 1' 'at sup land X-1' 'at sup land X-1 --dry-run' 'at run-guard status' 'at run-guard arm --coordinator X-1' \
+for cmd in 'at task brief X-1 --phase 1' 'at task brief --check docs/_plans/_runs/x/phase-1/brief.md' 'at sup land X-1' 'at sup land X-1 --dry-run' 'at run-guard status' 'at run-guard arm --coordinator X-1' \
   'at run-guard arm --watch --budget-usd 4 X-1' 'at reserve task AUTH F fix-login' 'at explore build' \
   'at sup worktree X-1 --base main' 'at status' 'at update --check' 'at sup status --profile p1' 'at sup --profile p1 land X-1 --dry-run' 'at sup ask --reason x'; do
   run_case "coordinator: parent still runs: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0

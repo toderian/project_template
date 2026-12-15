@@ -91,6 +91,13 @@ When dispatching a subagent, the parent must construct a self-contained prompt w
 
 Do not assume the subagent inherits any context from the parent session. The briefing prompt is the sole data channel.
 
+A brief for an implementer that no command generated also carries one labelled line each for `Scope fence:`,
+`Out of scope:`, `Delete:` (the code, tests and fixtures the change makes obsolete, or `none`), `Size:` (the added
+lines you expect, runtime and tests apart), `Check:` (the targeted test command) and `Report:`. With `agents-tasks`,
+`at task brief --check <file>` lists the lines a brief lacks and exits 1; dispatch after it prints `ok`. The
+`Delete:` and `Size:` lines are what the report's `git diff --stat` is read against: a diff far over `Size:` or a
+superseded module still in the tree is a finding before any review.
+
 ## Long jobs
 
 A subagent that has to wait a long time for a job (a lab run, a matrix, a full suite) burns its

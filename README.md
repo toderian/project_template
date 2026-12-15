@@ -82,6 +82,7 @@ at init --with-tasks          # write the seed: AGENTS.md, CLAUDE.md, .claude/se
 at doctor                     # check the repo against the contract
 at doctor --all               # check both runtimes when both CLIs are installed
 at task brief AUTH-001 --phase 2      # one phase of a task as a self-contained implementer brief
+at task brief --check FILE             # a hand-written brief: lists the lines it lacks (scope fence, out of scope, delete, size, check, report)
 at task wait-check docs/tasks_manager/_todos/LOC-001-F_save.md --phase 1 --gate "$gate_id" --base "$base_sha" --timeout 220
 at task run-state init AUTH-001       # open the resume map for agents-core:execute-plan
 at task run AUTH-001 --check "make test"   # drive the whole execute-plan loop from a shell

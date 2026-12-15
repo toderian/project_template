@@ -9,7 +9,7 @@ Subcommands:
   ledger       wrapper: `sync` | `check` (both include the design trees) | `rotate-log <TASK_ID>|--all`
   design       wrapper: `sync` | `check` the design trees under docs/resources/<area>/design/
   explore      wrapper: exploratory-test ledger (`build` | `next` | `record`) and findings (`fingerprint` | `known`)
-  task         `brief <TASK_ID> --phase N` | `run-state init|check|show|set <TASK_ID>` | `log <TASK_ID> TEXT` | `tick <TASK_ID> --phase N|--acceptance` | `phase start|package|verdicts|commit <TASK_ID> N` (one `run` phase, a step per command) | `run <TASK_ID>` (scripted execute-plan) | `size <TASK_ID> --phase N|--final` | `report <TASK_ID>... [--since REV]` | `status [<ID>...]` (open runs, one line each)
+  task         `brief <TASK_ID> --phase N` | `brief --check FILE` (a hand-written brief) | `run-state init|check|show|set <TASK_ID>` | `log <TASK_ID> TEXT` | `tick <TASK_ID> --phase N|--acceptance` | `phase start|package|verdicts|commit <TASK_ID> N` (one `run` phase, a step per command) | `run <TASK_ID>` (scripted execute-plan) | `size <TASK_ID> --phase N|--final` | `report <TASK_ID>... [--since REV]` | `status [<ID>...]` (open runs, one line each)
   run-guard    `arm [--watch ...] <TASK_ID|state.md>...` | `status` | `disarm` | `watch`: keep this session from ending a
                turn mid-run; `--watch` adds a detached watchdog that restarts the session if its process dies;
                `context --transcript F`: exit 1 (context on stdout) when an armed, unsupervised run is past its budget
@@ -1574,7 +1574,7 @@ def cmd_wait(args: argparse.Namespace) -> int:
 
 def cmd_task(args: argparse.Namespace) -> int:
     if not args.rest:
-        die("usage: at task brief <TASK_ID> --phase N | at task restore <TASK_ID> | at task run-state init|check|show|set <TASK_ID> | at task log <TASK_ID> TEXT | at task tick <TASK_ID> --phase N|--acceptance | at task phase start|package|verdicts|commit <TASK_ID> N | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final | at task status [<ID>...]", code=2)
+        die("usage: at task brief <TASK_ID> --phase N | at task brief --check FILE | at task restore <TASK_ID> | at task run-state init|check|show|set <TASK_ID> | at task log <TASK_ID> TEXT | at task tick <TASK_ID> --phase N|--acceptance | at task phase start|package|verdicts|commit <TASK_ID> N | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final | at task status [<ID>...]", code=2)
     if args.rest[0] == "native-usage":
         import task_native_usage
         return task_native_usage.main(args.rest[1:], repo_root())
@@ -2281,7 +2281,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_reserve.add_argument("rest", nargs=argparse.REMAINDER)
     p_reserve.set_defaults(func=cmd_reserve)
 
-    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | wait-check <TASK_FILE> | restore <TASK_ID> | handoff --task ID PATH | run-state init|check|show|set <TASK_ID> | log <TASK_ID> TEXT | tick <TASK_ID> --phase N|--acceptance | phase start|package|verdicts|commit <TASK_ID> N | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...]")
+    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | brief --check FILE | wait-check <TASK_FILE> | restore <TASK_ID> | handoff --task ID PATH | run-state init|check|show|set <TASK_ID> | log <TASK_ID> TEXT | tick <TASK_ID> --phase N|--acceptance | phase start|package|verdicts|commit <TASK_ID> N | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...]")
     p_task.add_argument("rest", nargs=argparse.REMAINDER)
     p_task.set_defaults(func=cmd_task)
 

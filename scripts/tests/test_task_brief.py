@@ -58,6 +58,38 @@ class Brief(unittest.TestCase):
         b = run(tmp, "brief", "TST-003", "--phase", "1", "--out", "-").stdout
         self.assertIn(f"## Code checkout\n\n`{(tmp / '../code').resolve()}`, branch `feat/x`. Work only there; do not commit", b)
         self.assertLess(b.index("## Code checkout"), b.index("## Orchestrator notes"))
+class BriefCheck(unittest.TestCase):
+    GOOD = ("Fix the widget parser.\n\nScope fence: src/widget/, tests/widget/\nOut of scope: the HTTP layer\n"
+            "Delete: src/widget/legacy_parser.py and its tests\nSize: about 80 runtime lines, 60 test lines\n"
+            "Check: pytest tests/widget -q (~20 s)\nReport path: docs/_plans/_runs/x/phase-1/report.md\n")
+
+    def check(self, text):
+        tmp = pathlib.Path(tempfile.mkdtemp()); f = tmp / "brief.md"; f.write_text(text)
+        return run(tmp, "brief", "--check", str(f))
+
+    def test_a_complete_hand_written_brief_passes(self):
+        p = self.check(self.GOOD); self.assertEqual(p.returncode, 0, p.stdout + p.stderr); self.assertIn(": ok", p.stdout)
+        p = self.check("## Scope fence\n\nsrc/a.py\n\n- **Out of scope:** tests of b\n**Delete**: none\nSize: 10 lines\nChecks: make t (~5 s)\nReport: r.md\n")
+        self.assertEqual(p.returncode, 0, p.stdout)
+
+    def test_each_missing_or_placeholder_line_is_named(self):
+        p = self.check("Fix the widget parser. Keep the check fast.\nScope fence: <files>\nDelete:\n## Next\nReport: r.md\n")
+        self.assertEqual(p.returncode, 1)
+        for line in ("`Scope fence:` is empty or a placeholder", "no `Out of scope:` line", "`Delete:` is empty or a placeholder",
+                     "no `Size:` line", "no `Check:` line", "5 gap(s)"):
+            self.assertIn(line, p.stdout)
+        self.assertNotIn("Report", p.stdout.rsplit("brief: ", 1)[0])
+        p = self.check(self.GOOD + "filler\n" * 150); self.assertEqual(p.returncode, 1); self.assertIn("limit 150", p.stdout)
+
+    def test_a_generated_brief_passes_and_usage_errors_exit_2(self):
+        tmp = fresh(); self.assertEqual(run(tmp, "brief", "TST-003", "--phase", "1").returncode, 0)
+        p = run(tmp, "brief", "--check", str(tmp / "docs/tasks_manager/_runs/TST-003/phase-1/brief.md"))
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertEqual(run(tmp, "brief", "--check", str(tmp / "nope.md")).returncode, 2)
+        self.assertEqual(run(tmp, "brief", "TST-003", "--check", "x.md").returncode, 2)
+        self.assertEqual(run(tmp, "brief", "TST-003").returncode, 2)
+
+
 class RunState(unittest.TestCase):
     def test_init_writes_one_row_per_phase_and_check_passes(self):
         tmp = fresh(git=True); p = run(tmp, "run-state", "init", "TST-003", "--runtime", "claude", "--base", "abc1234")

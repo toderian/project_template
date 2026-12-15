@@ -6,6 +6,7 @@ Vendored under the `task-ledger` skill; invoked via `at task brief <TASK-ID> --p
 
   brief      extract one phase of a task file into a self-contained brief for an implementer
              subagent: docs/tasks_manager/_runs/<TASK-ID>/phase-N/brief.md
+             `at task brief --check FILE` reads a hand-written brief instead and lists the lines it lacks
   run-state  init  — write the resume map docs/tasks_manager/_runs/<TASK-ID>/state.md
              check — validate a state.md
              set   — set a phase row's status and fields; show — one-screen view (task_state.py)
@@ -490,7 +491,69 @@ def out_refusal(path: Path, root: Path) -> str:
     return f"--out must name a file under {RUNS_DIR.as_posix()}/, docs/_plans/_runs/ or .local/ (got {path})"
 
 
+# What a hand-written implementer brief states, one labelled line each. A generated brief carries the same through its
+# phase checklist, the Report contract and the dispatch prompt, so it passes as it is.
+BRIEF_LINES = (
+    ("Scope fence", "the files and directories the worker may change"),
+    ("Out of scope", "what it must leave alone, even when it looks related"),
+    ("Delete", "the code, tests and fixtures this change makes obsolete, or `none`"),
+    ("Size", "the added lines you expect, runtime code and tests apart, so the report's diff stat has a measure"),
+    ("Check", "the targeted test command with its expected seconds, never the full suite"),
+    ("Report", "the path of the report file (`Report:` or `Report path:`)"),
+)
+BRIEF_MAX_LINES = 150  # a longer brief pastes what a path would carry
+PLACEHOLDER = re.compile(r"^(<[^>]*>|\.\.\.|…|tbd|todo|\?+)$", re.IGNORECASE)
+
+
+def brief_gaps(text: str) -> list[str]:
+    """What a hand-written brief lacks, one line each; [] when it is complete or generated."""
+    lines = text.splitlines()
+    if lines and lines[0].startswith("# Brief — ") and any(line.startswith("Generated: ") and "`at task brief " in line for line in lines[:8]):
+        return []
+    gaps = []
+    for label, meaning in BRIEF_LINES:
+        names = ("Report", "Report path", "Report file") if label == "Report" else (label, label + "s") if label == "Check" else (label,)
+        found = None
+        for i, line in enumerate(lines):
+            m = re.match(r"^\s*(?:[-*]\s+|#{1,6}\s+)?\**(%s)\**\s*:?\**\s*(.*)$" % "|".join(re.escape(n) for n in names), line, re.IGNORECASE)
+            if not m or (not line.lstrip().startswith("#") and ":" not in line):
+                continue
+            value = m.group(2).strip().strip("`").strip()
+            if not value:  # a heading or a bare label: the value is the next non-empty line
+                value = next((nxt.strip() for nxt in lines[i + 1:i + 4] if nxt.strip()), "")
+                if value.startswith("#"):
+                    value = ""
+            found = value
+            if found and not PLACEHOLDER.match(found):
+                break
+        if found is None:
+            gaps.append(f"no `{label}:` line: {meaning}")
+        elif not found or PLACEHOLDER.match(found):
+            gaps.append(f"`{label}:` is empty or a placeholder: {meaning}")
+    if len(lines) > BRIEF_MAX_LINES:
+        gaps.append(f"{len(lines)} lines, limit {BRIEF_MAX_LINES}: point at the task, plan or diff by path and heading instead of pasting it")
+    return gaps
+
+
+def cmd_brief_check(path: Path) -> int:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return err(f"cannot read the brief {path}: {exc.strerror}", code=2)
+    gaps = brief_gaps(text)
+    for gap in gaps:
+        print(f"brief: {gap}")
+    print(f"brief: {path}: " + (f"{len(gaps)} gap(s); fix them before the dispatch" if gaps else "ok"))
+    return 1 if gaps else 0
+
+
 def cmd_brief(args: argparse.Namespace, root: Path) -> int:
+    if args.check:
+        if args.task_id or args.phase is not None or args.out or args.force:
+            return err("`at task brief --check FILE` takes the brief file and nothing else", code=2)
+        return cmd_brief_check(Path(args.check))
+    if not args.task_id or args.phase is None:
+        return err("usage: at task brief <TASK_ID> --phase N [--out PATH] [--force] | at task brief --check FILE", code=2)
     task = load_task(root, args.task_id)
     if not task.phases:
         return err(f"{task.path.name} has no `#### Phase` headings")
@@ -558,8 +621,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_brief = sub.add_parser("brief", help="write phase N of a task as a self-contained implementer brief")
-    p_brief.add_argument("task_id")
-    p_brief.add_argument("--phase", type=int, required=True)
+    p_brief.add_argument("task_id", nargs="?")
+    p_brief.add_argument("--phase", type=int)
+    p_brief.add_argument("--check", metavar="FILE", help="read a hand-written brief and list the lines it lacks (exit 1)")
     p_brief.add_argument("--out", help="output path, or - for stdout (default: _runs/<ID>/phase-N/brief.md)")
     p_brief.add_argument("--force", action="store_true", help="overwrite an existing brief")
     p_brief.set_defaults(func=cmd_brief)
@@ -620,6 +684,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     root = Path(args.root).resolve()
+    if getattr(args, "check", None) and args.command == "brief":
+        return cmd_brief(args, root)  # a brief file is checked where it lies; a plan-only run has no task tree
     if not (root / "docs" / "tasks_manager").is_dir():
         return err(f"{root} has no docs/tasks_manager (run: at init --with-tasks)", code=2)
     try:
