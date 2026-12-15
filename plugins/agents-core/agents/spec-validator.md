@@ -80,6 +80,22 @@ The tests you write are the acceptance layer of ${CLAUDE_PLUGIN_ROOT}/skills/tdd
 
 Run all tests. Record pass/fail per criterion.
 
+### Phase 3: Fault-injection probes
+
+A criterion test shows the behaviour holds on the input the spec names. A probe shows what happens when something
+around it fails. After the criterion tests, probe the public interface the criteria name, and the existing public
+behaviour that interface relies on, also where the change did not touch it:
+
+- input: empty, missing, malformed, oversized, a wrong type, a path or id that does not exist;
+- a dependency that fails: an unreachable service, a missing file, a refused permission, a timeout;
+- an interrupted or repeated run: stop the operation part-way, run it twice, run two at once;
+- state left behind: what a failed run wrote, and whether the next run starts clean.
+
+Run every probe inside the disposable workspace, each command under `timeout 120`, and start no service or
+container the brief does not hand you. Use five to ten probes; pick the ones a real user or operator would hit.
+A probe that shows a crash, a hang, lost or corrupted data, or a criterion that stops holding is a `[C]` finding
+with its reproducing command and input, and the verdict is FAIL. Any other surprise is an `[I]` finding.
+
 ## Scope fence
 
 Stay within `tests/spec_validation/`. Do not modify production code, existing tests, or any file outside the spec-validation directory.
@@ -88,7 +104,8 @@ Stay within `tests/spec_validation/`. Do not modify production code, existing te
 
 - Do NOT read the implementer's report, code comments, or source for "how it works".
 - Do NOT write tests for internal implementation choices — data structure used, algorithm selected, library called.
-- Do NOT pad with edge cases the spec does not imply — test exactly what the criteria say.
+- Do NOT pad the criterion tests with edge cases the spec does not imply — those test exactly what the criteria
+  say. Faults belong to the probes of phase 3.
 - Do NOT issue PARTIAL, WARN, or conditional verdicts. The verdict is binary. Use `## Status: DONE`
   when the verdict is PASS, `## Status: DONE_WITH_CONCERNS` when the verdict is FAIL, and
   `## Status: BLOCKED` only when validation cannot be completed as specified.
@@ -106,6 +123,9 @@ Return the full validation report in your reply. The execution worker persists i
 ## Test results: <pass>/<total>
 ## Failing criteria: (if FAIL)
   - criterion N: <test name> — <observed failure reason>
+## Probes: <run> run, <failed> failed
+## Findings: (one numbered line per failed probe)
+  1. [C] <interface> — <what happened>; reproduce: <command and input>
 ## Files created: tests/spec_validation/...
 ## Summary: one-line verdict
 ```

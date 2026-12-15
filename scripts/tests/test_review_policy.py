@@ -585,7 +585,7 @@ class OptionInjection(unittest.TestCase):
         parser = argparse.ArgumentParser()
         policy.configure(parser)
         args = parser.parse_args(["--from", "claude", "--record", str(away), "--perspective", "spec", "--provider", "claude",
-                                  "--report", str(self.tmp / "r.md"), "--criterion", str(self.tmp / "c.md"), "--before", "x"])
+                                  "--report", str(self.tmp / "r.md"), "--criterion", str(self.tmp / "c.md")])
         with patch.object(policy, "resolve", return_value={"blockers": [], "gate": "final"}), patch("sys.stderr") as err:
             self.assertEqual(policy.main(args, self.tmp), 2)
         self.assertIn("--record must be a directory under", "".join(c.args[0] for c in err.write.call_args_list))

@@ -86,8 +86,8 @@ command and exit code. Never take "passed" from the execution log. A test that c
 
 The execution worker reads the final and closeout decisions with `at review-policy --evidence <run-dir> --criterion <task-file>`, passing the recorded checkout, revisions and runtime. Reuse a matching recorded perspective after checking its range, independence and criterion coverage. Required fresh commands in step 4 run on every verification. Dispatch each outstanding independent check per `agents-core:subagent-protocol`:
 
-- `spec-validator` over the acceptance criteria only (spec-blind). It may write throwaway tests
-  under a scratch path outside the repo; nothing lands in the tree.
+- `spec-validator` over the acceptance criteria only (spec-blind), with its fault-injection probes. It may
+  write throwaway tests under a scratch path outside the repo; nothing lands in the tree.
 - `reviewer` with `Stage: both` over `git diff <base>..<head>`, with the task file as the spec and
   the instruction to report scope creep: files changed that no phase names. Give it the size table
   from `at task size <ID> --final --base <base>` (`_runs/<ID>/size.md`; with `--base` it needs no

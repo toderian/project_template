@@ -26,7 +26,7 @@ docs/tasks_manager/_runs/<TASK-ID>/
   phase-N/followups.md     findings that do not block; filed as tasks or inbox ideas at closeout, never fixed
                            mid-run. final/followups.md: the same for the final review
   phase-N/re-review-R[-security].md   scoped re-review after fix round R
-  validation.md            optional spec-validator run over all acceptance criteria
+  validation.md            the spec-validator run over all acceptance criteria, with its fault-injection probes
   size.md, final/diff.patch   `at task size --final --patch`: the whole run's size, the PR-size input
   final-review-2.md        the unanchored whole-task review; final-findings.md if a fix wave ran
   final-review-1.md        the anchored final review, only when no peer is enabled

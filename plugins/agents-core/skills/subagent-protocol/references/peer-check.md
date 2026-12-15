@@ -23,8 +23,10 @@ Evaluate existing evidence before dispatch and preserve the push gate’s remain
 In a direct task run the coordinator dispatches the execution worker for the peer steps below.
 For a standalone second opinion, the caller can run the same command under its own grant.
 
-1. Give the execution worker the same self-contained brief as the native reviewer. It saves the
-   brief and packages the diff and reviewed range or names the plan file for the peer.
+1. For the final review of a run, the execution worker generates the brief: `at peer brief --goal "<one
+   sentence>" --criteria <task or plan file> --out <run folder>/final-peer-brief.md`. For any other gate, give
+   it the same self-contained brief as the native reviewer; it saves the brief and packages the diff and
+   reviewed range or names the plan file for the peer.
 2. The execution worker launches the peer from the code checkout while the coordinator dispatches
    independent native review:
 

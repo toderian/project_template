@@ -322,8 +322,6 @@ def configure(parser):
     parser.add_argument("--gate", choices=GATES, default="final")
     parser.add_argument("--from", dest="caller", choices=("claude", "codex"), required=True)
     parser.add_argument("--path", action="append", dest="paths")
-    parser.add_argument("--prepare", action="store_true", help="capture covered inputs before the review worker starts")
-    parser.add_argument("--before", help="coverage token returned by --prepare")
     parser.add_argument("--record", type=Path, help="directory in which to record successful review evidence")
     parser.add_argument("--evidence", type=Path, help="query outstanding requirements against saved evidence")
     parser.add_argument("--criterion", type=Path)
@@ -338,19 +336,15 @@ def main(args, repo):
     try:
         policy = resolve(args.code_repo or repo, repo, code_rev=args.code_rev, hub_rev=args.hub_rev,
                          gate=args.gate, paths=args.paths, caller=args.caller)
-        if args.prepare:
-            if not args.criterion:
-                raise PolicyError("--prepare requires --criterion")
-            policy["before"] = coverage(policy, args.criterion)
         if args.record:
             runs = [Path(repo).resolve() / folder for folder in ("docs/tasks_manager/_runs", "docs/_plans/_runs")]
             if not any(Path(args.record).resolve().is_relative_to(run) for run in runs):  # symlinks resolved first
                 raise PolicyError("--record must be a directory under docs/tasks_manager/_runs/ or docs/_plans/_runs/ of this checkout")
-            if not all((args.perspective, args.provider, args.report, args.criterion, args.before)):
-                raise PolicyError("--record requires --perspective, --provider, --report, --criterion and --before")
+            if not all((args.perspective, args.provider, args.report, args.criterion)):
+                raise PolicyError("--record requires --perspective, --provider, --report and --criterion")
             if policy["blockers"]:
                 raise PolicyError("; ".join(policy["blockers"]))
-            record(policy, args.record, args.perspective, args.provider, args.report, args.criterion, before=args.before, blind=args.blind, dedicated=args.dedicated)
+            record(policy, args.record, args.perspective, args.provider, args.report, args.criterion, blind=args.blind, dedicated=args.dedicated)
         if args.evidence:
             if not args.criterion:
                 raise PolicyError("--evidence requires --criterion")

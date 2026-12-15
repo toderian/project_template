@@ -2337,7 +2337,7 @@ def build_parser() -> argparse.ArgumentParser:
     review_policy.configure(p_review)
     p_review.set_defaults(func=lambda args: review_policy.main(args, repo_root()))
 
-    p_peer = sub.add_parser("peer", help="enable <cli>[:<model>]... [--required] | disable | status | run --role R --brief F --out F [--state S --phase N]: "
+    p_peer = sub.add_parser("peer", help="enable <cli>[:<model>]... [--required] | disable | status | brief --goal G --out F | run --role R --brief F --out F [--state S --phase N] | cap --report F --followup ID...: "
                                          "read-only second opinion from the other agent CLI, or its "
                                          "implementer when the owner asked (--role implementer --state)")
     p_peer.add_argument("rest", nargs=argparse.REMAINDER)

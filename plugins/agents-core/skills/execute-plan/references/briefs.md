@@ -73,7 +73,10 @@ before/after size line.
 
 ## Final prompts (step 7)
 
-No command writes these. The anchored form is `final_prompt(k=1)` in `task_run.py`: `Stage: both`, the goal, the
+The peer's brief is generated, never worded by hand: `at peer brief --goal "<one sentence>" --criteria <task or plan
+file> --out <run folder>/final-peer-brief.md` writes the range from the merge-base to `HEAD`, the goal, the fixed
+Relevance line (changed files the goal does not need), the rule that a `[C]` needs a reproducing input, and the
+consequence checklist. No command writes the native reviewer's prompt. Its anchored form is `final_prompt(k=1)` in `task_run.py`: `Stage: both`, the goal, the
 plan or task file, `state.md` (rulings are decisions, not defects), `git diff <base_rev>..HEAD`, the run's `size.md`, the acceptance criteria (`FINAL_CRITERIA`), the consequence checklist below, the report path
 (`final-review-peer.md`, or `final-review-1.md` when a `reviewer` replaces the peer; add the simplicity scope
 `SIMPLICITY_SCOPE` in that case). Model: `at models resolve final-reviewer`. A `Stage: simplicity` pass uses

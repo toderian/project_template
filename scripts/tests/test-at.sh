@@ -1336,6 +1336,19 @@ assert_eq "$(wc -l < "$PEER_NOTES" | tr -d ' ')" "2" "the 24 h mark notifies onc
 assert_contains "$PEER_NOTES" "peer review parked for 24 h" "the second notice names the 24 h mark"
 peer 1 ok run --role plan-critic --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/pk.md" >/dev/null
 assert_missing "$PEER_REPO/.git/agents/peer-parked.json" "a saved reply ends the park"
+# at peer brief: the final peer brief is generated, with the range and the fixed lines.
+git -C "$PEER_REPO" branch -q brief-base HEAD~1 2>/dev/null || git -C "$PEER_REPO" branch -q brief-base "$(git -C "$PEER_REPO" rev-list --max-parents=0 HEAD | tail -1)"
+PEER_BRIEF="$PEER_REPO/.local/final-brief.md"
+BRIEF_OUT="$(peer 1 ok brief --goal 'Add the export command' --base brief-base --criteria docs/task.md --out "$PEER_BRIEF")"; BRIEF_RC=$?
+assert_eq "$BRIEF_RC" "0" "at peer brief writes the brief: $BRIEF_OUT"
+assert_contains "$PEER_BRIEF" "Task description: Add the export command. Review the whole change once" "the brief holds the goal"
+assert_contains "$PEER_BRIEF" "Diff: git diff $(git -C "$PEER_REPO" rev-parse brief-base)..$(git -C "$PEER_REPO" rev-parse HEAD)" "the brief names the full range"
+assert_contains "$PEER_BRIEF" "Relevance: name every changed file or hunk that the goal and the acceptance criteria do not need" "the brief holds the fixed relevance line"
+assert_contains "$PEER_BRIEF" "A [C] finding needs a reproducing input" "the brief asks for a reproducing input"
+peer 1 ok brief --goal 'Again' --base brief-base --out "$PEER_BRIEF" >/dev/null; assert_eq "$?" "0" "a generated brief may be written again"
+peer 1 ok brief --goal 'x' --base brief-base --out "$WORKDIR/peer-brief.md" >/dev/null 2>&1; assert_eq "$?" "2" "at peer brief refuses a path outside a run folder or .local/"
+peer 1 ok brief --goal 'x' --base HEAD --out "$PEER_REPO/.local/b2.md" >/dev/null 2>&1; assert_eq "$?" "2" "at peer brief refuses an empty range"
+git -C "$PEER_REPO" branch -q -D brief-base; rm -rf "$PEER_REPO/.local"
 # Push gate budget: three saved replies. A dispatch that saves no reply uses no run; a fourth run exits 5.
 peer_rev() { peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" "$@"; }
 assert_stdout_contains "$PEER_OUT" "peer: run 1 of 3 in this push gate" "the gate announces the run before the dispatch"

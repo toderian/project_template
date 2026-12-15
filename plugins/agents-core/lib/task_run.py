@@ -707,6 +707,11 @@ CONSEQUENCES = (
     'A consequence that breaks an invariant or loses data or evidence is critical.\n'
 )
 
+# Two fixed lines of every whole-change review brief (final_prompt here, `at peer brief` in peer.py).
+RELEVANCE = ("Relevance: name every changed file or hunk that the goal and the acceptance criteria do not need. Each is "
+             "one [I] finding with origin (diff); do not review it further.\n")
+REPRODUCE = ("A [C] finding needs a reproducing input: the command, call or data that shows the failure. Without one, "
+             "report it as [I].\n")
 
 FINAL_CRITERIA = ("Acceptance: every accepted spec source and plan criterion is met; required checks pass and are meaningful; "
                   "phase commits are scoped, with no unrelated cleanup; no blocking regression, security or maintainability problem remains.\n")
@@ -722,7 +727,7 @@ def final_prompt(runs_rel: str, k: int | str, base_rev: str, task_rel: str, simp
             f"git diff {base_rev}..HEAD.\nSize: {runs_rel}/size.md (whole run; Flagged: lines need a reason, including fixture and "
             f"test-ratio flags. {SIZE_SEVERITY} Redundant tests across layers are findings). Make one pass across all "
             "phases for tests duplicated between phases and fixtures duplicating each other; findings go into the one fix wave.\n"
-            f"{'' if k == 'simplicity' else FINAL_CRITERIA}"
+            f"{'' if k == 'simplicity' else FINAL_CRITERIA + RELEVANCE + REPRODUCE}"
             f"{'' if k == 'simplicity' else CONSEQUENCES}"
             "Scope fence: read-only; do not edit files.\n"
             f"Your reply is the review (it is saved to {runs_rel}/final-review-{k}.md): the ## Status / ## Verdict / "

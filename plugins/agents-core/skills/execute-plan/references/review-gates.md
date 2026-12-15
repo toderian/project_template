@@ -9,7 +9,7 @@ The execution worker resolves each gate in the actual code checkout and hub usin
 Include the changed paths and criteria. Keep each policy fingerprint and its sources. Honor
 owner-written instructions in addition to the resolver. A required peer that is unavailable parks
 that push (§"Final peer"). Use the same gate and trusted revisions on resume. A code-aware reviewer cannot satisfy
-blind acceptance. Capture a `--prepare` token before review, then use `--record`, `--before`,
+blind acceptance. After the review use `--record`,
 `--criterion`, `--perspective`, `--provider` and `--report` for the worker's exact coverage.
 Use `--dedicated` or `--blind` only for dispatches meeting those obligations. Query `--evidence`
 before final review, integration or closeout. Reuse matching coverage and run required fresh checks.

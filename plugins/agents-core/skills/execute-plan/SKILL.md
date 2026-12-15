@@ -268,8 +268,10 @@ Run step 5.12 first. Then run the final required checks; e2e only here unless a 
 why when e2e is `N/A`; do not invent a harness the plan did not ask for). Run
 `at task size <TASK-ID> --final --patch` → `_runs/<TASK-ID>/size.md` and `final/diff.patch`, log its `Total:` and
 `Flagged:` lines (`at task log <TASK-ID> TEXT`), and at code net ≥ 600 or ≥ 15 files add
-`Note: PR size <…>; split candidate: <yes|no, why>` to `state.md`. Optionally dispatch `spec-validator` over
-**all** acceptance criteria (`_runs/<TASK-ID>/validation.md`) when public behavior can be tested independently; a
+`Note: PR size <…>; split candidate: <yes|no, why>` to `state.md`. Then, before any final reviewer, dispatch
+`spec-validator` over **all** acceptance criteria (`_runs/<TASK-ID>/validation.md`) wherever public behavior can be
+run: it is blind to the implementation and runs fault-injection probes, also on behavior the change relies on but
+did not touch, which is where a read-only review cannot look. Record `n/a: <why>` when nothing can be run. A
 required blind gate needs a fresh validator with verified isolation. Failed checks go to the final repair below.
 
 ### 7. Final whole-task review
@@ -282,8 +284,8 @@ uses:
 - one **unanchored** `reviewer` (`Stage: both`, briefs.md §"Final review 2, unanchored") → `final-review-2.md`: only
   the goal sentence, the diff range and the consequence checklist, no plan, design, `Ruling:` lines or state, so
   it cannot conform to a decision that was wrong;
-- the peer with the anchored final prompt (briefs.md §"Final prompts") through `at peer run --role reviewer` →
-  `final-review-peer.md`, per `agents-core:subagent-protocol` §"Peer check"; its confirmed findings count like a
+- the peer, once, on the whole pushed range, with the brief `at peer brief` writes (briefs.md §"Final prompts")
+  through `at peer run --role reviewer` → `final-review-peer.md`, per `agents-core:subagent-protocol` §"Peer check"; its confirmed findings count like a
   reviewer's. With no peer enabled, a `reviewer` on that prompt with the simplicity judgement folded in replaces
   it → `final-review-1.md`.
 
