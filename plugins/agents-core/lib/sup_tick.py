@@ -108,6 +108,7 @@ the `Authorised`/`Defaults` limit above for that task:
 - At every level escalate, never decide, an act the tools refuse to you as well, with the text `<act>: <details>`:
   `review cap` (a spent peer gate), `new gate` (it needs the owner's reason), `provider login`, `peer disable`,
   `token budget` (a task past its budget). A worker waiting on one of them is never answered with "stay parked".
+  A gate the owner's reason opened gets only the runs that reason allows: past them, escalate `review cap`.
 - At these levels `at sup escalate` refuses anything else: decide it instead.
 - At every level a merge is never a question: a code PR that `at pr merge` refuses waits as `Merge pending:` and the
   owner is already notified. Never escalate it and never hold a task or its dependent tasks for it: work that needs

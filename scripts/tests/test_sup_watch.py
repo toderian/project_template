@@ -560,7 +560,9 @@ class Watch(unittest.TestCase):
         proj.mkdir(parents=True)
         usage = {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 100}
         (proj / f"{sid(1)}.jsonl").write_text(json.dumps({"message": {"id": "m1", "model": "m", "usage": usage}}) + "\n")
-        self.assertEqual(sw.step(P, None, tick=False), [])  # no budget set: no check
+        self.assertEqual(sw.step(P, None, tick=False), [])  # no budget set: the 5M default, far above
+        st.set_config(P, token_budget_per_task=0)
+        self.assertEqual(sw.step(P, None, tick=False), [])  # 0 turns the check off
         st.set_config(P, token_budget_per_task=1000)
         self.assertEqual(sw.step(P, None, tick=False), [])  # 510 ieq, under the budget
         usage["output_tokens"] = 300
@@ -568,8 +570,23 @@ class Watch(unittest.TestCase):
         self.assertEqual(sw.step(P, None, tick=False), ["budget TASK-1 2k"])
         self.assertEqual(sw.step(P, None, tick=False), [])
         notes = st.inbox(P, "TASK-1")
-        self.assertEqual(len(notes), 1); self.assertIn("Start no more review rounds", notes[0]["text"])
-        self.assertEqual([a for a in self.argv() if a.startswith("notify")], [f"notify {P}: TASK-1 spent 2k tokens, past its budget; told to park"])
+        self.assertEqual(len(notes), 1); self.assertIn("Start no more review or fix rounds", notes[0]["text"])
+        self.assertIn("Run: BLOCKED owner-only: token budget: 2k spent", notes[0]["text"])
+        self.assertEqual([a for a in self.argv() if a.startswith("notify")],
+                         [f"notify {P}: TASK-1 spent 2k tokens, past its budget; told to stop for you"])
+
+    def test_the_token_budget_sums_every_session_of_the_task(self):
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.fake / "cfg")
+        proj = self.fake / "cfg" / "projects" / "".join(c if c.isascii() and c.isalnum() else "-" for c in str(self.fake / "wt"))
+        proj.mkdir(parents=True)
+        usage = {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 120}
+        for n in (1, 2):  # each session alone (610 ieq) stays under 1000; together they pass it
+            (proj / f"{sid(n)}.jsonl").write_text(json.dumps({"message": {"id": f"m{n}", "model": "m", "usage": usage}}) + "\n")
+        st.set_config(P, token_budget_per_task=1000)
+        with st.locked(P):
+            st.emit(P, "started", "TASK-1", sid(1)); st.emit(P, "restarted", "TASK-1", sid(2), reason="handoff")
+        self.row(2, "TASK-1")
+        self.assertEqual(sw.step(P, None, tick=False), ["budget TASK-1 1k"])
 
     def usage(self, n, context):
         """Session n's main transcript where it is looked for first, its last usage entry holding `context` tokens."""

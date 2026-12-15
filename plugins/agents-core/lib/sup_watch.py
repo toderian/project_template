@@ -10,8 +10,8 @@ emitted, so each notice is sent once), tick.pid (written by the running tick onl
 limits (a `running` worker stopped by the account's usage limit is `limited` until the reset, then woken; a bg worker
 silent for config `stall_minutes`, default 30, is `stalled` and woken once; ticks wait while the account is limited), liveness, reap (stop bg sessions of the profile that sup does not track: sup_workers.reap), leases, answers, free resources, starts, landing, notices,
 stale (close notices that went stale), owner (tell the owner when every live worker waits on them),
-chat expiry (an `at notify` an hour before the profile's chat token expires), budget (config `token_budget_per_task`:
-one inbox note to park and one `at notify` when a worker's spend passes it; both budget notes also go to notes/<TASK>, which
+chat expiry (an `at notify` an hour before the profile's chat token expires), budget (config `token_budget_per_task`,
+default 5M, 0 = off: one inbox note to stop and one `at notify` when a task's spend over all its sessions passes it; both budget notes also go to notes/<TASK>, which
 hooks/sup-note.sh shows the busy worker after its next Bash call, and neither is an answer that wakes a parked worker), context (config `context_budget`, default
 150000 tokens, 0 = off: one inbox note per session to finish the phase, hand off in state.md and end on `Run: HANDOFF`),
 ask busy (config `ask_busy_minutes`, default 30, 0 = off: a running worker with an open non-blocking question that old
@@ -692,11 +692,37 @@ def _chat_expiry(profile: str, mem: dict, acts: list[str]) -> None:
             acts.append(f"chat {short} token expires {at}")
 
 
+TOKEN_BUDGET = 5_000_000  # config `token_budget_per_task` (input-equivalent tokens per task, every session summed; 0 = off)
+
+
+def task_spend(profile: str, row: dict, mem: dict) -> int | None:
+    """Input-equivalent tokens a task spent across every session it ran in: the `started` and `restarted` events name
+    them, and a handoff or a restart starts a new one. A finished session's total is kept in mem["spend"], so its
+    transcripts are read once. None when no transcript is found."""
+    import sup_digest
+    task, cur = row.get("task"), row.get("session")
+    sessions = list(dict.fromkeys([*(e.get("session") for e in sup_state.events_since(profile, 0)
+                                     if e.get("task") == task and e.get("kind") in ("started", "restarted")
+                                     and isinstance(e.get("session"), str)), cur]))
+    done = mem.setdefault("spend", {})
+    total, found = 0, False
+    for session in sessions:
+        if session in done and session != cur:
+            total, found = total + done[session], True
+            continue
+        use = sup_digest.worker_usage({**row, "session": session})
+        if use:
+            total, found = total + use["ieq"], True
+            if session != cur:
+                done[session] = use["ieq"]
+    return total if found else None
+
+
 def _budget(profile: str, mem: dict, acts: list[str]) -> None:
-    """Config `token_budget_per_task` (input-equivalent tokens, unset = no check): a worker whose spend
-    (sup_digest.worker_usage) passed it gets one inbox note to park instead of starting more review rounds, and the
-    owner one `at notify`, once per task."""
-    budget = sup_state.config(profile).get("token_budget_per_task")
+    """Config `token_budget_per_task` (default TOKEN_BUDGET, 0 = off): a task whose spend over all its sessions
+    (task_spend) passed it gets one inbox note to stop on the `token budget` owner act, and the owner one `at notify`,
+    once per task. RM-321 spent about 9M over 8 sessions while each session stayed under any per-session limit."""
+    budget = sup_state.config(profile).get("token_budget_per_task", TOKEN_BUDGET)
     if not isinstance(budget, (int, float)) or isinstance(budget, bool) or budget <= 0:
         return
     import sup_digest
@@ -704,19 +730,19 @@ def _budget(profile: str, mem: dict, acts: list[str]) -> None:
         task = row.get("task")
         if row.get("state") in ("done", "starting") or not task or task in mem.get("budget", []):
             continue
-        use = sup_digest.worker_usage(row)
-        if not use or use["ieq"] <= budget:
+        ieq = task_spend(profile, row, mem)
+        if ieq is None or ieq <= budget:
             continue
-        spent = sup_digest.short_tokens(use["ieq"])
-        text = (f"token budget: {spent} input-equivalent tokens spent, past the task budget of "
-                f"{sup_digest.short_tokens(budget)}. Start no more review rounds: finish the step you are on, "
-                "park the rest with a note in the task file, and close out.")
+        spent = sup_digest.short_tokens(ieq)
+        text = (f"token budget: {spent} input-equivalent tokens spent on this task, past its budget of "
+                f"{sup_digest.short_tokens(budget)}. Start no more review or fix rounds: commit what you have, record "
+                f"the open findings in state.md, and end on `Run: BLOCKED owner-only: token budget: {spent} spent`.")
         with sup_state.locked(profile):  # the note file: hooks/sup-note.sh shows it to the busy worker after a Bash call
             sup_state.inbox_add(profile, task, text)
             sup_state.note_flag(profile, task, text)
         _once(mem, "budget", task)  # only after the note is written: a failed add is tried again next pass
-        _run_at(profile, ["notify", f"{profile}: {task} spent {spent} tokens, past its budget; told to park"], timeout=30,
-                with_profile=False)
+        _run_at(profile, ["notify", f"{profile}: {task} spent {spent} tokens, past its budget; told to stop for you"],
+                timeout=30, with_profile=False)
         acts.append(f"budget {task} {spent}")
 
 
