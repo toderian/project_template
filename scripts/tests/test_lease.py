@@ -138,6 +138,63 @@ class Lease(Base):
         self.assertIn("gave up after 0.01 min", r.stderr)
         self.assertEqual(json.loads(self.at("list", "--json").stdout)[0]["waiting"], [])
 
+    def guard(self, session, cmd, cwd):
+        return self.at("guard", input=json.dumps({"session_id": session, "cwd": str(cwd), "tool_input": {"command": cmd}}))
+
+    def repo(self, entries):
+        r = pathlib.Path(self.tmp.name) / "repo"
+        (r / ".agents").mkdir(parents=True, exist_ok=True)
+        (r / ".agents" / "resources.json").write_text(json.dumps(entries))
+        return r
+
+    def test_guard_auto_lease_renews_and_refuses_others(self):
+        r = self.repo({"lab": {"what": "box", "match": [r"docker exec\b.*\blab1\b"], "idle_minutes": 10}})
+        self.assertEqual(self.guard("s1", "docker exec lab1 ls", r).returncode, 0)
+        rec = json.loads((self.dir / "lab.json").read_text())
+        self.assertEqual((rec["session"], rec["auto"], rec["ttl"]), ("s1", True, 10))
+        rec["last_use"] -= 300
+        (self.dir / "lab.json").write_text(json.dumps(rec))
+        self.assertEqual(self.guard("s1", "docker exec lab1 ps", r).returncode, 0)
+        self.assertGreater(json.loads((self.dir / "lab.json").read_text())["last_use"], rec["last_use"])
+        g = self.guard("s2", "docker exec lab1 ls", r)
+        self.assertEqual(g.returncode, 3)
+        self.assertIn("holder session s1", g.stderr)
+        self.assertEqual(self.guard("s2", "docker logs lab1", r).returncode, 0)
+        self.assertEqual(self.guard("", "docker exec lab1 ls", r).returncode, 0)
+        out = self.at("resources", "--json", cwd=r)
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual([(x["resource"], x["state"]) for x in json.loads(out.stdout)["resources"]], [("lab", "held")])
+
+    def test_guard_respects_the_queue_and_explicit_leases(self):
+        r = self.repo({"lab": {"match": ["lab1"]}})
+        w = self.child()
+        self.dir.mkdir(parents=True)
+        (self.dir / "lab.queue").write_text(json.dumps([{"pid": w.pid, "pid_start": None, "task": "B-2", "since": time.time()}]))
+        g = self.guard("s1", "ssh lab1", r)
+        self.assertEqual(g.returncode, 3)
+        self.assertIn("lab is free; 1 waiting (B-2)", g.stderr)
+        w.kill(); w.wait()
+        self.assertEqual(self.at("take", "lab", "--ttl", "5", env={"CLAUDE_CODE_SESSION_ID": "s2", "CLAUDE_PID": str(self.child().pid)}).returncode, 0)
+        self.assertEqual(self.guard("s1", "ssh lab1", r).returncode, 3)
+        self.assertEqual(self.guard("s2", "ssh lab1", r).returncode, 0)
+        self.assertNotIn("auto", json.loads((self.dir / "lab.json").read_text()))
+
+    def test_own_automatic_lease_gives_way_to_an_explicit_one(self):
+        r = self.repo({"lab": {"match": ["lab1"]}})
+        self.assertEqual(self.guard("s1", "ssh lab1", r).returncode, 0)
+        self.assertEqual(self.at("run", "lab", "--", "true", env={"CLAUDE_CODE_SESSION_ID": "s2"}).returncode, 3)
+        self.assertEqual(self.at("run", "lab", "--", "true", env={"CLAUDE_CODE_SESSION_ID": "s1"}).returncode, 0)
+        self.assertEqual(self.states(), {})
+
+    def test_bad_resource_entries_are_reported_and_skipped(self):
+        r = self.repo({"ok": {"match": ["x1"]}, "Bad": {"match": ["x"]}, "nopat": {}, "re": {"match": ["("]}, "idle": {"match": ["y"], "idle_minutes": 0}})
+        out = self.at("resources", "--json", cwd=r)
+        self.assertEqual(out.returncode, 2)
+        data = json.loads(out.stdout)
+        self.assertEqual([x["resource"] for x in data["resources"]], ["ok"])
+        self.assertEqual(len(data["errors"]), 4)
+        self.assertEqual(self.guard("s1", "y", r).returncode, 0)
+
     def test_clear_rules(self):
         c = self.child()
         self.at("take", "dev", "--ttl", "5", "--restore", env={"CLAUDE_PID": str(c.pid)})

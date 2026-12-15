@@ -41,9 +41,16 @@ Every wake re-reads the whole context, so a wait costs tokens per wake, not per 
   `at lease release <resource>`. `--wait` queues first come first served, so run it as a job (`at job run
   --name <resource>-lease -- at lease run …`, then `at job wait <resource>-lease`, again on exit 124) and do
   other work meanwhile. Exit 3 means held and not waited for, or the wait ran out: report the holder line it
-  prints. `at lease list` shows every holder, its task, the time left and who waits. Use the resource names
-  the repo's `AGENTS.md` lists; never find out who uses a resource with `pgrep` or `docker ps`, and never
-  arrange it by messaging the holder.
+  prints. `at lease list` shows every holder, its task, the time left and who waits. Never find out who
+  uses a resource with `pgrep` or `docker ps`, and never arrange it by messaging the holder.
+- A repo declares its shared resources in `.agents/resources.json` (the host's in
+  `~/.config/agents-template/resources.json`): `{"<name>": {"what": "<one line>", "match": ["<regex of a
+  command that uses it>"], "idle_minutes": 15}}`. `at lease resources` lists them with holder and queue. A
+  command that matches gives its session an automatic lease, renewed by each later matching command and freed
+  after `idle_minutes` without one; a second session is refused with the holder and the line to queue with.
+  A job that uses the resource without sending commands (a long scan) holds it with `at lease run`. Add the
+  entry in the commit that creates a resource other sessions can reach; patterns cover the commands that
+  change or load it, not the ones that only read (`docker logs`).
 - A check that repeats (CI status, a fleet command) is one job that loops it and speaks only on a change or
   failure (exit 1: the check failed; exit 0: its output changed), so the main thread takes no turn between changes. Pass the check as arguments so its quotes survive:
   `at job run --name C -- sh -c 'f=1; while :; do o=$("$@" 2>&1) || { echo "$o"; exit 1; }; [ -z "$f" ] && [ "$o" != "$p" ] && { echo "$o"; exit 0; }; f=; p=$o; sleep S; done' check <cmd…>`.

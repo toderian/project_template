@@ -5,6 +5,11 @@ A taker that passes `--wait MIN` joins the resource's queue (`<resource>.queue`,
 gets the lease when it is free and nobody queued before it; a taker without `--wait` is refused while others queue.
 States: held, overdue (TTL passed, holder alive: still held), owed (holder gone, restore flag: stays
 unavailable until `clear --restored`), free (no file, or holder gone without restore flag).
+Resources a repo or host declares (`.agents/resources.json` up from the working directory, and
+`$XDG_CONFIG_HOME/agents-template/resources.json`) carry command patterns. `at lease guard`, called by
+hooks/resource-lease.sh before a shell command, gives the session that runs a matching command an automatic lease,
+renews it on every later matching command and frees it after `idle_minutes` without one; a session that does not
+hold the resource is refused with the holder and the queue.
 Exit codes: 0 ok, 2 usage, 3 refused. stdlib only.
 """
 from __future__ import annotations
@@ -71,6 +76,8 @@ def alive(rec: dict) -> bool:
 
 
 def state_of(rec: dict) -> str:
+    if rec.get("auto"):  # taken by `guard`: lives by use, not by a process
+        return "held" if time.time() < rec.get("last_use", rec["start"]) + rec["ttl"] * 60 else "free"
     if alive(rec):
         return "overdue" if time.time() > rec["start"] + rec["ttl"] * 60 else "held"
     return "owed" if rec.get("restore") else "free"
@@ -96,8 +103,10 @@ def is_holder(rec: dict, own_pid: bool = False) -> bool:
 
 
 def describe(res: str, rec: dict) -> str:
-    left = int(rec["start"] + rec["ttl"] * 60 - time.time())
+    left = int(rec.get("last_use" if rec.get("auto") else "start", rec["start"]) + rec["ttl"] * 60 - time.time())
     when = f"{left // 60} min left" if left >= 0 else f"{-left // 60} min over"
+    if rec.get("auto"):
+        when = f"automatic, freed after {rec['ttl']:g} min without use ({max(left, 0) // 60} min left)"
     who = f"session {rec['session']}" if rec.get("session") else f"pid {rec.get('pid')}"
     return f"lease: {res} is {state_of(rec)}, holder {who}, task {rec.get('task') or '-'}, {when}"
 
@@ -182,7 +191,8 @@ def take(res: str, ttl: float, task=None, reason=None, restore=False, own_pid=Fa
             q = waiters(d, res)
             first = not q or (q[0]["pid"], q[0].get("pid_start")) == (w["pid"], w["pid_start"])
             # the holder may re-take its own lease to renew the TTL; a free resource goes to the head of the queue
-            if (rec and is_holder(rec, own_pid)) or (rec is None and first):
+            mine_auto = rec and rec.get("auto") and rec.get("session") and rec["session"] == session_id()
+            if (rec and (is_holder(rec, own_pid) or mine_auto)) or (rec is None and first):
                 write(d, res, {**me(own_pid), "task": task, "reason": reason, "start": time.time(), "ttl": ttl, "restore": restore})
                 waiters(d, res, drop=w)
                 return 0
@@ -262,6 +272,99 @@ def run(res: str, ttl: float, cmd: list, task=None, wait: float = 0) -> int:
         release(res, own_pid=True)
 
 
+def resource_files(cwd: str) -> list:
+    """The host list, then the nearest `.agents/resources.json` at or above cwd (it wins on a shared name)."""
+    conf = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    files = [Path(conf) / "agents-template" / "resources.json"]
+    d = Path(cwd or ".").resolve()
+    for up in (d, *d.parents):
+        if (up / ".agents" / "resources.json").is_file():
+            files.append(up / ".agents" / "resources.json")
+            break
+    return [f for f in files if f.is_file()]
+
+
+def resources(cwd: str):
+    """({name: {"what", "match": [compiled], "idle_minutes"}}, [error, ...]); a bad entry is an error, not a resource."""
+    out, errors = {}, []
+    for f in resource_files(cwd):
+        try:
+            data = json.loads(f.read_text())
+        except (OSError, ValueError) as e:
+            errors.append(f"{f}: {e}")
+            continue
+        if not isinstance(data, dict):
+            errors.append(f"{f}: the top level must be an object of resources")
+            continue
+        for name, e in data.items():
+            pats = e.get("match") if isinstance(e, dict) else None
+            idle = e.get("idle_minutes", 15) if isinstance(e, dict) else None
+            if not NAME.match(str(name)):
+                errors.append(f"{f}: {name!r}: the name must match [a-z0-9][a-z0-9-]*")
+            elif not (isinstance(pats, list) and pats and all(isinstance(x, str) and x for x in pats)):
+                errors.append(f"{f}: {name}: `match` must be a list of regular expressions")
+            elif isinstance(idle, bool) or not isinstance(idle, (int, float)) or not (math.isfinite(idle) and idle > 0):
+                errors.append(f"{f}: {name}: `idle_minutes` must be a number above 0")
+            else:
+                try:
+                    out[name] = {"what": str(e.get("what") or ""), "match": [re.compile(x) for x in pats], "idle_minutes": idle}
+                except re.error as err:
+                    errors.append(f"{f}: {name}: bad pattern: {err}")
+    return out, errors
+
+
+def guard(payload: dict) -> int:
+    """PreToolUse check of one shell command: 0 lets it run, 3 refuses it (the text on stderr goes to the agent)."""
+    cmd = (payload.get("tool_input") or {}).get("command")
+    session = "".join(c for c in str(payload.get("session_id") or "") if c.isalnum() or c in "._-")
+    if not isinstance(cmd, str) or not session:
+        return 0
+    res, _errors = resources(str(payload.get("cwd") or "."))
+    refused = []
+    for name, e in res.items():
+        if not any(p.search(cmd) for p in e["match"]):
+            continue
+        if re.search(rf"(^|[^\w.-])at\s+lease\s+(run|take)\s+{name}(\s|$)", cmd):
+            continue  # the command takes the lease itself
+        with locked() as d:
+            rec, _st = read(d, name)
+            q = waiters(d, name)
+            now = time.time()
+            if rec and rec.get("session") == session:
+                write(d, name, {**rec, "last_use": now})
+            elif rec is None and not q:
+                write(d, name, {"session": session, "pid": os.getpid(), "pid_start": None, "task": None,
+                                "reason": "auto: " + " ".join(cmd.split())[:80], "start": now, "last_use": now,
+                                "ttl": e["idle_minutes"], "restore": False, "auto": True})
+            else:
+                refused.append((describe(name, rec) if rec else f"lease: {name} is free") + queue_text(q)
+                               + f". Queue for it: `at job run --name {name}-lease -- at lease run {name} --wait <minutes> "
+                               f"--ttl <minutes> -- <command>`, then `at job wait {name}-lease`; for several commands "
+                               f"`at lease take {name} --ttl <minutes> --wait <minutes>` and `at lease release {name}` after. "
+                               "Do other work meanwhile; never message or stop the holder.")
+    for line in refused:
+        print(line, file=sys.stderr)
+    return 3 if refused else 0
+
+
+def list_resources(cwd: str, as_json: bool) -> int:
+    res, errors = resources(cwd)
+    rows = []
+    with locked() as d:
+        for name, e in sorted(res.items()):
+            rec, st = read(d, name)
+            rows.append({"resource": name, "what": e["what"], "state": st, "holder": rec, "waiting": waiters(d, name)})
+    if as_json:
+        print(json.dumps({"resources": rows, "errors": errors}))
+    else:
+        for r in rows:
+            line = describe(r["resource"], r["holder"]) if r["holder"] else f"lease: {r['resource']} is free"
+            print(line + queue_text(r["waiting"]) + (f"  [{r['what']}]" if r["what"] else ""))
+    for e in errors:
+        print(f"lease resources: {e}", file=sys.stderr)
+    return 2 if errors else 0
+
+
 def ttl_arg(v: str) -> float:
     try:
         f = float(v)
@@ -295,9 +398,19 @@ def main(argv: list) -> int:
     c.add_argument("--restored", action="store_true")
     ls = sub.add_parser("list")
     ls.add_argument("--json", action="store_true")
+    sub.add_parser("guard", help="hook use: read a PreToolUse payload on stdin; exit 3 refuses the command")
+    rs = sub.add_parser("resources", help="the declared resources (.agents/resources.json and the host list) with holder and queue")
+    rs.add_argument("--json", action="store_true")
     for p in (t, r, c, sub.add_parser("release")):
         p.add_argument("resource")
     a = ap.parse_args(argv)
+    if a.verb == "guard":
+        try:
+            return guard(json.loads(sys.stdin.read()))
+        except (ValueError, AttributeError, OSError):
+            return 0  # an unreadable payload never refuses a command
+    if a.verb == "resources":
+        return list_resources(os.getcwd(), a.json)
     if a.verb != "list" and not NAME.match(a.resource):
         ap.error("resource must match [a-z0-9][a-z0-9-]*")
     if a.verb == "run" and not cmd:

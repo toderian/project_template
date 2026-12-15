@@ -2679,6 +2679,39 @@ chmod 500 "${DM_DIR}"
 check "dispatch: an unwritable state dir never refuses" "0 0 0 0 0 0 0 0" "$(dm_turn 8 Bash dm-ro)"
 chmod 700 "${DM_DIR}"
 
+# resource-lease.sh (PreToolUse, Bash): a declared shared resource is used by one session at a time
+RL_HOOK="${HOOKS_DIR}/resource-lease.sh"; RL="${WORKDIR}/rl"
+mkdir -p "${RL}/repo/.agents" "${RL}/repo/sub" "${RL}/plain" "${RL}/cfg" "${RL}/host/agents-template"
+printf '%s\n' '{"rm1": {"what": "lab container", "match": ["docker (exec|restart|stop|cp)\\b.*\\brm01\\b"], "idle_minutes": 15}}' \
+  > "${RL}/repo/.agents/resources.json"
+# rl <session> <cwd> <command> [VAR=value...]: the hook's exit code
+rl() {
+  local s="$1" d="$2" c="$3"; shift 3
+  jq -n --arg s "${s}" --arg d "${d}" --arg c "${c}" '{session_id: $s, cwd: $d, tool_name: "Bash", tool_input: {command: $c}}' \
+    | env -u AGENTS_SUPERVISOR AGENTS_LEASE_DIR="${RL}/leases" XDG_CONFIG_HOME="${RL}/cfg" "$@" "${BASH_BIN}" "${RL_HOOK}" >/dev/null 2>"${RL}/err"
+  echo "rc=$?"
+}
+check "resource: without a list a matching command passes" "rc=0" "$(rl s1 "${RL}/plain" 'docker exec rm01 ls')"
+check "resource: and no lease is written" "no" "$([ -e "${RL}/leases/rm1.json" ] && echo yes || echo no)"
+check "resource: the first session to use it passes (list found above the cwd)" "rc=0" "$(rl s1 "${RL}/repo/sub" 'docker exec -it rm01 ls')"
+check "resource: and holds an automatic lease" "s1 true" "$(jq -r '"\(.session) \(.auto)"' "${RL}/leases/rm1.json")"
+check "resource: the holder's next command passes" "rc=0" "$(rl s1 "${RL}/repo" 'docker restart rm01')"
+check "resource: another session is refused" "rc=2" "$(rl s2 "${RL}/repo" 'docker exec rm01 ls')"
+check "resource: the refusal names the holder and the queue command" "1" \
+  "$(grep -c 'holder session s1.*at lease run rm1 --wait' "${RL}/err")"
+check "resource: a command the patterns do not cover passes for another session" "rc=0" "$(rl s2 "${RL}/repo" 'docker logs rm01')"
+check "resource: a command that takes the lease itself passes the hook" "rc=0" \
+  "$(rl s2 "${RL}/repo" 'at lease run rm1 --wait 5 -- docker exec rm01 ls')"
+check "resource: a supervised session is left to at sup need" "rc=0" "$(rl s2 "${RL}/repo" 'docker exec rm01 ls' AGENTS_SUPERVISOR=p1)"
+jq '.last_use -= 3600' "${RL}/leases/rm1.json" > "${RL}/t" && mv "${RL}/t" "${RL}/leases/rm1.json"
+check "resource: after the idle time the lease is free for another session" "rc=0" "$(rl s2 "${RL}/repo" 'docker exec rm01 ls')"
+check "resource: and the new session holds it" "s2" "$(jq -r .session "${RL}/leases/rm1.json")"
+cp "${RL}/repo/.agents/resources.json" "${RL}/host/agents-template/resources.json"
+check "resource: the host list covers a checkout with no list of its own" "rc=2" \
+  "$(rl s3 "${RL}/plain" 'docker exec rm01 ls' XDG_CONFIG_HOME="${RL}/host")"
+printf 'not json' > "${RL}/repo/.agents/resources.json"
+check "resource: a damaged list never refuses a command" "rc=0" "$(rl s3 "${RL}/repo" 'docker exec rm01 ls')"
+
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------

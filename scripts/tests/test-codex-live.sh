@@ -104,7 +104,7 @@ jq -e '
   (.hooks.SessionStart | length) == 3 and
   (.hooks.UserPromptSubmit | length) == 1 and
   (.hooks | has("Notification") | not) and
-  ([.hooks[][]?.hooks[]?.command] | length) == 17
+  ([.hooks[][]?.hooks[]?.command] | length) == 18
 ' "$CORE_CACHE/hooks/hooks.codex.json" >/dev/null || fail "installed Codex hook manifest is malformed"
 
 SAFE_PAYLOAD="$(jq -nc --arg command 'git status --short' '{tool_input: {command: $command}}')"
