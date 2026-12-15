@@ -97,17 +97,23 @@ def receipt_valid(repo, gate):
     independent = data.get("caller") != provider and all(name in ("peer", provider) for name in gate["providers"])
     self_peer = (provider == data.get("caller") and [cli for cli, _, _ in peer.configured(repo)] == [provider]
                  and all(name == "peer" for name in gate["providers"]))
-    return (data.get("verdict") == "PASS" and provider in {"claude", "codex"} and (independent or self_peer)
+    # FAIL-AT-CAP: `at peer cap` wrote it after the gate's runs were spent, with the follow-up tasks of the open findings.
+    verdict = data.get("verdict")
+    return ((verdict == "PASS" or (verdict == "FAIL-AT-CAP" and bool(data.get("followups"))))
+            and provider in {"claude", "codex"} and (independent or self_peer)
             and data.get("perspectives") == gate["perspectives"])
 
 
-def save(repo, gate, provider, report):
-    if not gate or not policy.passed(report):
+def save(repo, gate, provider, report, followups=None):
+    if not gate or not (followups or policy.passed(report)):
         return
     path = receipt_path(repo, gate)
     path.parent.mkdir(parents=True, exist_ok=True)
     receipt = {key: gate[key] for key in ("sha", "remote", "target", "base", "content", "fingerprint", "perspectives", "caller")}
-    receipt.update(provider=provider, verdict="PASS", report_sha256=hashlib.sha256(report.read_bytes()).hexdigest())
+    receipt.update(provider=provider, verdict="FAIL-AT-CAP" if followups else "PASS",
+                   report_sha256=hashlib.sha256(report.read_bytes()).hexdigest())
+    if followups:
+        receipt["followups"] = followups
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as handle:
         json.dump(receipt, handle)
     Path(handle.name).replace(path)

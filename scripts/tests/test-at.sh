@@ -1262,9 +1262,13 @@ assert_stdout_contains "$PEER_OUT" "peer codex (reviewer): FAIL, 2 finding(s), 1
 PEER_OUT="$(peer 1 mismatch run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/p.md")"
 assert_stdout_contains "$PEER_OUT" "FAIL, 3 finding(s), 2 critical, count mismatch" "a header count that disagrees with the parse is reported, not 0"
 
-# B3: a reviewer run that exits 0 stamps the reviewed HEAD; other roles and failed runs do not.
+# B3: only a clean PASS stamps the reviewed HEAD; a FAIL, other roles and failed runs do not.
 PEER_HEAD="$(git -C "$PEER_REPO" rev-parse HEAD)"
-assert_exists "$PEER_REPO/.git/agents/peer-reviewed/$PEER_HEAD" "a reviewer peer run stamps the reviewed HEAD"
+assert_missing "$PEER_REPO/.git/agents/peer-reviewed/$PEER_HEAD" "a reviewer reply with a FAIL verdict does not stamp"
+PEER_OUT="$(peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/f.md")"
+assert_stdout_contains "$PEER_OUT" "not a clean PASS, no review stamp; fix what stands and re-run with --rerun" "the FAIL names the next step"
+peer 1 pass run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/ps.md" >/dev/null
+assert_exists "$PEER_REPO/.git/agents/peer-reviewed/$PEER_HEAD" "a reviewer reply with a clean PASS stamps the reviewed HEAD"
 rm -rf "$PEER_REPO/.git/agents"
 peer "" critic run --from codex --role plan-critic --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/c.md" >/dev/null
 assert_missing "$PEER_REPO/.git/agents/peer-reviewed/$PEER_HEAD" "a plan-critic run does not stamp"
@@ -1294,7 +1298,7 @@ git -C "$PEER_REPO" config agents.protectedBranches pb-base
 git -C "$PEER_REPO" branch -q pb-base
 echo code > "$PEER_REPO/p.txt"; git -C "$PEER_REPO" add p.txt
 git -C "$PEER_REPO" -c user.name=t -c user.email=t@t commit -q -m patch
-peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/pp.md" >/dev/null
+peer 1 pass run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/pp.md" >/dev/null
 PEER_PID="$(git -C "$PEER_REPO" diff pb-base HEAD | git -C "$PEER_REPO" patch-id --verbatim | cut -d' ' -f1)"
 assert_exists "$STAMPS/patch-$PEER_PID" "a reviewer run stamps the patch id of the branch diff"
 git -C "$PEER_REPO" reset -q --hard HEAD~1; git -C "$PEER_REPO" branch -q -D pb-base
@@ -1310,21 +1314,46 @@ assert_stdout_contains "$(peer 1 ok status)" ", required" "status prints require
 PEER_OUT="$(peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/e.md")"; PEER_RC=$?
 assert_eq "$PEER_RC" "3" "required mode keeps exit 3"
 assert_stdout_contains "$PEER_OUT" "BLOCKED: peer review is required" "required mode prints BLOCKED on unavailability"
-# Push gate cap: the first review and two --rerun runs; a third --rerun exits 5 without starting the peer.
+# Push gate budget: three saved replies. A dispatch that saves no reply uses no run; a fourth run exits 5.
 peer_rev() { peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" "$@"; }
-assert_stdout_contains "$PEER_OUT" "peer: run 1 of 3 in this push gate" "a failed dispatch consumes its reservation"
+assert_stdout_contains "$PEER_OUT" "peer: run 1 of 3 in this push gate" "the gate announces the run before the dispatch"
 PEER_OUT="$(peer 1 mismatch run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" --rerun)"; PEER_RC=$?
 assert_eq "$PEER_RC" "4" "a re-run with a count mismatch still exits 4"
-assert_stdout_contains "$PEER_OUT" "peer: run 2 of 3 in this push gate" "a reply that exits 4 counts toward the gate"
-assert_stdout_contains "$(peer_rev --rerun)" "peer: run 3 of 3 in this push gate" "re-run 3 is counted"
+assert_stdout_contains "$PEER_OUT" "peer: run 1 of 3 in this push gate" "a dispatch that saved no reply used no run"
+PEER_OUT="$(peer_rev --rerun)"
+assert_stdout_contains "$PEER_OUT" "peer: run 2 of 3 in this push gate" "a saved reply that exits 4 counts toward the gate"
+assert_stdout_contains "$PEER_OUT" "(1 run(s) left in this push gate)" "a FAIL says how many runs are left"
+PEER_CAP="$(peer 1 ok cap --report "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" --followup T-9-F)"; PEER_RC=$?
+assert_eq "$PEER_RC" "5" "at peer cap refuses while the gate has a run left"
+assert_stdout_contains "$PEER_CAP" "had 2 of 3 peer runs" "and says how many were used"
+PEER_OUT="$(peer_rev --rerun)"
+assert_stdout_contains "$PEER_OUT" "peer: run 3 of 3 in this push gate" "re-run 3 is counted"
+assert_stdout_contains "$PEER_OUT" "runs are spent, no review stamp. File each open finding as a follow-up task, then: at peer cap --report" \
+  "a FAIL on the last run points at the follow-up path"
 CALLS_BEFORE="$(wc -l < "$PEER_CALLS")"
 PEER_OUT="$(peer_rev --rerun)"; PEER_RC=$?
-assert_eq "$PEER_RC" "5" "a third --rerun in one push gate exits 5"
-assert_stdout_contains "$PEER_OUT" "report unresolved items to the owner" "the cap names the next step"
+assert_eq "$PEER_RC" "5" "a fourth run in one push gate exits 5"
+assert_stdout_contains "$PEER_OUT" "at peer cap --report <last reply> --followup <ID>" "the cap names the next step"
 assert_eq "$(wc -l < "$PEER_CALLS")" "$CALLS_BEFORE" "the capped run starts no peer CLI"
 peer_rev >/dev/null; assert_eq "$?" "5" "omitting --rerun cannot reset the gate"
+# FAIL-AT-CAP: the spent gate plus named follow-ups writes the stamp; the output lists the criticals for the PR.
+CAP_HEAD="$(git -C "$PEER_REPO" rev-parse HEAD)"
+assert_missing "$PEER_REPO/.git/agents/peer-reviewed/$CAP_HEAD" "three FAIL replies left no stamp"
+peer 1 ok cap --report "$WORKDIR/peer-brief.md" --followup T-9-F >/dev/null 2>&1; assert_eq "$?" "2" "at peer cap refuses a file that is no saved reviewer reply"
+peer 1 ok cap --report "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" --followup 'x y' >/dev/null 2>&1; assert_eq "$?" "2" "at peer cap refuses a follow-up that is no id"
+PEER_CAP="$(peer 1 ok cap --report "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" --followup T-9-F T-10-F)"; PEER_RC=$?
+assert_eq "$PEER_RC" "0" "at peer cap exits 0 once the gate's runs are spent"
+assert_stdout_contains "$PEER_CAP" "peer review: FAIL-AT-CAP after 3 runs; open findings parked in T-9-F, T-10-F" "it prints the PR line"
+assert_stdout_contains "$PEER_CAP" "- [C] src/a.py:3" "and the critical findings for the PR description"
+assert_contains "$PEER_REPO/.git/agents/peer-reviewed/$CAP_HEAD" "FAIL-AT-CAP follow-ups: T-9-F, T-10-F" "the stamp names the follow-ups"
+# A push of the reviewed branch keeps the budget; the reviewed commit on a protected branch starts a new one.
 git -C "$PEER_REPO" update-ref "refs/remotes/origin/$(git -C "$PEER_REPO" symbolic-ref --short HEAD)" HEAD
-assert_stdout_contains "$(peer_rev --rerun)" "peer: run 1 of 3 in this push gate" "a push (new remote sha) starts a new count"
+git -C "$PEER_REPO" config agents.protectedBranches trunk
+peer_rev --rerun >/dev/null; assert_eq "$?" "5" "a push of the reviewed branch does not reset the budget"
+git -C "$PEER_REPO" update-ref refs/remotes/origin/trunk HEAD
+assert_stdout_contains "$(peer_rev --rerun)" "peer: run 1 of 3 in this push gate" "the reviewed commit on a protected branch starts a new count"
+git -C "$PEER_REPO" config --unset agents.protectedBranches
+git -C "$PEER_REPO" update-ref -d refs/remotes/origin/trunk
 peer 1 ok disable >/dev/null
 peer 1 ok enable codex:gpt-test claude >/dev/null
 assert_stdout_lacks "$(peer_rev --rerun)" "push gate" "a checkout that does not require the peer counts nothing"

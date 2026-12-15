@@ -155,7 +155,7 @@ is_protected() {
 
 # Required peer review: with `git config agents.peerRequired true` (`at peer enable <cli> --required`)
 # a push of a feature branch needs a stamp for the commit it pushes, written by `at peer run --role
-# reviewer` on exit 0 under <git-common-dir>/agents/peer-reviewed/: <sha>, and patch-<id> where <id> is
+# reviewer` on a clean PASS, or by `at peer cap` once the runs are spent, under <git-common-dir>/agents/peer-reviewed/: <sha>, and patch-<id> where <id> is
 # the `git patch-id --verbatim` of the branch diff against the protected branch (merge-base, no
 # network; docs/tasks_manager/ left out), so a rebase, squash or base merge that leaves the diff
 # unchanged keeps the stamp. Same computation as peer.py patch_id. $1 is the ref being pushed (HEAD
@@ -199,7 +199,7 @@ require_review() {
     [ -n "$files" ] && ! grep -qv '^docs/tasks_manager/' <<< "$files" && return 0
     break
   done
-  deny_push "peer review is required in this checkout (agents.peerRequired) and ${sha:0:9} has none. Run from this checkout: at peer run --role reviewer --brief <file> --out <file inside a run folder or .local/> (brief names the diff range). After a fix commit the re-run (--rerun) reviews the fix diff only and adds no fix rounds; every run counts, at most 2 after the first per push. At the cap with no stamp on HEAD, or with an open [C] finding, stop and report to the owner (peer-check.md, Push stamp in a required checkout)."
+  deny_push "peer review is required in this checkout (agents.peerRequired) and ${sha:0:9} has no stamp. Run from this checkout: at peer run --role reviewer --brief <file> --out <file inside a run folder or .local/> (brief names the diff range). Only a clean PASS writes the stamp. After a fix commit, re-run with --rerun on the fix diff; a push gate holds three saved replies. With the runs spent and no PASS, file each open finding as a follow-up task, then: at peer cap --report <last reply> --followup <ID>... (peer-check.md, Push stamp in a required checkout)."
 }
 
 # Required check: when the pushed commit carries `.agents/checks.json`, the push needs the stamp `at check` writes

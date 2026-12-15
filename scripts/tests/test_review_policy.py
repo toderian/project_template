@@ -225,6 +225,15 @@ class ReviewPolicy(unittest.TestCase):
             self.assertEqual(peer.main(cmd, self.code, LIB.parent), 0)
         with self.assertRaisesRegex(policy.PolicyError, "missing passing"):
             push_policy.admit(self.code, "HEAD", "feature", "origin")
+        cap = ["cap", "--from", "claude", "--report", str(self.code / "docs/_plans/_runs/reply"), "--followup", "AB-9"]
+        self.assertEqual(peer.main(cap, self.code, LIB.parent), peer.CAPPED)  # the gate still has runs left
+        with patch.object(peer.task_run.Harness, "run", return_value=("## Status: DONE\n## Verdict: FAIL", None)):
+            for _ in range(policy.GATES["push"]):
+                self.assertEqual(peer.main(cmd + ["--rerun"], self.code, LIB.parent), 0)
+        with self.assertRaisesRegex(policy.PolicyError, "missing passing"):
+            push_policy.admit(self.code, "HEAD", "feature", "origin")
+        self.assertEqual(peer.main(cap, self.code, LIB.parent), 0)  # FAIL-AT-CAP: runs spent, follow-ups named
+        push_policy.admit(self.code, "HEAD", "feature", "origin")
         self.git(self.code, "checkout", "main")
         self.install(self.code, {"push": {"perspectives": ["blind"]}})
         with self.assertRaisesRegex(policy.PolicyError, "final/closeout"):
@@ -232,7 +241,8 @@ class ReviewPolicy(unittest.TestCase):
 
     def test_atomic_push_cap_detached_and_crashed_dispatch(self):
         args = argparse.Namespace(target=None, new_gate=None)
-        with peer.push_reservation(self.code, args):
+        with peer.push_reservation(self.code, args) as saved:
+            self.assertEqual(saved(None), 2)
             with self.assertRaisesRegex(peer.GateError, "in progress"):
                 with peer.push_reservation(self.code, args):
                     self.fail("overlapping owner")
@@ -247,7 +257,10 @@ class ReviewPolicy(unittest.TestCase):
                 self.fail()
         args.target = "main"
         with peer.push_reservation(self.code, args):
-            pass
+            pass  # a dispatch that saves no reply, like the crashed one above, uses no run
+        for left in (1, 0):
+            with peer.push_reservation(self.code, args) as saved:
+                self.assertEqual(saved(None), left)
         with self.assertRaisesRegex(peer.GateError, "already had 3"):
             with peer.push_reservation(self.code, args):
                 self.fail()
