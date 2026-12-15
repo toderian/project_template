@@ -102,6 +102,14 @@ class Cli(unittest.TestCase):
         self.assertEqual(at("resolve", "reviewer", "--variant", "cross").stdout, "codex gpt-6.2-sol medium\n")
         p = at("resolve", "nope"); self.assertEqual(p.returncode, 2); self.assertIn("unknown role 'nope'", p.stderr)
 
+    def test_fallback_is_the_providers_next_different_model_stronger_first(self):
+        at = lambda *a: subprocess.run([str(CORE / "bin/at"), "models", "resolve", *a, "--fallback"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(at("implementer").stdout, "claude opus medium\n")      # sonnet -> the next stronger model
+        self.assertEqual(at("final-reviewer").stdout, "claude sonnet high\n")   # opus: never frontier, so the next cheaper
+        self.assertEqual(at("status").stdout, "claude sonnet low\n")
+        self.assertEqual(at("implementer", "--tier", "frontier").stdout, "claude opus medium\n")
+        p = at("background"); self.assertEqual(p.returncode, 1); self.assertIn("lists no model other than glm-5.3", p.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

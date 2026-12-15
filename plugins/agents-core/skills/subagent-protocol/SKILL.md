@@ -259,12 +259,17 @@ set on the dispatch outranks the role card's default, which is the policy's Clau
 | Exploration, search, a status read | `status` |
 | Implementation | `implementer` (`--variant budget` for a mechanical slice with exact examples, `--variant risky` for a risky one) |
 | Review of one phase, scoped re-review | `reviewer` |
-| Fix round 3 after two failed rounds | `escalation` |
+| A third fix round, where a review policy allows one | `escalation` |
 | Final review | `final-reviewer` |
 | Security review, plan critique | `security-auditor`, `plan-critic` |
 
 Name the model on every dispatch: `inherit` hands a subagent whatever the parent runs, which may be a
 top-tier model reserved for the orchestrating session.
+
+A dispatch that a usage or rate limit stops (it returns the limit message, often with no tool call made) is
+re-dispatched once on `at models resolve <role> --fallback`: the same provider's next model, stronger first. A limit
+is per model, so the same model fails again until it resets. Log the switch in the run state; exit 1 means the
+provider has no other model, and the work waits for the reset or goes to the owner.
 
 The `frontier` tier sits above `top` and no role resolves to it. Use it only when the owner asks for it, in the
 conversation or in the task file ("use frontier", "use the strongest model", a model name of that tier):

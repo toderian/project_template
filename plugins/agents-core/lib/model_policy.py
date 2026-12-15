@@ -120,6 +120,22 @@ def resolve(role: str, provider: str | None = None, variant: str | None = None, 
     return {"role": role, "provider": chosen, "model": model, "effort": entry.get("effort"), "tier": used}
 
 
+def fallback(got: dict, policy: dict) -> dict | None:
+    """The same role on the provider's next different model, for a dispatch its model's usage limit stopped: the
+    nearest stronger tier first (never ON_REQUEST), then the nearest cheaper one. None when the provider lists no
+    other model. Limits are per model, so the next model has its own; the provider stays, because a role's review
+    independence and `only` rule were decided for that provider."""
+    ids = (policy.get("tiers") or {}).get(got["provider"]) or {}
+    if got["tier"] not in TIER_ORDER:
+        return None
+    i = TIER_ORDER.index(got["tier"])
+    for name in tuple(t for t in TIER_ORDER[:i][::-1] if t != ON_REQUEST) + TIER_ORDER[i + 1:]:
+        model = ids.get(name)
+        if isinstance(model, str) and model and model != got["model"]:
+            return {**got, "model": model, "tier": name, "fallback_of": got["model"]}
+    return None
+
+
 def codex_cyber(repo: Path | None = None, policy: dict | None = None) -> str | None:
     """The `--cyber-access-program` every Codex dispatch passes, or None (the server default).
 
@@ -226,7 +242,7 @@ def show(policy: dict) -> list[str]:
 
 
 def main(argv: list[str], repo: Path) -> int:
-    """`at models show [--json]` | `at models resolve <role> [--provider P] [--variant V] [--tier T] [--json]`."""
+    """`at models show [--json]` | `at models resolve <role> [--provider P] [--variant V] [--tier T] [--fallback] [--json]`."""
     import argparse
     p = argparse.ArgumentParser(prog="at models")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -237,6 +253,7 @@ def main(argv: list[str], repo: Path) -> int:
     r.add_argument("--provider", help="run the role on this CLI (claude, codex, glm)")
     r.add_argument("--variant", help="a role variant, e.g. budget, risky, cross")
     r.add_argument("--tier", choices=TIER_ORDER, help="run the role on this tier for one dispatch; `frontier` only when the owner asked for it")
+    r.add_argument("--fallback", action="store_true", help="the next model for a dispatch that a usage limit stopped (exit 1: the provider has no other model)")
     r.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     try:
@@ -245,6 +262,12 @@ def main(argv: list[str], repo: Path) -> int:
             print(json.dumps(policy, indent=2) if args.json else "\n".join(show(policy)))
             return 0
         got = resolve(args.role, args.provider, args.variant, policy=policy, tier=args.tier)
+        if args.fallback:
+            first, got = got, fallback(got, policy)
+            if got is None:
+                print(f"at models: {first['provider']} lists no model other than {first['model'] or 'its default'} for {args.role}; "
+                      "wait for the limit to reset or ask the owner", file=sys.stderr)
+                return 1
     except PolicyError as exc:
         print(f"at models: {exc}", file=sys.stderr)
         return 2
