@@ -413,6 +413,12 @@ class GrantLevels(unittest.TestCase):
         self.assertIsNone(sup_ask.escalation_refused(P, "TASK-1", "deploy: to production"))
         self.assertIsNone(sup_ask.escalation_refused(P, "TASK-1", "data-loss: rm -rf data/"))
         self.assertIn("decide it yourself", sup_ask.escalation_refused(P, "TASK-1", "extend the review rounds?"))
+        # an act the tools refuse to every agent reaches the owner at any level, though no Owner only line names it
+        for act in ("review cap: gate 5 spent at b2cc8819", "new gate: owner reason needed", "provider login: codex",
+                    "peer disable: edge push", "token budget: 1.6M of 1.5M"):
+            self.assertIsNone(sup_ask.escalation_refused(P, "TASK-1", act), act)
+            self.assertTrue(grants.owner_only_match(act, sup_ask.DATA_LOSS_ONLY), act)
+        self.assertFalse(grants.owner_only_match("review caps are too low", sup_ask.DATA_LOSS_ONLY))
 
     def test_decide_for_phrase(self):
         self.assertEqual(grants.from_prompt("Decide for TASK-1", self.hub), ["Recorded for TASK-1: level decide"])

@@ -509,14 +509,20 @@ def _norm(text: str) -> str:
 
 
 GENERIC_DATA_LOSS = "anything that loses data"
+# Owner acts the tools refuse to every agent, the supervisor included: a spent review gate (`at peer cap` is the
+# agent's only way past it), a new gate (`--new-gate` takes the owner's reason), a provider login, `at peer disable`,
+# and a task past its token budget. No task's `Owner only:` line names them, yet nobody else can clear them, so every
+# line carries them: a run at any autonomy level stops and escalates on them instead of parking without a word.
+TOOL_OWNER_ITEMS = ("review cap", "new gate", "provider login", "peer disable", "token budget")
 
 
 def owner_only_match(reason: str, owner_only_line: str) -> bool:
-    """True when `reason` is a whole comma- or semicolon-separated item of the `Owner only:` line (alone, or followed by
-    `:` and details), compared after normalising case and spaces; never a substring. The generic item "anything that
-    loses data or evidence" matches only a reason `data-loss: <path or command>`."""
+    """True when `reason` is a whole comma- or semicolon-separated item of the `Owner only:` line or of
+    TOOL_OWNER_ITEMS (alone, or followed by `:` and details), compared after normalising case and spaces; never a
+    substring. The generic item "anything that loses data or evidence" matches only a reason `data-loss: <path or
+    command>`."""
     line = re.sub(r"^\W*owner only\W*:", "", owner_only_line.strip(), flags=re.I)
-    items = [_norm(x) for x in re.split(r"[,;]", line) if _norm(x)]
+    items = [_norm(x) for x in re.split(r"[,;]", line) if _norm(x)] + list(TOOL_OWNER_ITEMS)
     r = _norm(reason)
     for item in items:
         if item.startswith(GENERIC_DATA_LOSS):

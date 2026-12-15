@@ -1853,13 +1853,17 @@ rm -f "${STR_REPO}/docs/tasks_manager/_runs/STR-007/state.md"
 check "typed: supervised, a failing level lookup (no profile state) fails open (stops as today)" "exit=0" \
   "$(typed_hook sess-lvl 'Run: BLOCKED owner: x' "" AGENTS_SUPERVISOR=p5 AGENTS_SUP_DIR="${WORKDIR}/sup-none" AGENTS_SUP_TASK=STR-007 | tail -1)"
 check "typed: supervised at decide, an item not on the line is sent back" "exit=2" "$(sup_typed 'Run: BLOCKED owner-only: deploy' | tail -1)"
+check "typed: supervised at decide, a tool owner act (review cap) is let through" "exit=0" \
+  "$(sup_typed 'Run: BLOCKED owner-only: review cap: gate 5 spent at b2cc8819' | tail -1)"
 check "typed: supervised at decide, a merge gets the at pr stack and the at sup ask hints" "exit=2 1 1" \
   "$(sup_typed 'Run: BLOCKED merge: https://github.com/a/code/pull/7' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'at pr stack <url>' <<< "$o") $(grep -c 'at sup ask' <<< "$o")"; })"
 set_level full
 check "typed: supervised at full, an Owner only: item is sent back (the tick decides it)" "exit=2 1" \
-  "$(sup_typed 'Run: BLOCKED owner-only: release' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'only a data-loss item stops the run' <<< "$o")"; })"
+  "$(sup_typed 'Run: BLOCKED owner-only: release' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'only a data-loss item or a tool owner act stops the run' <<< "$o")"; })"
 check "typed: supervised at full, a data-loss item is let through" "exit=0" \
   "$(sup_typed 'Run: BLOCKED owner-only: data-loss: drops the prod volume' | tail -1)"
+check "typed: supervised at full, a tool owner act (new gate) is let through" "exit=0" \
+  "$(sup_typed 'Run: BLOCKED owner-only: new gate: fix after the cap needs a reason' | tail -1)"
 set_level strict
 check "typed: supervised at strict, BLOCKED owner: x stops as today" "exit=0" "$(sup_typed 'Run: BLOCKED owner: x' | tail -1)"
 # a child task with no section inherits its Parent's Owner only: line (as sup.unattended does for the tick)

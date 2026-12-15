@@ -14,7 +14,8 @@
 # matches against a task's `Owner only:` line (a child task without the section inherits its Parent's, up to 3 levels);
 # anything else is sent back (counted). A supervised worker (AGENTS_SUPERVISOR set) is strict only when `sup_ask.py
 # level` reads its task's autonomy level as decide (its `Owner only:` line, or a `data-loss:` item) or full (a
-# `data-loss:` item only: the tick decides the rest, D5); the send-back says to ask the supervisor with `at sup ask`.
+# `data-loss:` item only: the tick decides the rest, D5); at every level the tool owner acts of grants.TOOL_OWNER_ITEMS
+# (review cap, new gate, provider login, peer disable, token budget) stop it too; the send-back says to ask the supervisor with `at sup ask`.
 # At level decide or full (a grant record's level, or the supervised level) an owner-only BLOCKED is sent back while a
 # guarded state file holds an open `Note: parked ... decide:` park (decide_parks): the run decides those first.
 # A direct Claude coordinator's WAITING is accepted when any word on it is a live task or timer id, or when exactly one
@@ -567,7 +568,7 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
   if [ -n "${SUP_LEVEL}" ] && [ -n "${SEND_BACK}" ]; then
     echo "For what you cannot decide, ask the supervisor with \`at sup ask\`, it decides at level ${SUP_LEVEL};"
     echo "end the turn on the \`WAITING supervisor:\` line it prints."
-    [ "${SUP_LEVEL}" = full ] && echo "At level full the supervisor decides the \`Owner only:\` items too: only a data-loss item stops the run."
+    [ "${SUP_LEVEL}" = full ] && echo "At level full the supervisor decides the \`Owner only:\` items too: only a data-loss item or a tool owner act stops the run."
   fi
   echo "Continue at the first open row, following agents-core:execute-plan (load the skill again if"
   echo "its text is no longer in your context, and resume from state.md, not from memory)."
@@ -587,8 +588,10 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
   fi
   if [ "${SUP_LEVEL}" = full ]; then
     echo "  Run: BLOCKED owner-only: data-loss: <path or command>   (only when no open row can proceed without it)"
+    echo "  Run: BLOCKED owner-only: <review cap|new gate|provider login|peer disable|token budget>: <details>   (a tool refused it to every agent)"
   elif [ -n "${STRICT}" ]; then
     echo "  Run: BLOCKED owner-only: <one whole item of the task's Owner only: line>   (only when no open row can proceed without it)"
+    echo "  Run: BLOCKED owner-only: <review cap|new gate|provider login|peer disable|token budget>: <details>   (a tool refused it to every agent)"
   else
     echo "  Run: BLOCKED <what only the owner can decide>   (only when no open row can proceed without it)"
   fi

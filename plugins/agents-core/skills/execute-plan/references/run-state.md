@@ -157,7 +157,9 @@ when an armed task (or the plan named by a `state.md` target's `task_file:`) has
 `BLOCKED` through only as `Run: BLOCKED owner-only: <item>`, where `at grant check owner-only` finds
 the item whole in that section's `Owner only:` line (the `agents-core:unattended-run` default line
 when the task names none; the generic "anything that loses data or
-evidence" takes `owner-only: data-loss: <path or command>`). Anything else is sent back with "decide
+evidence" takes `owner-only: data-loss: <path or command>`). Every line also carries the tool owner acts
+`review cap`, `new gate`, `provider login`, `peer disable` and `token budget`: the tools refuse them to
+every agent, so `owner-only: review cap: <gate and tip>` stops any run. Anything else is sent back with "decide
 it inside `Authorised`/`Defaults`, add a `Decision:` line, continue"; the five-send-back cap still
 lets a real stop the line misses through. `Run: BLOCKED owner: <text>` stays valid for a run with
 no section and no grant. A supervised worker gets no strict check here. An unreadable task file, or an
