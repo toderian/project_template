@@ -222,8 +222,12 @@ python3 -c 'import json,pathlib
 p = pathlib.Path(".claude/settings.json")
 d = json.loads(p.read_text())
 d["permissions"]["deny"] += ["Write(./.creds/**)", "Read(./.creds/**)"]
+d["permissions"]["ask"] += ["Bash(git *agents.allowProtectedPush*)", "Bash(my own rule*)"]
 p.write_text(json.dumps(d, indent=2) + "\n")'
+assert_eq "$( (at doctor 2>&1 || true) | grep -c 'carries 3 permission rule(s) the seed dropped')" "1" "at doctor names retired rules a repo still carries"
 at init --all >/dev/null 2>&1
+assert_eq "$(python3 -c 'import json;d=json.load(open(".claude/settings.json"))["permissions"]["ask"];print("Bash(git *agents.allowProtectedPush*)" in d, "Bash(my own rule*)" in d, "Bash(gh pr merge*)" in d)')" \
+  "False True True" "at init drops the retired ask rule and keeps the repo's own and the seed's"
 RETIRED_GONE="$(python3 -c 'import json;d=json.load(open(".claude/settings.json"))["permissions"]["deny"];print("Write(./.creds/**)" in d, "Read(./.creds/**)" in d, "Edit(./.creds/**)" in d)')"
 assert_eq "$RETIRED_GONE" "False False True" "at init drops the retired Write and Read .creds deny rules and keeps Edit"
 

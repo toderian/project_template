@@ -363,6 +363,21 @@ RETIRED_DENY_RULES = frozenset({
     # stay denied, and the hooks still refuse to stage or commit anything under `.creds/`.
     "Read(./.creds/**)",
 })
+# Rules of the other lists the seed carried once and dropped. Adoption only adds, so without this a repo keeps them.
+RETIRED_RULES = {
+    "deny": RETIRED_DENY_RULES,
+    # Seeded 2026-11-10 to 2026-12-03. The push hook and the owner's git rules decide a protected push now; the
+    # leftover ask rule made the owner confirm a push they had just asked for.
+    "ask": frozenset({"Bash(git *agents.allowProtectedPush*)"}),
+}
+
+
+def retired_permission_rules(settings: dict) -> list[str]:
+    """Retired seed rules the repo's settings still carry, as `kind: rule`."""
+    have = settings.get("permissions")
+    have = have if isinstance(have, dict) else {}
+    return [f"{kind}: {rule}" for kind, rules in RETIRED_RULES.items()
+            for rule in (have.get(kind) if isinstance(have.get(kind), list) else []) if rule in rules]
 
 
 # `permissions` lists `at init` unions the seed's rules into, and `at doctor` checks.
@@ -398,7 +413,7 @@ def merge_settings_json(dst_path: Path, seed_json: dict) -> str:
 
     Managed: `extraKnownMarketplaces` and `enabledPlugins` (missing keys added),
     `permissions.allow`, `.deny` and `.ask` (union, existing order kept; retired
-    deny rules dropped),
+    rules dropped),
     `statusLine` and `autoCompactWindow` (each set only if the repo has none — never replaces
     the repo's own value), and each `env` name the same way.
     Returns 'created', 'merged' or 'kept'.
@@ -441,10 +456,9 @@ def merge_settings_json(dst_path: Path, seed_json: dict) -> str:
                 current.append(rule)
 
     existing_permissions = data.get("permissions")
-    if isinstance(existing_permissions, dict) and isinstance(existing_permissions.get("deny"), list):
-        existing_permissions["deny"] = [
-            rule for rule in existing_permissions["deny"] if rule not in RETIRED_DENY_RULES
-        ]
+    for kind, retired in RETIRED_RULES.items():
+        if isinstance(existing_permissions, dict) and isinstance(existing_permissions.get(kind), list):
+            existing_permissions[kind] = [rule for rule in existing_permissions[kind] if rule not in retired]
 
     for key in ("statusLine", "autoCompactWindow"):
         if key in seed_json and key not in data:
@@ -761,6 +775,10 @@ def _repo_doctor_findings(repo: Path) -> list[tuple[str, str]]:
                                          "(run `at init`)"))
             elif seed_settings.get("permissions"):
                 findings.append(("OK", ".claude/settings.json carries the seed permission rules"))
+            retired_rules = retired_permission_rules(settings)
+            if retired_rules:
+                findings.append(("WARN", f".claude/settings.json carries {len(retired_rules)} permission rule(s) the seed "
+                                         f"dropped: {'; '.join(retired_rules)} (run `at init`, which removes them)"))
             missing_env = missing_seed_env(settings, seed_settings)
             if missing_env:
                 findings.append(("WARN", f".claude/settings.json env does not set {', '.join(missing_env)} "

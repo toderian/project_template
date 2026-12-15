@@ -43,6 +43,11 @@ or deny, when a `Needs you:` line names the push: a finished branch that exists 
 done. `at worktrees` lists the repo's worktrees; with the owner's yes, `at worktrees prune --yes` removes
 the clean ones whose branch is merged or whose upstream is gone.
 
+Before a pull request is opened or marked ready, do every line of the `ship checklist` in the Commands part of
+the repo's `AGENTS.md` (a version bump, a merge of the base branch, a demo mode, a dev URL) and say in the pull
+request which lines you did. A repo without that line has no checklist; an owner who repeats such a step in
+chat is naming a line to add there.
+
 For a new task branch, use the requested base, otherwise the repo's configured integration
 branch or, when unspecified, its default branch. In `ask` mode, use any work-mode and base
 decisions already supplied by the user or task.

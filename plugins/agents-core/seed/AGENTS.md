@@ -179,7 +179,8 @@ improvising a workflow.
 ### Commands
 
 <!-- TODO-FILL: the real test / lint / build / run commands and their gotchas, one per line, e.g.
-     - test: `make test` (needs a running database; `make test-unit` for the fast subset) -->
+     - test: `make test` (needs a running database; `make test-unit` for the fast subset)
+     - ship checklist, done before every pull request: version bump, merge the base branch, demo mode, dev URL -->
 
 ### Domain rules and invariants
 
