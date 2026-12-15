@@ -47,6 +47,7 @@ STEPS=(
   "python3 scripts/tests/test_review_trace.py"
   "python3 scripts/tests/test_study_spend.py"
   "python3 scripts/tests/test_token_patterns.py"
+  "python3 scripts/tests/test_session_spend.py"
   "python3 scripts/tests/test_task_provider_profile.py"
   "python3 scripts/tests/test_oc_glm.py"
   "python3 scripts/tests/test_task_run.py TaskRun"

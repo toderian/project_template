@@ -103,7 +103,7 @@ if printf '%s\n' "${MESSAGE}" | grep -qE "${STATUS_RE}"; then
   REPORT=$(printf '%s\n' "${MESSAGE}" | awk -v re="${STATUS_RE}" '
     $0 ~ re { s = 1; next }
     s && match($0, /^[[:space:]]*(#+[[:space:]]*)?Report:[[:space:]]*/) {
-      p = substr($0, RLENGTH + 1); sub(/[[:space:]]+$/, "", p); gsub(/^`|`$/, "", p); print p; exit }')
+      p = substr($0, RLENGTH + 1); sub(/[[:space:]]+\(.*$/, "", p); sub(/[[:space:]]+$/, "", p); gsub(/^`|`$/, "", p); print p; exit }')
   SAVED=""
   case "/${REPORT}/" in
     */../*|*/state.md/) ;;

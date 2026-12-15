@@ -2,7 +2,7 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
-## 1.30.0 — 2026-12-15
+## 1.31.0 — 2026-12-15
 
 - **Shared resources.** A repo lists the things only one session may use at a time (a lab container, a scan
   target, a shared checkout) in `.agents/resources.json`; the host list is
@@ -35,6 +35,21 @@ Notable changes to agents-template. All four plugins share the version of the re
   under `at lease run`, or its automatic lease frees under it. A coordinator and its subagents are one holder.
   A supervised session skips the hook and keeps `at sup need`. The resource hook, the queue and the takeover
   ran in tests only, not yet in a live multi-session lab; the colloquium has not run on a real planning question.
+## 1.30.0 — 2026-12-06
+
+- **Standalone plans close cleanly.** The execute-plan closeout now commits the run's replies and late reports and
+  leaves a clean tree. A coordinator whose standalone plan has a current plan receipt can use Bash and Write
+  without waiting for a Stop; a missing, invalid or stale receipt keeps the tool gate closed.
+- **No dead Agent hook in Codex.** The generated Codex hooks no longer carry the `Agent` matcher, which Codex does
+  not fire.
+- **A rule command that runs.** The git guard `BLOCKED:` and `PARKED:` messages both print the full rule command
+  with the hook's own plugin path, quoted.
+- **Peer state in `at run-guard arm`.** Arming a run guard now prints whether the peer is enabled and whether `at`
+  is on PATH.
+- **Reply save with a note.** A subagent report path followed by a parenthesised note is still saved.
+- **Codex pin.** Releases and CI check Codex CLI 0.174.0; CI still tests the supported minimum, 0.147.0.
+- **Known limits.** A plugin path containing `'` or ` (` still breaks the quoted command or the note strip. The
+  plan receipt is an unkeyed hash. Open items: `final/followups.md` of the run.
 
 ## 1.29.0 — 2026-12-06
 

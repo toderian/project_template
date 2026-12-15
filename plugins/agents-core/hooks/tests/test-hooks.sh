@@ -293,11 +293,12 @@ ok() { grep -q "exit=$2\$" <<< "$1" && { [ -z "${3:-}" ] || grep -q "$3" <<< "$1
 t() { if ok "$2" "$3" "${4:-}"; then echo "PASS: $1"; PASS_COUNT=$((PASS_COUNT + 1)); else echo "FAIL: $1: $2"; FAIL_COUNT=$((FAIL_COUNT + 1)); fi; }
 rm -f "${RSTORE}/git-rules.json"
 t "rules: default parks a push to main (exit 2, PARKED)" "$(hk 'git push origin main' s0)" 2 'PARKED: '
-t "rules: PARKED prints a rule command with the hook's own plugin path" "$(hk 'git push origin main' s0)" 2 "python3 ${GIT_HOOK%/hooks/*}/lib/at.py grant rule \\. push main allow"
+t "rules: PARKED prints a rule command with the hook's own plugin path" "$(hk 'git push origin main' s0)" 2 "python3 '${GIT_HOOK%/hooks/*}/lib/at.py' grant rule \\. push main allow"
 t "rules: default lets a feature branch through" "$(hk 'git push origin feat/x' s0)" 0
 put_rules '{"github.com/acme/code":{"push":{"develop":"allow","main":"deny"}}}'
 t "rules: allow passes develop with no phrase" "$(hk 'git push origin develop' s0)" 0
 t "rules: deny blocks main and names the rule" "$(hk 'git push origin main' s0)" 2 'BLOCKED: .*github.com/acme/code push main'
+t "rules: deny prints the full rule command" "$(hk 'git push origin main' s0)" 2 "python3 '${GIT_HOOK%/hooks/*}/lib/at.py' grant rule \\. push main allow"
 t "rules: a PARKED/BLOCKED answer is never a harness ask" "$(hk 'git push origin master' s0)" 2 'PARKED: '
 assert_eq "$(hk 'git push origin master' s0 | grep -c 'permissionDecision\|"ask"')" "0" "rules: ask never reaches the harness as a decision (Codex fails open on it)"
 t "rules: a ref path in the destination reads deny" "$(hk 'git push origin HEAD:heads/main' s0)" 2 'BLOCKED'
@@ -1135,6 +1136,10 @@ check "report: a corrected reply on the second stop passes" "exit=0" \
 check "report: a corrected reply on the second stop is written" "yes" \
   "$([ -f "${RPT_DIR}/fixed.md" ] && echo yes || echo no)"
 rm -f "${RPT_DIR}/fixed.md"
+# a parenthesised note after the path (seen: "(I can't write files, so this reply is the report.)") must not skip the save
+report_hook $'## Status: DONE\nReport: docs/_plans/_runs/x/phase-1/noted.md (not written; this reply is the record)' >/dev/null
+check "report: a note in parentheses after the path still saves" "noted.md" "$(ls "${RPT_DIR}")"
+rm -f "${RPT_DIR}/noted.md"
 
 # Short reply: with an agent id, a saved long reply is sent back once for a short form; the marker is per agent.
 SR_GUARD="${WORKDIR}/sr-guard"
@@ -1461,7 +1466,9 @@ updated: 2026-12-01
 EOF
 "${CL_AT}" run-guard plan-receipt "${CL_STATE}" >> "${CL_STATE}"
 cl_guard arm --coordinator "${CL_STATE}"
+run_case "coordinator: a current plan receipt opens the tools before the Stop" "${CL_HOOK}" "$(cl_tool Bash)" 0
 printf 'Change the approved plan.\n' >> "${WORKDIR}/source-plan.md"
+run_case "coordinator: a stale plan receipt keeps the tools fenced" "${CL_HOOK}" "$(cl_tool Bash)" 2
 run_case "coordinator: receipt for a different version of the plan is stale" "${GUARD_HOOK}" "$(cl_stop 'Done.' '[]')" 2
 "${CL_AT}" run-guard plan-receipt "${CL_STATE}" >> "${CL_STATE}"
 printf 'Note: changed evidence\n' >> "${CL_STATE}"
