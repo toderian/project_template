@@ -456,7 +456,7 @@ def render(result: dict) -> list[str]:
 # ---------- the git pre-push hook ----------
 
 HOOK_MARK = "# agents-template pre-push check"
-HOOK = f"""#!/bin/sh
+HOOK = rf"""#!/bin/sh
 {HOOK_MARK} (written by `at check --install-hook`; `at check --uninstall-hook` removes it)
 # Refuses a push of a commit that carries {CONFIG} and has no stamp of a passing `at check`.
 case "$(git config --get agents.checkRequired 2>/dev/null | tr '[:upper:]' '[:lower:]')" in false|0|no|off) exit 0 ;; esac

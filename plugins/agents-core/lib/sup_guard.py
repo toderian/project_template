@@ -83,7 +83,7 @@ RESERVED = {"main", "programs", "tools"}
 # require_chat for the same list except `pack`, which starts nothing and is refused there only for a worker; a supervisor
 # session still needs the token for it, so a tick never writes a pack. Of these only the first group is in DEFAULT_MAIN:
 # init and watch start|stop are the owner's shell.
-CHAT_COMMANDS = ("instruct", "pack", "start-pack", "pause-pack", "close-pack", "order", "cap", "watch start",
+CHAT_COMMANDS = ("instruct", "drop-instruction", "pack", "start-pack", "pause-pack", "close-pack", "order", "cap", "watch start",
                  "watch stop", "init", "accept-tip", "delegate", "stop-topic")
 CHAT_PREFIXES = [f"at sup {c}".split() for c in CHAT_COMMANDS]
 INTERPRETERS = re.compile(
@@ -137,6 +137,7 @@ DEFAULT_MAIN = [
     # chat only: a tick has no token. `init`, `tick`, `chat`, `watch start|stop|once` and the worker-side
     # ask|need|release|inbox are in no table: the supervisor never runs them.
     _r("at sup instruct", PROFILE, ["any+"], chat=True),
+    _r("at sup drop-instruction", PROFILE, ["int"], chat=True),
     _r("at sup answer", {**PROFILE, "--owner": None}, ["q-id", "any+"], chat=True),
     _r("at sup pack", {**PROFILE, "--parallel": None, "--serial": None, "--branch": "slug=branch"}, ["name", "task-id+"], chat=True),
     _r("at sup start-pack", PROFILE, ["name"], chat=True),

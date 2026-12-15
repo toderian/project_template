@@ -1,4 +1,4 @@
-"""`at sup ask|need|release|inbox|answer|grant|deny|queue|instruct|instructions|level`: questions, leases and answers.
+"""`at sup ask|need|release|inbox|answer|grant|deny|queue|instruct|instructions|drop-instruction|level`: questions, leases and answers.
 
 Worker side (task from --task or AGENTS_SUP_TASK, session from CLAUDE_CODE_SESSION_ID): `ask` queues a question
 for the owner and `need` takes a lease or asks for it. Both set the worker row to `waiting` and print the last
@@ -615,7 +615,23 @@ def _instruct(profile: str, _task, a) -> int:
 
 
 def _instructions(profile: str, _task, a) -> int:
-    print(st.instructions(profile), end="")
+    n = 0
+    for line in st.instructions(profile).splitlines():
+        if line.startswith("- "):
+            n += 1
+            print(f"{n}. {line[2:]}")
+        elif line.strip():
+            print(line)
+    return 0
+
+
+def _drop_instruction(profile: str, _task, a) -> int:
+    """Remove one standing instruction by its number in `at sup instructions`; the owner's chat only."""
+    gone = st.drop_instruction(profile, a.n)
+    if gone is None:
+        return _err(f"no instruction {a.n}: `at sup instructions` numbers them")
+    st.touch(profile, f"drop-instruction {a.n}")
+    print(f"removed: {gone[2:] if gone.startswith('- ') else gone}")
     return 0
 
 
@@ -694,6 +710,7 @@ def register(sup_sub) -> None:
     p.add_argument("--q", type=qid, help="the worker question to mark for the owner (no new entry)")
     add("instruct", _instruct, chat=True).add_argument("text", type=_text)
     add("instructions", _instructions)
+    add("drop-instruction", _drop_instruction, chat=True).add_argument("n", type=int, metavar="N")
     p = sup_sub.add_parser("level", help=_level.__doc__)
     p.add_argument("--profile")
     p.add_argument("--task", type=task_id, help="task ID (default: AGENTS_SUP_TASK)")

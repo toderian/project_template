@@ -98,7 +98,8 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
 
 - In chat: "status" (the digest, the queue first), answers to the queue (`at sup answer <Q-id> '<text>' --owner`;
   on a question the supervisor already answered, the owner's text replaces that answer and reaches the worker),
-  standing instructions (recorded at once with `at sup instruct`), `pack`, `start-pack`, `pause-pack`,
+  standing instructions (recorded at once with `at sup instruct`; `at sup instructions` numbers them and
+  `at sup drop-instruction <N>` removes one), `pack`, `start-pack`, `pause-pack`,
   `close-pack`, `order`, `cap`. Only the chat session (its token) runs these from a supervisor. Outside a supervisor,
   any session but a worker may also run `pack`: it writes the pack record and starts nothing.
 - In chat, anything the supervisor cannot do itself (git, a shell, reading code, cleaning a checkout, stopping a

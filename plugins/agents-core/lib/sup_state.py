@@ -566,6 +566,18 @@ def instruct(profile: str, text: str) -> None:
         fh.write(f"- {time.strftime('%Y-%m-%d')}: {line}\n")
 
 
+def drop_instruction(profile: str, n: int) -> str | None:
+    """Remove the n-th bullet (1-based, as `at sup instructions` numbers them) and return it; None when there is none."""
+    path = profile_dir(profile) / "instructions.md"
+    lines = instructions(profile).splitlines(keepends=True)
+    bullets = [i for i, ln in enumerate(lines) if ln.startswith("- ")]
+    if not 1 <= n <= len(bullets):
+        return None
+    gone = lines.pop(bullets[n - 1])
+    _atomic_text(path, "".join(lines))
+    return gone.strip()
+
+
 def touch(profile: str, what: str) -> None:
     """One owner action. Callers: commands the owner runs or that the chat runs on the owner's word."""
     with open(profile_dir(profile) / "touch.log", "a", encoding="utf-8") as fh:

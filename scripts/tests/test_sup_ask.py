@@ -213,6 +213,15 @@ class Ask(unittest.TestCase):
         self.assertEqual(self.at("instruct", "from the shell")[0], 0)  # a plain shell: the owner
         # no session id but a supervised environment: a worker that removed it, not the owner
         self.assertEqual(self.at("instruct", "forged", env={"AGENTS_SUPERVISOR": P})[0], 3)
+        listed = self.at("instructions")[1].splitlines()
+        self.assertTrue(listed[0].startswith("1. ") and "take full responsibility" in listed[0], listed)
+        self.assertEqual(self.at("drop-instruction", "1", env={"AGENTS_SUPERVISOR": P})[0], 3)  # not the owner
+        os.environ.pop("AGENTS_SUPERVISOR", None)
+        code, out, _ = self.at("drop-instruction", "1")  # a plain shell: the owner
+        self.assertEqual(code, 0, out); self.assertIn("removed:", out); self.assertIn("take full responsibility", out)
+        self.assertNotIn("take full responsibility", st.instructions(P))
+        self.assertIn("from the shell", st.instructions(P))
+        self.assertEqual(self.at("drop-instruction", "9")[0], 3)
 
     def test_inbox_lists_unread_with_the_question_and_ack_marks_read(self):
         self.at("ask", "Which db?"); self.at("answer", "Q1", "pg")
