@@ -260,10 +260,10 @@ set on the dispatch outranks the role card's default, which is the policy's Clau
 Name the model on every dispatch: `inherit` hands a subagent whatever the parent runs, which may be a
 top-tier model reserved for the orchestrating session.
 
-The `elite` tier sits above `top` and no role resolves to it. Use it only when the owner asks for it, in the
-conversation or in the task file ("use elite", "use the strongest model", a model name of that tier):
-`at models resolve <role> --tier elite`, for the dispatches the owner named. A hard problem alone is not a
-request: raise the effort, then use `escalation`, and say in the report when you think `elite` would help.
+The `frontier` tier sits above `top` and no role resolves to it. Use it only when the owner asks for it, in the
+conversation or in the task file ("use frontier", "use the strongest model", a model name of that tier):
+`at models resolve <role> --tier frontier`, for the dispatches the owner named. A hard problem alone is not a
+request: raise the effort, then use `escalation`, and say in the report when you think `frontier` would help.
 
 When the plan is specific enough (exact file paths, code snippets, acceptance criteria), cheaper models
 and lower effort execute reliably. Raise effort before raising the model class when a dispatch came

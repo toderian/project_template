@@ -25,16 +25,16 @@ class Resolve(unittest.TestCase):
             mp.resolve("reviewer", None, "x")
         self.assertIsNone(mp.codex_cyber())
 
-    def test_elite_tier_runs_only_when_named(self):
+    def test_frontier_tier_runs_only_when_named(self):
         model = lambda *a, **k: mp.resolve(*a, **k)["model"]
         policy = mp.load()
-        self.assertEqual({r for r in policy["roles"] if mp.resolve(r, policy=policy)["tier"] == "elite"}, set())  # no role names it
-        self.assertEqual(model("planner", tier="elite"), "fable")
-        self.assertEqual(model("implementer", tier="elite"), "fable")
-        self.assertEqual(mp.resolve("planner", "codex", tier="elite")["tier"], "top")  # no codex elite: the next tier down
-        only_elite = {"tiers": {"claude": {"elite": "fable"}}, "roles": {"x": {"provider": "claude", "tier": "strong"}}}
-        self.assertEqual(model("x", policy=only_elite), "opus")  # the upward search stops below elite: the claude fallback
-        self.assertIn("elite tier (only when the owner asks", "\n".join(mp.show(policy)))
+        self.assertEqual({r for r in policy["roles"] if mp.resolve(r, policy=policy)["tier"] == "frontier"}, set())  # no role names it
+        self.assertEqual(model("planner", tier="frontier"), "fable")
+        self.assertEqual(model("implementer", tier="frontier"), "fable")
+        self.assertEqual(mp.resolve("planner", "codex", tier="frontier")["tier"], "top")  # no codex frontier: the next tier down
+        only_frontier = {"tiers": {"claude": {"frontier": "fable"}}, "roles": {"x": {"provider": "claude", "tier": "strong"}}}
+        self.assertEqual(model("x", policy=only_frontier), "opus")  # the upward search stops below frontier: the claude fallback
+        self.assertIn("frontier tier (only when the owner asks", "\n".join(mp.show(policy)))
         with self.assertRaisesRegex(mp.PolicyError, "unknown tier"):
             mp.resolve("planner", tier="best")
 

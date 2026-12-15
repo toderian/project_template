@@ -16,8 +16,8 @@ from pathlib import Path
 
 PLUGIN_FILE = Path(__file__).resolve().parent.parent / "model-policy.json"
 REPO_FILE = Path(".agents") / "model-policy.json"
-TIER_ORDER = ("elite", "top", "strong", "standard", "cheap")
-ON_REQUEST = "elite"  # above top: no role names it; only `--tier elite`, which the owner asks for, reaches it
+TIER_ORDER = ("frontier", "top", "strong", "standard", "cheap")
+ON_REQUEST = "frontier"  # above top: no role names it; only `--tier frontier`, which the owner asks for, reaches it
 FALLBACK_CLAUDE = "opus"  # never the owner's default, which may be a top-tier or 1M-context model
 EFFORT_ENV = "CLAUDE_CODE_EFFORT_LEVEL"
 
@@ -92,7 +92,7 @@ def resolve(role: str, provider: str | None = None, variant: str | None = None, 
 
     `provider` runs the role on another CLI at the role's tier (a role's `providers.<cli>` entry may
     change tier or effort there); `variant` applies the role's `variants.<name>` (budget, risky, cross)
-    first; `tier` then replaces the role's tier for this one dispatch (the owner's request for `elite`).
+    first; `tier` then replaces the role's tier for this one dispatch (the owner's request for `frontier`).
     A role with `only` refuses other providers. `model` is None when the policy names no model
     for that provider (the CLI's own default); a claude role then gets FALLBACK_CLAUDE."""
     policy = load(repo) if policy is None else policy
@@ -218,10 +218,10 @@ def show(policy: dict) -> list[str]:
     esc = policy.get("escalation")
     if isinstance(esc, dict):
         out.append(f"escalation: after {esc.get('after_rounds')} failed rounds -> {esc.get('to')} tier")
-    elite = {p: ids[ON_REQUEST] for p, ids in sorted((policy.get("tiers") or {}).items()) if isinstance(ids.get(ON_REQUEST), str)}
-    if elite:
+    frontier = {p: ids[ON_REQUEST] for p, ids in sorted((policy.get("tiers") or {}).items()) if isinstance(ids.get(ON_REQUEST), str)}
+    if frontier:
         out.append(f"{ON_REQUEST} tier (only when the owner asks; `at models resolve <role> --tier {ON_REQUEST}`): "
-                   + ", ".join(f"{p} {m}" for p, m in elite.items()))
+                   + ", ".join(f"{p} {m}" for p, m in frontier.items()))
     return out
 
 
@@ -236,7 +236,7 @@ def main(argv: list[str], repo: Path) -> int:
     r.add_argument("role")
     r.add_argument("--provider", help="run the role on this CLI (claude, codex, glm)")
     r.add_argument("--variant", help="a role variant, e.g. budget, risky, cross")
-    r.add_argument("--tier", choices=TIER_ORDER, help="run the role on this tier for one dispatch; `elite` only when the owner asked for it")
+    r.add_argument("--tier", choices=TIER_ORDER, help="run the role on this tier for one dispatch; `frontier` only when the owner asked for it")
     r.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     try:
