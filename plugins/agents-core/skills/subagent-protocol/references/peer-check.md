@@ -103,6 +103,10 @@ the two disagree, the stricter one wins.
   receipt, and prints the lines for the PR description: `peer review: FAIL-AT-CAP after 3 runs; open
   findings parked in <IDs>`, then every `[C]` of the reply. Copy them into the PR, criticals first, so
   the owner reads them before the merge. Never run `at peer disable` to get past a failed review.
+  Name every follow-up id in the task file too: the final and closeout checks and `at sup land` then
+  count the stamp in place of the peer's PASS at that tip (the native reviews still need theirs). A `[C]`
+  inside an acceptance criterion is not a follow-up: stop on `Run: BLOCKED owner-only: review cap: <gate,
+  tip, finding>` so the owner rules on it.
 - **Run state and rulings** may be committed after the stamp. The hook accepts commits that change
   only `docs/tasks_manager/` on top of a stamped commit.
 

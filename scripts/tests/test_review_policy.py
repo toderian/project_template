@@ -120,6 +120,26 @@ class ReviewPolicy(unittest.TestCase):
         self.assertFalse(policy.passed(self.pass_report))
         self.assertEqual(policy.missing(decision, self.run, self.task), ["quality", "provider:codex"])
 
+    def test_fail_at_cap_stamp_credits_the_peer_provider_once_its_followups_are_in_the_task(self):
+        self.install(self.hub, {"final": {"perspectives": ["quality"], "providers": ["codex"]}})
+        self.git(self.code, "config", "agents.peers", "codex")
+        decision = policy.resolve(self.code, self.hub, caller="claude")
+        self.assertEqual(policy.missing(decision, self.run, self.task), ["quality", "provider:codex"])
+        stamp = self.code / ".git/agents/peer-reviewed" / self.git(self.code, "rev-parse", "HEAD")
+        stamp.parent.mkdir(parents=True)
+        stamp.write_text("2026-12-15T19:00:00Z FAIL-AT-CAP follow-ups: X-002, I-7\n")
+        # a follow-up the task file does not name credits nothing
+        self.task.write_text(self.task.read_text() + "Follow-up: X-002 holds peer-g5-r3 C.\n")
+        self.assertEqual(policy.missing(decision, self.run, self.task), ["quality", "provider:codex"])
+        self.task.write_text(self.task.read_text() + "Follow-up: I-7.\n")
+        # the provider is credited, never the perspective: the caller's own review still needs its PASS
+        self.assertEqual(policy.missing(decision, self.run, self.task), ["quality"])
+        # a stamp on another commit credits nothing
+        self.git(self.code, "commit", "-q", "--allow-empty", "-m", "later")
+        self.assertEqual(policy.missing(decision, self.run, self.task), ["quality", "provider:codex"])
+        stamp.write_text("2026-12-15T19:00:00Z\n")  # a plain PASS stamp is not a cap
+        self.assertEqual(policy.cap_credit(decision, self.task.read_text()), set())
+
     def test_strict_native_perspectives_cannot_be_filled_by_one_combined_reviewer(self):
         self.install(self.code, {"final": {"perspectives": ["spec", "quality"], "providers": ["codex"],
                                             "separate_native": True}})

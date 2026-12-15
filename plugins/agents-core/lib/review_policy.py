@@ -288,6 +288,25 @@ def credited(rec, decision):
     return {"peer"} if decision.get("selected_peer") == decision["caller"] else set()
 
 
+def cap_credit(decision, task_text, heads=None):
+    """Providers a FAIL-AT-CAP stamp discharges: `at peer cap` stamped the code tip after the push gate's runs were
+    spent, and every follow-up id it names appears in the task file, which holds the open findings. Only the peer's
+    providers are credited, never a perspective: the caller's own reviews still need their PASS. The stamp lives in
+    the checkout's git common dir, so this credit is local to the machine that ran the gate."""
+    try:
+        code = Path(decision["code"]).resolve()
+        sha = revision(code, (heads or {}).get(str(code), "HEAD"))
+        common = Path(git(code, "rev-parse", "--git-common-dir").decode().strip())
+        note = ((code / common) / "agents" / "peer-reviewed" / sha).read_text(encoding="utf-8")
+    except (PolicyError, OSError, UnicodeError, KeyError, TypeError):
+        return set()
+    m = re.search(r"FAIL-AT-CAP follow-ups: (.+)$", note.strip())
+    ids = [i.strip() for i in m[1].split(",") if i.strip()] if m else []
+    if not ids or not all(re.search(rf"(?<![\w#/.:-]){re.escape(i)}(?![\w#/:-])", task_text) for i in ids):
+        return set()
+    return {name for name in decision["providers"] if name != decision["caller"]}
+
+
 def missing(decision, directory, criterion, *, heads=None):
     perspectives, providers = set(decision["perspectives"]), set(decision["providers"])
     if not perspectives and not providers:
@@ -312,6 +331,11 @@ def missing(decision, directory, criterion, *, heads=None):
             providers -= credited(rec, decision)
         except (ValueError, KeyError, TypeError, OSError):
             continue
+    if providers:
+        try:
+            providers -= cap_credit(decision, Path(criterion).read_text(encoding="utf-8"), heads)
+        except (OSError, UnicodeError):
+            pass
     return [*sorted(perspectives), *(f"provider:{name}" for name in sorted(providers))]
 
 
@@ -390,4 +414,6 @@ def archive_missing(hub, task_text, decision, *, heads=None):
         if not decision["separate_native"] or (rec["provider"] == decision["caller"] and rec.get("dedicated")):
             perspectives.discard(rec["perspective"])
         providers -= credited(rec, decision)
+    if providers:
+        providers -= cap_credit(decision, task_text, heads)
     return [*sorted(perspectives), *(f"provider:{name}" for name in sorted(providers))]
