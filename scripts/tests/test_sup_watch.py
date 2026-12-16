@@ -535,6 +535,23 @@ class Watch(unittest.TestCase):
         q = st.queue(P)[0]; self.assertTrue(q["blocking"] and q["for_owner"])
         self.assertIn("BLOCKING", __import__("sup_digest").digest(P, self.hub))
 
+    def test_a_running_pack_without_a_live_worker_tells_the_owner_once_and_closes_the_entry_when_it_moves(self):
+        self.pack("TASK-1"); self.row(state="done"); st.set_config(P, land="manual")  # nothing starts or lands it
+        self.assertEqual(sw.step(P, None, tick=False), [])  # the idle clock starts
+
+        def age(sec):
+            m = json.loads((st.profile_dir(P) / "watch.json").read_text()); m["pack_idle"]["pk"]["since"] -= sec
+            (st.profile_dir(P) / "watch.json").write_text(json.dumps(m))
+        age(14 * 60); self.assertEqual(sw.step(P, None, tick=False), [])
+        age(60); self.assertEqual(sw.step(P, None, tick=False), ["notified pack stalled pk"])
+        q = st.queue(P)[0]; self.assertTrue(q["blocking"] and q["for_owner"]); self.assertIn("TASK-1 stopped", q["question"])
+        age(3600); self.assertEqual(sw.step(P, None, tick=False), [])  # told once
+        st.set_worker(P, sid(1), state="running")
+        self.assertEqual(sw.step(P, None, tick=False), [f"closed {q['id']}: pack pk moves again"]); self.assertEqual(st.queue(P), [])
+        st.set_config(P, pack_stall_minutes=0); st.set_worker(P, sid(1), state="done")
+        self.assertEqual(sw.step(P, None, tick=False), [])
+        self.assertNotIn("pk", json.loads((st.profile_dir(P) / "watch.json").read_text()).get("pack_idle", {}))  # off: no clock
+
     def test_a_refusal_only_the_owner_can_fix_never_restarts_the_worker(self):
         self.pack("TASK-1"); self.row(state="done"); git(self.hub, "branch", "task/TASK-1")
         (self.fake / "rc-sup-land").write_text("landing checkout /hub has uncommitted changes: x.txt\n")

@@ -745,6 +745,48 @@ def _owner(profile: str, mem: dict, acts: list[str]) -> None:
         say("still waiting on you")
 
 
+PACK_STALL_MINUTES = 15  # config `pack_stall_minutes` (0 = off)
+
+
+def _pack_stall(profile: str, mem: dict, acts: list[str]) -> None:
+    """A running pack that is not all landed and has had no live worker for `pack_stall_minutes` gets one blocking entry
+    for the owner, naming each task's state, and a notice. The entry closes itself once a worker of the pack runs again,
+    and the next stall is told again."""
+    minutes = sup_state.config(profile).get("pack_stall_minutes", PACK_STALL_MINUTES)
+    if not isinstance(minutes, (int, float)) or isinstance(minutes, bool) or minutes <= 0:
+        return
+    import sup_digest
+    idle, hub = mem.setdefault("pack_idle", {}), _hub(profile)
+    live = {w.get("task") for w in sup_state.live_workers(profile)}
+    for pack in sup_state.list_packs(profile):
+        name, rec = pack["name"], idle.get(pack["name"])
+        moving = pack.get("state") != "running" or any(t in live for t in pack.get("tasks", []))
+        if not moving and hub is not None:
+            try:
+                states = sup_digest.task_states(profile, pack, hub)
+            except Exception:
+                continue
+            moving = all(v == "landed" for v in states.values())
+        if moving:
+            if rec and rec.get("q"):
+                with sup_state.locked(profile):
+                    if sup_state.queue_close(profile, rec["q"], f"moot: pack {name} moves again", "sup"):
+                        acts.append(f"closed {rec['q']}: pack {name} moves again")
+            idle.pop(name, None)
+            continue
+        if rec is None:
+            idle[name] = {"since": time.time()}
+            continue
+        if rec.get("q") or time.time() - rec["since"] < minutes * 60:
+            continue
+        text = (f"pack {name} has had no live worker for {int(minutes)}+ minutes and is not landed: "
+                + ", ".join(f"{t} {s}" for t, s in states.items()) + "; see `at sup status`")
+        with sup_state.locked(profile):
+            rec["q"] = sup_state.queue_add(profile, None, text[:200], source="watcher", blocking=True)
+            sup_state.queue_mark(profile, rec["q"], for_owner=True, notice="pack_stalled")
+        notify(profile, f"{profile}: {text}"[:900], acts, f"pack stalled {name}")
+
+
 EXPIRY_NOTICE = 3600.0  # seconds before a chat token expires when the owner is told
 
 
@@ -1001,7 +1043,7 @@ def step(profile: str, hub=None, tick: bool = True) -> list[str]:
     saved = json.dumps(mem, sort_keys=True)
     try:
         for part in (_limits, _liveness, _reap, _leases, _handoffs, _answers, _free, _starts, _landing, _settle, _notices, _stale,
-                     _owner, _chat_expiry, _budget, _context, _ask_busy) + ((_tick,) if tick else ()):
+                     _owner, _pack_stall, _chat_expiry, _budget, _context, _ask_busy) + ((_tick,) if tick else ()):
             try:
                 part(profile, mem, acts)
             except Exception:

@@ -89,7 +89,9 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
    ticks, a worker that stops BLOCKED or GAVE_UP, and the account's usage limit (once per reset), with or without
    ticks. A landing refusal the worker can fix (missing archived evidence, a conflict, a required check not run, its
    own uncommitted worktree, not closed out) restarts the task's worker with the refusal in its inbox, `land_repairs`
-   times per task (config, default 2); any other refusal, or one past that limit, is a blocking entry for the owner. A worker stopped by the usage limit is woken after the reset, and ticks wait until then; a running worker
+   times per task (config, default 2); any other refusal, or one past that limit, is a blocking entry for the owner.
+   A running pack that is not all landed and has had no live worker for `pack_stall_minutes` (config, default 15;
+   0 = off) gets one blocking owner entry naming each task's state; it closes itself once a worker of the pack runs. A worker stopped by the usage limit is woken after the reset, and ticks wait until then; a running worker
    whose transcript is silent for `stall_minutes` (config, default 30) gets one wake. A running worker with an open
    non-blocking question older than `ask_busy_minutes` (config, default 30) and no event since gets you one notice
    (it may be polling its inbox while it shows as busy); it is not woken. A waiting worker whose
