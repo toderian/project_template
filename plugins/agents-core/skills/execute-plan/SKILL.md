@@ -157,6 +157,12 @@ merges go only through `at pr merge <PR-URL> --task <ID>`, and a refused code PR
    `Watch: on`, arm with the watchdog instead, and for an `unattended` task where the harness has a scheduler
    schedule the heartbeat, cancelled at closeout ([references/watch-and-heartbeat.md](references/watch-and-heartbeat.md)).
 4. When the run ends in a release or another gated command, run its dry run or gate check before the first dispatch.
+5. When the owner delegated review decisions (the prompt, the grant or an `Authorised:` line says so), log one
+   `Ruling:` before the first dispatch: the effective fix cap of each gate and what happens at it (file the open
+   findings as follow-ups, `at peer cap`, continue). At the cap that ruling stands, and a push stamp still missing
+   is a closeout line for the owner's push (`Push: no stamp: <gate, reason>`), never a mid-run question; only a
+   `[C]` inside an acceptance criterion stops the run. A chain parent has no state.md of its own:
+   `at task status <PARENT>` reports the armed chain and the parent's last Execution-log line.
 
 ### 4. Architecture review (large mode only)
 

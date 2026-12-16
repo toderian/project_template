@@ -776,7 +776,7 @@ def status_main(argv: list[str], repo: Path, guard: Path) -> int:
         roots = []
     roots = [repo] + roots
     paths += [Path(r[1]) for _, rows in markers for r in rows if r[0] == "state" and Path(r[1]).name == "state.md"]
-    shown = 0
+    shown, seen_ids = 0, set()
     for sp in dict.fromkeys(p.resolve() for p in paths if p.is_file()):
         root = max((x for x in roots if x in sp.parents), key=lambda x: len(x.parts), default=None)
         if root is None:
@@ -784,6 +784,7 @@ def status_main(argv: list[str], repo: Path, guard: Path) -> int:
         rid = sp.parent.name
         if argv and rid not in argv:
             continue
+        seen_ids.add(rid)  # it has a state.md: even a finished run is not a chain parent
         try:
             st = State(sp)
         except (OSError, ValueError, IndexError):
@@ -809,6 +810,43 @@ def status_main(argv: list[str], repo: Path, guard: Path) -> int:
             parts.append(f"{kind} {text[:80]}".rstrip())
         print(printable(" · ".join(parts)))
         shown += 1
+    for rid in [a for a in argv if a not in seen_ids]:
+        shown += chain_status(repo, rid, markers)
     if not shown:
         print("no open run")
     return 0
+
+
+def chain_status(repo: Path, rid: str, markers: list) -> int:
+    """For a task with no state.md of its own, the parent of an armed chain: one line with its last Execution-log
+    entry and the state of each task the chain's run-guard marker names (archived, a run, or waiting). 0 when no
+    armed marker names it with other tasks."""
+    files = sorted((repo / TASKS / "_todos").glob(f"{rid}[-_]*.md"))
+    chain = []
+    for _, rows in markers:
+        ids = [r[2] for r in rows if r[0] == "task" and len(r) > 2]
+        if rid in ids:
+            chain += [i for i in ids if i != rid and i not in chain]
+    if not chain:
+        return 0
+    last = ""
+    if files:
+        log, inside = [], False
+        for line in files[0].read_text(errors="replace").splitlines():
+            if line.startswith("## "):
+                inside = line.strip().lower() == "## execution log"
+            elif inside and line.strip():
+                log.append(line.strip().lstrip("- "))
+        last = log[-1] if log else ""
+
+    def state(c: str) -> str:
+        if sorted((repo / TASKS / "_todos_archived").glob(f"{c}[-_]*.md")):
+            return "archived"
+        return "run open" if (repo / TASKS / "_runs" / c / "state.md").is_file() else "waiting"
+    parts = [rid, "no run state of its own"]
+    if chain:
+        parts.append("chain: " + ", ".join(f"{c} {state(c)}" for c in chain))
+    if last:
+        parts.append(f"last log: {last[:120]}")
+    print(printable(" · ".join(parts)))
+    return 1

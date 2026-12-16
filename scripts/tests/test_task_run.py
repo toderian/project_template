@@ -51,6 +51,20 @@ class TaskRun(unittest.TestCase):
         self.assertEqual(outcome.read_bytes(), passed)
         self.assertNotIn("final_review: skipped", state.read_text())
 
+    def test_a_chain_parent_without_run_state_reports_its_chain_and_last_log_line(self):
+        tmp = repo(); self.addCleanup(shutil.rmtree, tmp)
+        guard = tmp.parent / (tmp.name + ".guard"); guard.mkdir(); self.addCleanup(shutil.rmtree, guard)
+        todos = tmp / "docs/tasks_manager/_todos"
+        (todos / "TST-010-chain.md").write_text("# TST-010 chain\n\n## Execution log\n\n- 2026-12-15: Decision: RM order\n- 2026-12-15: TST-003 started\n")
+        (guard / "m1").write_text(f"meta\tcwd\t{tmp.resolve()}\ntask\t{tmp.resolve()}\tTST-010\ntask\t{tmp.resolve()}\tTST-003\ntask\t{tmp.resolve()}\tTST-011\n")
+
+        def status(*ids):
+            env = dict(os.environ, AGENTS_RUN_GUARD_DIR=str(guard))
+            return subprocess.run([str(AT), "task", "status", *ids], cwd=tmp, capture_output=True, text=True, env=env).stdout.strip()
+        self.assertEqual(status("TST-010"), "TST-010 · no run state of its own · chain: TST-003 waiting, TST-011 waiting · "
+                                            "last log: 2026-12-15: TST-003 started")
+        self.assertEqual(status("TST-404"), "no open run")  # in no chain
+
     def test_claude_links_only_matching_provider_result_even_on_failed_exit(self):
         import sys
         from unittest.mock import patch
