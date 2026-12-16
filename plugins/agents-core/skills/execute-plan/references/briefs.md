@@ -34,6 +34,11 @@ hand-written brief passes `at task brief --check <file>` before its dispatch):
   `Examples:`, `--variant cross` for a cross-family implementer.
 - Every brief carries: One module or question per thread. Write findings to the result file as you go. Past about 150k context, save progress and return `## Status: DONE_WITH_CONCERNS` with the saved path.
 - `Check: <targeted test command> (~N s)`. Never the full suite: the execution worker runs it once, before the commit.
+- A brief that runs a suite (the execution worker's) names the command exactly as it last ran green, from
+  `checks.log`, the prior reply or the repo's runbook, with its image, mounts, environment and extra packages, and
+  never "as before": a worker rebuilds a recipe from memory and gets it wrong. A resource the task gives to one
+  holder at a time (one full suite per host, one lab node) goes through `at lease run <resource> -- <command>`, so a
+  parallel lane or another session waits for it too. `at task brief --check` names both gaps.
 
 ## Architecture review (step 4, `plan-critic`, read-only)
 

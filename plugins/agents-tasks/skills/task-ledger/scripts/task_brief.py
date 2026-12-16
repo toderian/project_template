@@ -503,6 +503,10 @@ BRIEF_LINES = (
 )
 BRIEF_MAX_LINES = 150  # a longer brief pastes what a path would carry
 PLACEHOLDER = re.compile(r"^(<[^>]*>|\.\.\.|…|tbd|todo|\?+)$", re.IGNORECASE)
+# a check that points back instead of naming the command: the worker rebuilds it from memory and gets it wrong
+BACK_REFERENCE = re.compile(r"\b(as before|same as (before|last|earlier|the last)|as last time|the usual|like before)\b", re.IGNORECASE)
+# a resource one holder at a time: the brief says how it is held, not only that it is single
+ONE_AT_A_TIME = re.compile(r"\b(one|only one|a single)\b[^.\n]{0,40}\bat a time\b", re.IGNORECASE)
 
 
 def brief_gaps(text: str) -> list[str]:
@@ -526,10 +530,16 @@ def brief_gaps(text: str) -> list[str]:
             found = value
             if found and not PLACEHOLDER.match(found):
                 break
+        if label == "Check" and found and BACK_REFERENCE.search(found):
+            gaps.append("`Check:` points back instead of naming the command: copy it as it last ran green, with its "
+                        "image, mounts, environment and extra packages")
         if found is None:
             gaps.append(f"no `{label}:` line: {meaning}")
         elif not found or PLACEHOLDER.match(found):
             gaps.append(f"`{label}:` is empty or a placeholder: {meaning}")
+    if ONE_AT_A_TIME.search(text) and "at lease" not in text:
+        gaps.append("a one-at-a-time resource without `at lease`: wrap its command in `at lease run <resource> -- <command>`, "
+                    "so other sessions wait for it too")
     if len(lines) > BRIEF_MAX_LINES:
         gaps.append(f"{len(lines)} lines, limit {BRIEF_MAX_LINES}: point at the task, plan or diff by path and heading instead of pasting it")
     return gaps

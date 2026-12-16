@@ -81,6 +81,15 @@ class BriefCheck(unittest.TestCase):
         self.assertNotIn("Report", p.stdout.rsplit("brief: ", 1)[0])
         p = self.check(self.GOOD + "filler\n" * 150); self.assertEqual(p.returncode, 1); self.assertIn("limit 150", p.stdout)
 
+    def test_a_check_that_points_back_and_a_one_at_a_time_resource_without_a_lease_are_named(self):
+        p = self.check(self.GOOD.replace("Check: pytest tests/widget -q (~20 s)", "Check: full suite, same docker image as before")
+                       + "Only one full suite at a time on this host.\n")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("`Check:` points back instead of naming the command", p.stdout)
+        self.assertIn("a one-at-a-time resource without `at lease`", p.stdout)
+        p = self.check(self.GOOD + "Only one full suite at a time: `at lease run edge-suite -- make test`.\n")
+        self.assertEqual(p.returncode, 0, p.stdout)
+
     def test_a_generated_brief_passes_and_usage_errors_exit_2(self):
         tmp = fresh(); self.assertEqual(run(tmp, "brief", "TST-003", "--phase", "1").returncode, 0)
         p = run(tmp, "brief", "--check", str(tmp / "docs/tasks_manager/_runs/TST-003/phase-1/brief.md"))
