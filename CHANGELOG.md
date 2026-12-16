@@ -2,6 +2,24 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## Unreleased
+
+- **No silent supervisor.** `at sup watch start` refuses without a notify command (`--no-notify` to override),
+  `at sup status` shows `NOTIFY OFF`, and the watcher logs `(notify off)` instead of `notified` when nothing was
+  sent.
+- **The supervisor fixes a refused landing.** A refusal the worker can fix restarts its worker with the reason
+  (`land_repairs`, default 2); any other refusal is a blocking owner entry.
+- **Stalled packs reach the owner.** A running pack with no live worker for `pack_stall_minutes` (default 15)
+  gets one blocking entry and a notice.
+- **Briefs.** `at task brief --check` flags a `Check:` that says "as before" and a one-at-a-time resource
+  without `at lease`.
+- **`at job`.** Waits default to 170 s in Claude Code (`AGENTS_JOB_WAIT_TIMEOUT` overrides); `at job wait`
+  finds a job started from another checkout.
+- **Chains.** `at task status <PARENT>` reports an armed chain; execute-plan logs a delegated review cap as a
+  `Ruling:` at the start, and a missing push stamp becomes a closeout line, not a question.
+- **Migration.** Set `git config agents.notifyCommand '<command>'` in each supervised hub before
+  `at sup watch start`.
+
 ## 1.35.0 — 2026-12-15
 
 - **Tool-owned stops reach the owner.** Every `Owner only:` line now carries five acts the tools refuse to
