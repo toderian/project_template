@@ -683,6 +683,8 @@ class Workers(unittest.TestCase):
         self.assertIn(f"run `at pr stack {url} --branch <next> --task TASK-2` and open your PR with feat/x as its base",
                       sw.worker_prompt("p", "TASK-2"))
         self.assertNotIn("at pr stack", sw.worker_prompt("p", "TASK-1"))
+        self.assertIn("first read `at sup inbox --task TASK-1`", sw.worker_prompt("p", "TASK-1", repair=True))
+        self.assertNotIn("refused your closed-out task", sw.worker_prompt("p", "TASK-1"))
         (run / "state.md").write_text(f"Merge pending: {url} feat/x no merge grant\nMerged: {url} abc 2026-12-01T00:00:00Z\n")
         self.assertEqual(sw._blockers("p", self.hub, "TASK-2"), ["TASK-1"])  # merged, not landed: blocks as before
         (run / "state.md").unlink()

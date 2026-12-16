@@ -109,6 +109,10 @@ WORKER_PROMPT = (
 HANDOFF_TEXT = (" This is a fresh session after a context handoff: resume the task from its run state (state.md) and its "
                 "last `Note: handoff:` line, and do not restart a phase that is already committed. Earlier context budget "
                 "notes in your inbox are handled; do not hand off again because of them.")
+REPAIR_TEXT = (" This is a fresh session after `at sup land` refused your closed-out task: first read `at sup inbox --task "
+               "{task}`, where the refusal is. Fix that on task/{task} (run the missing gate, resolve the conflict, run the "
+               "required check, or commit the change), record it in state.md, close out again with agents-tasks:complete-task "
+               "and end your turn on `Run: DONE`; the watcher tries the landing again.")
 CAP_RANGE = range(1, 9)
 WAKE_TRIES = 3
 DEAD_RESTARTS = 2
@@ -176,12 +180,14 @@ def model_flags(profile: str) -> list[str]:
     return ["--model", _model(profile, "worker_model") or default_worker_model()]
 
 
-def worker_prompt(profile: str, task: str, handoff: bool = False) -> str:
+def worker_prompt(profile: str, task: str, handoff: bool = False, repair: bool = False) -> str:
     """WORKER_PROMPT, plus the reviewer model to dispatch subagent reviewers with when config `reviewer_model` is set,
-    plus HANDOFF_TEXT for a fresh session after a context handoff, plus stack_hint (a blocker's pending code PR)."""
+    plus HANDOFF_TEXT for a fresh session after a context handoff, plus REPAIR_TEXT for one after a refused landing,
+    plus stack_hint (a blocker's pending code PR)."""
     text = WORKER_PROMPT.format(task=task, profile=profile) + stack_hint(profile, task)
     m = _model(profile, "reviewer_model")
-    return text + (f" Dispatch every reviewer subagent with model {m}." if m else "") + (HANDOFF_TEXT if handoff else "")
+    return (text + (f" Dispatch every reviewer subagent with model {m}." if m else "") + (HANDOFF_TEXT if handoff else "")
+            + (REPAIR_TEXT.format(task=task) if repair else ""))
 
 
 SUP_ENV = ("AGENTS_SUPERVISOR", "AGENTS_SUP_TASK", "AGENTS_SUP_TOPIC", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_ORIG_PATH")
@@ -1459,7 +1465,7 @@ def cmd_start_worker(profile: str, args) -> int:
         with st.locked(profile):
             st.set_worker(profile, session, cwd=cwd, readiness_bases=bases)
         env = clean_env(AGENTS_SUPERVISOR=profile, AGENTS_SUP_TASK=task)
-        prompt = worker_prompt(profile, task, handoff=getattr(args, "handoff", False))
+        prompt = worker_prompt(profile, task, handoff=getattr(args, "handoff", False), repair=getattr(args, "repair", False))
         dirs = _add_dirs(profile, hub, cwd)
         pid = _headless_session(profile, task, session, cwd, env, prompt, dirs) if headless else None
         real = session if headless else _bg_session(profile, task, cwd, env, prompt, dirs)
@@ -1549,6 +1555,7 @@ def register(sup_sub) -> None:
     add("cap", cmd_cap, ("n", {"type": int}))
     add("start-worker", cmd_start_worker, ("task", {"metavar": "TASK-ID"}),
         flags=[("--headless", {"action": "store_true"}), ("--hub", {"help": "hub (default: the profile's, else the cwd's git toplevel)"}),
-               ("--handoff", {"action": "store_true", "help": "a fresh session after a context handoff: resume from state.md"})])
+               ("--handoff", {"action": "store_true", "help": "a fresh session after a context handoff: resume from state.md"}),
+               ("--repair", {"action": "store_true", "help": "the watcher's, after a refused landing the worker can fix"})])
     add("stop-worker", cmd_stop_worker, ("task", {"metavar": "TASK-ID"}))
     add("reap", cmd_reap, flags=[("--dry-run", {"action": "store_true"})])

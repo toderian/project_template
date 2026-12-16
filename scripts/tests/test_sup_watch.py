@@ -513,6 +513,35 @@ class Watch(unittest.TestCase):
         st.touch(P, "again"); self.assertEqual(sw.step(P, None, tick=False), ["landed TASK-1", "settled TASK-1"])  # the open land_refused entry is closed
         self.assertEqual(self.kinds().count("landed"), 1); self.assertEqual(sw.step(P, None, tick=False), [])
 
+    def test_a_refusal_the_worker_can_fix_restarts_it_twice_then_reaches_the_owner_as_a_blocking_entry(self):
+        self.pack("TASK-1"); self.row(state="done"); git(self.hub, "branch", "task/TASK-1")
+        (self.fake / "rc-sup-land").write_text("conflict landing TASK-1; resolve in the task worktree: a.txt\n")
+        (self.fake / "hold").write_text("4")
+
+        def again(n):  # the restarted worker closes out again on a new tip and stops
+            git(self.hub, "checkout", "-q", "task/TASK-1"); git(self.hub, "commit", "-q", "--allow-empty", "-m", f"fix {n}")
+            git(self.hub, "checkout", "-q", "main")
+            st.set_worker(P, st.worker_for(P, task="TASK-1")["session"], state="done")
+
+        for n in (1, 2):
+            acts = sw.step(P, None, tick=False)
+            self.assertIn(f"restarted TASK-1 (land_refused {n}/2)", acts)
+            self.assertFalse([a for a in acts if "notif" in a]); self.assertEqual(st.queue(P), [])  # the owner is not needed yet
+            again(n)
+        self.assertEqual(sum(l.startswith(f"sup start-worker TASK-1 --repair") for l in self.argv()), 2)
+        self.assertIn("landing refused: refused: conflict landing TASK-1", st.inbox(P, "TASK-1")[0]["text"])
+        acts = sw.step(P, None, tick=False)  # the third refusal is the owner's
+        self.assertEqual(acts, ["land_refused TASK-1", "notified land_refused TASK-1"])
+        q = st.queue(P)[0]; self.assertTrue(q["blocking"] and q["for_owner"])
+        self.assertIn("BLOCKING", __import__("sup_digest").digest(P, self.hub))
+
+    def test_a_refusal_only_the_owner_can_fix_never_restarts_the_worker(self):
+        self.pack("TASK-1"); self.row(state="done"); git(self.hub, "branch", "task/TASK-1")
+        (self.fake / "rc-sup-land").write_text("landing checkout /hub has uncommitted changes: x.txt\n")
+        self.assertEqual(sw.step(P, None, tick=False), ["land_refused TASK-1", "notified land_refused TASK-1"])
+        self.assertFalse([l for l in self.argv() if "start-worker" in l])
+        self.assertTrue(st.queue(P)[0]["for_owner"])
+
     def test_a_dirty_hub_refusal_is_retried_once_the_hub_is_committed_without_a_touch(self):
         self.pack("TASK-1"); self.row(state="done"); (self.fake / "rc-sup-land").write_text("landing checkout has uncommitted changes\n")
         git(self.hub, "branch", "task/TASK-1"); (self.hub / "old.txt").write_text("x")

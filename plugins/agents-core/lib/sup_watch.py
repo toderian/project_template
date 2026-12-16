@@ -564,9 +564,44 @@ def _landing(profile: str, mem: dict, acts: list[str]) -> None:
             acts.append(f"landed {task}")
         else:
             tried[task] = key
-            _emit(profile, "land_refused", task, row.get("session"), reason=reason)
+            repaired = _land_repair(profile, task, reason, mem, acts)
+            _emit(profile, "land_refused", task, row.get("session"), reason=reason, **({"repair": True} if repaired else {}))
             acts.append(f"land_refused {task}")
+            if repaired:
+                acts.append(repaired)
         _remember(profile, mem)
+
+
+LAND_REPAIRS = 2  # config `land_repairs`: worker restarts per task after a refusal the worker can fix (0 = off)
+# refusals of `at sup land` that the task's own worker fixes on its branch; any other one is the owner's (a dirty hub,
+# a checkout on the wrong branch, files the supervisor's sessions load)
+WORKER_FIXABLE = ("is not closed out on", "task worktree", "conflict landing", "required check not run",
+                  "lacks archived evidence", "git cannot compute the merge")
+
+
+def _land_repair(profile: str, task: str, reason: str, mem: dict, acts: list[str]) -> str | None:
+    """A refusal the worker can fix restarts the task's worker (`start-worker --repair`) with the refusal in its inbox,
+    up to `land_repairs` times per task; returns the act, or None when the refusal goes to the owner instead."""
+    limit = sup_state.config(profile).get("land_repairs", LAND_REPAIRS)
+    done = mem.setdefault("land_repairs", {})
+    if not any(k in reason for k in WORKER_FIXABLE) or not isinstance(limit, int) or done.get(task, 0) >= limit:
+        return None
+    if any(w.get("task") == task for w in sup_state.live_workers(profile)):
+        return None
+    with sup_state.locked(profile):
+        nid = sup_state.inbox_add(profile, task, f"landing refused: {reason}. Fix it on task/{task}, close out again and "
+                                                 "end on `Run: DONE`; the watcher lands it.")
+    headless = sup_state.config(profile).get("worker_mode") == "headless"
+    rc, why = _run_at(profile, ["sup", "start-worker", task, "--repair", *(["--headless"] if headless else [])])
+    if rc != 0:
+        with sup_state.locked(profile):
+            sup_state.inbox_ack(profile, task, nid)
+        _log(profile, f"repair start-worker {task} refused: {why}")
+        return None
+    done[task] = done.get(task, 0) + 1
+    new = sup_state.worker_for(profile, task=task)
+    _emit(profile, "restarted", task, new["session"] if new else None, reason="land_refused")
+    return f"restarted {task} (land_refused {done[task]}/{limit})"
 
 
 def _hub(profile: str):
@@ -606,6 +641,8 @@ def _notices(profile: str, mem: dict, acts: list[str]) -> None:
         kind, task = e.get("kind"), e.get("task")
         if not (kind in NOTIFY or (kind == "stopped" and e.get("status") in ("BLOCKED", "GAVE_UP"))):
             continue
+        if kind == "land_refused" and e.get("repair"):
+            continue  # the worker was restarted to fix it (_land_repair): the owner hears only if that fails
         if kind == "limited" and not _once(mem, "limit_notice", str(e.get("resume_at"))):
             continue  # the limit is the account's: one notice per reset, however many workers hit it
         what = f"{kind} {e.get('status') or ''}".strip()
@@ -624,8 +661,11 @@ def _notices(profile: str, mem: dict, acts: list[str]) -> None:
                 if existing:
                     sup_state.queue_mark(profile, existing["id"], **fields)
                     continue
+            owner = kind == "land_refused"  # nothing else lands it: a blocking entry for the owner, first in `at sup status`
             qid = sup_state.queue_add(profile, task if task and sup_state.TASK.match(task) else None,
-                                      question[:200], source="watcher", blocking=False)
+                                      question[:200], source="watcher", blocking=owner)
+            if owner:
+                fields["for_owner"] = True
             sup_state.queue_mark(profile, qid, **fields)
         notify(profile, f"{profile}: {what} {task or ''}".strip(), acts, f"{what} {task or ''}".strip())
     mem["notice_id"] = last
