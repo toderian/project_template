@@ -47,6 +47,33 @@ class Job(unittest.TestCase):
         self.assertEqual(self.at("job", "wait", "nope").returncode, 2)
         self.assertEqual(self.at("job", "run", "--name", "Bad_Name", "--", "true").returncode, 2)
 
+    def test_wait_finds_a_job_started_from_another_repo_and_refuses_to_guess_between_two(self):
+        root = pathlib.Path(self.tmp.name).resolve()
+        for repo in ("edge", "hub", "third"):
+            subprocess.run(["git", "init", "-q", str(root / repo)], check=True)
+        env = {k: v for k, v in os.environ.items() if k not in ("AGENTS_JOB_DIR", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID")}
+        env["XDG_STATE_HOME"] = str(root / "state")
+
+        def at_in(repo, *a):
+            return subprocess.run([AT, *a], capture_output=True, text=True, cwd=root / repo, env=env, timeout=30)
+        self.assertEqual(at_in("edge", "job", "run", "--name", "suite", "--wait", "--", "true").returncode, 0)
+        w = at_in("hub", "job", "wait", "suite", "--timeout", "10")
+        self.assertEqual(w.returncode, 0, w.stderr); self.assertIn("job suite rc=0", w.stdout)
+        self.assertEqual(at_in("hub", "job", "run", "--name", "suite", "--wait", "--", "true").returncode, 0)
+        w = at_in("third", "job", "wait", "suite", "--timeout", "1")
+        self.assertEqual(w.returncode, 2); self.assertIn("2 jobs named suite in other repos", w.stderr)
+
+    def test_the_default_wait_stays_under_the_claude_code_background_limit(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
+        import job
+        old = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        for k in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "AGENTS_JOB_WAIT_TIMEOUT"):
+            os.environ.pop(k, None)
+        self.assertEqual(job.default_timeout(), 540.0)
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "s"; self.assertEqual(job.default_timeout(), 170.0)
+        os.environ["AGENTS_JOB_WAIT_TIMEOUT"] = "60"; self.assertEqual(job.default_timeout(), 60.0)
+
     def test_wait_file_match_and_fail(self):
         self.at("job", "run", "--name", "c", "--wait", "--", "echo", "ready now")
         log = self.dir / "c" / "log"

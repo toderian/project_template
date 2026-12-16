@@ -2,8 +2,10 @@
 
 `at job run --name N [--wait] -- CMD` starts CMD detached in a job directory (meta.json, log, rc) under
 $AGENTS_JOB_DIR or ~/.local/state/agents-template/jobs/<repo-hash>/N. `at job wait N` and `at wait --file F
---match RE` block until the job ends or a line matches. Default timeout 540 s: the Claude Code Bash tool
-stops a call at 600 s, so the wait ends first with exit 124 and the line `still running; wait again: ...`.
+--match RE` block until the job ends or a line matches. Default timeout (`default_timeout`): AGENTS_JOB_WAIT_TIMEOUT,
+else 170 s in a Claude Code session, whose Bash tool moves a call to the background after 180 s, else 540 s (a call
+is stopped at 600 s). The wait ends first, with exit 124 and the line `still running; wait again: ...`.
+`job wait|stop <name>` looks in the current repo's job directory first, then for the one job of that name in any repo.
 `at wait --file` reads only inside the job directory and the task run folders, so it cannot read any other file.
 Exit codes: 0 ok, 2 usage or path outside the fence, 3 refused (name in use), 124 timeout. stdlib only.
 """
@@ -27,6 +29,18 @@ from lease import start_time  # lib/lease.py, next to this file
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
 DEFAULT_TIMEOUT = 540.0
+CLAUDE_TIMEOUT = 170.0  # under the 180 s after which Claude Code's Bash tool moves a call to the background
+
+
+def default_timeout() -> float:
+    v = os.environ.get("AGENTS_JOB_WAIT_TIMEOUT", "")
+    try:
+        f = float(v)
+        if 0 < f < float("inf"):
+            return f
+    except ValueError:
+        pass
+    return CLAUDE_TIMEOUT if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_SESSION_ID") else DEFAULT_TIMEOUT
 POLL = 0.2
 READ_MAX = 1 << 20  # bytes read per poll
 LINE_MAX = 1 << 16  # a line is cut to this before the regex sees it
@@ -45,6 +59,21 @@ def jobs_dir() -> Path:
     state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     # resolved like every path the fence compares against, so a symlinked state dir keeps its own logs readable
     return (Path(state) / "agents-template" / "jobs" / hashlib.sha1(str(repo_root()).encode()).hexdigest()[:12]).resolve()
+
+
+def find(name: str) -> Path:
+    """The job directory of `name`: the current repo's, else the only one of that name under another repo (a job
+    started from a sibling checkout); the current repo's path when there is none or more than one."""
+    d = jobs_dir() / name
+    if (d / "meta.json").exists() or os.environ.get("AGENTS_JOB_DIR"):
+        return d
+    others = sorted(p for p in d.parent.parent.glob(f"*/{name}") if (p / "meta.json").exists())
+    if len(others) == 1:
+        return others[0]
+    if others:
+        repos = ", ".join(str((read_meta(p) or {}).get("repo") or p.parent.name) for p in others)
+        print(f"job: {len(others)} jobs named {name} in other repos ({repos}): run the wait from the job's repo", file=sys.stderr)
+    return d
 
 
 def alive(pid, start=None) -> bool:
@@ -134,7 +163,8 @@ def job_run(name: str, cmd: list, wait: bool, timeout: float) -> int:
         with open(d / "log", "wb") as log:
             p = subprocess.Popen(["sh", "-c", script, "job", shlex.join(cmd), str(d)], stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        meta = {"name": name, "pid": p.pid, "start": start_time(p.pid), "cmd": cmd, "started": time.time()}
+        meta = {"name": name, "pid": p.pid, "start": start_time(p.pid), "cmd": cmd, "started": time.time(),
+                "repo": str(repo_root())}
         (d / "meta.tmp").write_text(json.dumps(meta))
         os.replace(d / "meta.tmp", d / "meta.json")
     print(f"job {name} pid {p.pid} log {d / 'log'}")
@@ -143,7 +173,7 @@ def job_run(name: str, cmd: list, wait: bool, timeout: float) -> int:
 
 
 def job_wait(name: str, timeout: float, proc=None) -> int:
-    d = jobs_dir() / name
+    d = jobs_dir() / name if proc is not None else find(name)
     end = time.monotonic() + timeout
     while True:
         meta, rc, running = snapshot(d)
@@ -185,7 +215,7 @@ def job_list() -> int:
 
 
 def job_stop(name: str) -> int:
-    d = jobs_dir() / name
+    d = find(name)
     meta, rc, running = snapshot(d)
     if not meta:
         print(f"job: no job named {name}", file=sys.stderr)
@@ -207,7 +237,8 @@ def fenced(path: Path) -> bool:
     return any(path == r or r in path.parents for r in roots)
 
 
-def wait_file(file: str, match, fail, timeout: float) -> int:
+def wait_file(file: str, match, fail, timeout: float | None) -> int:
+    timeout = default_timeout() if timeout is None else timeout
     path = Path(file).resolve()  # resolves symlinks and `..` before the fence check
     if not fenced(path):
         print(f"wait: {file} is outside the job directory and the task run folders", file=sys.stderr)
@@ -267,7 +298,7 @@ def add_wait_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--file", required=True)
     ap.add_argument("--match", type=regex, required=True, help="Python regex, caller-supplied; each line is cut to 64 KiB")
     ap.add_argument("--fail", type=regex, help="Python regex, caller-supplied: a matching line exits 1")
-    ap.add_argument("--timeout", type=timeout_arg, default=DEFAULT_TIMEOUT)
+    ap.add_argument("--timeout", type=timeout_arg, default=None)
 
 
 def main(argv: list) -> int:
@@ -280,10 +311,10 @@ def main(argv: list) -> int:
     r = sub.add_parser("run", help="start CMD (after --) detached; --wait blocks like `job wait`")
     r.add_argument("--name", required=True)
     r.add_argument("--wait", action="store_true")
-    r.add_argument("--timeout", type=timeout_arg, default=DEFAULT_TIMEOUT)
+    r.add_argument("--timeout", type=timeout_arg, default=None)
     w = sub.add_parser("wait", help="block until the job ends; exit 124 and `still running; wait again: ...` on timeout")
     w.add_argument("name")
-    w.add_argument("--timeout", type=timeout_arg, default=DEFAULT_TIMEOUT)
+    w.add_argument("--timeout", type=timeout_arg, default=None)
     sub.add_parser("list")
     sub.add_parser("stop").add_argument("name")
     a = ap.parse_args(argv)
@@ -294,10 +325,11 @@ def main(argv: list) -> int:
         ap.error("run needs a command after --")
     if a.verb != "run" and cmd:
         ap.error("unexpected --")
+    timeout = default_timeout() if getattr(a, "timeout", None) is None else a.timeout
     if a.verb == "run":
-        return job_run(a.name, cmd, a.wait, a.timeout)
+        return job_run(a.name, cmd, a.wait, timeout)
     if a.verb == "wait":
-        return job_wait(a.name, a.timeout)
+        return job_wait(a.name, timeout)
     if a.verb == "stop":
         return job_stop(a.name)
     return job_list()

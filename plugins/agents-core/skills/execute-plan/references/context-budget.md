@@ -28,8 +28,11 @@ Every wake re-reads the whole context, so a wait costs tokens per wake, not per 
   Wait for a background job with `at job wait` (below). When either expires and the work still runs, wait again.
 - A job the agent starts: `at job run --name N -- <cmd>`, then `at job wait N` (or `at job run --wait`). A
   log or run-folder file it does not own: `at wait --file F --match RE [--fail RE]`. Call either with the
-  Bash parameter `timeout: 600000`: the wait stops itself at 540 s with exit 124 and
-  `still running; wait again: at job wait N`; run that line again. Never write a `sleep` or `until` loop in a Bash call (a job may, below).
+  Bash parameter `timeout: 600000`: the wait stops itself with exit 124 and
+  `still running; wait again: at job wait N`; run that line again. It stops at 170 s in a Claude Code session, whose
+  Bash tool moves a longer call to the background, else at 540 s; `AGENTS_JOB_WAIT_TIMEOUT` sets it. `at job wait N`
+  finds a job started from another checkout when only one has that name. Never write a `sleep` or `until` loop in a
+  Bash call (a job may, below), and never wait on `docker ps | grep <image>`: it matches other sessions' containers.
 - Never poll a running job with short waits, and never re-read its log on a timer. Read the log once,
   after the job ended or its wait expired.
 - Read state through the command that already summarises it, not by parsing files or calling `git
