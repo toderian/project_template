@@ -364,7 +364,7 @@ class Ask(unittest.TestCase):
     def test_a_blocking_escalation_runs_notify_once_and_a_failing_notify_does_not_fail_it(self):
         log = Path(self.tmp.name) / "notify.log"; fake = Path(self.tmp.name) / "at"
         fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\nexit 7\n'); fake.chmod(0o755)
-        os.environ["AGENTS_AT_BIN"] = str(fake)
+        os.environ["AGENTS_AT_BIN"] = str(fake); os.environ["AGENTS_NOTIFY_CMD"] = "true"
         self.assertEqual(self.at("escalate", "needs you", "--blocking")[0], 0)
         self.assertEqual(self.at("escalate", "needs you", "--blocking")[0], 0)  # the same entry: no second notify
         self.at("escalate", "quiet")

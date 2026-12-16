@@ -452,6 +452,10 @@ def digest(profile: str, hub: Path | None = None, for_prompt: bool = False) -> s
     now = time.time()
     events = sup_state.events_since(profile, 0)
     out = [f"supervisor {profile}  {sup_state.now()}"]
+    if not for_prompt:
+        import sup_watch
+        if not sup_watch.notify_command(profile):
+            out.append(f"NOTIFY OFF: {sup_watch.NOTIFY_OFF}")
     # for the prompt every value that a worker or a lease holder can write is shown only when it has the shape of its field
     T = _ptask if for_prompt else (lambda v: v or "-")
     R = _res if for_prompt else (lambda v: v or "-")

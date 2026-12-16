@@ -120,6 +120,38 @@ def _run_at(profile: str, args: list[str], timeout: float = 300, with_profile: b
     return p.returncode, reason[:300]
 
 
+def notify_command(profile: str) -> str:
+    """The command `at notify` sends with from the hub: AGENTS_NOTIFY_CMD, else `git config agents.notifyCommand` read
+    in the hub; "" when neither is set, and then every notice reaches only the queue and `at sup status`."""
+    command = os.environ.get("AGENTS_NOTIFY_CMD", "").strip()
+    if command:
+        return command
+    try:
+        p = subprocess.run(["git", "config", "agents.notifyCommand"], capture_output=True, text=True, cwd=_cwd(profile) or None,
+                           timeout=10, env=_env(profile), stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+NOTIFY_OFF = ("no notify command: owner notices reach only the queue and `at sup status`; set "
+              "`git config agents.notifyCommand '<command>'` in the hub, or AGENTS_NOTIFY_CMD")
+
+
+def notify(profile: str, text: str, acts: list[str] | None = None, label: str | None = None) -> bool:
+    """`at notify` with `text`; True when it was sent. With `label`, `acts` records what really happened:
+    `notified <label>`, `notify failed <label>`, or `<label> (notify off)` when no command is set, so the log never
+    claims a notice that went nowhere."""
+    if not notify_command(profile):
+        if acts is not None and label:
+            acts.append(f"{label} (notify off)")
+        return False
+    rc, _ = _run_at(profile, ["notify", text], timeout=30, with_profile=False)
+    if acts is not None and label:
+        acts.append(f"{'notified' if rc == 0 else 'notify failed'} {label}")
+    return rc == 0
+
+
 def _owner_touches(profile: str) -> int:
     """Lines of touch.log that are the owner's; a supervisor-run command writes `sup: ...` and is not counted."""
     try:
@@ -595,8 +627,7 @@ def _notices(profile: str, mem: dict, acts: list[str]) -> None:
             qid = sup_state.queue_add(profile, task if task and sup_state.TASK.match(task) else None,
                                       question[:200], source="watcher", blocking=False)
             sup_state.queue_mark(profile, qid, **fields)
-        _run_at(profile, ["notify", f"{profile}: {what} {task or ''}".strip()], timeout=30, with_profile=False)
-        acts.append(f"notified {what} {task or ''}".strip())
+        notify(profile, f"{profile}: {what} {task or ''}".strip(), acts, f"{what} {task or ''}".strip())
     mem["notice_id"] = last
 
 
@@ -661,7 +692,7 @@ def _owner(profile: str, mem: dict, acts: list[str]) -> None:
     def say(head: str) -> None:
         body = "; ".join(f"{q['id']} {q.get('task') or '-'}: {cut(q.get('note') or q.get('question'), 80)}"
                          f" (recommend: {cut(q.get('recommendation'), 40)})" for q in waits)
-        _run_at(profile, ["notify", f"{profile}: {head}: {body}"[:900]], timeout=30, with_profile=False)
+        notify(profile, f"{profile}: {head}: {body}"[:900])
         o["at"] = time.time()
         acts.append(f"{head}: {key}")
 
@@ -687,8 +718,7 @@ def _chat_expiry(profile: str, mem: dict, acts: list[str]) -> None:
         short = str(rec.get("session_id"))[:8]
         if now < exp <= now + EXPIRY_NOTICE and _once(mem, "chat_expiry", f"{short}:{int(exp)}"):
             at = time.strftime("%H:%M", time.localtime(exp))
-            _run_at(profile, ["notify", f"{profile}: chat {short} token expires at {at}: run at sup chat --renew --session {short}"],
-                    timeout=30, with_profile=False)
+            notify(profile, f"{profile}: chat {short} token expires at {at}: run at sup chat --renew --session {short}")
             acts.append(f"chat {short} token expires {at}")
 
 
@@ -741,8 +771,7 @@ def _budget(profile: str, mem: dict, acts: list[str]) -> None:
             sup_state.inbox_add(profile, task, text)
             sup_state.note_flag(profile, task, text)
         _once(mem, "budget", task)  # only after the note is written: a failed add is tried again next pass
-        _run_at(profile, ["notify", f"{profile}: {task} spent {spent} tokens, past its budget; told to stop for you"],
-                timeout=30, with_profile=False)
+        notify(profile, f"{profile}: {task} spent {spent} tokens, past its budget; told to stop for you")
         acts.append(f"budget {task} {spent}")
 
 
@@ -875,7 +904,7 @@ def _ask_busy(profile: str, mem: dict, acts: list[str]) -> None:
         with sup_state.locked(profile):
             sup_state.queue_add(profile, task, text, source="watcher", blocking=False)
         _once(mem, "ask_busy", qid)  # only after the entry is written
-        _run_at(profile, ["notify", f"{profile}: {text}"], timeout=30, with_profile=False)
+        notify(profile, f"{profile}: {text}")
         acts.append(f"ask busy {task} {qid}")
 
 
@@ -1036,6 +1065,9 @@ def cmd_start(args) -> int:
     if running_pid(profile):
         print(f"at: sup: a watcher is already running for {profile} (pid {running_pid(profile)})", file=sys.stderr)
         return 3
+    if not getattr(args, "no_notify", False) and not notify_command(profile):
+        print(f"at: sup: {NOTIFY_OFF}; set one, or pass --no-notify to watch without it", file=sys.stderr)
+        return 3
     cmd = [sys.executable, str(Path(__file__).resolve()), "run", "--profile", profile, "--interval", str(args.interval)]
     log = open(sup_state.profile_dir(profile) / "watch.log", "a")
     proc = subprocess.Popen(cmd + (["--no-tick"] if args.no_tick else []), stdin=subprocess.DEVNULL, stdout=log,
@@ -1083,6 +1115,7 @@ def cmd_status(args) -> int:
         return 2
     pid = running_pid(profile)
     print(f"watcher running for {profile} (pid {pid})" if pid else f"watcher not running for {profile}")
+    print("notify: on" if notify_command(profile) else f"notify: off ({NOTIFY_OFF})")
     return 0 if pid else 3
 
 
@@ -1113,6 +1146,8 @@ def register(sup_sub) -> None:
             p.add_argument("--no-tick", action="store_true", help="never start a supervisor tick (trial arm A)")
         if name == "start":
             p.add_argument("--interval", type=float, default=30.0, help="seconds between passes (default 30)")
+            p.add_argument("--no-notify", action="store_true",
+                           help="start without a notify command: notices reach only the queue and `at sup status`")
         p.set_defaults(func=func)
 
 

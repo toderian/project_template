@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for plugins/agents-core/lib/sup_watch.py: one pass of the watcher (through `step`) and the detached process."""
-import argparse, json, os, subprocess, sys, tempfile, time, unittest
+import argparse, contextlib, io, json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
@@ -44,6 +44,7 @@ class Watch(unittest.TestCase):
         self.old = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.old)))
         self.cwd = os.getcwd(); self.addCleanup(lambda: os.chdir(self.cwd))
         os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_LEASE_DIR=str(t / "leases"), FAKE_AT_DIR=str(self.fake),
+                          AGENTS_NOTIFY_CMD="true",
                           FAKE_DIR=str(self.fake), FAKE_LIB=str(LIB), AGENTS_AT_BIN=str(self.fake / "at"),
                           AGENTS_CLAUDE_BIN=str(self.fake / "claude"), CLAUDE_CONFIG_DIR=str(t / "claude"))
         for k in ("AGENTS_SUPERVISOR", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "AGENTS_SUP_CHAT_TOKEN", "AGENTS_SUP_TASK", "AGENTS_SUP_ORIG_PATH"):
@@ -553,6 +554,18 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.argv(), [f"notify {P}: stopped BLOCKED TASK-1"])
         self.assertEqual(sw.step(P, None, tick=False), [])
 
+    def test_without_a_notify_command_a_notice_is_queued_and_never_logged_as_notified(self):
+        os.environ.pop("AGENTS_NOTIFY_CMD")  # the hub has no agents.notifyCommand either
+        with st.locked(P):
+            st.emit(P, "stopped", "TASK-1", sid(1), status="BLOCKED")
+        self.assertEqual(sw.step(P, None, tick=False), ["stopped BLOCKED TASK-1 (notify off)"])
+        self.assertEqual(self.argv(), [])  # `at notify` is not run for nothing
+        self.assertEqual([q["question"] for q in st.queue(P)], ["stopped BLOCKED TASK-1:"])
+        import sup_digest
+        self.assertIn("NOTIFY OFF: no notify command", sup_digest.digest(P, self.hub))
+        git(self.hub, "config", "agents.notifyCommand", "true")  # the hub's own setting counts
+        self.assertEqual(sw.notify_command(P), "true")
+
     def test_a_worker_past_its_token_budget_gets_one_park_note_and_the_owner_one_notice(self):
         os.environ["CLAUDE_CONFIG_DIR"] = str(self.fake / "cfg")
         self.row()
@@ -745,7 +758,7 @@ class Process(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         t = Path(self.tmp.name)
         self.old = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.old)))
-        os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_LEASE_DIR=str(t / "leases"))
+        os.environ.update(AGENTS_SUP_DIR=str(t / "sup"), AGENTS_LEASE_DIR=str(t / "leases"), AGENTS_NOTIFY_CMD="true")
         for k in ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "AGENTS_SUP_CHAT_TOKEN"):
             os.environ.pop(k, None)
         self.addCleanup(lambda: sw.cmd_stop(self.args()))
@@ -755,6 +768,12 @@ class Process(unittest.TestCase):
 
     def test_start_refuses_a_second_watcher_and_stop_ends_it_cleanly(self):
         self.assertEqual(sw.cmd_status(self.args()), 3)
+        os.environ.pop("AGENTS_NOTIFY_CMD")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(sw.cmd_start(self.args()), 3)  # owner notices would go nowhere
+        self.assertIn("no notify command", err.getvalue()); self.assertFalse(sw.running_pid(P))
+        os.environ["AGENTS_NOTIFY_CMD"] = "true"
         self.assertEqual(sw.cmd_start(self.args()), 0)
         pid = sw.running_pid(P); self.assertTrue(pid)
         self.assertEqual((st.profile_dir(P) / "watch.pid").read_text().split(), [str(pid), str(lease.start_time(pid))])

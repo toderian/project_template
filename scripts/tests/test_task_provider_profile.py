@@ -532,7 +532,7 @@ class ScriptedProviders(unittest.TestCase):
         fake = self.bin / "notifier"
         fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + str(notices) + "\n")
         fake.chmod(0o755)
-        env = dict(XDG_STATE_HOME=str(self.bin / "owner-state"), AGENTS_AT_BIN=str(fake),
+        env = dict(XDG_STATE_HOME=str(self.bin / "owner-state"), AGENTS_AT_BIN=str(fake), AGENTS_NOTIFY_CMD="true",
                    AGENTS_SUP_DIR=str(directory.parent))
         def sup(*args, worker=False):
             who = {"AGENTS_SUP_TASK": "TST-003"} if worker else {}
@@ -570,7 +570,7 @@ class ScriptedProviders(unittest.TestCase):
         original = label(before)
         notify_once(original, "Q1")
         self.assertEqual(len(notices.read_text().splitlines()), 1)
-        self.assertEqual(sup("answer", "Q1", "Authorize one scoped retry", "--owner").returncode, 0)
+        r = sup("answer", "Q1", "Authorize one scoped retry", "--owner"); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("This hold has an answer", sup("ask", original, worker=True).stdout)
         result = self.cli("task", "objective", "extend", "TST-003", "--gate", "final", "--extra", "1",
                           "--authorized-by", "fixture owner", "--reason", "one changed approach")

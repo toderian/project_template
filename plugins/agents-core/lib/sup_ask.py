@@ -587,8 +587,7 @@ def _escalate(profile: str, _task, a) -> int:
         st.queue_mark(profile, a.q, for_owner=True, note=a.text, escalated=st.now())
         if a.blocking or link.get("blocking"):
             import sup_watch  # the watcher's own notify call; its failure is not ours
-            sup_watch._run_at(profile, ["notify", f"{profile}: {a.q} {link.get('task') or '-'} needs you: {_one(a.text, 150)}"],
-                              timeout=30, with_profile=False)
+            sup_watch.notify(profile, f"{profile}: {a.q} {link.get('task') or '-'} needs you: {_one(a.text, 150)}")
         return 0
     old = next((r for r in rows if r.get("source") == "sup" and r.get("answer") is None and r.get("task") == task
                 and r.get("question") == a.text), None)
@@ -599,7 +598,7 @@ def _escalate(profile: str, _task, a) -> int:
     print(qid)
     if a.blocking:
         import sup_watch  # the watcher's own notify call; its failure is not ours
-        sup_watch._run_at(profile, ["notify", f"{profile}: {_one(a.text, 150)}"], timeout=30, with_profile=False)
+        sup_watch.notify(profile, f"{profile}: {_one(a.text, 150)}")
     return 0
 
 

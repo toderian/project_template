@@ -81,7 +81,9 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
    interactively with `claude` so the workspace is trusted; `headless` (`claude -p`) needs nothing. A worker must
    arm the run guard (`at run-guard arm`, as `agents-core:execute-plan` does when it opens a run): without it its
    stops, parks and DONE never reach the supervisor.
-   Then `at sup watch start --profile <p>` (the owner's shell): the watcher starts ready tasks in a running pack, grants
+   Then `at sup watch start --profile <p>` (the owner's shell). It refuses while no notify command is set
+   (`git config agents.notifyCommand '<command>'` in the hub, or `AGENTS_NOTIFY_CMD`): without one every notice reaches
+   only the queue, and `at sup status` says `NOTIFY OFF`. `--no-notify` starts it anyway. The watcher starts ready tasks in a running pack, grants
    `auto` resources, and starts a tick (`at sup tick`) on an event that needs judgement. It tells the owner by itself
    (a queue entry and `at notify`) about a dead worker, a refused start or landing, an owed or overdue lease, paused
    ticks, a worker that stops BLOCKED or GAVE_UP, and the account's usage limit (once per reset), with or without
