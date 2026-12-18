@@ -16,7 +16,7 @@ Subcommands:
   pr           `merge <PR-URL> --task ID` | `stack <PR-URL> --branch NAME --task ID` | `stack --rebase|--push NAME --task ID` |
                `status --task ID`: the run's merge gate (hub PRs merge, code PRs need an owner merge grant), stacking
   notify       `<title> [--event KEY --session ID]`: send title + stdin body through the owner's notify command
-  lease        `take <res> --ttl MIN [--for ID] [--restore] [--wait MIN]` | `release` | `list [--json]` | `clear <res> --restored` | `run <res> [--wait MIN] -- CMD` | `resources [--json]`: host-wide single-holder leases with a waiting queue; `.agents/resources.json` declares resources
+  lease        `take <res> --ttl MIN [--for ID] [--restore] [--wait MIN]` | `release` | `list [--json]` | `clear <res> --restored` | `run <res> [--wait MIN] -- CMD` | `resources [--json]`: host-wide single-holder leases with a waiting queue; `.agents/resources.json` declares resources (default `suite` = full tests and heavy builds, which must run as `at lease run suite --wait 60 -- CMD`; `"suite": null` disables it)
   check        `[--base REV] [--skip-commands] [--json]`: the gate before a push of a code checkout: the commands of `.agents/checks.json`
                plus flags on what the branch adds (modules only tests import, round-named tests, large fixtures); a pass stamps HEAD.
                `--install-hook` | `--uninstall-hook`: the git pre-push hook that asks for that stamp on every push
@@ -797,11 +797,9 @@ def _repo_doctor_findings(repo: Path) -> list[tuple[str, str]]:
 
     # a run that stops on an owner question tells the owner only through this command (see `at notify`)
     run_dirs = (repo / "docs" / "tasks_manager" / "_runs", repo / "docs" / "_plans" / "_runs")
-    if any(any(path.glob("*/state.md")) for path in run_dirs) and not os.environ.get("AGENTS_NOTIFY_CMD", "").strip():
-        done = _run_capture(["git", "-C", str(repo), "config", "agents.notifyCommand"])
-        if not (done and done.returncode == 0 and done.stdout.strip()):
-            findings.append(("WARN", "owner notifications are off: set `git config agents.notifyCommand` "
-                                     "or `AGENTS_NOTIFY_CMD`"))
+    if any(any(path.glob("*/state.md")) for path in run_dirs) and not notify_command(repo):
+        findings.append(("WARN", "owner notifications are off: set `git config agents.notifyCommand` "
+                                 "or `AGENTS_NOTIFY_CMD`"))
 
     if (repo / "docs" / "tasks_manager").is_dir():
         _ledger_findings(repo, findings)
@@ -1033,26 +1031,105 @@ def installed_behind(home: Path) -> str | None:
             "run `at update`.")
 
 
-def install_record_behind(home: Path, repo: Path | None) -> list[str]:
-    """One line per active install record (user, or project at `repo`) below the marketplace version.
+def notify_command(repo: Path | None = None) -> list[str]:
+    """The owner's notify command as argv: AGENTS_NOTIFY_CMD, else `git config agents.notifyCommand`.
 
-    Reads $CLAUDE_CONFIG_DIR (else ~/.claude) installed_plugins.json; nothing on any read or parse error.
+    A blank value counts as unset, so a blank AGENTS_NOTIFY_CMD falls back to git config. The git config is read
+    in `repo` (else the current directory). A value that does not split like a shell line is off: []. [] also
+    means nothing is configured.
+    """
+    command = os.environ.get("AGENTS_NOTIFY_CMD", "").strip()
+    if not command:
+        done = _run_capture(["git", *(["-C", str(repo)] if repo else []), "config", "agents.notifyCommand"])
+        command = done.stdout.strip() if done and done.returncode == 0 else ""
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return []
+
+
+def _claude_config_dir(home: Path) -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
+
+
+def claude_install_records(home: Path) -> list[dict]:
+    """Claude install records of every agents-template plugin: name, scope, projectPath, version.
+
+    Reads $CLAUDE_CONFIG_DIR (else ~/.claude) installed_plugins.json; [] on any read or parse error.
     """
     try:
-        config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
-        known = json.loads((home / ".claude" / "plugins" / "known_marketplaces.json").read_text())
-        manifest = Path(known[MARKETPLACE]["installLocation"]) / "plugins/agents-core/.claude-plugin/plugin.json"
-        latest = str(json.loads(manifest.read_text())["version"])
-        records = json.loads((config / "plugins" / "installed_plugins.json").read_text())["plugins"][
-            f"agents-core@{MARKETPLACE}"]
-        lines = []
-        for rec in records:
-            scope, version = rec.get("scope"), str(rec.get("version", ""))
-            project = Path(rec["projectPath"]).resolve() if rec.get("projectPath") else None
-            if scope == "user" or (scope == "project" and repo is not None and project == repo):
-                if _version_key(version) < _version_key(latest):
-                    fix = "run `at update`" if scope == "user" else "re-pin this project to the marketplace version"
-                    lines.append(f"WARN agents-template: active {scope} install record {version} < {latest}; {fix}.")
+        plugins = json.loads((_claude_config_dir(home) / "plugins" / "installed_plugins.json").read_text())["plugins"]
+        out = []
+        for key, records in plugins.items():
+            name, _, market = key.partition("@")
+            if market != MARKETPLACE:
+                continue
+            for rec in records:
+                if not isinstance(rec, dict):
+                    continue
+                path = rec.get("projectPath")
+                out.append({"name": name, "scope": rec.get("scope"), "version": str(rec.get("version", "")),
+                            "projectPath": path if isinstance(path, str) and path else None})
+        return out
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def linked_worktree_main(path: Path) -> Path | None:
+    """The main checkout when `path` is a linked git worktree, else None.
+
+    A linked worktree's `.git` is a file `gitdir: <main>/.git/worktrees/<name>`. Claude Code loads plugins
+    there through the main checkout's install record, so a project record kept at a worktree path is never
+    read and never updated (`claude plugin update` run inside it answers for the main checkout).
+    """
+    try:
+        text = (path / ".git").read_text()
+    except (OSError, ValueError):
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    gitdir = Path(text[len("gitdir:"):].strip())
+    if not gitdir.is_absolute():
+        gitdir = (path / gitdir).resolve()
+    if gitdir.parent.name != "worktrees":
+        return None
+    try:  # a linked worktree's gitdir names the shared git dir; a `--separate-git-dir` main checkout has none
+        common = (gitdir / (gitdir / "commondir").read_text().strip()).resolve()
+    except (OSError, ValueError):
+        return None
+    return common.parent
+
+
+def install_record_behind(home: Path, repo: Path | None) -> list[str]:
+    """One line per scope for the agents-template install records below the marketplace version.
+
+    The user records and the project/local records at `repo` each get their own line, naming the plugins;
+    records of other checkouts that still exist are summed in one line. A record at a linked worktree is
+    skipped, since Claude Code reads the main checkout's record there. Nothing on any read or parse error.
+    """
+    try:
+        known = json.loads((_claude_config_dir(home) / "plugins" / "known_marketplaces.json").read_text())
+        root = Path(known[MARKETPLACE]["installLocation"])
+        latest = str(json.loads((root / "plugins/agents-core/.claude-plugin/plugin.json").read_text())["version"])
+        active, others = {}, []
+        for rec in claude_install_records(home):
+            if _version_key(rec["version"]) >= _version_key(latest):
+                continue
+            scope, tag = rec["scope"], f"{rec['name']} {rec['version']}"
+            project = Path(rec["projectPath"]).resolve() if rec["projectPath"] else None
+            if scope == "user":
+                active.setdefault("user", []).append(tag)
+            elif scope in ("project", "local") and project is not None and project.is_dir() \
+                    and linked_worktree_main(project) is None:
+                if project == repo:
+                    active.setdefault(scope, []).append(tag)
+                else:
+                    others.append(f"{project} {tag}")
+        lines = [f"WARN agents-template: active {scope} install record {', '.join(tags)} < {latest}; "
+                 "run `at update`." for scope, tags in active.items()]
+        if others:
+            lines.append(f"WARN agents-template: {len(others)} other project install record(s) < {latest} "
+                         f"({'; '.join(others)}); run `at update`.")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []
     return lines
@@ -1209,10 +1286,10 @@ def stale_skill_symlinks(home: Path) -> list[Path]:
     return found
 
 
-def _run(cmd: list[str]) -> bool:
-    print("$ " + " ".join(cmd))
+def _run(cmd: list[str], cwd: Path | None = None) -> bool:
+    print("$ " + " ".join(cmd) + (f"   (in {cwd})" if cwd else ""))
     try:
-        proc = subprocess.run(cmd, check=False)
+        proc = subprocess.run(cmd, check=False, cwd=cwd)
     except FileNotFoundError:
         print(f"at: {cmd[0]} is not on PATH — skipped", file=sys.stderr)
         return False
@@ -1399,6 +1476,46 @@ def _verify_codex_cache(plugin_names: list[str]) -> list[str]:
     return problems
 
 
+def _update_claude_records(names: list[str]) -> int:
+    """Update each plugin at every Claude install record; return the number of failed commands.
+
+    `claude plugin update` without a scope touches one record only (the current project's, else the user's),
+    so the other project records keep old versions and those checkouts load old skills and an old `at`.
+    Each project or local record whose path exists is updated from that path with its own `--scope`; a record whose
+    path is gone is reported and left alone, and one at a linked worktree is skipped and reported: Claude
+    Code reads the main checkout's record there, and the update run inside the worktree is a no-op. A plugin
+    with no record keeps the plain call.
+    """
+    records = claude_install_records(Path.home())
+    failures, gone, worktrees = 0, set(), set()
+    for name in names:
+        mine = [rec for rec in records if rec["name"] == name]
+        if not mine:
+            failures += not _run(["claude", "plugin", "update", f"{name}@{MARKETPLACE}"])
+            continue
+        if any(rec["scope"] == "user" for rec in mine):
+            failures += not _run(["claude", "plugin", "update", f"{name}@{MARKETPLACE}", "--scope", "user"],
+                                 cwd=Path.home())
+        for rec in mine:
+            if rec["scope"] not in ("project", "local") or not rec["projectPath"]:
+                continue
+            path = Path(rec["projectPath"])
+            if not path.is_dir():
+                gone.add(str(path))
+                continue
+            if linked_worktree_main(path) is not None:
+                worktrees.add(str(path))
+                continue
+            failures += not _run(["claude", "plugin", "update", f"{name}@{MARKETPLACE}", "--scope", rec["scope"]],
+                                 cwd=path)
+    for path in sorted(gone):
+        print(f"at update: skipped a project install record whose checkout is gone: {path}")
+    for path in sorted(worktrees):
+        print(f"at update: skipped a project install record at a linked worktree (its main checkout's record "
+              f"applies there): {path}")
+    return failures
+
+
 def cmd_update(args: argparse.Namespace) -> int:
     """Refresh the marketplace and update every installed plugin from it."""
     cached = installed_plugins()
@@ -1462,8 +1579,7 @@ def cmd_update(args: argparse.Namespace) -> int:
             failures += 1
         else:
             failures += not _run(["claude", "plugin", "marketplace", "update", MARKETPLACE])
-            for name in names["claude"]:
-                failures += not _run(["claude", "plugin", "update", f"{name}@{MARKETPLACE}"])
+            failures += _update_claude_records(names["claude"])
             companions["claude"] = _install_companions("claude")
     if want_codex:
         if shutil.which("codex") is None or not names["codex"]:
@@ -1899,6 +2015,11 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
         [] if peer.configured(repo_root()) else ["peer checks: not enabled"])
     if peer_note:
         print("run-guard: " + printable(peer_note[0]))
+    # without a command every WAITING, BLOCKED, HANDOFF and DONE notice of this run reaches nobody; a supervised
+    # worker is told by its supervisor, so it gets no warning
+    if not os.environ.get("AGENTS_SUPERVISOR") and not notify_command(repo_root()):
+        print("run-guard: owner notifications are off: a stop on an owner question reaches nobody; set "
+              "`git config agents.notifyCommand '<command>'` (or AGENTS_NOTIFY_CMD)")
     if not want_watch:
         return 0
     if "pid" not in {x.split("\t")[1] for x in meta}:
@@ -1944,14 +2065,7 @@ def cmd_notify(args: argparse.Namespace) -> int:
     event, session = opts.get("--event", ""), opts.get("--session", "")
     if len(rest) != 1 or (event and not session):
         die("usage: at notify <title> [--event KEY --session ID]  (body on stdin)", code=2)
-    command = os.environ.get("AGENTS_NOTIFY_CMD", "")
-    if not command:
-        done = _run_capture(["git", "config", "agents.notifyCommand"])
-        command = done.stdout.strip() if done and done.returncode == 0 else ""
-    try:
-        argv = shlex.split(command)
-    except ValueError:
-        argv = []
+    argv = notify_command()
     if not argv or (event and not all(re.fullmatch(r"[A-Za-z0-9._-]+", x) for x in (event, session))):
         return 0  # nothing configured, or a name that is not a plain name: no key is created
     fd = None

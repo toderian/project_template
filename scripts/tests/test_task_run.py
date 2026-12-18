@@ -400,6 +400,7 @@ class TaskRun(unittest.TestCase):
         for text in (task_run.reviewer_prompt("r", 1, "quality", "abc"), task_run.final_prompt("r", 1, "abc", "t.md")):
             self.assertIn(task_run.SIZE_SEVERITY, text)
         self.assertIn(task_run.TEST_REDUNDANCY, task_run.reviewer_prompt("r", 1, "both", "abc"))
+        self.assertIn("what breaks", task_run.reviewer_prompt("r", 1, "quality", "abc")); self.assertNotIn("what breaks", task_run.reviewer_prompt("r", 1, "spec", "abc"))  # the large phase has a spec+quality and a what-breaks reviewer
         self.assertIn("Test plan", task_run.implementer_prompt("r", 1, "p"))
         for text in (task_run.implementer_prompt("r", 1, "p"), task_run.implementer_prompt("r", 1, "p", round_no=1)): self.assertIn(task_run.CHECK_SCOPE, text)  # the ladder's subagent rung, in the first dispatch and in a fix round
         self.assertIn("duplicated between phases", task_run.final_prompt("r", 1, "abc", "t.md"))

@@ -63,7 +63,8 @@ that action. Honor an explicit run-wide stop.
 - Step 3 arms the run guard. From then on a turn may end mid-run only when the last message carries, on a line
   of its own, `Run: WAITING <live task or timer ID> <optional description>` or
   `Run: BLOCKED <what only the owner can decide>`; a Stop hook sends anything else back to the first open row.
-  An out-of-turn `WAITING` requires a running job **and a verified way to wake this coordinator on this
+  The description of a `WAITING` names what runs, what starts next and an ETA (`phase 3 review; then commit;
+  ~6 min`), so the owner never has to ask for status. An out-of-turn `WAITING` requires a running job **and a verified way to wake this coordinator on this
   client**; without it, use the native wait in the open turn (a worker notification alone cannot collect its
   result). `BLOCKED` is for when no open row can proceed without the owner. A merge is never a stop: `at pr merge`,
   and on a refusal stack the next work with `at pr stack <url>`. A `PARKED:` push is a parked row, not a stop. Under an owner grant (an `### Unattended run`
@@ -76,7 +77,7 @@ that action. Honor an explicit run-wide stop.
 - Only an owner-only item reaches the owner, through `agents-core:ask` once, never as a bare sentence; under a
   supervisor through `at sup ask`. Batch every open question into one ask per wake. Until it is answered, every
   later progress or status message keeps `Needs you: <the question, one line>` just above its `Run:` line, never
-  asking it again; the Stop hook notifies the owner.
+  asking it again; the Stop hook notifies the owner. While unblocked guarded work is open, the PreToolUse hook refuses `AskUserQuestion` in any armed run: park the question (`Note: parked: owner-only: …`, `Needs you:` above `Run:`) and continue; self-rule (`Ruling:`) only a review cap or a fix-or-defer question; baseline acceptance, merges and evidence loss stay the owner's and parked. Ask only once nothing unblocked is left. Unblocked means a row that is implementing, reviewing or fixing, or pending with no `After:` on a parked or blocked row; all rows committed, no run state or an unreadable one lets you ask.
 - Answer a status question with a progress update in the open turn: per accepted task its latest verified
   result, active worker or next action, and concrete blocker if any. Resume dispatch or waiting immediately.
   `at task status` reads checkpoints without a model turn.
@@ -89,8 +90,11 @@ At the start and on every resume of a multi-part task, run `at task waves <TASK-
 `agents-tasks`: `agents-tasks:task-ledger` references/todo-convention.md §"Planning parallel work") and print its
 wave plan. A wave with two or more units selects the parallel rung without asking, unless the owner asked for
 serial. Write the wave note (`agents-core:execute-parallel` step 1) even for one-unit waves, name the running
-lanes in each status, and give a driver run `--lanes 3`. Dispatching one unit while another of the same wave sits
-idle needs a `Decision: sequential — <reason>` line.
+lanes in each status, and give a driver run `--lanes 3`. `at task run --lanes N --check <cmd>` still runs its check before every phase
+commit and runs the lanes wave by wave. Start every ready unit at once up to the lane limit, and
+refill a free slot when `at task waves <TASK-ID> --done <units> --running <units>` lists a unit whose dependencies
+cleared, without waiting for the wave to end. Dispatching one unit while another ready unit sits idle needs a
+`Decision: sequential — <reason>` line.
 
 Choose the rung and review tier with [references/rungs.md](references/rungs.md): trivial, **small**, **large**
 (tier `risky`, any large trigger), parallel (`agents-core:execute-parallel`) or program (`agents-tasks:wayfinder`).
@@ -188,8 +192,8 @@ One plan per coordinator session: after closeout end the run normally and start 
 1. **Gate.** `git status --short`. Under a supervisor, read `at sup inbox --task <TASK-ID>`: a context budget
    note means hand off instead of starting the phase, a token budget note means park.
 2. **Brief.** `at task phase start <TASK-ID> N [--fence PATH]... [--note TEXT]...` runs the dirty-tree and
-   baseline checks (a failing required baseline stops the phase unless clearly unrelated and recorded as an
-   accepted baseline) and writes `phase-N/brief.md` plus `prompt-implementer.md`. Pass the **scope fence** with
+   baseline checks (a failing required baseline stops the phase and its output stays in `state.md`; only the
+   owner's quoted `Ruling:` accepts it as a baseline) and writes `phase-N/brief.md` plus `prompt-implementer.md`. Pass the **scope fence** with
    `--fence` and any step-1 clarification, or the lines of briefs.md §"Notes for the implementer", with
    `--note`; `Interface:` and `Ruling:` lines come from `state.md`. Implement only that phase; if the brief would
    need a later phase's work, update the plan first.
@@ -205,6 +209,14 @@ One plan per coordinator session: after closeout end the run normally and start 
    policy requires, and sets the row to `reviewing`. An implementer that changed nothing is reviewed against the
    run's diff since `base_rev`. By hand: `git diff <BASE> -- <scope fence>` into `diff.patch`, then
    `at task size <TASK-ID> --phase N --patch`.
+   **Start the gate in one message.** When the implementer returns, freeze the tip, then start in **one message**
+   every reviewer the gate requires (step 6) and the peer where the policy requires it. No commit until every
+   required reply is in. The same fan-out as step 6's final round
+   ([references/review-gates.md](references/review-gates.md) §"Fan-out round"), without its seats. The scoped
+   checks are not part of it: `at task phase commit` runs them once, on the reviewed tree. A reviewer that does
+   not reply is dispatched once more, with the same `Report:` path (it is still free); if it still does not reply, that gate is parked (the row is `blocked` for
+   that gate), the other lanes go on, and no repair opens on partial reports: `at task phase verdicts` needs
+   every report. No packaging or execution worker reruns tests the implementer just ran.
 6. **Review**, read-only. A reviewer's reply *is* the report: dispatch with a one-line prompt naming its
    `prompt-reviewer*.md` file and a `Report: <path>` line with the path `package` printed under "reports go to"; the
    stop hook saves the reply
@@ -222,10 +234,11 @@ One plan per coordinator session: after closeout end the run normally and start 
    origin only, `agents-core:subagent-protocol` §"Fix loop") it reserves the repair against its gate, writes
    `findings-R.md` and the fix prompt, and sets the row `fixing`. Other findings go to `phase-N/followups.md`.
 7. **Fix loop**, effective gate cap, default two rounds. The execution worker snapshots the pre-fix worktree
-   and groups open items by invariant, failing behavior and affected path. Hand `findings-R.md` to the scoped
+   and merges the findings of every reviewer and the peer by **site** (file and line), never by class; each
+   distinct failing input stays in the list. **One fix round fixes them all.** Hand `findings-R.md` to the scoped
    implementer with the fix prompt; then `at task phase package <TASK-ID> N --fix R` writes `size-fix-R.md` and
-   the re-review prompt. Add `Note: Phase N fix R: code net +N (<files>)`. One re-review reads only
-   `findings-R.md`, the fix diff and that size file (`re-review-R.md`; a security finding goes to the
+   the re-review prompt. Add `Note: Phase N fix R: code net +N (<files>)`. One re-review, Claude and the peer in parallel,
+   reads only `findings-R.md`, the fix diff and that size file (`re-review-R.md`; a security finding goes to the
    `security-auditor` → `re-review-R-security.md`). Reopen another perspective when the repair changes its
    boundary. Admit only newly demonstrated critical regressions or unmet criteria; record each disposition; then
    run `verdicts` again. **Structural-round rule** (only where a review policy allows a third round): when rounds 1 and 2 each grew the same code file, round 3
@@ -241,8 +254,10 @@ One plan per coordinator session: after closeout end the run normally and start 
    a guess, row → `blocked`, preserve the failing input, worktree and smallest decision needed. Park the item and
    go on with the work that does not depend on it. Escalating mode retains the consumed allowance.
 9. **Verify and record.** After a repair, run the failing case first. The execution worker then runs the
-   required phase checks and the required suite, records revision and output, and shares the evidence with
-   reviewers; rerun affected checks after later repairs. The implementer returns any command over two minutes to
+   phase's scoped checks (its `Checks:` line) through `at task phase commit`, which records the output in
+   `checks.log`; they run once, on the reviewed tree. A phase commits on scoped checks: the full
+   suite runs once per task, in step 6's final round, unless the phase carries a `Suite: required` line, which
+   adds it before that commit. When the peer asks for a check, the execution worker runs it. The implementer returns any command over two minutes to
    the execution worker. Before a batch of jobs over ~5 minutes each, list each job and the resource it holds, run
    those that share none concurrently up to each resource's limit, write `Schedule: <steps, wall time each, total>` to `state.md`, tell the
    owner the total, and re-estimate when a step runs 30% over. Jobs, waits and leases:

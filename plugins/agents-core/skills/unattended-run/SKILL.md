@@ -200,7 +200,7 @@ The rule below applies from the first phase to closeout. At each point where you
    parked otherwise. An item parked only until you decide it later (a decide-class item waiting on
    evidence) is `Note: parked: decide: <question>`: the run guard does not let the run stop on it.
 
-**Asking.** Ask the owner only an owner-only item, and ask it once. Batch every open owner question
+**Asking.** Ask the owner only an owner-only item, and ask it once. While unblocked guarded work is open, the PreToolUse hook refuses `AskUserQuestion` in any armed run: park the question (`Note: parked: owner-only: …`, `Needs you:` above `Run:`) and continue; self-rule (`Ruling:`) only a review cap or a fix-or-defer question; baseline acceptance, merges and evidence loss stay the owner's and parked. Ask only once nothing unblocked is left. Unblocked means a row that is implementing, reviewing or fixing, or pending with no `After:` on a parked or blocked row; all rows committed, no run state or an unreadable one lets you ask. Batch every open owner question
 into one ask per wake. An unanswered question is re-surfaced in `Needs you:` on every status, never
 asked again. Under a supervisor, the question goes through `at sup ask` (below), never as a chat or
 parent-session message; an identical open question is not queued twice.

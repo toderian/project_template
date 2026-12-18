@@ -478,6 +478,16 @@ assert_contains "$GUARD_TMP/sess-t" "TST-003" "run-guard arm writes the session 
 assert_contains "$GUARD_TMP/sess-t" "state.md" "run-guard arm accepts a state file"
 assert_contains "$GUARD_TMP/sess-t" "meta	cwd	" "run-guard arm writes the cwd meta line"
 assert_contains "$GUARD_TMP/sess-t" "meta	armed	" "run-guard arm writes the armed meta line"
+NOTIFY_ARM="$(AGENTS_NOTIFY_CMD= GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID=sess-n at run-guard arm TST-003 2>&1)"
+assert_stdout_contains "$NOTIFY_ARM" "run-guard: owner notifications are off" "arm warns when no notify command is set"
+NOTIFY_ARM="$(AGENTS_NOTIFY_CMD=true AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID=sess-n at run-guard arm TST-003 2>&1)"
+assert_stdout_lacks "$NOTIFY_ARM" "notifications are off" "arm is quiet about notifications once a command is set"
+git config agents.notifyCommand true
+NOTIFY_ARM="$(AGENTS_NOTIFY_CMD=' ' AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID=sess-n at run-guard arm TST-003 2>&1)"
+git config --unset agents.notifyCommand
+assert_stdout_lacks "$NOTIFY_ARM" "notifications are off" "a blank AGENTS_NOTIFY_CMD counts as unset, so git config applies"
+NOTIFY_ARM="$(AGENTS_SUPERVISOR=1 AGENTS_NOTIFY_CMD= GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID=sess-n at run-guard arm TST-003 2>&1)"
+assert_stdout_lacks "$NOTIFY_ARM" "notifications are off" "a supervised arm gives no notify warning"
 printf 'kind=DONE\n' > "$GUARD_TMP/sess-t.status"; mkdir "$GUARD_TMP/sess-t.sent"; echo 1 > "$GUARD_TMP/sess-t.count"
 GUARD_OUT="$(AGENTS_RUN_GUARD_DIR="$GUARD_TMP" CLAUDE_CODE_SESSION_ID=sess-t CLAUDE_PID=4242 at run-guard arm TST-003 2>&1)"
 assert_missing "$GUARD_TMP/sess-t.status" "a new arm resets the DONE status"
@@ -973,6 +983,9 @@ at._run = lambda command: False
 at.claude_plugin_installed = lambda plugin_id: False
 assert at._install_companions("claude") == "failed"
 
+# These cases test harness selection; per-record re-pinning has its own test below.
+at.claude_install_records = lambda home: []
+
 def run_case(cached, reported, args, source_type=None, caveman_installed=False):
     commands = []
     at.installed_plugins = lambda: cached
@@ -1136,9 +1149,79 @@ rm -rf "$STALE_HOME/.claude/plugins/cache"
 assert_stdout_lacks "$(HOME="$STALE_HOME" CLAUDE_CONFIG_DIR="$STALE_HOME/.claude" at doctor --drift 2>&1)" "install record" "missing installed_plugins.json: no record warning"
 printf '{"version":2,"plugins":{"agents-core@agents-template":[{"scope":"user","version":"1.9.0"},{"scope":"project","projectPath":"%s","version":"1.2.0"},{"scope":"project","projectPath":"/elsewhere","version":"1.0.0"}]}}\n' "$(pwd -P)" > "$STALE_HOME/.claude/plugins/installed_plugins.json"
 STALE_OUT="$(HOME="$STALE_HOME" CLAUDE_CONFIG_DIR="$STALE_HOME/.claude" at doctor --drift 2>&1)"
-assert_stdout_contains "$STALE_OUT" "active user install record 1.9.0 < 1.19.5; run \`at update\`" "user record behind warns"
-assert_stdout_contains "$STALE_OUT" "active project install record 1.2.0 < 1.19.5; re-pin" "this checkout's project record behind warns"
-assert_stdout_lacks "$STALE_OUT" "1.0.0" "another checkout's project record is ignored"
+assert_stdout_contains "$STALE_OUT" "active user install record agents-core 1.9.0 < 1.19.5; run \`at update\`" "user record behind warns"
+assert_stdout_contains "$STALE_OUT" "active project install record agents-core 1.2.0 < 1.19.5; run \`at update\`" "this checkout's project record behind warns"
+assert_stdout_lacks "$STALE_OUT" "1.0.0" "a project record whose checkout is gone is ignored"
+OTHER_CHECKOUT="$WORKDIR/other-checkout"; mkdir -p "$OTHER_CHECKOUT"
+# A linked worktree loads plugins through its main checkout's record, so a record at its path is dead.
+WT_MAIN="$WORKDIR/wt-main"; WT_LINK="$WORKDIR/wt-link"
+git init -q "$WT_MAIN" && git -C "$WT_MAIN" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$WT_MAIN" worktree add -q "$WT_LINK" -b wt-link
+printf '{"version":2,"plugins":{"agents-core@agents-template":[{"scope":"project","projectPath":"%s","version":"1.3.0"},{"scope":"project","projectPath":"%s","version":"1.1.0"}]}}\n' "$OTHER_CHECKOUT" "$WT_LINK" > "$STALE_HOME/.claude/plugins/installed_plugins.json"
+STALE_OUT="$(HOME="$STALE_HOME" CLAUDE_CONFIG_DIR="$STALE_HOME/.claude" at doctor --drift 2>&1)"
+assert_stdout_contains "$STALE_OUT" "1 other project install record(s) < 1.19.5 ($OTHER_CHECKOUT agents-core 1.3.0); run \`at update\`" \
+  "a stale project record of another live checkout warns"
+assert_stdout_lacks "$STALE_OUT" "wt-link" "a record at a linked worktree does not warn"
+# local scope, other plugins and a non-string path; a worktree record for the checkout we run in stays quiet
+printf '{"version":2,"plugins":{"agents-core@agents-template":[{"scope":"user","version":"1.9.0"},{"scope":"project","projectPath":["x"],"version":"1.0.0"},{"scope":"local","projectPath":"%s","version":"1.3.0"}],"agents-tasks@agents-template":[{"scope":"user","version":"1.8.0"}]}}\n' "$OTHER_CHECKOUT" > "$STALE_HOME/.claude/plugins/installed_plugins.json"
+STALE_OUT="$(HOME="$STALE_HOME" CLAUDE_CONFIG_DIR="$STALE_HOME/.claude" at doctor --drift 2>&1)"
+assert_stdout_contains "$STALE_OUT" "active user install record agents-core 1.9.0, agents-tasks 1.8.0 < 1.19.5" "a stale record of another plugin is named"
+assert_stdout_contains "$STALE_OUT" "($OTHER_CHECKOUT agents-core 1.3.0)" "a stale local-scope record warns"
+printf '{"version":2,"plugins":{"agents-core@agents-template":[{"scope":"project","projectPath":"%s","version":"1.1.0"}]}}\n' "$WT_LINK" > "$STALE_HOME/.claude/plugins/installed_plugins.json"
+STALE_OUT="$(cd "$WT_LINK" && HOME="$STALE_HOME" CLAUDE_CONFIG_DIR="$STALE_HOME/.claude" at doctor --drift 2>&1)"
+assert_stdout_lacks "$STALE_OUT" "install record" "a worktree record stays quiet when drift runs inside that worktree"
+# marketplace file is read from CLAUDE_CONFIG_DIR, not ~/.claude
+ALT_CFG="$WORKDIR/alt-claude-cfg"; mkdir -p "$ALT_CFG/plugins"
+cp "$STALE_HOME/.claude/plugins/known_marketplaces.json" "$ALT_CFG/plugins/"
+printf '{"version":2,"plugins":{"agents-core@agents-template":[{"scope":"user","version":"1.9.0"}]}}\n' > "$ALT_CFG/plugins/installed_plugins.json"
+mv "$STALE_HOME/.claude/plugins/known_marketplaces.json" "$STALE_HOME/.claude/plugins/known_marketplaces.json.off"
+STALE_OUT="$(HOME="$STALE_HOME" CLAUDE_CONFIG_DIR="$ALT_CFG" at doctor --drift 2>&1)"
+mv "$STALE_HOME/.claude/plugins/known_marketplaces.json.off" "$STALE_HOME/.claude/plugins/known_marketplaces.json"
+assert_stdout_contains "$STALE_OUT" "active user install record agents-core 1.9.0 < 1.19.5" "drift reads known_marketplaces.json from CLAUDE_CONFIG_DIR"
+# a --separate-git-dir main checkout has a .git file but is not a linked worktree
+SEP_MAIN="$WORKDIR/sep-main"
+git init -q --separate-git-dir "$WORKDIR/sep-gitdir" "$SEP_MAIN"
+SEP_OUT="$(python3 - "$AT_PY" "$SEP_MAIN" "$WT_LINK" <<'PYSEP'
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("at", sys.argv[1])
+at = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(at)
+print("sep", at.linked_worktree_main(Path(sys.argv[2])))
+print("wt", at.linked_worktree_main(Path(sys.argv[3])))
+PYSEP
+)"
+assert_stdout_contains "$SEP_OUT" "sep None" "a --separate-git-dir main checkout is not a linked worktree"
+assert_stdout_lacks "$SEP_OUT" "wt None" "a linked worktree is detected"
+
+# at update re-pins every Claude install record: user from HOME, each live project from its own path.
+REPIN_BIN="$WORKDIR/repin-bin"; mkdir -p "$REPIN_BIN"
+cat > "$REPIN_BIN/claude" <<'REPINCLI'
+#!/bin/sh
+printf '%s | %s\n' "$*" "$(pwd -P)" >> "$REPIN_LOG"
+REPINCLI
+chmod +x "$REPIN_BIN/claude"
+printf '{"version":2,"plugins":{"agents-core@agents-template":[{"scope":"user","version":"1.9.0"},{"scope":"project","projectPath":"%s","version":"1.3.0"},{"scope":"project","projectPath":"/gone-checkout","version":"1.0.0"},{"scope":"project","projectPath":"%s","version":"1.1.0"}],"agents-tasks@agents-template":[],"agents-extras@agents-template":[{"scope":"local","projectPath":"%s","version":"1.0.0"},{"scope":"project","projectPath":7,"version":"1.0.0"}]}}\n' "$OTHER_CHECKOUT" "$WT_LINK" "$OTHER_CHECKOUT" > "$STALE_HOME/.claude/plugins/installed_plugins.json"
+REPIN_LOG="$WORKDIR/repin.log"; : > "$REPIN_LOG"
+REPIN_OUT="$(HOME="$STALE_HOME" CLAUDE_CONFIG_DIR="$STALE_HOME/.claude" REPIN_LOG="$REPIN_LOG" PATH="$REPIN_BIN:$PATH" python3 - "$AT_PY" <<'PYREPIN'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("at", sys.argv[1])
+at = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(at)
+print("failures", at._update_claude_records(["agents-core", "agents-tasks", "agents-extras"]))
+PYREPIN
+)"
+REPIN_CALLS="$(cat "$REPIN_LOG")"
+assert_stdout_contains "$REPIN_OUT" "failures 0" "re-pin reports no failures"
+assert_stdout_contains "$REPIN_CALLS" "plugin update agents-core@agents-template --scope user | $(cd "$STALE_HOME" && pwd -P)" "user record updated from HOME"
+assert_stdout_contains "$REPIN_CALLS" "plugin update agents-core@agents-template --scope project | $(cd "$OTHER_CHECKOUT" && pwd -P)" "live project record updated from its checkout"
+assert_stdout_contains "$REPIN_CALLS" "plugin update agents-tasks@agents-template | " "a plugin with no record keeps the plain call"
+assert_stdout_contains "$REPIN_CALLS" "plugin update agents-extras@agents-template --scope local | $(cd "$OTHER_CHECKOUT" && pwd -P)" "a local-scope record is updated with --scope local"
+assert_stdout_lacks "$REPIN_CALLS" "gone-checkout" "a gone checkout runs nothing"
+assert_stdout_contains "$REPIN_OUT" "whose checkout is gone: /gone-checkout" "a gone checkout is reported"
+assert_stdout_lacks "$REPIN_CALLS" "wt-link" "a linked worktree runs nothing"
+assert_stdout_contains "$REPIN_OUT" "at a linked worktree (its main checkout's record applies there): $WT_LINK" \
+  "a linked worktree record is reported"
 
 # --- at doctor: removed skill ids -------------------------------------------
 printf '| Stress-test with the user | `agents-core:grill-me` |\n' >> AGENTS.md

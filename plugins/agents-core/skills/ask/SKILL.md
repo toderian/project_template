@@ -27,6 +27,7 @@ the format below, the ones you asked badly included.
 - Inside a run, another repair or review round, dropping a step existing evidence already covers, and
   any choice that keeps the agreed scope are the coordinator's: decide, log a `Decision:` line, go on
   (the classes in `agents-core:unattended-run` step 5).
+- In an armed run with unblocked work open, the hook refuses `AskUserQuestion`: park it as `Note: parked: owner-only: <question>` with `Needs you:` above `Run:`, and continue; self-rule (`Ruling:`) only a review cap or a fix-or-defer question. Ask only once nothing unblocked is left. Unblocked means a row that is implementing, reviewing or fixing, or pending with no `After:` on a parked or blocked row; all rows committed, no run state or an unreadable one lets you ask.
 - What is left is the user's: a trade-off between things they own (scope, risk, money, time, other
   people), an action that is hard to undo, or an authorisation outside the run's grant.
 

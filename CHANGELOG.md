@@ -2,8 +2,45 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
-## 1.36.0 — 2026-12-18
+## Unreleased
 
+- **`at update` reaches every checkout.** It re-pins each Claude install record of every agents-template plugin:
+  the user record from the home folder, each project or local record from its own checkout with its own
+  `--scope`. It reports a record whose checkout is gone, and skips one at a linked git worktree, where Claude Code
+  reads the main checkout's record. Before, it updated one record only, so other projects kept running old skills
+  and an old `at` (seen downstream at 1.19–1.32 after 1.35 shipped). `at doctor --drift` names stale records of
+  every plugin and of other live checkouts, and reads `CLAUDE_CONFIG_DIR`.
+- **Full suites take turns.** A built-in `suite` resource covers full test suites and heavy builds (bare
+  `pytest`, `npm test`, `vitest run`, `go test ./...`, `cargo test`, `make test|check`, `docker build`, `mvn
+  package`, bare `at check`, …). The hook refuses such a command unless it runs as `at lease run suite --wait 60 --
+  <command>`, which holds the host's one suite slot for exactly the command's life and queues behind the holder.
+  A scoped run (a file, `-k`, `::node`, `--testPathPattern`) and quoted text never match. `-n auto` and
+  `--maxWorkers=100%` are refused, wrapped or not: cap the workers. A repo or host entry named `suite` replaces the
+  built-in, `"wrap": true` gives a declared resource the same rule, and `{"suite": null}` turns it off. A
+  repo-specific suite script is declared per repo. Parallel suites of several sessions had OOM-killed each other's
+  reviews and builds. The lease table lock waits at most 8 s, then fails open, and an auto lease stores only the
+  command's first word.
+- **One parallel pass per phase.** When the implementer returns, the tip is frozen and every required reviewer
+  and the peer start in one message; a large code phase gets a spec-and-quality reviewer and a what-breaks reviewer.
+  A reviewer that does not reply is dispatched once more, then its gate is parked; no repair opens on partial
+  reports. Findings are merged by site into one fix round; the re-review (Claude and peer together) reads the fix
+  delta. A phase's scoped checks run once, through `at task phase commit`; the full suite runs once per task, in
+  the final round, or in a phase marked `Suite: required`. `at task brief --check` flags a fix brief whose `Check:`
+  lines include the whole suite, also behind `at lease run`. Accepting a failing baseline needs the owner's quoted
+  ruling, and a peer finding needs no reproduction path to be fixed.
+- **No question while work is open.** In any armed run, `AskUserQuestion` is refused while a row is implementing,
+  reviewing or fixing, or is pending and not after a parked or blocked row: park the question in `state.md` as
+  `Note: parked: owner-only: …`, keep `Needs you:` above the `Run:` line, and go on. It is allowed once nothing
+  unblocked is left, at closeout, before a run state exists, and when the state file cannot be read.
+- **Lanes refill.** execute-parallel starts every ready unit at launch (up to 3 lanes) and refills a slot as soon
+  as a lane merges or parks: `at task waves <ID> --done P1,P2 [--running P3] [--parked P4]` prints `ready: …`
+  (`--done none` before the first merge; an archived child counts as done). Lanes merge as they finish, in the
+  recorded order where one exists, with the merged lane's scoped checks; the full suite runs once at closeout. The
+  scripted `at task run --lanes` driver still runs wave by wave.
+- **Notifications are visible.** `at run-guard arm` says when no notify command is set (a supervised worker
+  excepted): every `WAITING`, `BLOCKED`, `HANDOFF` and `DONE` notice of the run would reach nobody. `at notify`, `at
+  doctor` and arm resolve the command the same way; a blank `AGENTS_NOTIFY_CMD` now falls back to `git config
+  agents.notifyCommand`. A `WAITING` line names what runs, what is next and an ETA.
 - **The final round starts in one message.** execute-plan step 6 starts the final checks, the blind validator,
   the unanchored reviewer, the peer review and the focus seats together, each long command as its own
   `at job`, and waits once per lane. The seed gains a "Parallel by default" principle.

@@ -170,6 +170,45 @@ class Waves(unittest.TestCase):
         out = subprocess.run(["python3", str(SCRIPT.parent / "task_brief.py"), "--root", str(self.tmp), "waves", "TST-001"],
                              capture_output=True, text=True).stdout
         self.assertIn("merge order: P1 before P2", out); self.assertIn("Execution: parallel (waves: 1: P1, P2; 2: P3)", out)
+    def test_refill_lists_units_whose_dependencies_are_done_and_not_started(self):
+        phased(self.tmp, ("src/a.py", "none"), ("src/b.py", "none"), ("src/c.py", "1"), ("src/d.py", "1, 2"))
+        def ready(*flags):
+            r = subprocess.run(["python3", str(SCRIPT.parent / "task_brief.py"), "--root", str(self.tmp), "waves", "TST-001", *flags],
+                               capture_output=True, text=True)
+            return r.returncode, r.stdout.strip()
+        self.assertEqual(ready("--done", "P1"), (0, "ready: P2, P3"))
+        self.assertEqual(ready("--done", "1", "--running", "P2"), (0, "ready: P3"))
+        self.assertEqual(ready("--done", "P1,P2", "--running", "P3"), (0, "ready: P4"))
+        self.assertEqual(ready("--done", "P1,P2,P3,P4"), (0, "ready: none"))
+        self.assertEqual(ready("--done", "P9")[0], 2)
+    def test_refill_parses_flags_in_any_order_parks_units_and_rejects_a_bad_graph(self):
+        phased(self.tmp, ("src/a.py", "none"), ("src/b.py", "none"), ("src/c.py", "1"), ("src/d.py", "1, 2"))
+        def ready(*flags):
+            r = subprocess.run(["python3", str(SCRIPT.parent / "task_brief.py"), "--root", str(self.tmp), "waves", "TST-001", *flags],
+                               capture_output=True, text=True)
+            return r.returncode, r.stdout.strip()
+        self.assertEqual(ready("--running", "P2", "--done=P1"), (0, "ready: P3"))
+        self.assertEqual(ready("--running", "P1"), (0, "ready: P2"))
+        self.assertEqual(ready("--done", ""), (0, "ready: P1, P2"))
+        self.assertEqual(ready("--done", "none"), (0, "ready: P1, P2"))
+        self.assertEqual(ready("--done", "P1", "--parked", "P3"), (0, "ready: P2"))
+        self.assertEqual(ready("--done", "P1", "--parked", "P2"), (0, "ready: P3"))  # P4 stays blocked by parked P2
+        self.setUp(); phased(self.tmp, ("src/a.py", "9"), ("src/b.py", "none"))
+        self.assertEqual(ready("--done", "P2")[0], 1)
+    def test_refill_counts_an_archived_child_as_done(self):
+        todos = self.tmp / "docs/tasks_manager/_todos"; src = (todos / "TST-001-F_minimal-metadata-task.md").read_text()
+        for n, blocked, folder in ((5, "", "_todos_archived"), (6, "| Blocked by | TST-005 |\n", "_todos"), (7, "", "_todos")):
+            (self.tmp / "docs/tasks_manager" / folder / f"TST-00{n}-F_child.md").write_text(src.replace("TST-001", f"TST-00{n}").replace(
+                "| Source   | add-task             |\n", f"| Source   | add-task             |\n| Parent | TST-001 |\n{blocked}"))
+        r = subprocess.run(["python3", str(SCRIPT.parent / "task_brief.py"), "--root", str(self.tmp), "waves", "TST-001", "--done", "TST-005"],
+                           capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ready: TST-006, TST-007"), r.stderr)
+        arch = self.tmp / "docs/tasks_manager/_todos_archived/TST-005-F_child.md"
+        arch.write_text(arch.read_text().replace("| Parent | TST-001 |\n", "| Parent | TST-001 |\n| Status | cancelled |\n"))
+        r = subprocess.run(["python3", str(SCRIPT.parent / "task_brief.py"), "--root", str(self.tmp), "waves", "TST-001", "--done", "none"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stdout)  # a child blocked by a cancelled one is never offered as ready
+        self.assertIn("TST-006 (blocked by cancelled TST-005)", r.stderr)
     def test_a_parent_with_two_children_needs_the_line(self):
         todos = self.tmp / "docs/tasks_manager/_todos"; src = (todos / "TST-001-F_minimal-metadata-task.md").read_text()
         for n, blocked in ((5, ""), (6, "| Blocked by | TST-005 |\n")):

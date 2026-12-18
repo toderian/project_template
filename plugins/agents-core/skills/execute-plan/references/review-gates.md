@@ -44,8 +44,15 @@ A report-producing reviewer is read-only and sized to the phase (`agents-core:su
 - Small mode, every phase: one `reviewer` `Stage: both` → `review.md`. One reviewer per phase is the whole phase
   review: `at check` has already run the mechanical checks, and the final review holds the adversarial passes.
   A peer run joins only at the final review (§"Final peer").
-- Large mode: `reviewer` `Stage: spec` → `review-spec.md` and `Stage: quality` → `review-quality.md`; a phase
-  whose diff touches only docs, plans or run files gets the one `Stage: both` reviewer.
+- Large mode: two reviewers, started together: `reviewer` `Stage: spec` → `review-spec.md` (the checklist verdict,
+  then quality findings) and `Stage: quality` → `review-quality.md` ("what breaks": failure paths,
+  callers, tests that still pass with the fix reverted; it reads `size.md`); a phase whose diff touches only docs, plans or run
+  files gets the one `Stage: both` reviewer.
+- Both reviewers and the peer where the policy requires it start in one message and every
+  reply is in before the commit (SKILL.md step 5); `at task phase commit` runs the scoped checks once. A reviewer
+  that does not reply is dispatched once more, with the same `Report:` path; if it still does not, that gate is parked (the row is `blocked`
+  for that gate) and no repair opens on partial reports. Merge findings by site, keep each failing input, fix them in one
+  round; the re-review (Claude and peer in parallel) reads the fix delta.
 - `security-auditor` → `review-security.md`, in parallel, only when the diff touches auth or sessions, input
   parsing, secrets, or an external boundary (network, subprocess or shell, file paths from input); else `n/a`.
   The large triggers of step 0 make a run large; they do not by themselves call the audit.

@@ -13,6 +13,14 @@ marker="${guard_dir}/${session}"
 [ -e "${marker}" ] || exit 0
 . "$(dirname "${BASH_SOURCE[0]}")/lib/run-open.sh" 2>/dev/null || true
 if type marker_wellformed >/dev/null 2>&1 && marker_wellformed "${marker}"; then
+  # No stop in an authorised run: in any armed, well-formed, not-DONE session (coordinator or not) the question is parked,
+  # not asked, while unblocked guarded work is open (unblocked_work). Subagents cannot ask the owner anyway. Any doubt
+  # (marker not well-formed, the lib missing, nothing unblocked) allows it: this never wedges a session.
+  if ! grep -Fxq 'kind=DONE' "${marker}.status" 2>/dev/null && ! jq -e '.agent_id | strings | length > 0' <<< "${input}" >/dev/null \
+    && [ "$(jq -r '.tool_name // ""' <<< "${input}")" = AskUserQuestion ] && type unblocked_work >/dev/null 2>&1 && unblocked_work "${marker}"; then
+    echo "Do not ask now: guarded work that does not need the owner is still open. Park the question: write \`Note: parked: owner-only: <the question, with the option you recommend>\` in state.md, keep \`Needs you: <the question, one line>\` just above your \`Run:\` line in every status, and continue with the unblocked work. Rule it yourself (log a \`Ruling:\` line) only for a review cap or a fix-or-defer question; baseline acceptance, merges and evidence loss stay the owner's and parked. Ask with agents-core:ask only once nothing unblocked is left." >&2
+    exit 2
+  fi
   grep -Fxq $'meta\tcoordinator\ton' "${marker}" || exit 0
   grep -Fxq 'kind=DONE' "${marker}.status" 2>/dev/null && exit 0
   # A standalone plan (state lines only) whose every state file has a current plan receipt is closed, before the Stop.
@@ -26,8 +34,9 @@ jq -e '.agent_id | strings | length > 0' <<< "${input}" >/dev/null && exit 0
 
 tool=$(jq -r '.tool_name // ""' <<< "${input}")
 case "${tool}" in
-  Agent|Task|SendMessage|ListAgents|AskUserQuestion|ToolSearch|TaskCreate|TaskList|TaskGet|TaskUpdate|TaskOutput|TaskStop|TodoWrite|TeamCreate|TeamDelete|CronCreate|CronDelete|CronList|ScheduleWakeup|Sleep)
+  Agent|Task|SendMessage|ListAgents|ToolSearch|TaskCreate|TaskList|TaskGet|TaskUpdate|TaskOutput|TaskStop|TodoWrite|TeamCreate|TeamDelete|CronCreate|CronDelete|CronList|ScheduleWakeup|Sleep)
     exit 0 ;;
+  AskUserQuestion) exit 0 ;;
   Monitor)
     echo "Monitor runs a shell command. Wait for the worker's completion notification or use TaskOutput for its tracked task. Delegate any repository check to a scoped worker." >&2
     exit 2 ;;

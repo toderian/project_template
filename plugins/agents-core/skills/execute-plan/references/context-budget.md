@@ -55,6 +55,20 @@ Every wake re-reads the whole context, so a wait costs tokens per wake, not per 
   command that matches gives its session an automatic lease, renewed by each later matching command and freed
   after `idle_minutes` without one; a second session is refused with the holder and the line to queue with.
   A job that uses the resource without sending commands (a long scan) holds it with `at lease run`.
+  The plugin ships a default `suite` resource: a full test suite (bare `pytest`, `npm test`, `go test ./...`,
+  `cargo test`, `make test`, `mvn test`, `gradle test`, `at check` with no arguments) or a heavy build (`npm run
+  build`, `docker build`, `cargo build`, `mvn package`) runs one at a time per host. It is never leased
+  automatically: the hook refuses the bare command and prints the one to run instead, `at lease run suite
+  --wait 60 -- <the command>`. That lease lasts exactly as long as the command, is released when it exits and
+  queues first come first served; run it as a job to keep working (`at job run --name suite-lease -- at lease
+  run suite --wait 60 -- <command>`, then `at job wait suite-lease`). A scoped run (a path, `-k`, `::node`,
+  `--filter`) is not leased; a bare `pytest tests` is the whole suite. Cap workers (`pytest -n 4`,
+  `--maxWorkers=50%`): `-n auto` and `--maxWorkers=100%` are refused, also inside the wrapped command. A repo
+  script that runs the whole suite (`bash scripts/tests/run-all.sh`) is declared per repo, not built in:
+  `{"repo-suite": {"match": ["^bash scripts/tests/run-all\\.sh"], "wrap": true}}` adds it next to the default
+  and refuses it unwrapped the same way (`at lease run repo-suite --wait 60 -- <command>`). Declare `suite` yourself to replace the default, or `{"suite": null}` to
+  turn it off. An entry with `"wrap": true` is refused unwrapped like the default; an entry without it keeps
+  the automatic lease above.
   An `at lease take` lease of a declared resource that is past its TTL and saw no matching command for
   `idle_minutes` passes to the next taker, so a stalled session never keeps a resource; the entry's optional
   `"restore": "<command>"` runs first (in the repo root) and, when it fails, the resource is owed and the

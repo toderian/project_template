@@ -163,7 +163,116 @@ class Lease(Base):
         self.assertEqual(self.guard("", "docker exec lab1 ls", r).returncode, 0)
         out = self.at("resources", "--json", cwd=r)
         self.assertEqual(out.returncode, 0)
-        self.assertEqual([(x["resource"], x["state"]) for x in json.loads(out.stdout)["resources"]], [("lab", "held")])
+        self.assertEqual([(x["resource"], x["state"]) for x in json.loads(out.stdout)["resources"]], [("lab", "held"), ("suite", "free")])
+
+    def wrapped(self, cmd):
+        return f"at lease run suite --wait 60 -- {cmd}"
+
+    def test_default_suite_refuses_an_unwrapped_full_suite_and_names_the_wrapped_command(self):
+        r = self.repo({})
+        full = ["pytest", "pytest -q", "python -m pytest", "python3.12 -m pytest", "cd x && pytest -n 4", "npm test", "yarn test",
+                "pnpm -r test", "jest", "vitest run", "npx vitest run", "go test ./...", "cargo test", "make check", "mvn test",
+                "./gradlew test", "docker build .", "npm run build", ".venv/bin/pytest", "node_modules/.bin/jest", "time pytest",
+                "timeout 600 pytest -q", "env X=1 pytest", "sudo pytest", "echo a\npytest", "pytest --rootdir src/",
+                "pytest -p no:randomly", "pytest -W error::DeprecationWarning", "pytest tests", "pytest tests/", "mvn package",
+                "mvn install", "gradle assemble", "at check", "at check --base main", "uv run pytest", "FOO=1 pytest"]
+        for cmd in full:
+            g = self.guard("s1", cmd, r)
+            self.assertEqual(g.returncode, 3, cmd)
+            self.assertIn("at lease run suite --wait 60 -- ", g.stderr, cmd)
+        self.assertFalse((self.dir / "suite.json").exists())  # never an automatic lease
+        self.assertIn(self.wrapped("pytest -q"), self.guard("s1", "pytest -q", r).stderr)
+        self.assertIn(self.wrapped("bash -c 'cd x && pytest'"), self.guard("s1", "cd x && pytest", r).stderr)
+
+    def test_default_suite_lets_scoped_runs_quoted_text_and_wrapped_commands_through(self):
+        r = self.repo({})
+        ok = ["pytest tests/test_a.py", "pytest -k slow", "pytest a.py::t", "pytest -n 4 tests/test_a.py", "npm test -- src/a.test.js",
+              "jest --testPathPattern a", "jest --testPathPattern=a", "vitest run -t foo", "jest --onlyChanged", "jest --changedSince=main",
+              "go test ./pkg", "go test -run X ./...", "go test -run=X ./...", "cargo test foo", "cargo test -p foo", "make build",
+              "make test/foo", "make test TEST=foo", "mvn test -Dtest=A", "pnpm --filter a test", "at check --skip-commands",
+              "echo pytest", "ls", 'git commit -m "fix(pytest): x"', 'echo "a; pytest -n auto"', "cat <<EOF\npytest -n auto\nEOF",
+              self.wrapped("pytest"), "at lease take suite --ttl 5 --wait 5 && pytest", "/usr/bin/at lease run suite -- npm test"]
+        for cmd in ok:
+            self.assertEqual(self.guard("s1", cmd, r).returncode, 0, cmd)
+
+    def test_default_suite_lease_covers_only_the_command_it_wraps(self):
+        r = self.repo({})
+        for cmd in [self.wrapped("true; pytest"), self.wrapped("true") + " && npm test", "at job run --name checks -- pytest",
+                    "at job run --name c -- jest"]:
+            g = self.guard("s1", cmd, r)
+            self.assertEqual(g.returncode, 3, cmd)
+            self.assertIn("at lease run suite --wait 60 --", g.stderr, cmd)
+        for cmd in ["at job run --name checks -- " + self.wrapped("pytest"), "at job run --name c -- at lease run suite -- npm test"]:
+            self.assertEqual(self.guard("s1", cmd, r).returncode, 0, cmd)
+        self.assertIn(self.wrapped("env PYTHONPATH=src pytest"), self.guard("s1", "PYTHONPATH=src pytest", r).stderr)
+        g = self.guard("s1", self.wrapped("bash -lc 'pytest -n auto'"), r)
+        self.assertEqual(g.returncode, 3)
+        self.assertIn("cap the workers", g.stderr)
+        self.assertEqual(self.at("take", "suite", "--ttl", "5", env={"CLAUDE_CODE_SESSION_ID": "s1"}).returncode, 0)
+        self.assertEqual(self.guard("s1", "pytest", r).returncode, 0)  # an explicit `at lease take` holder runs bare
+        self.assertEqual(self.guard("s2", "pytest", r).returncode, 3)
+
+    def test_default_suite_refuses_uncapped_workers_also_inside_the_wrapped_command(self):
+        r = self.repo({})
+        for cmd in ["pytest -n auto", "jest --maxWorkers=100%", "jest --maxWorkers 100%", 'pytest --numprocesses="auto"',
+                    self.wrapped("pytest -n auto"), self.wrapped("bash -c 'cd x && jest --maxWorkers=auto'"),
+                    "at lease take suite --ttl 5 && pytest -n logical"]:
+            g = self.guard("s1", cmd, r)
+            self.assertEqual(g.returncode, 3, cmd)
+            self.assertIn("cap the workers", g.stderr, cmd)
+        self.assertEqual(self.guard("s1", self.wrapped("pytest -n 4"), r).returncode, 0)
+        r = self.repo({"suite": {"match": [r"^pytest"]}})
+        self.assertEqual(self.guard("s1", "pytest -n auto", r).returncode, 0)
+
+    def test_declared_wrap_resource_is_refused_unwrapped_and_never_leased_automatically(self):
+        r = self.repo({"gpu": {"match": [r"train\.py"], "wrap": True}})
+        g = self.guard("s1", "python train.py --epochs 3", r)
+        self.assertEqual(g.returncode, 3)
+        self.assertIn("at lease run gpu --wait 60 -- python train.py --epochs 3", g.stderr)
+        self.assertEqual(self.guard("s1", "at lease run gpu --wait 5 -- python train.py", r).returncode, 0)
+        self.assertFalse((self.dir / "gpu.json").exists())
+        r = self.repo({"gpu": {"match": ["x"], "wrap": "yes"}})
+        self.assertEqual(self.at("resources", cwd=r).returncode, 2)
+
+    def test_automatic_lease_keeps_only_the_first_word_of_the_command(self):
+        r = self.repo({"lab": {"match": [r"lab1"]}})
+        self.assertEqual(self.guard("s1", "mysql -pSECRET lab1", r).returncode, 0)
+        self.assertEqual(json.loads((self.dir / "lab.json").read_text())["reason"], "auto: mysql")
+
+    def test_guard_fails_open_when_the_lease_table_lock_stays_taken(self):
+        import fcntl
+        r = self.repo({"lab": {"match": [r"lab1"]}})
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with open(self.dir / ".lock", "a") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            t = time.time()
+            g = self.at("guard", env={"AGENTS_LEASE_LOCK_WAIT": "0.3"},
+                        input=json.dumps({"session_id": "s1", "cwd": str(r), "tool_input": {"command": "ssh lab1"}}))
+        self.assertEqual(g.returncode, 0)
+        self.assertLess(time.time() - t, 5)
+        self.assertIn("stayed locked", g.stderr)
+
+    def test_wrapped_run_holds_the_lease_only_while_the_command_runs(self):
+        p = subprocess.Popen([AT, "lease", "run", "suite", "--wait", "1", "--", "sleep", "1.5"], env=self.env)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        for _ in range(50):
+            if self.states().get("suite") == "held":
+                break
+            time.sleep(0.1)
+        self.assertEqual(self.states().get("suite"), "held")
+        self.assertEqual(self.at("take", "suite", "--ttl", "5").returncode, 3)
+        p.wait()
+        self.assertEqual(self.states().get("suite"), None)
+
+    def test_repo_declaration_replaces_or_disables_the_default_suite(self):
+        r = self.repo({"suite": {"match": [r"^make e2e$"]}})
+        self.assertEqual(self.guard("s1", "make e2e", r).returncode, 0)
+        self.assertEqual(self.guard("s2", "make e2e", r).returncode, 3)
+        self.assertEqual(self.guard("s2", "pytest", r).returncode, 0)
+        r = self.repo({"suite": None})
+        self.assertEqual(self.guard("s3", "npm test", r).returncode, 0)
+        self.assertEqual(self.guard("s4", "npm test", r).returncode, 0)
+        self.assertEqual(self.at("resources", "--json", cwd=r).returncode, 0)
 
     def test_guard_respects_the_queue_and_explicit_leases(self):
         r = self.repo({"lab": {"match": ["lab1"]}})
@@ -262,7 +371,7 @@ class Lease(Base):
         out = self.at("resources", "--json", cwd=r)
         self.assertEqual(out.returncode, 2)
         data = json.loads(out.stdout)
-        self.assertEqual([x["resource"] for x in data["resources"]], ["ok"])
+        self.assertEqual([x["resource"] for x in data["resources"]], ["ok", "suite"])
         self.assertEqual(len(data["errors"]), 5)
         self.assertEqual(self.guard("s1", "y", r).returncode, 0)
 

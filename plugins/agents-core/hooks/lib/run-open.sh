@@ -83,6 +83,44 @@ run_guard_open() {
   done < "$1"
 }
 
+# unblocked_work <marker>: true when an armed run has work it can do without the owner: a state row that is
+# implementing, reviewing or fixing, or pending with no `After:` dependency (the task file's phase line, else the
+# previous row) on a row that is parked or blocked, directly or through another waiting row. All rows committed
+# (closeout), no run state yet, or an unreadable state file are not unblocked: the question may be asked. Used by
+# coordinator-tools.sh to refuse AskUserQuestion while there is something else to do.
+unblocked_work() {
+  local KIND A B STATE TASK_FILE
+  while IFS=$'\t' read -r KIND A B || [ -n "${KIND}" ]; do
+    A=${A%$'\r'}; B=${B%$'\r'}
+    TASK_FILE=/dev/null
+    case "${KIND}" in
+      task)
+        TASK_FILE=$(compgen -G "${A}/docs/tasks_manager/_todos/${B}-*.md" | head -1)
+        [ -n "${TASK_FILE}" ] || continue
+        STATE="${A}/docs/tasks_manager/_runs/${B}/state.md" ;;
+      state) STATE="${A}" ;;
+      *) continue ;;
+    esac
+    [ -f "${STATE}" ] && [ -r "${STATE}" ] || continue
+    awk -F'|' -v tf="${TASK_FILE}" '
+      FILENAME == tf {
+        if ($0 ~ /^#+[ \t]+Phase[ \t]+[0-9]+/) { cur = $0; sub(/^#+[ \t]+Phase[ \t]+/, "", cur); sub(/[^0-9].*/, "", cur) }
+        else if (cur != "" && $0 ~ /^[ \t]*After:/) { a = $0; sub(/^[ \t]*After:[ \t]*/, "", a); after[cur] = a; has[cur] = 1 }
+        next }
+      /^\|[[:space:]]*[0-9]+[a-z]?[[:space:]]*\|/ { p = $2; s = $3; gsub(/[[:space:]]/, "", p); gsub(/[[:space:]]/, "", s); ord[++n] = p; st[p] = s }
+      END {
+        for (round = 0; round < n; round++) for (i = 1; i <= n; i++) {
+          p = ord[i]; if (st[p] != "pending" || bl[p]) continue
+          deps = ""; if (has[p]) deps = after[p]; else if (i > 1) deps = ord[i - 1]
+          while (match(deps, /[0-9]+[a-z]?/)) { d = substr(deps, RSTART, RLENGTH); deps = substr(deps, RSTART + RLENGTH)
+            if (st[d] == "parked" || st[d] == "blocked" || bl[d]) { bl[p] = 1; break } }
+        }
+        for (i = 1; i <= n; i++) { p = ord[i]; if (st[p] ~ /^(implementing|reviewing|fixing)$/ || (st[p] == "pending" && !bl[p])) exit 0 }
+        exit 1 }' "${TASK_FILE}" "${STATE}" 2>/dev/null && return 0
+  done < "$1"
+  return 1
+}
+
 # run_guard_armed <session>: true when <session> armed the run guard (a marker in the guard dir) and the run is not
 # marked DONE. Used by block-dangerous-git.sh to fence the raw merge commands in an armed run.
 run_guard_armed() {

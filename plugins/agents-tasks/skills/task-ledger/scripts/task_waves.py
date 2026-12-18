@@ -8,6 +8,12 @@ number order, which `merge_order` records.
 
   at task waves <TASK-ID>     print the waves, the merge order, phases without an `After:` line, and the
                               `Execution:` line the task should carry. Exit 0, 1 when the task is missing.
+  at task waves <TASK-ID> [--done P1,P2] [--running P3] [--parked P4]
+                              lane refill (any flag, any order, `--done=P1` form; `""`/`none` = empty): print
+                              `ready: P5, P6` (units not done, running or parked whose dependencies are all done; a
+                              parked unit's dependants stay blocked) or `ready: none`. Units are `P<n>`/`<n>` for
+                              phases, task ids for children (archived children count as done). Exit 2 on an unknown
+                              unit, 1 on a missing dependency or a cycle.
 
 Used by `sync_todo_ledgers.py` (`at ledger check` warns on a multi-phase task or a multi-child parent without an
 `Execution:` line, a phase without `After:`, or an `Execution: parallel (waves: …)` line the waves disagree with).
@@ -86,7 +92,12 @@ def phase_waves(text: str) -> dict:
                     merge.append((a, b, shared[0]))
     missing = [n for n, a in named.items() if a is None and len(bodies) > 1]
     free = [n for n in missing if n > 1 and fences[n] and all(fences[m] and not overlap(fences[n], fences[m]) for m in range(1, n))]
-    return {"waves": waves, "merge": merge, "missing_after": missing, "could_start_now": free, "fences": fences}
+    return {"waves": waves, "merge": merge, "missing_after": missing, "could_start_now": free, "fences": fences, "deps": deps}
+
+
+def ready_units(deps: dict, done: set, running: set, parked: set = frozenset()) -> list:
+    """Units not done, running or parked whose dependencies are all done, in the order `deps` lists them."""
+    return [u for u, ds in deps.items() if u not in done | running | parked and set(ds) <= done]
 
 
 def execution_line(waves: list[list], prefix: str = "P") -> str:
@@ -146,17 +157,57 @@ def main(argv: list[str], root) -> int:
     import sys
     from pathlib import Path
     from sync_todo_ledgers import Generator
-    if len(argv) != 1:
-        print("usage: at task waves <TASK-ID>", file=sys.stderr)
+    import argparse
+    parser = argparse.ArgumentParser(prog="at task waves", add_help=False)
+    parser.add_argument("task_id")
+    for flag in ("--done", "--running", "--parked"):
+        parser.add_argument(flag)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit:
+        print("usage: at task waves <TASK-ID> [--done U,U] [--running U,U] [--parked U,U]", file=sys.stderr)
         return 2
+    refill = any(v is not None for v in (args.done, args.running, args.parked))
     gen = Generator(Path(root), check_mode=False)
-    path = gen.find_task_path(argv[0])
+    path = gen.find_task_path(args.task_id)
     if path is None:
-        print(f"no task file found for '{argv[0]}' under docs/tasks_manager/_todos", file=sys.stderr)
+        print(f"no task file found for '{args.task_id}' under docs/tasks_manager/_todos", file=sys.stderr)
         return 1
     text = path.read_text(encoding="utf-8")
-    kids = children_of(Path(root), argv[0])
+    kids = children_of(Path(root), args.task_id)
+    arch = Path(root) / "docs/tasks_manager/_todos_archived"
+    cancelled = {c for c in children_of(Path(root), args.task_id, "_todos_archived")
+                 if any(re.search(rf"^\|\s*Task ID\s*\|\s*{re.escape(c)}\s*\|", t, re.M)
+                        and re.search(r"^\|\s*Status\s*\|\s*cancel", t, re.M | re.I)
+                        for t in (q.read_text(encoding="utf-8") for q in arch.glob("*.md")))}
+    archived = set(children_of(Path(root), args.task_id, "_todos_archived")) - cancelled  # completed children count as done
     info = phase_waves(text)
+    if refill:
+        phased = len(info["fences"]) > 1
+        deps = info["deps"] if phased else {c: [b for b in bs if b in kids or b in archived] for c, bs in kids.items()}
+        known = set(deps) | (set() if phased else archived)
+        if levels(deps if phased else {**deps, **dict.fromkeys(archived - set(deps), [])}) is None:
+            print("After: lines name a missing phase or form a cycle" if phased else "children: `Blocked by` rows form a cycle",
+                  file=sys.stderr)
+            return 1
+        def units(raw):
+            if raw is None or raw.strip().lower() in ("", "none"):
+                return set()
+            return {int(u.lstrip("Pp")) if phased else u for u in re.split(r"[,\s]+", raw) if u}
+        try:
+            done, running, parked = units(args.done), units(args.running), units(args.parked)
+        except ValueError:
+            done = running = parked = {None}
+        if not (done | running | parked) <= known:
+            print(f"unknown unit in --done/--running/--parked (units: {', '.join(map(str, known))})", file=sys.stderr)
+            return 2
+        stuck = sorted(f"{c} (blocked by cancelled {b})" for c, bs in kids.items() for b in bs if b in cancelled)
+        if not phased and stuck:
+            print("a child waits on a cancelled task; re-plan its `Blocked by` row: " + ", ".join(stuck), file=sys.stderr)
+            return 1
+        ready = ready_units(deps, done | archived, running, parked)
+        print("ready: " + (", ".join(f"P{u}" if phased else u for u in ready) or "none"))
+        return 0
     if len(info["fences"]) > 1:
         waves = info["waves"]
         if waves is None:
@@ -180,11 +231,12 @@ def main(argv: list[str], root) -> int:
     return 0
 
 
-def children_of(root, parent: str) -> dict[str, list[str]]:
-    """{child id: its `Blocked by` ids} of the open tasks in `_todos/` whose `Parent` row names `parent`."""
+def children_of(root, parent: str, folder: str = "_todos") -> dict[str, list[str]]:
+    """{child id: its `Blocked by` ids} of the tasks in `folder` (`_todos` open, `_todos_archived` finished) whose
+    `Parent` row names `parent`."""
     from pathlib import Path
     out = {}
-    for p in sorted((Path(root) / "docs/tasks_manager/_todos").glob("*.md")):
+    for p in sorted((Path(root) / "docs/tasks_manager" / folder).glob("*.md")):
         text = p.read_text(encoding="utf-8")
         m = PARENT_RE.search(text)
         if m and parent in ID_RE.findall(m.group(1)):

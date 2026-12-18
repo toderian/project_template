@@ -33,7 +33,9 @@ hand-written brief passes `at task brief --check <file>` before its dispatch):
   Resolve the model with `--variant risky` for `risky`, `--variant budget` for a mechanical phase with exact
   `Examples:`, `--variant cross` for a cross-family implementer.
 - Every brief carries: One module or question per thread. Write findings to the result file as you go. Past about 150k context, save progress and return `## Status: DONE_WITH_CONCERNS` with the saved path.
-- `Check: <targeted test command> (~N s)`. Never the full suite: the execution worker runs it once, before the commit.
+- `Check: <targeted test command> (~N s)`. Never the full suite: it runs once per task, in the final round (a
+  phase marked `Suite: required` runs it before its commit). A fix-round brief, `prompt-implementer-R.md` included,
+  names only the tests of the fix; `at task brief --check` rejects a whole-suite `Check:` there.
 - A brief that runs a suite (the execution worker's) names the command exactly as it last ran green, from
   `checks.log`, the prior reply or the repo's runbook, with its image, mounts, environment and extra packages, and
   never "as before": a worker rebuilds a recipe from memory and gets it wrong. A resource the task gives to one

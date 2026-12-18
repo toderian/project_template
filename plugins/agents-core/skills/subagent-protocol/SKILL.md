@@ -143,8 +143,9 @@ Never ignore an escalation or force the same approach without changes.
 ## Fix loop
 
 When a review returns `FAIL` or blocking findings, the parent runs at most **two** fix rounds per
-slice, within the resolved gate allowance, then adjudicates. Consumed rounds survive resume and escalation. Each round hands the implementer the numbered open-findings list verbatim
-(never a paraphrase, never the whole review) and is followed by a re-review scoped to those findings
+slice, within the resolved gate allowance, then adjudicates. Consumed rounds survive resume and escalation. Findings of all reviewers and the peer are merged by site (file and line), never by class, each distinct failing
+input kept, and one round fixes them all. Each round hands the implementer the numbered open-findings list verbatim
+(never a paraphrase, never the whole review; its `Check:` line is scoped to the fix, never the full suite) and is followed by a re-review scoped to those findings
 and the fix diff only. A new finding a re-review raises outside those findings joins the loop only
 when it is blocking (below); any other gets `Ruling: … — parked`. Peer re-runs for a push stamp add no
 fix rounds (`references/peer-check.md` §"Push stamp in a required checkout").
@@ -173,7 +174,8 @@ Ruling: <finding> — <decision: fixed by assigned worker | accepted as-is | par
 A design line or `Ruling:` that accepts losing data or evidence (a dropped record, an overwritten
 field, a skipped node), or that calls something on the changed path a "known gap", is not the
 parent's to accept: it needs the owner's ruling in chat, quoted in the line. Without it the finding
-stays open.
+stays open. A failing baseline or check stays on record; the same quoted ruling is the only way to accept the
+loss.
 
 A failed required check or unresolved blocker at cap needs a decision, and the parent takes it. Preserve the
 failing case, evidence and worktree. At the cap the parent files each open finding as a follow-up task, parks the item and keeps working; it does
@@ -209,7 +211,9 @@ Size the round to the slice; every reviewer is independent, read-only and unseen
 - **A small slice** (one concern, under ~150 changed lines, no security surface): one reviewer with
   `Stage: both`, the spec verdict first, then what breaks.
 - **A docs-only slice** (docs, plans or run files, any size): the same single reviewer.
-- **Any other slice:** two reviewers with different focus, in parallel: one checks the spec and
+- **Any other slice:** two reviewers with different focus, started in one message with the peer and the checks
+  where the gate requires them; no commit until every reply is in. A reviewer that does not reply is dispatched once
+  more, then parks that gate only (no repair opens on partial reports): one checks the spec and
   acceptance criteria, one hunts for what breaks (tests that still pass with the fix reverted,
   failure paths, callers). Do not make every reviewer an attacker: without the spec it misses
   requirements the code never implements.

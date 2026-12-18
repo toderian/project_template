@@ -1313,9 +1313,42 @@ check "coordinator: Codex keeps its separate actor contract" 1 "$(grep -q coordi
 for tool in Bash PowerShell Read Write NotebookEdit mcp__example__write; do
   run_case "coordinator: parent must delegate ${tool}" "${CL_HOOK}" "$(cl_tool "${tool}")" 2
 done
-for tool in Agent SendMessage AskUserQuestion TaskOutput ListAgents; do
+for tool in Agent SendMessage TaskOutput ListAgents; do
   run_case "coordinator: parent can use ${tool}" "${CL_HOOK}" "$(cl_tool "${tool}")" 0
 done
+# AskUserQuestion: refused while unblocked guarded work is open (park it), allowed when nothing unblocked is left.
+CL_PARKED="${WORKDIR}/claude-parked.md"
+printf '| 1 | committed |\n| 2 | parked |\n| 3 | blocked |\n' > "${CL_PARKED}"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${CL_PARKED}" > "${AGENTS_RUN_GUARD_DIR}/ask-parked"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${CL_STATE}" > "${AGENTS_RUN_GUARD_DIR}/ask-open"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${CL_STATE}" > "${AGENTS_RUN_GUARD_DIR}/ask-done"
+printf 'kind=DONE\n' > "${AGENTS_RUN_GUARD_DIR}/ask-done.status"
+printf 'state\t%s\n' "${CL_STATE}" > "${AGENTS_RUN_GUARD_DIR}/ask-plain"
+run_case "coordinator: AskUserQuestion is refused while unblocked work is open" "${CL_HOOK}" "$(cl_tool AskUserQuestion ask-open)" 2
+CL_ASK_MSG="$(printf '%s' "$(cl_tool AskUserQuestion ask-open)" | "${BASH_BIN}" "${CL_HOOK}" 2>&1)"
+check "coordinator: the refusal says to park it as Needs you and continue" "yes" \
+  "$([[ "${CL_ASK_MSG}" == *'Note: parked: owner-only'* && "${CL_ASK_MSG}" == *'Needs you:'* && "${CL_ASK_MSG}" == *'continue with the unblocked work'* ]] && echo yes || echo no)"
+CL_AFTER="${WORKDIR}/claude-after.md"; CL_DONE_ROWS="${WORKDIR}/claude-allcommitted.md"; CL_IMPL="${WORKDIR}/claude-impl.md"
+printf '| 1 | parked |\n| 2 | pending |\n' > "${CL_AFTER}"
+printf '| 1 | committed |\n| 2 | committed |\n' > "${CL_DONE_ROWS}"
+printf '| 1 | parked |\n| 2 | implementing |\n' > "${CL_IMPL}"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${CL_AFTER}" > "${AGENTS_RUN_GUARD_DIR}/ask-after"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${CL_DONE_ROWS}" > "${AGENTS_RUN_GUARD_DIR}/ask-allcommitted"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${CL_IMPL}" > "${AGENTS_RUN_GUARD_DIR}/ask-impl"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${WORKDIR}/no-such-state.md" > "${AGENTS_RUN_GUARD_DIR}/ask-nostate"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${WORKDIR}" > "${AGENTS_RUN_GUARD_DIR}/ask-unreadable"
+run_case "coordinator: AskUserQuestion is refused with an implementing row beside a parked one" "${CL_HOOK}" "$(cl_tool AskUserQuestion ask-impl)" 2
+run_case "coordinator: AskUserQuestion is allowed for a pending row after a parked one" "${CL_HOOK}" "$(cl_tool AskUserQuestion ask-after)" 0
+run_case "coordinator: AskUserQuestion is allowed when every row is committed" "${CL_HOOK}" "$(cl_tool AskUserQuestion ask-allcommitted)" 0
+run_case "coordinator: AskUserQuestion is allowed with no run state" "${CL_HOOK}" "$(cl_tool AskUserQuestion ask-nostate)" 0
+run_case "coordinator: AskUserQuestion is allowed with an unreadable state file" "${CL_HOOK}" "$(cl_tool AskUserQuestion ask-unreadable)" 0
+check "coordinator: the refusal does not tell to set a row to parked" "no" \
+  "$([[ "${CL_ASK_MSG}" == *'set the row to parked'* ]] && echo yes || echo no)"
+run_case "coordinator: AskUserQuestion is allowed when every open row is parked or blocked" "${CL_HOOK}" "$(cl_tool AskUserQuestion ask-parked)" 0
+run_case "coordinator: a subagent may AskUserQuestion with work open" "${CL_HOOK}" "$(cl_tool AskUserQuestion ask-open | jq '.agent_id="child-a"')" 0
+run_case "coordinator: an unarmed session may AskUserQuestion" "${CL_HOOK}" "$(cl_tool AskUserQuestion ask-none)" 0
+run_case "armed non-coordinator session: AskUserQuestion is refused while unblocked work is open" "${CL_HOOK}" "$(cl_tool AskUserQuestion ask-plain)" 2
+run_case "coordinator: a DONE run may AskUserQuestion" "${CL_HOOK}" "$(cl_tool AskUserQuestion ask-done)" 0
 run_case "coordinator: shell-backed Monitor belongs to a worker" "${CL_HOOK}" "$(cl_tool Monitor)" 2
 run_case "coordinator: a fresh session can load its initial execution skill" "${CL_HOOK}" \
   "$(cl_tool Skill fresh | jq '.tool_input.skill="agents-core:execute-plan"')" 0
@@ -2766,6 +2799,18 @@ check "resource: the host list covers a checkout with no list of its own" "rc=2"
   "$(rl s3 "${RL}/plain" 'docker exec rm01 ls' XDG_CONFIG_HOME="${RL}/host")"
 printf 'not json' > "${RL}/repo/.agents/resources.json"
 check "resource: a damaged list never refuses a command" "rc=0" "$(rl s3 "${RL}/repo" 'docker exec rm01 ls')"
+
+# default `suite` resource: no list needed; matching commands must run wrapped, never auto-leased
+rm -rf "${RL}/leases"; mkdir -p "${RL}/nolist"
+check "resource: the default suite refuses an unwrapped full suite" "rc=2" "$(rl s1 "${RL}/nolist" 'pytest -q')"
+check "resource: and names the wrapped command" "1" "$(grep -c 'at lease run suite --wait 60 -- pytest -q' "${RL}/err")"
+check "resource: and writes no lease" "no" "$([ -e "${RL}/leases/suite.json" ] && echo yes || echo no)"
+check "resource: a build word that is no test word still reaches the guard (mvn package)" "rc=2" "$(rl s1 "${RL}/nolist" 'mvn package')"
+check "resource: the wrapped command passes" "rc=0" "$(rl s1 "${RL}/nolist" 'at lease run suite --wait 60 -- pytest -q')"
+check "resource: a scoped test passes" "rc=0" "$(rl s1 "${RL}/nolist" 'pytest tests/test_a.py')"
+check "resource: an unrelated command passes" "rc=0" "$(rl s1 "${RL}/nolist" 'ls -la')"
+mkdir -p "${RL}/off/.agents"; printf '{"suite": null}\n' > "${RL}/off/.agents/resources.json"
+check "resource: a repo list with suite null turns the default off" "rc=0" "$(rl s2 "${RL}/off" 'npm test')"
 
 # ---------------------------------------------------------------------------
 # Summary

@@ -90,6 +90,27 @@ class BriefCheck(unittest.TestCase):
         p = self.check(self.GOOD + "Only one full suite at a time: `at lease run edge-suite -- make test`.\n")
         self.assertEqual(p.returncode, 0, p.stdout)
 
+    def test_a_fix_round_brief_rejects_a_whole_suite_check_and_keeps_a_targeted_one(self):
+        fix = self.GOOD + "Fix round 1: address findings-1.md.\n"
+        for suite in ("bash scripts/tests/run-all.sh", "the full suite (~9 min)", "pytest -q", "make test"):
+            p = self.check(fix.replace("pytest tests/widget -q (~20 s)", suite))
+            self.assertEqual(p.returncode, 1, suite); self.assertIn("whole-suite command in a fix-round brief", p.stdout)
+        self.assertEqual(self.check(fix).returncode, 0)
+        self.assertEqual(self.check(self.GOOD.replace("pytest tests/widget -q (~20 s)", "make test")).returncode, 0)  # a first-round brief is not a fix brief
+
+    def test_a_whole_suite_check_is_caught_through_an_estimate_a_lease_wrapper_and_a_later_line(self):
+        fix = self.GOOD + "Fix round 1: address findings-1.md.\n"
+        for suite in ("pytest -q (~9 min)", "at lease run suite --ttl 600 -- make test (~9 min)", "`npm test` (~3 min)", "go test ./... (~40 s)", "make check",
+                      "at check", "pytest -n 4", "pytest tests", "python -m pytest ."):
+            p = self.check(fix.replace("pytest tests/widget -q (~20 s)", suite))
+            self.assertEqual(p.returncode, 1, suite); self.assertIn("whole-suite command", p.stdout)
+        p = self.check(fix + "Check: cargo test\n"); self.assertIn("whole-suite command", p.stdout)  # a second Check line counts
+        self.assertEqual(self.check(fix.replace("pytest tests/widget -q (~20 s)", "at lease run lab -- pytest tests/widget -q (~20 s)")).returncode, 0)
+        tmp = fresh(); run(tmp, "brief", "TST-003", "--phase", "1", "--out", str(tmp / ".local/b.md"))
+        b = (tmp / ".local/b.md").read_text()
+        p = self.check(b + "Fix round 1: findings-1.md\nCheck: make test (~5 s)\n"); self.assertEqual(p.returncode, 1)
+        self.assertEqual(self.check(b).returncode, 0)
+
     def test_a_generated_brief_passes_and_usage_errors_exit_2(self):
         tmp = fresh(); self.assertEqual(run(tmp, "brief", "TST-003", "--phase", "1").returncode, 0)
         p = run(tmp, "brief", "--check", str(tmp / "docs/tasks_manager/_runs/TST-003/phase-1/brief.md"))

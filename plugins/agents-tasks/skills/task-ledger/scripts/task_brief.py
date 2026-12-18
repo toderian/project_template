@@ -11,7 +11,7 @@ Vendored under the `task-ledger` skill; invoked via `at task brief <TASK-ID> --p
              check — validate a state.md
              set   — set a phase row's status and fields; show — one-screen view (task_state.py)
   log, tick  append an execution-log line to the task file; tick a phase's or the acceptance boxes (task_state.py)
-  waves      `at task waves <TASK-ID>`: start waves, merge order and the `Execution:` line (task_waves.py)
+  waves      `at task waves <TASK-ID> [--done U,U] [--running U,U] [--parked U,U]`: start waves, merge order, `Execution:` line, or the units ready to refill a lane (task_waves.py)
 
 Phase N is the Nth `#### ` heading in the task file — the same counting rule `sync_todo_ledgers.py`
 uses for the `Phase` ledger column, so `--phase 2` here is the `2` in the ledger's `1/2`.
@@ -505,6 +505,29 @@ BRIEF_MAX_LINES = 150  # a longer brief pastes what a path would carry
 PLACEHOLDER = re.compile(r"^(<[^>]*>|\.\.\.|…|tbd|todo|\?+)$", re.IGNORECASE)
 # a check that points back instead of naming the command: the worker rebuilds it from memory and gets it wrong
 BACK_REFERENCE = re.compile(r"\b(as before|same as (before|last|earlier|the last)|as last time|the usual|like before)\b", re.IGNORECASE)
+# a fix-round brief (it names its findings file) and a `Check:` that runs everything: the suite runs once per task
+FIX_BRIEF = re.compile(r"\bfix round\b|\bfindings-\w+\.md\b", re.IGNORECASE)
+WHOLE_SUITE = re.compile(r"\b(full|whole|entire|complete)\s+(test\s+)?suite\b|\brun-all\b|\ball tests\b|"
+                         r"^(python3? -m )?pytest( -[a-z]+| -n \d+| \.| tests?/?)*$|^at check( --base \S+)?$|^(make|npm|yarn|pnpm) (run )?(test|check)$|^(cargo|go) test( \./\.\.\.)?$",
+                         re.IGNORECASE)
+TIME_ESTIMATE = re.compile(r"\s*\(~\s*\d+(\.\d+)?\s*(s|sec|min|m)\)\s*$", re.IGNORECASE)
+LEASE_RUN = re.compile(r"^at lease run\s+\S+\s+(?:.*?\s)?--\s+", re.IGNORECASE)
+CHECK_LINE = re.compile(r"^\s*(?:[-*]\s+)?\**Checks?\**\s*:\**\s*(.*)$", re.IGNORECASE)
+
+
+def whole_suite_check(text: str) -> bool:
+    """True when any `Check:` line runs everything: its `(~N s)` estimate and an `at lease run <res> --` wrapper are
+    set aside first."""
+    for line in text.splitlines():
+        m = CHECK_LINE.match(line)
+        if m:
+            cmd = TIME_ESTIMATE.sub("", m.group(1).strip().strip("`").strip()).strip().strip("`").strip()
+            cmd = LEASE_RUN.sub("", cmd).strip().strip("`").strip()
+            if WHOLE_SUITE.search(cmd):
+                return True
+    return False
+
+
 # a resource one holder at a time: the brief says how it is held, not only that it is single
 ONE_AT_A_TIME = re.compile(r"\b(one|only one|a single)\b[^.\n]{0,40}\bat a time\b", re.IGNORECASE)
 
@@ -512,8 +535,10 @@ ONE_AT_A_TIME = re.compile(r"\b(one|only one|a single)\b[^.\n]{0,40}\bat a time\
 def brief_gaps(text: str) -> list[str]:
     """What a hand-written brief lacks, one line each; [] when it is complete or generated."""
     lines = text.splitlines()
+    fix_suite = ("`Check:` is a whole-suite command in a fix-round brief: name the tests of the fix; the suite runs "
+                 "once per task, before the push")
     if lines and lines[0].startswith("# Brief — ") and any(line.startswith("Generated: ") and "`at task brief " in line for line in lines[:8]):
-        return []
+        return [fix_suite] if FIX_BRIEF.search(text) and whole_suite_check(text) else []  # a generated brief passes otherwise
     gaps = []
     for label, meaning in BRIEF_LINES:
         names = ("Report", "Report path", "Report file") if label == "Report" else (label, label + "s") if label == "Check" else (label,)
@@ -533,6 +558,8 @@ def brief_gaps(text: str) -> list[str]:
         if label == "Check" and found and BACK_REFERENCE.search(found):
             gaps.append("`Check:` points back instead of naming the command: copy it as it last ran green, with its "
                         "image, mounts, environment and extra packages")
+        if label == "Check" and found and FIX_BRIEF.search(text) and whole_suite_check(text):
+            gaps.append(fix_suite)
         if found is None:
             gaps.append(f"no `{label}:` line: {meaning}")
         elif not found or PLACEHOLDER.match(found):
@@ -617,7 +644,8 @@ def cmd_tick(args: argparse.Namespace, root: Path) -> int:
 
 def cmd_waves(args: argparse.Namespace, root: Path) -> int:
     import task_waves  # next to this file
-    return task_waves.main([args.task_id], root)
+    extra = [f"{flag}={v}" for flag, v in (("--done", args.done), ("--running", args.running), ("--parked", args.parked)) if v is not None]
+    return task_waves.main([args.task_id, *extra], root)
 
 
 def cmd_restore(args: argparse.Namespace, root: Path) -> int:
@@ -640,6 +668,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_waves = sub.add_parser("waves", help="print a task's start waves, merge order and the Execution: line it should carry")
     p_waves.add_argument("task_id")
+    p_waves.add_argument("--done", help="refill: finished units (P1,P2 or child ids); prints the units now ready to start")
+    p_waves.add_argument("--running", help="refill: units already started and not done")
+    p_waves.add_argument("--parked", help="refill: parked units; never ready, and their dependants stay blocked")
     p_waves.set_defaults(func=cmd_waves)
 
     p_restore = sub.add_parser("restore", help="read one local maintenance checkpoint (8 KiB maximum)")

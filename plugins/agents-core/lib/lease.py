@@ -6,10 +6,14 @@ gets the lease when it is free and nobody queued before it; a taker without `--w
 States: held, overdue (TTL passed, holder alive: still held), owed (holder gone, restore flag: stays
 unavailable until `clear --restored`), free (no file, or holder gone without restore flag).
 Resources a repo or host declares (`.agents/resources.json` up from the working directory, and
-`$XDG_CONFIG_HOME/agents-template/resources.json`) carry command patterns. `at lease guard`, called by
-hooks/resource-lease.sh before a shell command, gives the session that runs a matching command an automatic lease,
-renews it on every later matching command and frees it after `idle_minutes` without one; a session that does not
-hold the resource is refused with the holder and the queue.
+`$XDG_CONFIG_HOME/agents-template/resources.json`) carry command patterns. The plugin ships one default, `suite`
+(full test suites and heavy builds, see DEFAULT_SUITE); a repo or host entry of the same name replaces it and
+`"suite": null` turns it off. `at lease guard`, called by hooks/resource-lease.sh before a shell command, checks it
+against them. The default `suite` and any entry with `"wrap": true` are never leased automatically: the guard refuses
+a matching command that does not run through `at lease run <res> --wait MIN -- CMD` (or take the lease) and prints
+that command; the default also refuses unbounded workers, inside the wrapped command too. Any other declared
+resource gives the session that runs a matching command an automatic lease, renewed on every later matching command
+and freed after `idle_minutes` without one; a session that does not hold it is refused with the holder and the queue.
 Takeover, declared resources only (their use is visible): a `take` lease that is overdue and saw no matching command
 for `idle_minutes`, or an owed one, passes to the next taker. The entry's `restore` command runs first, in the
 directory that holds `.agents/`; when it fails the resource is owed. A lease taken with `--restore` passes only when
@@ -25,6 +29,7 @@ import json
 import math
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -117,12 +122,28 @@ def describe(res: str, rec: dict) -> str:
     return f"lease: {res} is {state_of(rec)}, holder {who}, task {rec.get('task') or '-'}, {when}"
 
 
+class LockBusy(Exception):
+    """The lease table lock stayed taken for the whole bounded wait."""
+
+
 @contextlib.contextmanager
-def locked():
+def locked(wait=None):
+    """The lease table under flock. `wait` (seconds) bounds the acquisition: LockBusy after it; None blocks."""
     d = lease_dir()
     d.mkdir(parents=True, exist_ok=True)
     with open(d / ".lock", "a") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+        if wait is None:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        else:
+            end = time.monotonic() + wait
+            while True:
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= end:
+                        raise LockBusy(f"lease: the lease table stayed locked for {wait:g} s") from None
+                    time.sleep(0.05)
         yield d
 
 
@@ -321,6 +342,140 @@ def run(res: str, ttl: float, cmd: list, task=None, wait: float = 0) -> int:
         release(res, own_pid=True)
 
 
+# The default `suite` resource: full test suites and heavy builds, one holder at a time per host (parallel suites
+# OOM-killed each other, exit 137). It is a wrap resource: the guard refuses a matching command that does not run
+# through `at lease run suite --wait 60 -- <command>` (that lease lives exactly as long as the command). The patterns
+# read one shell segment at a time, after quoted text and heredoc bodies are cut out and the command prefixes
+# (env assignments, `time`, `timeout N`, `sudo`, `uv run`, `npx`, `python -m`, a directory path) are removed, so they
+# start with `^`. A scoped run (a path or test file, `-k`, `-m`, `::node`, `-t`, `--filter`, `--tests`, `-Dtest=`,
+# `-p` for cargo and mvn) does not match; a bare directory (`pytest tests`, `pytest .`) is the whole suite.
+# simplicity: a selector inside a shell variable or `bash -c "..."` is not seen; revisit when a scoped run is
+# refused (or a full one missed) in practice.
+_SEG = r".*"
+_SCOPED = (r"(?!.*(?:\s-(?:k|m|t|o|run)(?:[\s=]|$)|\s[\w.][^\s=:]*[/.][^\s=:]*::|\s[^\s-][^\s]*\.(?:py|[jt]sx?|mjs|cjs|rs|go|java|kt)\b"
+           r"|\s[\w.][^\s=]*/|--(?:testPathPattern|testNamePattern|onlyChanged|changedSince|findRelatedTests|filter|grep|tests|package)\b"
+           r"|\s-Dtest=|\s-F\s))")
+_SCOPED_P = _SCOPED[:-2] + r"|\s-p\s))"  # cargo and mvn: `-p` names a package; for pytest it is a plugin
+_BARE = r"(?:\s+--?[\w=.%-]*(?:\s+[\d.%]+)?)*\s*$"  # only flags follow: no selector
+DEFAULT_SUITE = {
+    "what": "full test suites and heavy builds (run as `at lease run suite --wait 60 -- CMD`; cap workers, e.g. `-n 4`, `--maxWorkers=50%`)",
+    "idle_minutes": 60,
+    "wrap": True,
+    "match": [
+        r"^pytest(?![\w-])" + _SCOPED,
+        r"^(?:npm|pnpm|yarn|bun)(?:\s+(?:-r|--recursive|-w|--workspaces))*\s+(?:run\s+)?test(?![\w-])" + _SCOPED,
+        r"^(?:jest|vitest)(?![\w-])(?:\s+run)?" + _SCOPED + _BARE,
+        r"^go\s+test(?!.*\s-(?:test\.)?run[\s=])" + _SEG + r"(?<=\s)\./\.\.\.(?:\s|$)",
+        r"^cargo\s+test(?![\w-])" + _SCOPED_P + _BARE,
+        r"^make\s+(?:-\S+\s+(?:\d+\s+)?)*(?:test|tests|check)(?![\w/.:-])(?!.*\s\w+=)",
+        r"^gradlew?\s+(?:\S+\s+)*?test(?![\w-])" + _SCOPED,
+        r"^mvnw?\s+(?:\S+\s+)*?test(?![\w-])" + _SCOPED_P,
+        r"^at\s+check(?![\w-])(?!.*--(?:skip-commands|install-hook|uninstall-hook|print-hook))",  # the repo's whole check list
+        # heavy builds
+        r"^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?build(?![\w-])",
+        r"^docker\s+(?:buildx\s+|compose\s+)?build(?![\w-])",
+        r"^cargo\s+build(?![\w-])" + _SCOPED_P,
+        r"^gradlew?\s+(?:\S+\s+)*?(?:build|assemble)(?![\w-])" + _SCOPED,
+        r"^mvnw?\s+(?:\S+\s+)*?(?:package|install)(?![\w-])" + _SCOPED_P,
+    ],
+}
+# Unbounded worker counts, refused (also inside `at lease run suite -- ...`) while the default `suite` is in force.
+UNCAPPED = re.compile(r"\s-n\s*(?:auto|logical)\b|--numprocesses[= ]\s*(?:auto|logical)\b"
+                      r"|(?:\s-w\s*|--maxWorkers[= ]\s*)(?:100%|auto)(?![\w%])")
+
+_HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2)([^\n]*)\n.*?\n[ \t]*\3[ \t]*(?=\n|$)", re.S)
+_QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+_REDIRECT = re.compile(r"\d*>&\d+|&>>?\S*|\d*>>?\s*[^\s;&|]+|\s<\s*[^\s;&|]+")
+_PREFIX = re.compile(
+    r"\s*(?:\w+=\S*"
+    r"|(?:sudo|env|nice|nohup|time|command|exec)(?=\s)(?:\s+-{1,2}[\w-]+(?:[= ]\d+)?)*"
+    r"|timeout(?:\s+-[ks]\s*\S+|\s+--\S+)*\s+\d\S*"
+    r"|(?:uv|poetry|pipenv|pdm|hatch)\s+run(?=\s)"
+    r"|(?:npx|bunx)(?:\s+(?:-y|--yes|--no-install))*"
+    r"|(?:pnpm|yarn)\s+(?:exec|dlx)(?=\s)"
+    r"|python[\d.]*\s+-m(?=\s))\s+")
+_PYTEST_OPTS = re.compile(r"\s(?:-[pncoW]|--(?:rootdir|confcutdir|basetemp|junitxml|junit-xml|maxfail|durations|cov|cov-report|dist"
+                          r"|tb|color|log-level|numprocesses|ignore|deselect))\s+\S+|\s(?:\./?|tests?/?|\./tests?/?)(?=\s|$)")
+
+
+def _unquote(m) -> str:
+    """A quoted word stays (`--numprocesses="auto"` is still capped); any other quoted text becomes one inert path-like word."""
+    body = m.group(0)[1:-1]
+    return body if re.fullmatch(r"[\w./%:=@+-]+", body) else "x/x"
+
+
+def _segments(cmd: str) -> list:
+    """The shell segments of `cmd` with quoted text, heredoc bodies and command prefixes removed."""
+    s = _HEREDOC.sub(lambda m: m.group(1) + m.group(4), cmd)
+    s = _REDIRECT.sub(" ", _QUOTED.sub(_unquote, s))
+    out = []
+    for part in re.split(r"[;&|\n()`]", s):
+        part = part.strip()
+        while part:
+            m = _PREFIX.match(part) or re.match(r"\S*/(?=\S)", part)  # a prefix word, or the directory of the program
+            if not m:
+                break
+            part = part[m.end():].lstrip()
+        if part:
+            out.append(part)
+    return out
+
+
+def _match_view(seg: str) -> str:
+    """pytest's value-taking flags (`-p x`, `--rootdir src/`) and a bare root directory are not selectors."""
+    return _PYTEST_OPTS.sub("", seg) if re.match(r"(?:py\.test|pytest)(?![\w-])", seg) else seg
+
+
+def _lease_inner(cmd: str, name: str) -> list:
+    """Segments of the command a `at lease run <name> ... -- CMD` wraps (a `sh -c SCRIPT` is opened); [] when none."""
+    try:
+        lx = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lx.whitespace_split = True
+        toks = list(lx)
+    except ValueError:
+        return []
+    out = []
+    for i, t in enumerate(toks):
+        if t.rsplit("/", 1)[-1] == "at" and toks[i + 1:i + 4] == ["lease", "run", name] and "--" in toks[i:]:
+            inner = []
+            for u in toks[toks.index("--", i) + 1:]:
+                if u in (";", "&&", "||", "|", "&", "|&", "(", ")"):
+                    break
+                inner.append(u)
+            if len(inner) >= 3 and inner[0].rsplit("/", 1)[-1] in ("sh", "bash", "zsh", "dash") and re.fullmatch(r"-[a-z]*c[a-z]*", inner[1]):
+                inner = [inner[2]]
+            out += _segments(" ".join(inner))
+    return out
+
+
+_WRAPPER = re.compile(r"at\s+(?:lease\s+(?:run|take)\s+([a-z0-9][a-z0-9-]*)|job\s+run)(?=\s)(?:.*?\s)?--\s+(.*)$")
+
+
+def _views(segs: list, leased: frozenset = frozenset()) -> list:
+    """(segment, names of the leases it runs inside) for each command, opening `at lease run|take NAME ... -- CMD` and
+    `at job run ... -- CMD`: a lease covers only the command it wraps, not the next one after a `;`."""
+    out = []
+    for seg in segs:
+        m = _WRAPPER.match(seg)
+        if m:
+            out += _views(_segments(m.group(2)), leased | ({m.group(1)} if m.group(1) else frozenset()))
+            continue
+        t = re.match(r"at\s+lease\s+take\s+([a-z0-9][a-z0-9-]*)(?=\s|$)", seg)
+        if t:  # `at lease take NAME ... && CMD`: the session holds NAME for the commands after it
+            leased = leased | {t.group(1)}
+        out.append((seg, leased))
+    return out
+
+
+def _wrap_command(cmd: str, segs: list) -> str:
+    """`cmd` as the argument list after `at lease run suite --wait 60 --`."""
+    c = cmd.strip()
+    simple = len(segs) == 1 and re.fullmatch(r"[\w./-]+[^;&|\n()`<>$]*", c)
+    if simple:
+        return ("env " + c) if re.match(r"\w+=", c) else c  # `X=1 cmd` is not a program name for `at lease run`
+    return "bash -c " + shlex.quote(c)
+
+
 def resource_files(cwd: str) -> list:
     """The host list, then the nearest `.agents/resources.json` at or above cwd (it wins on a shared name)."""
     conf = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
@@ -335,7 +490,9 @@ def resource_files(cwd: str) -> list:
 
 def resources(cwd: str):
     """({name: {"what", "match": [compiled], "idle_minutes"}}, [error, ...]); a bad entry is an error, not a resource."""
-    out, errors = {}, []
+    out, errors = {"suite": {"what": DEFAULT_SUITE["what"], "match": [re.compile(x) for x in DEFAULT_SUITE["match"]],
+                             "idle_minutes": DEFAULT_SUITE["idle_minutes"], "restore": None, "restore_timeout": 10,
+                             "root": str(Path.home()), "builtin": True, "wrap": True}}, []
     for f in resource_files(cwd):
         try:
             data = json.loads(f.read_text())
@@ -346,14 +503,20 @@ def resources(cwd: str):
             errors.append(f"{f}: the top level must be an object of resources")
             continue
         for name, e in data.items():
+            if e is None:  # `"suite": null` turns a default off
+                out.pop(name, None)
+                continue
             pats = e.get("match") if isinstance(e, dict) else None
             idle = e.get("idle_minutes", 15) if isinstance(e, dict) else None
+            wrap = e.get("wrap", False) if isinstance(e, dict) else False
             if not NAME.match(str(name)):
                 errors.append(f"{f}: {name!r}: the name must match [a-z0-9][a-z0-9-]*")
             elif not (isinstance(pats, list) and pats and all(isinstance(x, str) and x for x in pats)):
                 errors.append(f"{f}: {name}: `match` must be a list of regular expressions")
             elif isinstance(idle, bool) or not isinstance(idle, (int, float)) or not (math.isfinite(idle) and idle > 0):
                 errors.append(f"{f}: {name}: `idle_minutes` must be a number above 0")
+            elif not isinstance(wrap, bool):
+                errors.append(f"{f}: {name}: `wrap` must be true or false")
             else:
                 try:
                     rt = e.get("restore_timeout_minutes", 10)
@@ -363,11 +526,40 @@ def resources(cwd: str):
                         errors.append(f"{f}: {name}: `restore_timeout_minutes` must be a number above 0")
                     else:
                         out[name] = {"what": str(e.get("what") or ""), "match": [re.compile(x) for x in pats], "idle_minutes": idle,
-                                     "restore": e.get("restore"), "restore_timeout": rt,
+                                     "restore": e.get("restore"), "restore_timeout": rt, "wrap": wrap,
                                      "root": str(f.parent.parent if f.parent.name == ".agents" else Path.home())}
                 except re.error as err:
                     errors.append(f"{f}: {name}: bad pattern: {err}")
     return out, errors
+
+
+def _lock_wait() -> float:
+    try:
+        return max(0.1, float(os.environ.get("AGENTS_LEASE_LOCK_WAIT", "8")))
+    except ValueError:
+        return 8.0
+
+
+def _wrap_refusal(name: str, cmd: str, segs: list, at: str = "") -> str:
+    if at and re.search(r"(?:^|[;&|(]\s*)at\s+(?:job|lease)\s+run\b", cmd):
+        return (f"{name}: `{at}` uses a resource that one holder at a time may use. Put `at lease run {name} --wait 60 --` "
+                f"directly before it (inside `at job run ... --` when you use one), so the lease is held exactly while it "
+                f"runs and queues first come first served.")
+    c = _wrap_command(cmd, segs)
+    return (f"{name}: this command uses a resource that one holder at a time may use. Run it through the lease, which "
+            f"queues first come first served and is held exactly while the command runs: `at lease run {name} --wait 60 -- {c}`. "
+            f"To keep working meanwhile: `at job run --name {name}-lease -- at lease run {name} --wait 60 -- {c}`, "
+            f"then `at job wait {name}-lease`.")
+
+
+def _holds(name: str, session: str) -> bool:
+    """True when `session` holds `name` (an `at lease take`); a busy table reads as not held (the refusal stays)."""
+    try:
+        with locked(wait=_lock_wait()) as d:
+            rec, st = read(d, name)
+    except LockBusy:
+        return False
+    return bool(rec) and rec.get("session") == session and st in ("held", "overdue")
 
 
 def guard(payload: dict) -> int:
@@ -378,33 +570,56 @@ def guard(payload: dict) -> int:
         return 0
     res, _errors = resources(str(payload.get("cwd") or "."))
     refused = []
+    segs = _segments(cmd)
     for name, e in res.items():
+        if e.get("builtin"):
+            # the default suite: patterns read the cleaned segments; a match must run through `at lease run|take`
+            views = [(x, ls) for x, ls in _views(segs) if any(p.search(_match_view(x)) for p in e["match"])]
+            inner = [x for x in _lease_inner(cmd, name) if any(p.search(_match_view(x)) for p in e["match"])]
+            bare = [x for x, ls in views if name not in ls]
+            if any(UNCAPPED.search(x) for x in [x for x, _ls in views] + inner):
+                refused.append(f"{name}: full suites and heavy builds share this host's memory; cap the workers "
+                               "(`pytest -n 4`, `jest --maxWorkers=50%`) instead of `auto`/100%. Declare `suite` in "
+                               ".agents/resources.json to allow more.")
+            elif bare and not _holds(name, session):
+                refused.append(_wrap_refusal(name, cmd, segs, bare[0]))
+            continue
         if not any(p.search(cmd) for p in e["match"]):
             continue
         if re.search(rf"(^|[^\w.-])at\s+lease\s+(run|take)\s+{name}(\s|$)", cmd):
             continue  # the command takes the lease itself
-        with locked() as d:
-            rec, _st = read(d, name)
-            q = waiters(d, name)
-            now = time.time()
-            if rec and rec.get("session") == session:
-                write(d, name, {**rec, "last_use": now})
-            elif rec is None and not q:
-                write(d, name, {"session": session, "pid": os.getpid(), "pid_start": None, "task": None,
-                                "reason": "auto: " + " ".join(cmd.split())[:80], "start": now, "last_use": now,
-                                "ttl": e["idle_minutes"], "restore": False, "auto": True})
-            elif rec and not q and not e.get("restore") and stale(rec, _st, e):
-                write(d, name, {"session": session, "pid": os.getpid(), "pid_start": None, "task": None,
-                                "reason": "auto: " + " ".join(cmd.split())[:80], "start": now, "last_use": now,
-                                "ttl": e["idle_minutes"], "restore": False, "auto": True, "took_from": rec.get("session")})
-            else:
-                passed = (f"Your lease on {name} was overdue and unused, so it passed to the next session. "
-                          if rec and rec.get("took_from") == session else "")
-                refused.append(passed + (describe(name, rec) if rec else f"lease: {name} is free") + queue_text(q)
-                               + f". Queue for it: `at job run --name {name}-lease -- at lease run {name} --wait <minutes> "
-                               f"--ttl <minutes> -- <command>`, then `at job wait {name}-lease`; for several commands "
-                               f"`at lease take {name} --ttl <minutes> --wait <minutes>` and `at lease release {name}` after. "
-                               "Do other work meanwhile; never message or stop the holder.")
+        if e.get("wrap"):
+            refused.append(_wrap_refusal(name, cmd, segs))
+            continue
+        try:
+            with locked(wait=_lock_wait()) as d:
+                rec, _st = read(d, name)
+                q = waiters(d, name)
+                now = time.time()
+                reason = "auto: " + (cmd.split() or [""])[0]  # the first word only: a command may hold a credential
+                if rec and rec.get("session") == session:
+                    write(d, name, {**rec, "last_use": now})
+                elif rec is None and not q:
+                    write(d, name, {"session": session, "pid": os.getpid(), "pid_start": None, "task": None,
+                                    "reason": reason, "start": now, "last_use": now,
+                                    "ttl": e["idle_minutes"], "restore": False, "auto": True})
+                elif rec and not q and not e.get("restore") and stale(rec, _st, e):
+                    write(d, name, {"session": session, "pid": os.getpid(), "pid_start": None, "task": None,
+                                    "reason": reason, "start": now, "last_use": now,
+                                    "ttl": e["idle_minutes"], "restore": False, "auto": True, "took_from": rec.get("session")})
+                else:
+                    passed = (f"Your lease on {name} was overdue and unused, so it passed to the next session. "
+                              if rec and rec.get("took_from") == session else "")
+                    refused.append(passed + (describe(name, rec) if rec else f"lease: {name} is free") + queue_text(q)
+                                   + f". Queue for it: `at job run --name {name}-lease -- at lease run {name} --wait <minutes> "
+                                   f"--ttl <minutes> -- <command>`, then `at job wait {name}-lease`; for several commands "
+                                   f"`at lease take {name} --ttl <minutes> --wait <minutes>` and `at lease release {name}` after. "
+                                   "Do other work meanwhile; never message or stop the holder.")
+        except LockBusy as err:
+            if refused:
+                break  # a refusal already decided stands; only the unchecked rest fails open
+            print(f"{err}; the command runs unchecked", file=sys.stderr)  # fail open: a busy table never stops work
+            return 0
     for line in refused:
         print(line, file=sys.stderr)
     return 3 if refused else 0

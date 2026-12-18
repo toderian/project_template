@@ -213,6 +213,9 @@ A checklist item can end with markers after ` — `, separated by `; `:
 - [ ] Soak test on the lab rig — Cost: high; Needed-if: the diff changes the job scheduler
 ```
 
+A phase can carry a `Suite: required` line: its commit then waits for the full suite. Without it a phase commits
+on its `Checks:` line and the suite runs once per task, before the push.
+
 During a run, the coordinator may drop a step whose `Needed-if:` condition is false, or whose
 outcome existing evidence already covers. It writes a `Decision: drop <step> — …` line in the run
 state (`agents-core:execute-plan` step 12) and rewrites the item as `- [~] Dropped: <step> — <evidence>`.
@@ -249,7 +252,8 @@ separately so implementation can overlap.
   units. Never leave it out: no line is not a default. `at task waves <TASK-ID>` computes the waves
   from `After:`/`Files:` or `Blocked by`, prints the merge order of same-wave units that share a
   file, and prints the line to copy. Also add `parallel` to the `Execution` metadata row when a
-  wave holds two units, preserving other execution modes.
+  wave holds two units, preserving other execution modes. `at task waves <TASK-ID> --done U,U [--running U,U]
+  [--parked U,U]` prints the units ready to refill a lane; a parked unit blocks its dependants.
 
 `at ledger check` warns on an active task or parent without the wave line, on a phase without
 `After:`, and on a wave line that disagrees with the computed waves; `at sup ready --pack` warns the
