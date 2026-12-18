@@ -13,7 +13,8 @@ Use this reference when you can dispatch the plugin's named subagents (`executio
 - Run the phase reviewers **in parallel in one turn** (sized to the phase per SKILL.md step 5.6:
   one `Stage: both` reviewer for a small phase; otherwise two, plus security when applicable),
   each read-only; each reply is the report (contract: `agents-core:subagent-protocol`). Do the same
-  for the final review (the unanchored reviewer and the peer). They must not see each other's
+  for the final round (the checks, the validator, the unanchored reviewer, the peer and the focus seats, all in
+  the one message of SKILL.md step 6). They must not see each other's
   replies; you merge the verdicts. Small mode uses one scoped implementer.
 - Pass paths, not contents. The subagent reads `brief.md` and `diff.patch` itself.
 - Every subagent still receives the repo's CLAUDE.md/AGENTS.md hierarchy by default. That is fine for

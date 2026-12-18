@@ -56,6 +56,8 @@ For `done`:
   changed behaviour and no leaf changed, say why in `Resource updates`.
 - Reconcile the task's phase/progress checkboxes with the actual completed work. Mark only items with
   evidence from code, docs, tests, commits, or execution logs.
+- Reuse a passing final review and push-gate stamp that cover the current tree; dispatch no new
+  reviewers for it. Only a changed tree or an uncovered range gets a fresh review.
 - Run the related tests listed in the task, unless the task says `N/A - <reason>`.
 - If a listed test cannot be run, record the exact command attempted and the reason.
 - Keep the task active if any required criterion or check is failing or unverifiable, a required

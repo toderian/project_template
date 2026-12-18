@@ -28,7 +28,8 @@ at task objective reserve <task-or-plan> --gate <phase-N|final> --key <repair-id
 ```
 
 Repeat `--path` for every changed path. An optional `--limit` can tighten the resolved limit.
-A fresh reservation (exit 0) authorizes one implementation dispatch. Exit 3 means the execution
+A fresh reservation (exit 0) authorizes one implementation dispatch (in the fan-out repair below: one
+implementer per disjoint path area, all in one message). Exit 3 means the execution
 worker retrieves the already completed repair report. Exit 4 means a prior reservation is
 unresolved. Inspect the worktree and recover its worker reply, or return the checkpoint and the
 decision needed. Changing the key, resuming, or increasing the run mode never authorizes a
@@ -61,9 +62,48 @@ checkout that holds the code diff, because `--required` is set per checkout. If 
 the run writes `Parked: peer review, retry after <time>` in `state.md`, finishes every lane that does not need that
 push, and runs the peer again at that time. In `warn` mode (the default where a peer is listed) exit 3 prints a
 `WARN` line: the push goes ahead, the PR description says `peer review: skipped (<reason>)`, and no other reviewer
-takes the peer's place.
+takes the peer's place. Exit 7 (`RETRY NOW:`) is a first timeout: run the same command again at once with the
+`--timeout` it names; only a second timeout in a row parks.
 `at task run-state check <TASK-ID> --final` fails when phases are committed, `final-review-peer.md` is missing
 and the `code_repo` checkout requires the peer.
+
+## Fan-out round (step 7)
+
+Runs when the code diff spans two or more path areas (for example backend, frontend, tests). A docs-only or
+single-area diff skips the seats and keeps the rest of step 7. The aim is one review wait, one repair and one
+re-run, in place of a review after every fix.
+
+1. **Seats.** The execution worker of the step 6 message splits the diff's paths into 2-3 disjoint areas and
+   writes one brief per area, `final/seat-<n>-brief.md`: the goal sentence, `final/diff.patch`, the seat's path
+   list, and "List every finding in these paths in one pass. A `[C]` needs a reproducing input." It starts each
+   seat as a job named `seat-<n>`, from the code checkout:
+
+   ```bash
+   at peer run --from <claude|codex> --role reviewer --gate phase \
+     --brief <run folder>/final/seat-<n>-brief.md --out <run folder>/final/seat-<n>.md
+   ```
+
+   `--gate phase` keeps a seat out of the push gate: it uses no gate run, takes no lock and writes no stamp, so
+   the seats run beside the peer's whole-range review. With no peer enabled (`at peer status` exits non-zero)
+   the coordinator dispatches one native `reviewer` per seat brief as soon as the worker returns the brief
+   paths. A seat never parks the push: one that exits non-zero, or has not replied when the peer review ends,
+   is dropped.
+2. **One list.** When the lanes of step 6 have ended, the execution worker verifies every finding of the
+   seats, the peer and the unanchored reviewer against the code and writes the confirmed blocking ones, the
+   failed checks and the validator failures as one numbered list in `final-findings.md`. Duplicates are merged,
+   a rejected finding gets a `Ruling:`, a non-blocking one goes to `final/followups.md`. The list is then
+   frozen: a later review adds to it only a new reproduced `[C]`.
+3. **One repair.** One `final` reservation covers the whole list (§"Final repair"). Where the list splits
+   into disjoint path areas, dispatch one implementer per area in one message; their reports are joined into
+   the one report `finish` records.
+4. **One re-run.** After the repair passes its checks and re-review and is committed, run the peer once more
+   with `--rerun`. Its brief is the fix diff, the frozen list and every `Ruling:` under "Settled, do not
+   re-raise".
+5. **End the gate.** A passing re-run stamps the push. One that fails with no new reproduced `[C]` ends the
+   loop: file what is open and run `at peer cap --report <last reply> --followup <ID>... --early "no new
+   reproduced [C]"`. An owner message to push or open the PR ends it the same way, with `--early "Ruling:
+   <the owner's words>"`. A new reproduced `[C]` follows §"Final repair": one more wave where it is
+   authorized, else a follow-up.
 
 ## Final repair (step 7)
 

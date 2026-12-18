@@ -65,6 +65,7 @@ file-only reviewer requests.
 | 0 | A reply was saved, whatever its verdict; only a clean PASS writes the stamp (rules below the table) | Weigh it, below |
 | 3 | No peer available; the reason is the last line on stdout. In `warn` mode a `WARN:` line precedes it | Not required: record `Note: peer check unavailable: <reason>`, write `peer review: skipped (<reason>)` in the PR description and go on. Send no other reviewer in the peer's place. Never wait or retry in a loop |
 | 3, checkout is `required` (a `PARKED:` line follows) | No peer answered a required review; the owner was notified | Hold only that push: write `Parked: peer review, retry after <time>` in the run state, finish the other work, run the same command again at that time (hourly). The push goes once a stamp exists. After 24 h the line asks the owner: keep waiting, or switch the checkout to `warn`. Never `at peer disable` |
+| 7, checkout is `required` (a `RETRY NOW:` line) | The first no-reply (timeout) of this gate; nothing is parked and no owner notice is sent | Run the same command again now with the `--timeout` the line names (twice the last). Only a second no-reply in a row parks, as in the row above |
 | 4 | A reply was saved, but its `## Findings: N` header and the parsed finding lines disagree (`, count mismatch`) | Have the execution worker check the saved reply; no review stamp is written, so a required checkout cannot push until a clean run |
 | 5 | Required checkout: the push gate already holds three saved replies; no peer was started | File each open finding as a follow-up task, then `at peer cap` (§"Push stamp in a required checkout") |
 | 2 | Usage error | Fix the command |
@@ -75,8 +76,8 @@ reviewed when the run began; otherwise a line says why and no stamp exists.
 
 ### Push stamp in a required checkout
 
-The stamp means one of two things: the peer passed that commit, or the budget is spent and every open
-finding is filed (`FAIL-AT-CAP`). A review that ran and failed is not a stamp. Stamp re-runs never add fix
+The stamp means one of two things: the peer passed that commit, or `at peer cap` closed the gate with every
+open finding filed (`FAIL-AT-CAP`), at the cap or earlier with `--early`. A review that ran and failed is not a stamp. Stamp re-runs never add fix
 rounds: the fix loop (`SKILL.md` §"Fix loop") and the calling skill's limits decide what gets fixed. When
 the two disagree, the stricter one wins.
 
@@ -84,7 +85,9 @@ the two disagree, the stricter one wins.
   push of the reviewed branch keeps the budget. A new one starts when the reviewed commit is on a
   protected branch (the work was merged), or with `--new-gate "<owner reason>"` on changed content.
 - **What counts:** a reply saved to `--out`, whatever its verdict, exit 4 included. A dispatch that saves
-  no reply (exit 3: rate limit, timeout, login, empty reply) uses no run. Omitting `--rerun` preserves the
+  no reply (exit 3, or 7 for a first timeout: rate limit, timeout, login, empty reply) uses no run. A
+  reviewer run with `--gate phase` is outside the gate: no run, no lock, no stamp, and no park (no reply is a
+  plain exit 3). Omitting `--rerun` preserves the
   count. Concurrent callers receive exit 5 while a review owns the gate. Detached checkouts identify the
   destination with `--target <branch>`.
 - **No commits while a peer run is in progress** in a required checkout: a moved `HEAD` gets no stamp.
@@ -92,14 +95,17 @@ the two disagree, the stricter one wins.
   it fixes, and every `Ruling:` so far under "Settled, do not re-raise".
 - **A `[C]` needs a reproducing input.** A critical finding without one is verified first; unreproduced, it
   is recorded as `[I]`. A re-run that finds no new reproduced `[C]` ends the loop: file what is open and go
-  to the cap step, even with a run left.
+  to the cap step, even with a run left. An owner message to push or open the PR is a `Ruling:` and
+  ends the loop at once.
 - **At the cap without a PASS (`FAIL-AT-CAP`):** file each open finding as a follow-up task, then
 
   ```bash
-  at peer cap --report <last saved reply> --followup <ID> [<ID>...]
+  at peer cap --report <last saved reply> --followup <ID> [<ID>...] [--early "<reason>"]
   ```
 
-  It refuses while the gate has a run left. It stamps `HEAD`, records the ids in the stamp and the push
+  It refuses while the gate has a run left. `--early` lifts that once the gate holds one saved reply: the
+  reason is `"Ruling: <the owner's words>"` or exactly `"no new reproduced [C]"`, and the PR line then reads
+  `FAIL-AT-CAP early after N runs (<reason>)`. It stamps `HEAD`, records the ids in the stamp and the push
   receipt, and prints the lines for the PR description: `peer review: FAIL-AT-CAP after 3 runs; open
   findings parked in <IDs>`, then every `[C]` of the reply. Copy them into the PR, criticals first, so
   the owner reads them before the merge. Never run `at peer disable` to get past a failed review.
@@ -159,7 +165,7 @@ choose it yourself, and never carry it to another run.
 
 - **Required mode:** `at peer enable codex --required` also sets `agents.peerRequired=true` (local git
   config); `at peer status` then prints `required`, and a pre-push hook denies a feature-branch push whose
-  `HEAD` has no stamp (`at peer run --role reviewer` stamps the reviewed `HEAD` on a clean PASS; `at peer cap` at the cap).
+  `HEAD` has no stamp (`at peer run --role reviewer` stamps the reviewed `HEAD` on a clean PASS; `at peer cap` at the cap or with `--early`).
   `at peer disable` clears both. Use it in every checkout that holds code a gate reviews.
 - **Modes:** `agents.peerRequired` is read as a string. `true` blocks, as above. `warn` reports a missing
   peer review and refuses nothing: exit 3 prints a `WARN:` line and the push hook lets the push through.

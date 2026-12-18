@@ -1056,17 +1056,23 @@ class Runner:
         self.write_output(brief, prompt)
         cmd = [str(self.core_root / "bin/at"), "peer", "run", "--from", self.harness.name,
                "--role", "reviewer", "--gate", gate, "--brief", str(brief), "--out", str(out)]
-        if usage is None:
-            proc = sh(cmd, self.repo)
-        else:
+        def call(seconds):
+            limit = ["--timeout", str(seconds)] if seconds is not None else []
+            if usage is None:
+                return sh([*cmd, *limit], self.repo)
             # Anonymous regular file: no peer-writable checkout path and no pipe capacity limit.
             with tempfile.TemporaryFile() as channel:
                 fd = channel.fileno()
-                proc = sh([*cmd, "--timeout", str(self.harness.timeout),
-                           "--task-budget-usd", str(self.harness.budget_usd), "--usage-fd", str(fd)],
+                proc = sh([*cmd, *limit, "--task-budget-usd", str(self.harness.budget_usd), "--usage-fd", str(fd)],
                           self.repo, pass_fds=(fd,))
                 if proc.returncode == 0:
                     usage.update(evidence.read_peer_usage(channel, self.repo))
+                return proc
+
+        seconds = None if usage is None else self.harness.timeout
+        proc = call(seconds)
+        if proc.returncode == 7:  # peer.RETRY_NOW: the first timeout of a required gate; retry once with twice the time
+            proc = call(2 * (900 if seconds is None else seconds))
         if proc.returncode or not out.is_file():
             raise DispatchError(f"peer unavailable: {last_output_line(proc)}")
         self.record_output(out)

@@ -2,8 +2,26 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
-## Unreleased
+## 1.36.0 — 2026-12-18
 
+- **The final round starts in one message.** execute-plan step 6 starts the final checks, the blind validator,
+  the unanchored reviewer, the peer review and the focus seats together, each long command as its own
+  `at job`, and waits once per lane. The seed gains a "Parallel by default" principle.
+- **Fan-out review.** A code diff that spans two or more path areas gets 2-3 focus seats beside the peer:
+  `at peer run --role reviewer --gate phase`, one per disjoint path set, outside the push gate (no run, no
+  stamp, no park). Every lane's confirmed findings go into one frozen list, one repair fixes it, and the
+  peer re-runs once.
+- **A gate can end early.** `at peer cap --early "<reason>"` stamps `FAIL-AT-CAP` before the three runs are
+  spent, once the gate holds a saved reply. The reason is `Ruling: <the owner's words>` or exactly
+  `no new reproduced [C]`. A gate whose reviewed work was merged counts as new: `at peer cap` refuses there.
+- **A first timeout retries at once.** In a required checkout the first peer timeout exits 7 with a
+  `RETRY NOW:` line that names twice the timeout, with no park and no notice; a second in a row parks as
+  before. `at task run` makes that retry itself.
+- **`[C]` calibration.** Every reviewer brief sent through `at peer run` carries: mark `[C]` only with a
+  reachable production input.
+- **Closeout reuses reviews.** complete-task and verify-task reuse a passing final review and push stamp for
+  the current tree instead of dispatching new reviewers.
+- **Seed.** `seed/AGENTS.md` is back to 193 lines, so a migrated heavy repository stays within 200.
 - **No silent supervisor.** `at sup watch start` refuses without a notify command (`--no-notify` to override),
   `at sup status` shows `NOTIFY OFF`, and the watcher logs `(notify off)` instead of `notified` when nothing was
   sent.

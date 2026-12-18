@@ -39,21 +39,19 @@ you can describe in one sentence skips Frame and Critique — never Test.
 - **Evaluation-driven** — define done before large edits, prefer executable checks over confidence,
   and never weaken or delete a test to get green.
 - **Lean tests** — test each behaviour once, at the lowest layer that proves it; fixtures hold inputs and
-  expected outputs. Deleting a test that only repeats another is not weakening. New logic with a
-  branch, a loop, a parser, money or security gets one test that fails when it breaks; a trivial
-  change gets none.
+  expected outputs. Deleting a test that only repeats another is not weakening. New logic with a branch,
+  a loop, a parser, money or security gets one test that fails when it breaks; a trivial change gets none.
 - **Context discipline** — load only what the current step needs; write large command output to a file
   and keep head/tail in context; pass references and conclusions, not transcripts.
-- **Wait for long jobs** — the worker runs a long suite or build as one background job. Use a
-  completion notification that wakes the coordinator, or wait in the open turn if the client
-  cannot demonstrate that wake. A resource another session may also use
-  is taken with `at lease run <resource> --ttl <minutes> --wait <minutes> -- <command>` (it queues behind
-  the holder; `at lease list` shows holders and waiters), never arranged by messages.
+- **Parallel by default** — start independent waits and reads in one message; serial needs a reason.
+- **Wait for long jobs** — the worker runs a long suite or build as one background job. Use a completion
+  notification that wakes the coordinator, or wait in the open turn if the client cannot demonstrate it.
+  A shared resource is taken with `at lease run <resource> --ttl <minutes> --wait <minutes> -- <command>`
+  (it queues behind the holder; `at lease list` shows holders and waiters), never arranged by messages.
 - **Ratchet failures into rules** — turn a repeated mistake into a durable control (hook, test, skill
   step) at the narrowest layer that catches it, and prune rules that became redundant.
-- **Simplicity first** — no feature, option, abstraction, or error handling the request did not ask
-  for. Never cut validation at a trust boundary, error handling that prevents data loss, security, or
-  accessibility.
+- **Simplicity first** — no feature, option, abstraction, or error handling the request did not ask for.
+  Never cut trust-boundary validation, error handling that prevents data loss, security, or accessibility.
 
 ## Autonomy and git
 
@@ -64,9 +62,8 @@ you can describe in one sentence skips Frame and Critique — never Test.
 - Push and merge follow the owner's per-repo rules (allow, ask or deny; `agents-core:git-discipline`).
   `PARKED:` means ask the owner in chat, keep a `Needs you:` line and go on; the owner's plain yes
   releases that one action. `BLOCKED:` is a deny: do not retry.
-- Plugin hooks block force push, `git reset --hard`,
-  `git clean -f`, `git branch -D`, forced staging, writes into `.creds/` and other secret paths, and
-  dangerous shell. A block is a guardrail: ask, do not
+- Plugin hooks block force push, `git reset --hard`, `git clean -f`, `git branch -D`, forced staging,
+  writes into `.creds/` and other secret paths, and dangerous shell. A block is a guardrail: ask, do not
   route around it. Task-file conventions are reminders only; `at ledger check` is the gate. A role
   subagent that finishes without its `## Status:` block is sent back once to add it.
 - **An authorisation in chat counts.** When the owner tells you to finish, continue or run work ("go on",
@@ -140,8 +137,7 @@ available skills and pick from that instead of guessing another prefix.
 | Building or reviewing UI | `agents-extras:frontend-design`, `agents-extras:ui-design-review` (`at addon enable browser` adds a browser to check the rendered page; opt-in per repo) |
 | Setting up this repo, or adopting a template update | `agents-core:setup-project` (after `at update` + restart) |
 
-The skills carry the detail; this file only routes. When a skill covers the task, follow it instead of
-improvising a workflow.
+Skills carry the detail; this file only routes. Follow the skill that covers the task; do not improvise.
 
 ## Repository conventions
 
@@ -164,8 +160,7 @@ improvising a workflow.
 - The stated objective is satisfied, with the smallest diff that gets there.
 - Relevant checks were run and pass, or the gap is called out explicitly.
 - The final report ends with what was skipped or not checked, and any risk the owner must know.
-- Key assumptions were tested or written down.
-- The result survived at least one critic pass.
+- Key assumptions were tested or written down, and the result survived at least one critic pass.
 - Task files, docs, and ledgers reflect what is actually true now.
 
 ## Project

@@ -1340,6 +1340,25 @@ assert_eq "$(wc -l < "$PEER_NOTES" | tr -d ' ')" "2" "the 24 h mark notifies onc
 assert_contains "$PEER_NOTES" "peer review parked for 24 h" "the second notice names the 24 h mark"
 peer 1 ok run --role plan-critic --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/pk.md" >/dev/null
 assert_missing "$PEER_REPO/.git/agents/peer-parked.json" "a saved reply ends the park"
+# The first timeout in a required gate asks for an immediate retry, silently; only a second one parks and notifies.
+: > "$PEER_NOTES"
+peer_hang() { AGENTS_NOTIFY_CMD="$PEER_BIN/note" peer 1 hang run --timeout 1 --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/e.md" "$@"; }
+HANG_OUT="$(peer_hang --gate phase)"; PEER_RC=$?
+assert_eq "$PEER_RC" "3" "a phase review that times out exits 3: it gates no push"
+assert_stdout_lacks "$HANG_OUT" "PARKED" "a phase review never parks the push"
+assert_missing "$PEER_REPO/.git/agents/peer-parked.json" "and leaves the gate's timeout count alone"
+HANG_OUT="$(peer_hang)"; PEER_RC=$?
+assert_eq "$PEER_RC" "7" "the first timeout in a required gate exits 7, not 3"
+assert_stdout_contains "$HANG_OUT" "--timeout 2" "the first timeout says to retry now with twice the timeout"
+assert_stdout_lacks "$HANG_OUT" "PARKED" "the first timeout does not park"
+assert_eq "$(wc -l < "$PEER_NOTES" | tr -d ' ')" "0" "the first timeout sends no notice"
+HANG_OUT="$(peer_hang)"; PEER_RC=$?
+assert_eq "$PEER_RC" "3" "a second consecutive timeout parks"
+assert_stdout_contains "$HANG_OUT" "PARKED: peer review is required" "the second timeout parks the push"
+assert_stdout_lacks "$HANG_OUT" "ask the owner whether to keep waiting" "the park after a timeout starts its own 24 h clock"
+assert_contains "$PEER_REPO/.git/agents/peer-parked.json" '"notified": "parked"' "the second timeout records the park"
+assert_eq "$(wc -l < "$PEER_NOTES" | tr -d ' ')" "1" "the second timeout notifies the owner once"
+rm -f "$PEER_REPO/.git/agents/peer-parked.json"
 # at peer brief: the final peer brief is generated, with the range and the fixed lines.
 git -C "$PEER_REPO" branch -q brief-base HEAD~1 2>/dev/null || git -C "$PEER_REPO" branch -q brief-base "$(git -C "$PEER_REPO" rev-list --max-parents=0 HEAD | tail -1)"
 PEER_BRIEF="$PEER_REPO/.local/final-brief.md"
@@ -1355,6 +1374,8 @@ peer 1 ok brief --goal 'x' --base HEAD --out "$PEER_REPO/.local/b2.md" >/dev/nul
 git -C "$PEER_REPO" branch -q -D brief-base; rm -rf "$PEER_REPO/.local"
 # Push gate budget: three saved replies. A dispatch that saves no reply uses no run; a fourth run exits 5.
 peer_rev() { peer 1 ok run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" "$@"; }
+peer 1 ok cap --report "$PEER_REPO/docs/tasks_manager/_runs/peer-out/pp.md" --followup T-9-F --early "no new reproduced [C]" >/dev/null 2>&1
+assert_eq "$?" "5" "at peer cap --early refuses a gate with no saved reply"
 assert_stdout_contains "$PEER_OUT" "peer: run 1 of 3 in this push gate" "the gate announces the run before the dispatch"
 PEER_OUT="$(peer 1 mismatch run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" --rerun)"; PEER_RC=$?
 assert_eq "$PEER_RC" "4" "a re-run with a count mismatch still exits 4"
@@ -1365,6 +1386,16 @@ assert_stdout_contains "$PEER_OUT" "(1 run(s) left in this push gate)" "a FAIL s
 PEER_CAP="$(peer 1 ok cap --report "$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md" --followup T-9-F)"; PEER_RC=$?
 assert_eq "$PEER_RC" "5" "at peer cap refuses while the gate has a run left"
 assert_stdout_contains "$PEER_CAP" "had 2 of 3 peer runs" "and says how many were used"
+PEER_REPLY="$PEER_REPO/docs/tasks_manager/_runs/peer-out/g.md"
+peer 1 ok cap --report "$PEER_REPLY" --followup T-9-F --early "looks fine" >/dev/null 2>&1; assert_eq "$?" "2" "at peer cap --early refuses a reason that is no owner ruling"
+peer 1 ok cap --report "$PEER_REPLY" --followup T-9-F --early "Ruling: " >/dev/null 2>&1; assert_eq "$?" "2" "at peer cap --early refuses a ruling with no text"
+PEER_CAP="$(peer 1 ok cap --report "$PEER_REPLY" --followup T-9-F --early "no new reproduced [C]")"; PEER_RC=$?
+assert_eq "$PEER_RC" "0" "at peer cap --early stamps with a run left"
+assert_stdout_contains "$PEER_CAP" "peer review: FAIL-AT-CAP early after 2 runs (no new reproduced [C]); open findings parked in T-9-F" "the early PR line names the reason"
+assert_stdout_contains "$PEER_CAP" "- [C] src/a.py:3" "an early cap still prints every [C]"
+EARLY_STAMP="$PEER_REPO/.git/agents/peer-reviewed/$(git -C "$PEER_REPO" rev-parse HEAD)"
+if grep -q 'FAIL-AT-CAP follow-ups: T-9-F$' "$EARLY_STAMP"; then pass; else fail "the early stamp must end with the follow-up ids: $(cat "$EARLY_STAMP" 2>&1)"; fi
+rm -f "$EARLY_STAMP"
 PEER_OUT="$(peer_rev --rerun)"
 assert_stdout_contains "$PEER_OUT" "peer: run 3 of 3 in this push gate" "re-run 3 is counted"
 assert_stdout_contains "$PEER_OUT" "runs are spent, no review stamp. File each open finding as a follow-up task, then: at peer cap --report" \

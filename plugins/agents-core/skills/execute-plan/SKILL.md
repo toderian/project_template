@@ -270,15 +270,26 @@ One plan per coordinator session: after closeout end the run normally and start 
 
 ### 6. Final validation
 
-Run step 5.12 first. Then run the final required checks; e2e only here unless a phase required it earlier (record
-why when e2e is `N/A`; do not invent a harness the plan did not ask for). Run
-`at task size <TASK-ID> --final --patch` → `_runs/<TASK-ID>/size.md` and `final/diff.patch`, log its `Total:` and
-`Flagged:` lines (`at task log <TASK-ID> TEXT`), and at code net ≥ 600 or ≥ 15 files add
-`Note: PR size <…>; split candidate: <yes|no, why>` to `state.md`. Then, before any final reviewer, dispatch
-`spec-validator` over **all** acceptance criteria (`_runs/<TASK-ID>/validation.md`) wherever public behavior can be
-run: it is blind to the implementation and runs fault-injection probes, also on behavior the change relies on but
-did not touch, which is where a read-only review cannot look. Record `n/a: <why>` when nothing can be run. A
-required blind gate needs a fresh validator with verified isolation. Failed checks go to the final repair below.
+Run step 5.12 first. Run `at task size <TASK-ID> --final --patch` → `_runs/<TASK-ID>/size.md` and
+`final/diff.patch`, log its `Total:` and `Flagged:` lines (`at task log <TASK-ID> TEXT`), and at code net ≥ 600 or
+≥ 15 files add `Note: PR size <…>; split candidate: <yes|no, why>` to `state.md`.
+
+Then start the whole final round in **one message**; no part of it waits for another:
+
+- an `execution-worker` that starts each of these as its own background job (`at job run --name <name> --
+  <command>`) and returns the job names: the final required checks (e2e only here unless a phase required it
+  earlier; record why when e2e is `N/A`, and do not invent a harness the plan did not ask for), the peer review
+  of step 7, and the focus seats of [references/review-gates.md](references/review-gates.md) §"Fan-out round";
+- `spec-validator` over **all** acceptance criteria (`_runs/<TASK-ID>/validation.md`) wherever public behavior can
+  be run: it is blind to the implementation and runs fault-injection probes, also on behavior the change relies
+  on but did not touch, which is where a read-only review cannot look. Record `n/a: <why>` when nothing can be
+  run. A required blind gate needs a fresh validator with verified isolation;
+- the unanchored `reviewer` of step 7.
+
+Jobs that share a one-at-a-time resource take it with `at lease run` (step 5.9). Wait once per lane
+([references/context-budget.md](references/context-budget.md) §"Waiting and status reads"): `at job wait <name>`
+for a job, one blocking wait for a subagent, never `sleep N; cat`. Failed checks and findings go to the final
+repair below.
 
 ### 7. Final whole-task review
 
@@ -294,6 +305,11 @@ uses:
   through `at peer run --role reviewer` → `final-review-peer.md`, per `agents-core:subagent-protocol` §"Peer check"; its confirmed findings count like a
   reviewer's. With no peer enabled, a `reviewer` on that prompt with the simplicity judgement folded in replaces
   it → `final-review-1.md`.
+
+Both start in the step 6 message. A code diff that spans two or more path areas also gets the fan-out round of
+[references/review-gates.md](references/review-gates.md) §"Fan-out round": 2-3 focus seats beside them, one
+frozen findings list from every lane, one final repair, one peer re-run. A docs-only or single-area diff skips
+the seats; the rest of this step is unchanged.
 
 A separate simplicity pass (`Stage: simplicity` → `final-review-simplicity.md`) or an architecture pass runs only
 when the task or plan asks for it. **Every rung that ends with code commits** (small mode too) gets the peer, run

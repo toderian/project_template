@@ -84,7 +84,7 @@ command and exit code. Never take "passed" from the execution log. A test that c
 
 ### 5. Independent passes
 
-The execution worker reads the final and closeout decisions with `at review-policy --evidence <run-dir> --criterion <task-file>`, passing the recorded checkout, revisions and runtime. Reuse a matching recorded perspective after checking its range, independence and criterion coverage. Required fresh commands in step 4 run on every verification. Dispatch each outstanding independent check per `agents-core:subagent-protocol`:
+The execution worker reads the final and closeout decisions with `at review-policy --evidence <run-dir> --criterion <task-file>`, passing the recorded checkout, revisions and runtime. Reuse a matching recorded perspective after checking its range, independence and criterion coverage. A passing final review and push-gate stamp for the current tree stand in for new reviewers. Required fresh commands in step 4 run on every verification. Dispatch each outstanding independent check per `agents-core:subagent-protocol`:
 
 - `spec-validator` over the acceptance criteria only (spec-blind), with its fault-injection probes. It may
   write throwaway tests under a scratch path outside the repo; nothing lands in the tree.
@@ -135,5 +135,6 @@ log is append-only). Nothing else is written; do not tick or untick checkboxes.
 - Every `MET` has three evidence locations and a fresh test result or an explicit `no test`.
 - Every `dropped-covered` names its `Decision: drop` line and evidence that exists at `<head>`.
 - Every drift is classified with a commit, and each unexplained one is in the report.
-- Both independent passes ran, or the report says they were self-passes.
+- Both independent passes ran or were reused with their report path and range named, or the report says they
+  were self-passes.
 - The task file changed by exactly one execution-log entry.

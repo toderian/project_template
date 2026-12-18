@@ -115,7 +115,7 @@ whole context on every poll, and its context only grows. So the parent coordinat
 - A step that needs several jobs gets one subagent per job result, not one subagent for the whole
   step. Brief it with paths, never with the history of earlier steps.
 - The parent waits once (a subagent: the longest timeout the harness allows; a job: `at job wait`, which ends
-  itself at 540 s, so wait again on exit 124) and never polls a running job:
+  itself at 170 s in Claude Code and 540 s elsewhere, so wait again on exit 124) and never polls a running job:
   `agents-core:execute-plan` references/context-budget.md §"Waiting and status reads".
 
 ## Research dispatch
