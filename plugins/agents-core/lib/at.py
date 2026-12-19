@@ -1353,6 +1353,47 @@ def _print_companion_report(outcomes: dict[str, str]) -> None:
         print(f"companion {CAVEMAN_PLUGIN} ({CAVEMAN_REPO}) for {harness}: {status}")
 
 
+def detect_notifier() -> list[str]:
+    """A notify command that reaches the owner on this host, as argv, or [].
+
+    A paired Moshi (`moshi-hook status` says paired) pushes to the owner's phone, also from a headless host reached
+    over SSH. `notify-send` counts only with a graphical session (DISPLAY or WAYLAND_DISPLAY): without one no
+    notification service shows it. `at notify` appends the title as the last argument and pipes the body on stdin.
+    """
+    local = Path.home() / ".local" / "bin" / "moshi-hook"
+    hook = shutil.which("moshi-hook") or (str(local) if os.access(local, os.X_OK) else None)
+    if hook:
+        done = _run_capture([hook, "status"])
+        if done and done.returncode == 0 and re.search(r"^status:\s*paired\b", done.stdout, re.M):
+            return [hook, "notify", "--source", "agents-template", "--strict", "--title"]
+    send = shutil.which("notify-send")
+    if send and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return [send]
+    return []
+
+
+def setup_notify() -> None:
+    """Set `git config --global agents.notifyCommand` to a detected notifier when no command is configured."""
+    if os.environ.get("AGENTS_NOTIFY_CMD", "").strip():
+        return
+    done = _run_capture(["git", "config", "--global", "agents.notifyCommand"])
+    if done and done.returncode == 0 and done.stdout.strip():
+        return
+    found = detect_notifier()
+    if not found:
+        print("owner notifications: off, no notifier found on this host (a paired Moshi, or notify-send with a "
+              "desktop). Set one: `git config --global agents.notifyCommand '<command>'`; `at notify` appends the "
+              "title as the last argument and pipes the body on stdin.")
+        return
+    command = shlex.join(found)
+    done = _run_capture(["git", "config", "--global", "agents.notifyCommand", command])
+    if done and done.returncode == 0:
+        print(f"owner notifications: set `git config --global agents.notifyCommand {shlex.quote(command)}`")
+    else:
+        print(f"owner notifications: could not set the git config; run `git config --global agents.notifyCommand "
+              f"{shlex.quote(command)}`", file=sys.stderr)
+
+
 def cmd_bootstrap(args: argparse.Namespace) -> int:
     source = str(Path(args.local).expanduser().resolve()) if args.local else DEFAULT_SOURCE
     want_claude, want_codex = args.claude, args.codex
@@ -1380,6 +1421,7 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
 
     resolver = write_resolver(Path.home())
     print(f"wrote {resolver} (make sure ~/.local/bin is on PATH)")
+    setup_notify()
 
     if args.clean_global_skills:
         candidates = stale_skill_symlinks(Path.home())
@@ -1618,6 +1660,7 @@ def cmd_update(args: argparse.Namespace) -> int:
                         failures += len(problems)
                         companions["codex"] = _install_companions("codex")
 
+    setup_notify()
     print()
     _print_companion_report(companions)
     print("Restart the CLI to load the updated plugins — a running session keeps the old ones.")
@@ -2020,6 +2063,9 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
     if not os.environ.get("AGENTS_SUPERVISOR") and not notify_command(repo_root()):
         print("run-guard: owner notifications are off: a stop on an owner question reaches nobody; set "
               "`git config agents.notifyCommand '<command>'` (or AGENTS_NOTIFY_CMD)")
+    elif not os.environ.get("AGENTS_SUPERVISOR") and not notify_chat_on(session):
+        print("run-guard: owner notices are off in this chat; the owner turns them on with agents-core:notify "
+              "or `at notify on`")
     if not want_watch:
         return 0
     if "pid" not in {x.split("\t")[1] for x in meta}:
@@ -2046,6 +2092,51 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
     return 0
 
 
+def notify_chats(repo: Path | None = None) -> str:
+    """Which chats send owner notices: `all`, or `opt-in` (the default: only a chat that ran `at notify on`).
+
+    AGENTS_NOTIFY_CHATS, else `git config agents.notifyChats` read in `repo` (else the current directory); any other
+    value counts as `opt-in`.
+    """
+    value = os.environ.get("AGENTS_NOTIFY_CHATS", "").strip()
+    if not value:
+        done = _run_capture(["git", *(["-C", str(repo)] if repo else []), "config", "agents.notifyChats"])
+        value = done.stdout.strip() if done and done.returncode == 0 else ""
+    return "all" if value.lower() == "all" else "opt-in"
+
+
+def notify_chat_on(session: str) -> bool:
+    """Whether the chat `session` sends owner notices: always under `all`, else only after `at notify on` in it."""
+    return notify_chats() == "all" or (run_guard_dir() / f"{session}.notify").is_file()
+
+
+def _notify_switch(verb: str) -> int:
+    """`at notify on|off|status`: switch owner notices for the chat this runs in (its session id)."""
+    from lease import session_id
+    import run_watch
+    session = session_id()
+    if not run_watch.ID_RE.fullmatch(session or ""):
+        print("at notify: this harness exposes no session id (CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID); "
+              "set `git config agents.notifyChats all` to notify from every chat", file=sys.stderr)
+        return 3
+    flag = run_guard_dir() / f"{session}.notify"
+    if verb == "on":
+        flag.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        flag.touch(mode=0o600)
+    elif verb == "off":
+        flag.unlink(missing_ok=True)
+    command = notify_command()
+    chats = notify_chats()
+    state = "on" if chats == "all" or flag.is_file() else "off"
+    print(f"owner notices in this chat: {state}" + (" (agents.notifyChats is all)" if chats == "all" else ""))
+    if not command:
+        print("no notify command is set, so nothing is delivered: "
+              "`git config --global agents.notifyCommand '<command>'` (see README, Owner notifications)")
+    elif verb == "off" and chats == "all":
+        print("every chat notifies while agents.notifyChats is all; unset it to make chats opt in")
+    return 0
+
+
 def cmd_notify(args: argparse.Namespace) -> int:
     """Send <title> (argv) and stdin (body) to the owner's notify command. Exits 1 only when a configured send fails
     (it ran and failed, timed out or could not start); 0 when it sent, the event was sent before, or no command is
@@ -2054,8 +2145,12 @@ def cmd_notify(args: argparse.Namespace) -> int:
 
     The command is AGENTS_NOTIFY_CMD or `git config agents.notifyCommand` read in THIS working directory
     (the hook starts us in the Stop payload's cwd), split like a shell command line and run WITHOUT a shell, with <title> appended as its last argument.
+    With --session, the notice belongs to that chat and is sent only when the chat opted in (`at notify on`) or
+    `agents.notifyChats` is `all`; without it (the supervisor, a manual test) it is always sent.
     stdin is read to its end: a caller must close it (the hook pipes the body)."""
     rest = list(args.rest)
+    if len(rest) == 1 and rest[0] in ("on", "off", "status"):
+        return _notify_switch(rest[0])
     opts = {}
     for flag in ("--event", "--session"):
         if flag in rest and rest.index(flag) + 1 < len(rest):
@@ -2066,6 +2161,8 @@ def cmd_notify(args: argparse.Namespace) -> int:
     if len(rest) != 1 or (event and not session):
         die("usage: at notify <title> [--event KEY --session ID]  (body on stdin)", code=2)
     argv = notify_command()
+    if session and not notify_chat_on(session):
+        return 0  # a chat's notice, and that chat has not opted in: nothing to send
     if not argv or (event and not all(re.fullmatch(r"[A-Za-z0-9._-]+", x) for x in (event, session))):
         return 0  # nothing configured, or a name that is not a plain name: no key is created
     fd = None
@@ -2455,7 +2552,8 @@ def build_parser() -> argparse.ArgumentParser:
     sup.add_parser(sub)
 
     p_notify = sub.add_parser("notify", help="<title> [--event KEY --session ID]: send title + stdin to the owner's "
-                              "notify command (git config agents.notifyCommand or AGENTS_NOTIFY_CMD)")
+                              "notify command (git config agents.notifyCommand or AGENTS_NOTIFY_CMD); "
+                              "on|off|status: owner notices for this chat")
     p_notify.add_argument("rest", nargs=argparse.REMAINDER)
     p_notify.set_defaults(func=cmd_notify)
 

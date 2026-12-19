@@ -6,6 +6,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lease, sup_state as st, sup_watch as sw
+# never the host's notify command: the watcher's clean env drops GIT_CONFIG_*, so the global config is reached through HOME
+os.environ.update(HOME=tempfile.mkdtemp(prefix="sup-watch-home-"), GIT_CONFIG_NOSYSTEM="1")
+os.environ.pop("XDG_CONFIG_HOME", None)
 from test_sup_workers import FAKE_CLAUDE
 
 P = "p"

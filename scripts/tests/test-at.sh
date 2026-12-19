@@ -10,6 +10,7 @@
 # Run from any cwd: bash scripts/tests/test-at.sh
 
 set -uo pipefail
+export AGENTS_NOTIFY_CHATS=all  # every chat notifies, unless a test below says otherwise
 unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID CODEX_THREAD_ID AT_TASK_ROLE
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -792,7 +793,7 @@ gnotify ev4 --event k4 --session s2; : > "$NLOG"
 printf 'b' | AGENTS_NOTIFY_CMD=false AGENTS_RUN_GUARD_DIR="$GD" "$NAT" notify ev5 --event k5 --session s3 >/dev/null 2>&1
 assert_missing "$GD/s3.sent/k5" "at notify: a failing command leaves no key"
 gnotify ev5 --event k5 --session s3; assert_eq "$(grep -c '^ev5$' "$NLOG")" "1" "at notify: the event is sent once a working command exists"
-printf 'b' | env -u AGENTS_NOTIFY_CMD AGENTS_RUN_GUARD_DIR="$GD" "$NAT" notify ev6 --event k6 --session s4 >/dev/null 2>&1
+printf 'b' | env -u AGENTS_NOTIFY_CMD GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 AGENTS_RUN_GUARD_DIR="$GD" "$NAT" notify ev6 --event k6 --session s4 >/dev/null 2>&1
 assert_missing "$GD/s4.sent/k6" "at notify: no command configured creates no key"
 gnotify ev6 --event k6 --session s4; assert_eq "$(grep -c '^ev6$' "$NLOG")" "1" "at notify: a command configured later sends the same event"
 # a .sent that cannot hold a key: send undeduped; never follow a symlink
@@ -985,6 +986,7 @@ assert at._install_companions("claude") == "failed"
 
 # These cases test harness selection; per-record re-pinning has its own test below.
 at.claude_install_records = lambda home: []
+at.setup_notify = lambda: None
 
 def run_case(cached, reported, args, source_type=None, caveman_installed=False):
     commands = []
@@ -1222,6 +1224,59 @@ assert_stdout_contains "$REPIN_OUT" "whose checkout is gone: /gone-checkout" "a 
 assert_stdout_lacks "$REPIN_CALLS" "wt-link" "a linked worktree runs nothing"
 assert_stdout_contains "$REPIN_OUT" "at a linked worktree (its main checkout's record applies there): $WT_LINK" \
   "a linked worktree record is reported"
+
+# --- setup_notify: a detected notifier becomes the global notify command --------
+NOTE_HOME="$WORKDIR/notify-home"; NOTE_BIN="$NOTE_HOME/bin"; mkdir -p "$NOTE_BIN"
+cat > "$NOTE_BIN/moshi-hook" <<'MOSHI'
+#!/bin/sh
+[ "$1" = status ] && printf 'status:       %s\n' "${MOSHI_STATE:-paired}"
+MOSHI
+chmod +x "$NOTE_BIN/moshi-hook"
+note_run() {
+  env -u AGENTS_NOTIFY_CMD -u DISPLAY -u WAYLAND_DISPLAY HOME="$NOTE_HOME" GIT_CONFIG_GLOBAL="$NOTE_HOME/gitconfig" \
+    GIT_CONFIG_NOSYSTEM=1 PATH="$NOTE_BIN:/usr/bin:/bin" "$@" python3 - "$AT_PY" <<'PYNOTE'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("at", sys.argv[1])
+at = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(at)
+at.setup_notify()
+PYNOTE
+}
+: > "$NOTE_HOME/gitconfig"
+NOTE_OUT="$(note_run 2>&1)"
+assert_stdout_contains "$NOTE_OUT" "owner notifications: set" "a paired Moshi becomes the notify command"
+assert_stdout_contains "$(GIT_CONFIG_GLOBAL="$NOTE_HOME/gitconfig" git config --global agents.notifyCommand)" \
+  "$NOTE_BIN/moshi-hook notify --source agents-template --strict --title" "the Moshi command takes the title last"
+assert_stdout_lacks "$(note_run 2>&1)" "owner notifications" "an existing global notify command is kept, silently"
+: > "$NOTE_HOME/gitconfig"
+NOTE_OUT="$(note_run MOSHI_STATE=unpaired 2>&1)"
+assert_stdout_contains "$NOTE_OUT" "owner notifications: off, no notifier found" "an unpaired Moshi and no desktop: a hint, no config"
+assert_eq "$(GIT_CONFIG_GLOBAL="$NOTE_HOME/gitconfig" git config --global agents.notifyCommand)" "" "nothing is set without a notifier"
+
+# --- at notify on|off|status: owner notices are per chat, opt-in by default ------
+CHAT_DIR="$WORKDIR/chat-guard"; CHAT_LOG="$WORKDIR/chat-notes"; : > "$CHAT_LOG"
+CHAT_CMD="$WORKDIR/chat-note.sh"; printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "%s"\n' "$CHAT_LOG" > "$CHAT_CMD"; chmod +x "$CHAT_CMD"
+chat() { env -u AGENTS_NOTIFY_CHATS -u CODEX_SESSION_ID AGENTS_RUN_GUARD_DIR="$CHAT_DIR" AGENTS_NOTIFY_CMD="$CHAT_CMD" \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 CLAUDE_CODE_SESSION_ID=chat-1 "$@"; }
+chat python3 "$AT_PY" notify "a chat notice" --session chat-1 < /dev/null
+assert_eq "$(cat "$CHAT_LOG")" "" "a chat that has not opted in sends nothing"
+assert_stdout_contains "$(chat python3 "$AT_PY" notify status)" "owner notices in this chat: off" "status says off by default"
+assert_stdout_contains "$(chat python3 "$AT_PY" notify on)" "owner notices in this chat: on" "on switches this chat"
+chat python3 "$AT_PY" notify "after on" --session chat-1 < /dev/null
+assert_eq "$(cat "$CHAT_LOG")" "after on" "an opted-in chat sends"
+chat python3 "$AT_PY" notify "other chat" --session chat-2 < /dev/null
+assert_eq "$(cat "$CHAT_LOG")" "after on" "another chat stays off"
+chat python3 "$AT_PY" notify "no session" < /dev/null
+assert_eq "$(tail -1 "$CHAT_LOG")" "no session" "a notice with no session (supervisor, manual test) is always sent"
+assert_stdout_contains "$(chat python3 "$AT_PY" notify off)" "owner notices in this chat: off" "off switches this chat back"
+: > "$CHAT_LOG"; chat python3 "$AT_PY" notify "after off" --session chat-1 < /dev/null
+assert_eq "$(cat "$CHAT_LOG")" "" "a chat switched off sends nothing"
+chat AGENTS_NOTIFY_CHATS=all python3 "$AT_PY" notify "all chats" --session chat-2 < /dev/null
+assert_eq "$(cat "$CHAT_LOG")" "all chats" "notifyChats all: every chat sends"
+assert_stdout_contains "$(chat AGENTS_NOTIFY_CMD= python3 "$AT_PY" notify on)" "no notify command is set" "on without a command says nothing is delivered"
+chat python3 "$AT_PY" notify off >/dev/null
+chat CLAUDE_CODE_SESSION_ID= python3 "$AT_PY" notify on >/dev/null 2>&1
+assert_eq "$?" "3" "no session id: exit 3"
 
 # --- at doctor: removed skill ids -------------------------------------------
 printf '| Stress-test with the user | `agents-core:grill-me` |\n' >> AGENTS.md

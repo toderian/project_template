@@ -40,7 +40,14 @@ Notable changes to agents-template. All four plugins share the version of the re
 - **Notifications are visible.** `at run-guard arm` says when no notify command is set (a supervised worker
   excepted): every `WAITING`, `BLOCKED`, `HANDOFF` and `DONE` notice of the run would reach nobody. `at notify`, `at
   doctor` and arm resolve the command the same way; a blank `AGENTS_NOTIFY_CMD` now falls back to `git config
-  agents.notifyCommand`. A `WAITING` line names what runs, what is next and an ETA.
+  agents.notifyCommand`. A `WAITING` line names what runs, what is next and an ETA. `at bootstrap` and `at
+  update` set `git config --global agents.notifyCommand` when none is set and a notifier works on the host: a
+  paired Moshi (`moshi-hook notify ... --title`, which also reaches a headless host's owner by phone), else
+  `notify-send` with a desktop session; otherwise they print what to set.
+- **Notifications are per chat.** A chat's run notices (run guard, run watcher, grants) are sent only after the
+  chat opts in with `agents-core:notify` or `at notify on`; `at notify off|status` switch and show it. The default
+  is opt-in; `git config agents.notifyChats all` (or `AGENTS_NOTIFY_CHATS=all`) restores notices from every chat.
+  Notices with no session (supervisor, manual tests) are always sent. `at run-guard arm` says when the chat is off.
 - **The final round starts in one message.** execute-plan step 6 starts the final checks, the blind validator,
   the unanchored reviewer, the peer review and the focus seats together, each long command as its own
   `at job`, and waits once per lane. The seed gains a "Parallel by default" principle.

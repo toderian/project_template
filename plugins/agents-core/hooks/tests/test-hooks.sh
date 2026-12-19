@@ -97,6 +97,7 @@ GIT_HOOK="${HOOKS_DIR}/block-dangerous-git.sh"
 # The push section runs under a temporary state dir: the real grant store (and its git rules) is never read or written.
 RS="${WORKDIR}/rules-state"; RSTORE="${RS}/agents-template/grants"; mkdir -p "${RSTORE}"
 export XDG_STATE_HOME="${RS}" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_HOOK BASH_BIN
+export AGENTS_NOTIFY_CHATS=all  # every chat notifies; the per-chat switch is tested in test-at.sh
 unset CLAUDE_CODE_ENTRYPOINT AGENTS_NO_OWNER_INPUT AGENTS_SUPERVISOR AGENTS_SUP_TASK
 
 # True positives: dangerous-intent forms must still block.

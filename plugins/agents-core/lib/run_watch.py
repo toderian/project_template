@@ -407,7 +407,8 @@ class Watcher:
             return
         # `at notify` runs in OUR cwd: it reads the notify command's git config there, and the marker's cwd is
         # session-written (missing, or a repository with its own notify command)
-        extra = ["--event", event, "--session", self.session] if shared else []
+        # --session always: the notice is this chat's, sent only when the chat opted in (`at notify on`)
+        extra = ["--event", event, "--session", self.session] if shared else ["--session", self.session]
         rc = self.at(f"notify {event} ({title})", ["notify", _ascii(title, 200), *extra],
                      f"tasks: {ids}\nreason: {_ascii(reason, 300)}\n")
         if not once:

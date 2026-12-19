@@ -60,7 +60,8 @@ class Watch(unittest.TestCase):
             f.chmod(0o755)
         self.procs = []
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", AGENTS_RUN_GUARD_DIR=str(self.guard),
-                        AGENTS_NOTIFY_CMD=str(self.tmp / "notify.sh"), CLAUDE_CODE_SESSION_ID="leak")
+                        AGENTS_NOTIFY_CMD=str(self.tmp / "notify.sh"), CLAUDE_CODE_SESSION_ID="leak",
+                        AGENTS_NOTIFY_CHATS="all")  # every chat notifies; the opt-in switch is tested in test-at.sh
         self.env.pop("CLAUDE_PID", None)
         self.env.pop("CODEX_SESSION_ID", None)
         self.env.pop("CODEX_THREAD_ID", None)

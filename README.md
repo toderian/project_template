@@ -127,6 +127,20 @@ stdin. Put pipes, redirects or `curl` calls in a script and name the script.
 The body holds task ids and a one-line reason, no file contents. That text leaves
 this machine through whatever command you configured. Nothing is sent when none is set.
 
+Notices are per chat and off by default. A chat sends its run notices only after it opts in: invoke
+`agents-core:notify` (or tell the agent "notify me in this chat"), or type `! at notify on`. `at notify off`
+switches the chat back and `at notify status` shows its state. `git config agents.notifyChats all` makes every
+chat send. Notices sent without a session, such as the supervisor's and a manual `at notify` test, always go.
+
+Moshi, for a phone push that also works from a headless host reached over SSH:
+
+1. Install Moshi and pair this host: `moshi-hook pair --token <pairing-token>`; `moshi-hook status` then says
+   `paired`.
+2. Run `at update` (or `at bootstrap`). When no notify command is set, it sets
+   `git config --global agents.notifyCommand '<path>/moshi-hook notify --source agents-template --strict --title'`.
+   Without a paired Moshi it uses `notify-send` when a desktop session exists, and otherwise prints what to set.
+3. Test it: `echo body | at notify "test"`.
+
 Unattended runs (`agents-core:unattended-run`, then `agents-core:execute-plan` or `at task run`), in
 short; `plugins/agents-core/skills/execute-plan/references/run-state.md` and `scripted-driver.md` have the detail:
 
