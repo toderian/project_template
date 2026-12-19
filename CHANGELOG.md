@@ -2,7 +2,7 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
-## Unreleased
+## 1.37.0 — 2026-12-19
 
 - **`at update` reaches every checkout.** It re-pins each Claude install record of every agents-template plugin:
   the user record from the home folder, each project or local record from its own checkout with its own
@@ -48,6 +48,9 @@ Notable changes to agents-template. All four plugins share the version of the re
   chat opts in with `agents-core:notify` or `at notify on`; `at notify off|status` switch and show it. The default
   is opt-in; `git config agents.notifyChats all` (or `AGENTS_NOTIFY_CHATS=all`) restores notices from every chat.
   Notices with no session (supervisor, manual tests) are always sent. `at run-guard arm` says when the chat is off.
+
+## 1.36.0 — 2026-12-18
+
 - **The final round starts in one message.** execute-plan step 6 starts the final checks, the blind validator,
   the unanchored reviewer, the peer review and the focus seats together, each long command as its own
   `at job`, and waits once per lane. The seed gains a "Parallel by default" principle.
