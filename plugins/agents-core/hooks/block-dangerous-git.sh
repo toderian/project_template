@@ -10,6 +10,24 @@ SID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null | tr -cd 'A-Za-z0
 AGENT_ID=$(echo "$INPUT" | jq -r '.agent_id // empty' 2>/dev/null)  # set in a subagent, which shares its parent's session id
 GUARD_DIR="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/run-guard}"
 
+# Every python call runs isolated (-I): the session directory is never on sys.path, so a repository's own `json.py` or
+# `shlex.py` cannot run inside the hook and answer for it. lib_py <file> [args]: a lib/ script with lib/ importable.
+lib_py() {
+  python3 -I -c 'import runpy, sys; del sys.argv[0]; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); runpy.run_path(sys.argv[0], run_name="__main__")' \
+    "$(dirname "${BASH_SOURCE[0]}")/../lib/$1" "${@:2}"
+}
+
+# The one form of an agent's lease push (own_lease_push): the whole command, nothing before or after it but `2>&1` and
+# a `| tail -<n>` or `| cat`.
+TRIMMED=$COMMAND
+TRIMMED=${TRIMMED#"${TRIMMED%%[![:space:]]*}"}
+TRIMMED=${TRIMMED%"${TRIMMED##*[![:space:]]}"}
+OWN_B=""
+OWN_RE='^git push ([A-Za-z0-9._/-]+) --force-with-lease=([A-Za-z0-9._/-]+):([0-9a-f]{40}) ([A-Za-z0-9._/-]+)( 2>&1)?( \| (tail -[0-9]+|cat))?$'
+if [[ "$TRIMMED" =~ $OWN_RE ]] && [ "${BASH_REMATCH[2]}" = "${BASH_REMATCH[4]}" ] && [[ "${BASH_REMATCH[1]}" != -* ]]; then
+  OWN_REMOTE=${BASH_REMATCH[1]} OWN_B=${BASH_REMATCH[2]} OWN_SHA=${BASH_REMATCH[3]}
+fi
+
 # run_armed: this session armed the run guard and its run is not DONE (lib/run-open.sh); without the lib, a marker file
 # alone counts (fail closed for the fences that use it).
 run_armed() {
@@ -142,6 +160,8 @@ deny_push() {
   exit 2
 }
 
+NO_FORCE="force push is never allowed. The one form for your own run's branch, as the whole command: git push <remote> --force-with-lease=<branch>:<40-hex sha of refs/remotes/<remote>/<branch>> <branch> (optionally 2>&1 and | tail -<n>)."
+
 deny_literal() { deny_push "cannot tell which branch '$1' reaches; write the branch name literally (letters, digits and . _ / - only: no variable, quote trick or redirect) as a plain name ('git push <remote> <branch>')."; }
 
 is_protected() {
@@ -164,7 +184,7 @@ is_protected() {
 project_push_review() {
   [ -z "$PUSH_DELETE" ] || return 0
   local reason
-  reason=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/push_policy.py" "$dir" "${1:-HEAD}" "$2" "$PUSH_REMOTE" 2>&1) \
+  reason=$(lib_py push_policy.py "$dir" "${1:-HEAD}" "$2" "$PUSH_REMOTE" 2>&1) \
     || deny_push "$reason"
 }
 
@@ -230,25 +250,31 @@ plain_branch() {
   [ "$(git check-ref-format --branch "$1" 2>/dev/null)" = "$1" ]
 }
 
-# stack_lease_ok <branch>: the one force push allowed, `at pr stack --push` of a run's own stacked branch (plan
-# owner-grants-and-merge, D7). True only when <branch> is a plain branch name, the push directory is known and its
+# stack_lease_ok <branch> [remote] [own]: a force push of a run's own branch, `at pr stack --push` (plan
+# owner-grants-and-merge, D7) or, with `own`, an agent's lease push (own_lease_push). True only when <branch> is a plain branch name, the push directory is known and its
 # origin/HEAD resolves, this session's run is armed, <branch> is named in a `Stack:` line of one of its state files,
 # and it is not the default (origin/HEAD), an integration (.config/repos.project.md of the state file's checkout) or
-# a protected branch. `dir` is the caller's checkout directory.
+# a protected branch. `own` also accepts `Created: <branch> <git common dir>`, the line a tool writes when the run
+# itself creates the branch; the frontmatter `branch:` and the reflog prove no such thing. `dir` is the caller's checkout directory.
 stack_lease_ok() {
-  local b="$1" kind a c st root head
+  local b="$1" remote="${2:-origin}" kind a c st root head made=""
   plain_branch "$b" && [ -n "$PUSH_DIR_KNOWN" ] || return 1
   is_protected "$b" && return 1
-  head=$(git -C "$dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null) || return 1
-  [ "$head" = "origin/$b" ] && return 1
+  head=$(git -C "$dir" symbolic-ref --quiet --short "refs/remotes/$remote/HEAD" 2>/dev/null) || return 1
+  [ "$head" = "$remote/$b" ] && return 1
   run_armed || return 1
+  if [ -n "${3:-}" ]; then
+    made=$(cd "$dir" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || return 1
+    made="Created: $b $made"
+  fi
   while IFS=$'\t' read -r kind a c || [ -n "$kind" ]; do
     case "$kind" in
       task) st="$a/docs/tasks_manager/_runs/${c%$'\r'}/state.md" ;;
       state) st="${a%$'\r'}" ;;
       *) continue ;;
     esac
-    awk -v b="$b" '$1 == "Stack:" && $2 == b { f = 1 } END { exit !f }' "$st" 2>/dev/null || continue
+    awk -v b="$b" -v made="$made" '($1 == "Stack:" && $2 == b) || (made != "" && $0 == made) { f = 1 }
+      END { exit !f }' "$st" 2>/dev/null || continue
     root=$(git -C "$(dirname "$st")" rev-parse --show-toplevel 2>/dev/null) || return 1
     awk -F'|' -v b="$b" '{ for (i = 2; i < NF; i++) { v = $i; gsub(/^[ \t`]+|[ \t`]+$/, "", v)
         if (v == "Integration branch") col = i; else if (col && i == col && v == b) f = 1 } } END { exit !f }' \
@@ -276,7 +302,7 @@ push_verdict() {
     esac
   fi
   for u in "${urls[@]:--}"; do
-    out=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/git_rules.py" check "$u" push "$1" 2>/dev/null) || out=$'deny\tthe git rules reader failed'
+    out=$(lib_py git_rules.py check "$u" push "$1" 2>/dev/null) || out=$'deny\tthe git rules reader failed'
     case "${out%%$'\t'*}" in allow) n=0 ;; ask) n=1 ;; *) n=2 ;; esac
     case "$u" in *://*@*) k="${u%%://*}://${u#*@}" ;; *) k=$u ;; esac  # the key reaches files and the owner's notice: no userinfo
     if [ "$n" -gt "$rank" ]; then rank=$n; PUSH_RULE="${out#*$'\t'}"; PUSH_KEY="push|$k|$1"; fi
@@ -305,13 +331,13 @@ require_confirmed() {
   case "$PUSH_VERDICT" in
     deny) deny_push "git rule ($PUSH_RULE) denies this push. Do not retry; the owner changes it with: ! $at_cmd (agents-core:git-discipline)." ;;
     ask)
-      if [ -z "$AGENT_ID" ] && python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" yes peek "$SID" "$PUSH_KEY"; then
+      if [ -z "$AGENT_ID" ] && lib_py grants.py yes peek "$SID" "$PUSH_KEY"; then
         project_push_review "$PUSH_SRC" "$1"; require_review "$PUSH_SRC"; require_check "$PUSH_SRC"
-        python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" yes take "$SID" "$PUSH_KEY" || deny_push "the owner's yes for this push was just used."
+        lib_py grants.py yes take "$SID" "$PUSH_KEY" || deny_push "the owner's yes for this push was just used."
         return 0
       fi
       local why="no owner can answer in this session (a subagent, a headless or peer run)"
-      [ -z "$AGENT_ID" ] && why=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/grants.py" park "$SID" "$PUSH_KEY" "${refs[@]}")
+      [ -z "$AGENT_ID" ] && why=$(lib_py grants.py park "$SID" "$PUSH_KEY" "${refs[@]}")
       local hint="Write 'Needs you: push to $1' in chat, park this push, go on with work that does not need it; on the owner's plain yes, retry it once."
       [ -z "$why" ] || hint="$why: park this push, report it at the end; the parent session pushes it."
       echo "PARKED: '$COMMAND': git rule ($PUSH_RULE) asks the owner before this push. $hint To change the rule, the owner runs: ! $at_cmd" >&2
@@ -322,6 +348,39 @@ require_confirmed() {
   require_check "$PUSH_SRC"
 }
 
+# own_lease_push <remote> <branch> <sha> <refspec>: an agent's one force push of its own branch after a rebase or amend,
+# `git push <remote> --force-with-lease=<branch>:<sha> <refspec>`. Every condition is checked locally (no network) and one
+# that cannot be established denies: <sha> is what the remote-tracking ref holds; the refspec targets <branch>, which is
+# checked out; an armed run of this session created it (stack_lease_ok); the git rules allow a plain push; and the newest
+# entry of the remote-tracking ref's reflog is this checkout's own push of <sha>, so a fetched commit is never dropped.
+# simplicity: a branch whose pull request is already merged is not detected (no local record); revisit when one is kept.
+own_lease_push() {
+  local PUSH_REMOTE="$1" b="$2" sha="$3" spec="$4" PUSH_SHAPE="$ENV_SHAPE"
+  local why="force push refused"
+  plain_branch "$b" && [ -n "$PUSH_DIR_KNOWN" ] && [ -z "$PUSH_SHAPE" ] \
+    || deny_push "$why: the branch, the directory or the push target cannot be resolved."
+  [[ "$PUSH_REMOTE" =~ ^[A-Za-z0-9._-]+$ ]] && git -C "$dir" config --get "remote.$PUSH_REMOTE.url" >/dev/null 2>&1 \
+    || deny_push "$why: '$PUSH_REMOTE' is not a configured remote."
+  case "$spec" in "$b"|"$b:$b"|"$b:refs/heads/$b"|"HEAD:$b"|"HEAD:refs/heads/$b"|"refs/heads/$b:refs/heads/$b") ;;
+    *) deny_push "$why: the refspec must push '$b' to '$b'." ;; esac
+  [ "$(git -C "$dir" symbolic-ref --quiet HEAD 2>/dev/null)" = "refs/heads/$b" ] \
+    || deny_push "$why: '$b' is not the checked-out branch."
+  case "$(git -C "$dir" config --get push.default 2>/dev/null)" in matching|upstream|tracking) deny_push "$why: push.default may change the target." ;; esac
+  git -C "$dir" config --get-regexp '^remote\..*\.(push|mirror)$' >/dev/null 2>&1 && deny_push "$why: push config may change the target."
+  PROTECTED_BRANCHES="$(git -C "$dir" config --get agents.protectedBranches 2>/dev/null) main master develop"
+  stack_lease_ok "$b" "$PUSH_REMOTE" own \
+    || deny_push "$why: no armed run of this session records creating '$b' (a Stack: line), or it is a default, integration or protected branch."
+  [ "$(git -C "$dir" rev-parse --verify --quiet "refs/remotes/$PUSH_REMOTE/$b" 2>/dev/null)" = "$sha" ] \
+    || deny_push "$why: the lease sha is not refs/remotes/$PUSH_REMOTE/$b."
+  [ "$(git -C "$dir" reflog show -n 1 --format='%H %gs' "refs/remotes/$PUSH_REMOTE/$b" 2>/dev/null)" = "$sha update by push" ] \
+    || deny_push "$why: ${sha:0:9} did not reach refs/remotes/$PUSH_REMOTE/$b by a push from this checkout (fetched or pulled: someone else's commit?)."
+  push_verdict "$b"
+  [ "$PUSH_VERDICT" = allow ] || deny_push "$why: git rule ($PUSH_RULE) does not allow a plain push of '$b'."
+  project_push_review "$b" "$b"
+  require_review "$b"
+  require_check "$b"
+}
+
 check_push_segment() {
   local -a tok
   read -ra tok <<< "$1"
@@ -330,6 +389,7 @@ check_push_segment() {
   PUSH_SRC=HEAD; PUSH_DELETE=""
   local -a positional=()
   local lease_branch=""
+  if [ -n "$OWN_B" ]; then own_lease_push "$OWN_REMOTE" "$OWN_B" "$OWN_SHA" "$OWN_B"; return 0; fi
 
   # The one force push allowed, its destination pinned to a branch (stack_lease_ok): exactly
   # `git push --force-with-lease=refs/heads/<b>:<sha> origin <b>:refs/heads/<b>`, the same <b> three times.
@@ -339,7 +399,7 @@ check_push_segment() {
   fi
   if [ -n "$lease_branch" ]; then
     PROTECTED_BRANCHES=$(git -C "$dir" config --get agents.protectedBranches 2>/dev/null || echo "main master develop")
-    stack_lease_ok "$lease_branch" || deny_push "force push is never allowed; the one exception is 'at pr stack --push' of a plain branch name in a Stack: line of this session's armed run (not the default, an integration or a protected branch), from a checkout whose origin/HEAD resolves (git remote set-head origin --auto)."
+    stack_lease_ok "$lease_branch" || deny_push "force push is never allowed; the one exception is 'at pr stack --push' of a plain branch name in a Stack: line of this session's armed run (not the default, an integration or a protected branch), from a checkout whose origin/HEAD resolves (git remote set-head origin --auto). $NO_FORCE"
     PUSH_REMOTE=origin
     project_push_review "$lease_branch" "$lease_branch"
     require_review "$lease_branch"
@@ -375,7 +435,7 @@ check_push_segment() {
   while [ "$i" -lt "$n" ]; do
     arg="${tok[i]}"
     case "$arg" in
-      --force*|+*) deny_push "force push is never allowed." ;;
+      --force*|+*) deny_push "$NO_FORCE" ;;
       --all|--mirror|--branches) deny_push "'$arg' may reach a protected branch; push one named branch at a time." ;;
       --tags) tags_only=1 ;;
       --delete|-d) delete_all=1 ;;
@@ -384,7 +444,7 @@ check_push_segment() {
       -o|--push-option|--receive-pack|--exec) i=$((i + 1)) ;;
       --) ;;
       --*) ;;
-      -*) case "$arg" in *f*) deny_push "force push is never allowed." ;; *d*) delete_all=1 ;; esac ;;
+      -*) case "$arg" in *f*) deny_push "$NO_FORCE" ;; *d*) delete_all=1 ;; esac ;;
       '>'|'>>'|'<'|[0-9]'>'|[0-9]'>>') i=$((i + 1)) ;;  # a bare redirect operator: its file name is no refspec
       '>'*|[0-9]'>'*|'<'*) ;;  # a redirect
       *) positional+=("$arg") ;;
@@ -530,7 +590,7 @@ fi
 # grants.py run as a program, python running it (`-m grants`, runpy, exec) or importing it (`-c "...; import grants"` spans `;`)
 if echo "$GRANT_TEXT" | grep -qE '(^|[^A-Za-z0-9_])grants\.py[[:space:]]+(prompt|yes|park|answer)([[:space:]]|$)' \
   || { echo "$GRANT_TEXT" | grep -qE '(^|[[:space:]/])python[0-9.]*([[:space:]]|$)' && echo "$GRANT_TEXT" | grep -qE \
-    'import[[:space:]]+([^;]*[[:space:],])?(grants|git_rules|at)([[:space:],;.]|$)|from[[:space:]]+(grants|git_rules)[[:space:]]|(^|[^A-Za-z0-9_])(grants|at)\.(record|set_hub|set_rule|from_prompt|park|yes|answer|cmd_grant)|git_rules\.path|(__import__|import_module)[[:space:]]*\([[:space:]]*(grants|git_rules|at)|(^|[^A-Za-z0-9_-])-[A-Za-z]*m[[:space:]]*(grants|git_rules|at|runpy)([[:space:].]|$)|(^|[^A-Za-z0-9_])grants\.py|(run_module|run_path|spec_from_file_location|exec)[[:space:]]*\(.*(grants|git_rules)'; }; then
+    'import[[:space:]]+([^;]*[[:space:],])?(grants|git_rules|at)([[:space:],;.]|$)|from[[:space:]]+(grants|git_rules)[[:space:]]|(^|[^A-Za-z0-9_])(grants|at)\.(record|set_hub|set_rule|from_prompt|park|yes|answer|main|cmd_grant)|git_rules\.path|import[[:space:]]+lib\.at([[:space:],;.)]|$)|from[[:space:]]+lib\.at[[:space:]]|(__import__|import_module)[[:space:]]*\([[:space:]]*(grants|git_rules|at)|(^|[^A-Za-z0-9_-])-[A-Za-z]*m[[:space:]]*(grants|git_rules|at|runpy)([[:space:].]|$)|(^|[^A-Za-z0-9_])grants\.py|(run_module|run_path|spec_from_file_location|exec)[[:space:]]*\(.*(grants|git_rules)'; }; then
   deny_grant "runs or imports grants.py, git_rules.py or at.py"
 fi
 # a push as the first word of a bash -c, sh -c or eval string is read by no push check
@@ -552,11 +612,13 @@ RUNS_CODE='(^|[^A-Za-z0-9_.-])(sh|bash|zsh|dash|ksh|python[0-9.]*|node|perl)([[:
 # A segment whose first word is a text tool (`grep -n 'at grant' f`) only reads the words: skipped when the command was
 # split outside quotes (QSPLIT_OK: no code runner, nothing nested). `at grant --help` only prints the usage. A quoted
 # `|`, `;`, `&` or `!` stays inside its segment, so it also counts as a word boundary before `at` (`"x|at grant ..."`).
-# grant_reads <segment>: the segment is exactly `at grant --help|-h`, or each `at grant` in it is followed by show|check
+# grant_reads <segment>: the segment is exactly `at grant --help|-h`, or each `at grant` in it is followed by
+# show|check|list. A redirect left at the end by the split (`2>&1 | head` reads `2>`) is dropped first.
 grant_reads() {
+  set -- "$(printf '%s' "$1" | sed -E 's#([[:space:]]+[0-9]*>(/dev/null)?)+[[:space:]]*$##')"
   echo "$1" | grep -qE '^[[:space:]]*([^[:space:]]*/)?at(\.py)?[[:space:]]+grant[[:space:]]+(--help|-h)[[:space:]]*$' && return 0
   ! echo "$1" | grep -oE '(^|[[:space:](|;&!])([^[:space:]]*/)?at(\.py)?[[:space:]]+grant([[:space:]]+[^[:space:]]+)?' \
-    | grep -vqE '[[:space:]]grant[[:space:]]+(show|check)$'
+    | grep -vqE '[[:space:]]grant[[:space:]]+(show|check|list)$'
 }
 while IFS= read -r segment; do
   # a subagent shares its parent's session and so its yes: at pr merge there never asks (--no-ask), the parent merges
@@ -595,6 +657,7 @@ GHPR="${GH}pr([[:space:]]+(-R|--repo)([[:space:]]+|=)[^[:space:]]+)*[[:space:]]+
 INLINE_CODE='(^|[^A-Za-z0-9_.-])(python[0-9.]*|node|perl)([[:space:]]+-[^[:space:]]+)*[[:space:]]+-[A-Za-z]*[ce]'
 API_PUT='(^|[[:space:]])(-[A-Za-z]*X[[:space:]=]*|--method([[:space:]]+|=))PUT([^A-Za-z]|$)'
 has() { printf '%s\n' "$1" | grep -qE "$2"; }
+MERGE_PATH='/merges?([^A-Za-z0-9_.-]|$)'
 # api_path_built <segment>: a word after `api` that is neither a flag nor a flag's value holds a `$` or a backtick. The
 # path argument is one of those words; with quote characters gone a quoted header can split into more, so every such
 # word counts (a false denial, never a pass).
@@ -618,9 +681,12 @@ while IFS= read -r segment; do
   has "$segment" "${GH}(alias[[:space:]]+set|auth[[:space:]]+token)([^A-Za-z0-9_-]|\$)" && MERGE_HIT=1
   has "$segment" "${GHPR}(merge([^A-Za-z0-9_-]|\$)|[^[:space:]]*[\$\`])" && MERGE_HIT=1
   if has "$segment" "${GH}api([[:space:]]|\$)"; then
-    { has "$GRANT_TEXT" '/merges?([^A-Za-z0-9_-]|$)|mergePullRequest|enablePullRequestAutoMerge' \
+    # `/merge` anywhere in the command counts next to a `gh api` segment: the path can sit on another line.
+    { has "$GRANT_TEXT" '/merges?([^A-Za-z0-9_-]|$)|mergePullRequest|mergeBranch|enablePullRequestAutoMerge' \
+      || printf '%s\n' "$segment" | grep -qiE "$API_PUT" || api_path_built "$segment" \
       || [[ "$COMMAND" == *'$('* || "$COMMAND" == *'`'* ]] \
-      || printf '%s\n' "$segment" | grep -qiE "$API_PUT" || api_path_built "$segment"; } && MERGE_HIT=1
+      || has "$segment" '(^|[[:space:]])(-[A-Za-z]*X[[:space:]=]*|--method([[:space:]]+|=))[^[:space:]]*[$`]' \
+      || { has "$segment" '(^|[[:space:]])xargs[[:space:]]' && has "$GRANT_TEXT" "$MERGE_PATH|\\\$"; }; } && MERGE_HIT=1
   fi
 done < <(printf '%s\n' "$GRANT_TEXT_BT" | tr ';&|' '\n')
 # A command built from a shell variable (`g=gh; $g pr merge 1`, `…/merg${x}e`): a `${` or `$name` in a command that
@@ -656,7 +722,7 @@ done <<< "$VAR_SEGS"
 # the mutation's name could come from a variable. Fields are read from the command with its quoting (python3 shlex);
 # text shlex cannot split counts as built.
 if has "$GRANT_TEXT" "${GH}api([[:space:]]|\$)" && has "$GRANT_TEXT" 'graphql'; then
-  python3 - "$NO_HEREDOC" <<'PY' 2>/dev/null || MERGE_HIT=1
+  python3 -I - "$NO_HEREDOC" <<'PY' 2>/dev/null || MERGE_HIT=1
 import shlex, sys
 try:
     lex = shlex.shlex(sys.argv[1], posix=True, punctuation_chars=";&|()<>")
@@ -705,13 +771,39 @@ while IFS= read -r segment; do
     TRUST_HIT="a git config write to agents.protectedBranches"
   fi
 done < <(printf '%s\n' "$GRANT_TEXT" | tr ';&|' '\n')
+# the lease reads the remote-tracking ref and its reflog: an armed run writes neither by hand
+if has "$GRANT_TEXT" "${GIT_COMMAND_PREFIX}update-ref[^;&|]*(refs/remotes/|--stdin)" \
+  || has "$GRANT_TEXT" '(>|(^|[^A-Za-z0-9_-])(tee|cp|mv)[[:space:]])[^;&|]*(\.git/logs|logs/refs/remotes)'; then
+  TRUST_HIT="a hand write to a remote-tracking ref or a reflog"
+fi
 if [ -n "$TRUST_HIT" ] && run_armed; then
   echo "BLOCKED: '$COMMAND': $TRUST_HIT in an armed run; the force-push lease trusts the default branch and the protected list. Ask the owner." >&2
   exit 2
 fi
 
+# scratch_only: the whole command is `[cd <path> && ]git [-C <path>] reset|clean …[ && git apply|status|log|diff …]*`,
+# every word literal, and that repository's working tree and common git directory are both under the temp directory (a
+# linked worktree of a real repository is not).
+scratch_only() {
+  local w='[A-Za-z0-9_./:=@,+~^%-]+' p='/[A-Za-z0-9_./@,+-]*' ref='[A-Za-z0-9_.][A-Za-z0-9_./~^-]*' re d real root flag
+  re="^(cd ($p) && )?git( -C ($p))? (reset( (-q|--quiet|--hard|$ref))+|clean( (-[fdxXqn]+|--force))+)( && git (apply|status|log|diff)( $w)*)*\$"
+  [[ "$TRIMMED" =~ $re ]] || return 1
+  d=${BASH_REMATCH[4]:-${BASH_REMATCH[2]:-$CWD}}
+  [[ "${BASH_REMATCH[2]}/${BASH_REMATCH[4]}/" != */../* && -d "$d" ]] || return 1
+  [ -z "${BASH_REMATCH[2]}" ] || [ -d "${BASH_REMATCH[2]}" ] || return 1
+  for flag in --show-toplevel --git-common-dir; do
+    real=$(cd -P "$d" 2>/dev/null && cd -P "$(git rev-parse "$flag" 2>/dev/null)" 2>/dev/null && pwd -P) || return 1
+    for root in /tmp /var/tmp "${TMPDIR:-/tmp}"; do
+      root=$(cd -P "$root" 2>/dev/null && pwd -P) || continue
+      [[ "$root" != / && "${HOME}/" != "$root/"* && "$real" == "$root/"* ]] && continue 2
+    done
+    return 1
+  done
+}
+
 for pattern in "${DANGEROUS_PATTERNS[@]}"; do
   if echo "$STRIPPED_COMMAND" | grep -qE "$pattern"; then
+    case "$pattern" in *'reset[['*|*'clean[['*) scratch_only && continue ;; esac
     echo "BLOCKED: '$COMMAND' matches dangerous pattern '$pattern'. The user has prevented you from doing this." >&2
     exit 2
   fi

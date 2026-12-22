@@ -26,7 +26,15 @@ is plain sh and needs no plugin at push time. `git push --no-verify` skips it; t
      "limits": {"fixture_lines": 1000, "test_ratio": 3},
      "task_id_pattern": "rm[-_]?\\d+",
      "ignore": ["vendor/*"],
-     "accept": [{"flag": "unused-module", "path": "pkg/plugins/*.py", "reason": "loaded by name from config"}]}
+     "accept": [{"flag": "unused-module", "path": "pkg/plugins/*.py", "reason": "loaded by name from config"}],
+     "ship": [{"step": "merge-base"}, {"step": "bump", "run": "scripts/bump.sh", "timeout_minutes": 5},
+              {"step": "check"}, {"step": "push"}, {"step": "pr", "base": "develop", "draft": false}]}
+
+`ship` is what `at pr ready` runs, in order, each step at most once (lib/pr_merge.py): `merge-base` merges the PR base
+into the branch; `bump` runs `run` and commits what it changed. It is skipped while such a commit is not pushed; after a
+push it runs again, so the command must change nothing when the version is already bumped; `check` runs `at check`; `push` pushes where the git rules allow; `pr` creates the pull request into
+`base` (else the run's `Stack:` base branch of this branch, else the remote's default branch) or marks its draft ready
+(`draft`: true keeps it a draft). It never merges a pull request. The list is optional; only `at pr ready` reads it.
 
 Import resolution is static and best effort: no dynamic imports, no loading by config name; Python modules match by
 dotted-path suffix. A module loaded only that way is flagged; accept it with the reason. Next.js route files,
@@ -54,6 +62,7 @@ FLAGS = ("unused-module", "round-named-test", "task-named-test", "large-fixture"
 FIXTURE_LINES, TEST_RATIO, TEST_MIN = 1000, 3, 300
 COMMAND_TIMEOUT_MIN = 20
 REASON_MIN = 10  # characters: "ok" is not a reason
+SHIP_STEPS = {"merge-base": (), "bump": ("run", "timeout_minutes"), "check": (), "push": (), "pr": ("base", "draft")}
 JS_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 TEST_DIRS = {"tests", "test", "__tests__", "__mocks__", "e2e", "spec", "specs"}
 FIXTURE_DIRS = {"fixtures", "fixture", "__fixtures__", "__snapshots__", "testdata", "test_data"}
@@ -127,7 +136,32 @@ def load_config(repo: Path) -> dict:
             raise CheckError(f"{CONFIG}: accept[{i}] needs a `reason` of at least {REASON_MIN} characters")
     if not isinstance(data.get("base", ""), str):
         raise CheckError(f"{CONFIG}: `base` must be a revision name")
+    validate_ship(data.get("ship", []))
     return data
+
+
+def validate_ship(ship) -> None:
+    """The `ship` list; an unknown step or key is refused, so a typo never drops a step's setting silently."""
+    if not isinstance(ship, list):
+        raise CheckError(f"{CONFIG}: `ship` must be a list")
+    seen = set()
+    for i, step in enumerate(ship):
+        name = step.get("step") if isinstance(step, dict) else None
+        if not isinstance(name, str) or name not in SHIP_STEPS or name in seen:
+            raise CheckError(f"{CONFIG}: ship[{i}].step is {name!r}: it must be one of {', '.join(SHIP_STEPS)}, each at most once")
+        seen.add(name)
+        unknown = sorted(set(step) - {"step", *SHIP_STEPS[name]})
+        if unknown:
+            raise CheckError(f"{CONFIG}: ship[{i}] ({name}) has unknown keys: {', '.join(unknown)}")
+        if name == "bump" and not (isinstance(step.get("run"), str) and step["run"].strip()):
+            raise CheckError(f"{CONFIG}: ship[{i}] (bump) needs `run`")
+        t = step.get("timeout_minutes", COMMAND_TIMEOUT_MIN)
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or t <= 0:
+            raise CheckError(f"{CONFIG}: ship[{i}].timeout_minutes must be a positive number")
+        if "base" in step and not (isinstance(step["base"], str) and step["base"]):
+            raise CheckError(f"{CONFIG}: ship[{i}].base must be a branch name")
+        if not isinstance(step.get("draft", False), bool):
+            raise CheckError(f"{CONFIG}: ship[{i}].draft must be true or false")
 
 
 def resolve_base(repo: Path, named: str | None, config: dict) -> str:

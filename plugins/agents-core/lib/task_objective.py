@@ -88,7 +88,18 @@ def allowance(repo, task, gate, limit):
     if record["active"] != task:
         raise ObjectiveError(f"{task} continued as {record['active']}; use its active successor")
     current = record["gates"].get(gate, {})
-    return min(limit, current.get("limit", limit)) + sum(x["extra"] for x in current.get("extensions", [])), len(current.get("waves", []))
+    cap = min(limit, current.get("limit", limit)) + sum(x["extra"] for x in current.get("extensions", []))
+    used = len(current.get("waves", []))
+    history = current.get("blocking_history", [])
+    # One round past the cap at a time: only once the last wave was reviewed, the count is converging, the ceiling
+    # has room and the run may decide (level decide or full). `limit` 0 means no repairs at all, and a caller's limit
+    # below the policy cap (`--max-rounds`) is final.
+    if (limit > 0 and limit >= current.get("policy_cap", limit) and cap <= used < current.get("ceiling", 0) and not current.get("exhausted")
+            and history and history[-1][0] == used and converging([count for _, count in history])):
+        import grants
+        if grants.level(repo, task) in ("decide", "full"):
+            cap = used + 1
+    return cap, used
 
 
 def is_exhausted(repo, task, gate):
@@ -102,7 +113,7 @@ def exhaust(repo, task, gate, limit):
         write_json(path, record)
 
 
-def note_blocking(repo, task, gate, limit, wave, count, ceiling):
+def note_blocking(repo, task, gate, limit, wave, count, ceiling, policy_cap=None):
     """Record how many blocking findings the review at `wave` left, and the gate's repair ceiling.
     A resumed review of the same wave replaces its entry, so a retry never fakes progress."""
     with locked(store(repo, task)):
@@ -111,6 +122,8 @@ def note_blocking(repo, task, gate, limit, wave, count, ceiling):
         history = [entry for entry in g.get("blocking_history", []) if entry[0] != wave]
         g["blocking_history"] = sorted(history + [[wave, count]])
         g["ceiling"] = ceiling
+        if policy_cap is not None:
+            g["policy_cap"] = policy_cap
         write_json(path, record)
 
 
@@ -120,8 +133,8 @@ def blocking_history(repo, task, gate):
 
 
 def converging(history):
-    """The last repair left strictly fewer blocking findings than the round before it."""
-    return len(history) >= 2 and history[-1] < history[-2]
+    """The blocking count reached a new minimum within the last two rounds: 10, 6, 3, 3 goes on; 3, 3, 3 stops."""
+    return len(history) >= 2 and history.index(min(history)) >= max(1, len(history) - 2)
 
 
 def supervisor_extension(repo, task, gate, g, extra, by):

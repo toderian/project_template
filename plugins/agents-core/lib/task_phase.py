@@ -241,6 +241,7 @@ def verdicts(s: Step, a: argparse.Namespace) -> None:
     c.gate.pop("pending_wave", None)
     c.verdicts = out
     r.note_review(c.gate_name, c.gate, out, c.limit, c.initial_policy)
+    c.cap, _ = task_objective.allowance(r.objective_repo, r.task.taskid, c.gate_name, c.limit)
     r.write_record(c.checkpoint_path, c.gate)
     summary = ", ".join(f"{k} {v['verdict']}" for k, v in out.items())
     if task_run.verdicts_pass(out):

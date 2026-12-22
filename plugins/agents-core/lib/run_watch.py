@@ -66,7 +66,7 @@ RESUME_PROMPT = (
     "Nothing outlives this turn: background jobs and scheduled wakeups end with it, and a job you waited on died with "
     "the old process. Resume from the run's state.md (the run guard's reminder names the open rows), not from memory, "
     "following agents-core:execute-plan. Run long jobs in the foreground and wait for them; never end this turn on "
-    "`Run: WAITING`. End it only when every row is committed or parked, or on `Run: BLOCKED <the owner's decision>`.")
+    "`Run: WAITING`. End it only when every row is committed or parked, or on `Run: BLOCKED owner-only: <item> | reply: <words or command>`.")
 
 
 def build_parser() -> argparse.ArgumentParser:

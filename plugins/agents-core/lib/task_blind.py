@@ -27,7 +27,7 @@ def _profile(executable, workspace, checkout):
             "-c", 'shell_environment_policy.inherit="none"', "-c", 'shell_environment_policy.set={PATH="/usr/bin:/bin"}']
 
 
-def _probe(harness, directory):
+def _probe(harness, directory, env=None):
     executable = shutil.which(harness.driver_cmd or "codex")
     if not executable:
         return "Codex executable unavailable"
@@ -41,7 +41,7 @@ def _probe(harness, directory):
         proc = subprocess.run([executable, "sandbox", "-C", str(workspace), "-P", "validator",
                                "--include-managed-config", *flags, "--", "/bin/sh", "-c", test,
                                "probe", str(private), str(harness.repo.resolve())], cwd=workspace,
-                              capture_output=True, timeout=15, check=False)
+                              capture_output=True, timeout=15, check=False, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"isolated test workspace unavailable ({type(exc).__name__})"
     if proc.returncode:

@@ -213,24 +213,23 @@ extension for an already pinned run or a mixed-purpose repository.
 
 Each review round records its blocking-finding count in the objective record (`blocking_history` of the gate,
 beside its `ceiling`), so the trail survives resume: `4→1→0` reads "4 after the first review, then 1, then 0".
-The repair ceiling is how far a gate may be extended without the owner. By default it equals the gate's cap
-(two repairs for a phase, one for the final review), so nothing is extended; a committed review policy opts in
-with a `repair_ceiling` above the cap, and the smallest one set for the gate applies.
+The repair ceiling is how far a gate may be extended without the owner. By default it is the gate's cap plus
+two; a `repair_ceiling` in the committed review policy wins, and the smallest one set for the gate applies. A
+round past the cap runs only while the blocking count reached a new minimum within the last two rounds.
 
-At the cap the driver prints the next step. While the last round left strictly fewer blocking findings and
-the allowance is under the ceiling, the row is parked as `decide` and a supervisor at level `decide` or `full`
-extends it; the command refuses a supervisor at level `strict`, a count that is not shrinking and a total past
-the ceiling, and prints the `Decision:` line it records:
+At level `decide` or `full` (`grants` record; an owner-started run reads `decide`) that round is allowed
+without asking, one at a time: `at task run` grants it, from the blocking counts it records. Otherwise (level
+`strict`, a count that stopped falling, the ceiling reached) the row is parked and the driver prints the next
+step. A supervisor at level `decide` or `full` may extend within the ceiling; the command prints the
+`Decision:` line it records:
 
 ```bash
 at task objective extend AUTH-007 --gate phase-2 --extra 1 --authorized-by supervisor:<profile> --reason 'blocking 4→1'
-# Decision: phase-2 extended by 1 repair(s) by supervisor:<profile> — blocking 4→1; ceiling 5
+# Decision: phase-2 extended by 1 repair(s) by supervisor:<profile> — blocking 4→1; ceiling 4
 ```
 
-A coordinator without a supervisor applies the same two conditions itself, names itself in `--authorized-by`
-and writes the `Decision:` line in `state.md`. Otherwise the row is parked as `owner-only`: an exhausted retry
-reproduces its blocker, and only an owner-authorized, finite extension naming the gate, owner and reason funds
-another repair. Then run `at task run ID --retry-blocked`. For example:
+Past that, only an owner-authorized, finite extension naming the gate, owner and reason funds another repair.
+Then run `at task run ID --retry-blocked`. For example:
 
 ```bash
 at task objective extend AUTH-007 --gate phase-2 --extra 1 --authorized-by owner --reason 'Changed parser design approved'

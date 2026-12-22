@@ -13,7 +13,7 @@ text; without `agents-tasks`, write the same lines by hand from them. Every brie
 |---|---|---|---|
 | `start` | `prompt-implementer.md` | `implementer` | writes `phase-N/report.md`, replies in at most 15 lines |
 | `package` | `prompt-reviewer.md` (`Stage: both`), `prompt-reviewer-spec.md`, `prompt-reviewer-quality.md`, `prompt-reviewer-peer.md`, `prompt-security-auditor.md` | `reviewer`, `security-auditor`, or `at peer run --role reviewer --brief <file>` for the peer: one per review the policy requires | the reply is the report, saved to the path `package` prints |
-| `verdicts` | `findings-R.md`, `prompt-implementer-R.md` | `implementer` (fix round R; a round 3, where a policy allows one, on `at models resolve escalation`) | appends a `## Fix round R` section to `report.md` |
+| `verdicts` | `findings-R.md`, `prompt-implementer-R.md` | `implementer` (fix round R; a round 3, where the gate allows it (below), on `at models resolve escalation`) | appends a `## Fix round R` section to `report.md` |
 | `package --fix R` | the same names with `-R` appended (`prompt-reviewer-R.md`, `prompt-security-auditor-R.md`) | the same roles (scoped re-review) | `re-review-R.md`, `re-review-R-security.md` |
 
 The dispatch prompt is one line: `Follow <prompt file>.` plus, for a reviewer, the `Report: <path>` line with the path `package` prints. Never paste the task file, prior reports or the conversation into it. Model per role:
@@ -68,8 +68,9 @@ Report: docs/tasks_manager/_runs/<TASK-ID>/architecture-review.md
 
 `findings-R.md` is the concatenated numbered `[C|I|M] path:line — one line` items from the reviewer replies, spec
 findings first, with the source review path after each. Rounds 1–2 go to the same implementer (resumed where the
-runtime allows, otherwise a fresh dispatch with the same prompt). A round 3 exists only where a committed review
-policy sets the phase `fix_cap` to 3; it is a fresh implementer on `at models resolve escalation`. The structural prefix is not written by `verdicts`: when rounds 1 and 2 each grew
+runtime allows, otherwise a fresh dispatch with the same prompt). A round 3 exists where a committed review policy
+sets the phase `fix_cap` to 3, or as a round past the cap, which only `at task run` grants; a run you coordinate
+yourself adjudicates at the cap. It is a fresh implementer on `at models resolve escalation`. The structural prefix is not written by `verdicts`: when rounds 1 and 2 each grew
 the same code file (per `size-fix-1.md` and `size-fix-2.md`), or the simplicity review failed, put it at the top of
 the round-3 prompt:
 

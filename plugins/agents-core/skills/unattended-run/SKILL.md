@@ -59,32 +59,27 @@ down each point where you would have to choose or be allowed:
   to; what it may do to another session's work; what always waits for the owner.
 
 - **Asked every time, each through `agents-core:ask` with its recommended default:**
-  1. At the review cap (a phase still failing review after its two fix rounds): park the phase with each open
-     finding filed as a follow-up, or continue with the open findings recorded (never with a critical one, and
-     only in a task marked `Execution: unattended`). The coordinator adds no rounds on its own; a gate is
-     extended only where the committed review policy sets a `repair_ceiling` above its cap.
-     Recommend park: never self-rule a critical finding.
-  2. Lane cap for the night, for a plan with independent phases (`at task run --lanes N`). Recommend 2.
-  3. The model refuses, or a safety classifier stops a step. Recommend running that one phase on the
+  1. Lane cap for the night, for a plan with independent phases (`at task run --lanes N`). Recommend 2.
+  2. The model refuses, or a safety classifier stops a step. Recommend running that one phase on the
      other harness (`at task run <TASK-ID> --phase N --harness codex --retry-blocked`), else park it.
-  4. Another session holds a shared resource (a lab, a port). Recommend waiting up to N minutes (name N),
+  3. Another session holds a shared resource (a lab, a port). Recommend waiting up to N minutes (name N),
      then stopping only a process the run itself started (an orphan of an earlier worker of the same
      pack), else park.
 
   For a fenced, reviewed run (phases with `Files:` and a review per phase, as in a supervised pack), also:
 
-  5. **Fence overrun:** a phase needs a file outside its `Files:`. Recommend: allowed for named
+  4. **Fence overrun:** a phase needs a file outside its `Files:`. Recommend: allowed for named
      neighbours (the same module, its tests) when the reviewer signs off, recorded in the run notes;
      park when it reaches another task's fence or another repo.
-  6. **A review rejects a default:** a critical or important finding contradicts a `Defaults:` line.
+  5. **A review rejects a default:** a critical or important finding contradicts a `Defaults:` line.
      Recommend: take the reviewers' version when it is stricter than the default and inside the fence,
      and log a `Decision:`; park when it widens scope or is looser.
-  7. **A found defect or an unrelated red check at the end:** recommend capturing it as an inbox idea
+  6. **A found defect or an unrelated red check at the end:** recommend capturing it as an inbox idea
      with the evidence, and closing the task when its own criteria pass and the red check is the same
      on the base branch; park when the task caused it. A review finding tagged `(adjacent)` or
      `(pre-existing)` is never this question: it is a follow-up, filed at closeout.
 
-  Each answer is one `Defaults:` line; `at sup ready --pack` warns when one of 4-7 has none.
+  Each answer is one `Defaults:` line; `at sup ready --pack` warns when one of 3-6 has none.
 
 Then make sure you would build what the owner expects, not only what the text allows:
 
@@ -124,7 +119,7 @@ it, and write it only after they confirm.
    Defaults: <one line per pre-answered decision: "if X, do Y">
    Watch: <on | off>
    Watch budget: <total USD for all restarts>, at most <N> restarts
-   At review cap: <park | continue>
+   At review cap: <continue, unless a Defaults override says park>
    Lanes: <N, the lane cap for the night>
    On refusal: <what to do when the model refuses or a safety classifier stops a step>
    On shared resource: <wait up to N minutes, then park | other>
@@ -132,11 +127,13 @@ it, and write it only after they confirm.
 
    `Owner only:` never lists hub PRs: the run merges those. "code-repo merge" there means the agent
    does not merge that PR; it is never a stop: the PR waits as `Merge pending:` and the work stacks
-   on its branch. The owner confirms this line with the section. In a run the run guard lets a turn
-   end only on `Run: BLOCKED owner-only: <one whole item of this line>`. Grants the owner types in
+   on its branch. The owner confirms this line with the section. In an unsupervised run the run guard lets a
+   turn end only on `Run: BLOCKED owner-only: <class>: <item> | reply: <answer>`, with a default class (step 5), or
+   in place of `<class>: <item>` an item of this line or a tool item. Grants the owner types in
    chat live in the grant store only; do not copy them into the task file.
 
-   Whoever starts `at task run` passes `At review cap:` as `--at-review-cap park|continue` and
+   Whoever starts `at task run` passes `At review cap:` as `--at-review-cap park|continue` (`continue` when
+   the line is missing) and
    `Lanes:` as `--lanes N`; the driver reads neither from the file. In a run inside a session these
    four lines count as `Defaults` lines in step 5, so `At review cap: park` parks the phase.
 
@@ -167,21 +164,35 @@ and its first turn that ends on a progress summary stops the night. Done when `a
 lists every task of the run (or the plan's `state.md`). Exit 3 means this harness has no guard:
 hold the `Run:` rule by hand.
 
+**Default decisions.** They hold in every owner-started run, with or without a grant; none is a question.
+
+| Point of choice | Do |
+|---|---|
+| A finding inside the task's scope | Fix it here. A follow-up is for work outside the scope |
+| Blocking findings at the review cap | Under `at task run`, another round runs while the blocking count reached a new minimum within the last two, up to the repair ceiling; a run you coordinate yourself adjudicates at the cap. At a cap or ceiling the run records a `Ruling:`, files follow-ups and continues; it parks an item only when it is owner-only. Stamp a spent push gate with `at peer cap`. Owner-only here: a `[C]` inside an acceptance criterion, an unmet criterion or failed required check. A `[C]` whose acceptance loses data or evidence, inside an acceptance criterion or not, is the owner's. |
+| Which implementer, which branch | The repository's convention |
+| A lab resource or preview declared in `.agents/resources.json` | Hold it with `at lease take <name> --for <TASK-ID>` (add `--ttl <minutes>` for an entry with no `kind`; a worker adds `--serve` to start a declared `serve`); for a `service` or `host` entry that also takes it over from an archived or finished task |
+| Options with a recommendation | Take the recommendation, except for an owner-only item; log a `Decision:` line with the cost if wrong |
+
+Owner-only by default, the classes the run guard accepts from an unsupervised run as `owner-only: <class>: <what> | reply: <answer>`
+(a supervised worker: see the end of this skill): `scope` (changing what is built), `acceptance`
+(changing or waiving a criterion or required check), `security`, `money` (spend or quota outside the grants),
+`legal` (legal or policy), `data-loss` (anything destructive or losing data or evidence), `release`, `deploy`
+(a deploy or a shared environment not declared as above), `credentials` (real credentials or targets),
+`external` (effects outside the repository and the run). The task's `Owner only:` items add to them.
+
 **Decision classes.** Every coordinator decides in the interest of finishing the task: a supervised
 worker, the supervisor's tick, and a direct coordinator running `agents-core:execute-plan` with no
 supervisor, whether or not the task carries the mark.
 
-- **Decide, never ask:** another repair round where the committed review policy leaves room under its
-  `repair_ceiling` and the open findings shrink; dropping a step whose criterion existing evidence already covers (never a
+- **Decide, never ask:** the "Default decisions" above, a repair round under the ceiling included; dropping a step whose criterion existing evidence already covers (never a
   `Required` step, a security or data-migration check, or a criterion whose only evidence is that
   step); a choice between options that keep the agreed scope and acceptance; retries, order, lanes,
   and the model or harness of a phase; a follow-up task for an out-of-scope finding; anything
   reversible inside the task's checkout and branch.
-- **Owner only:** a push or merge the owner's git rules ask about or deny (`agents-core:git-discipline`), release, deploy or a shared environment;
-  money or quota outside the grants; a change of scope or acceptance; waiving a failing required
-  check; anything destructive, or that loses data or evidence; legal or policy matters; a sign-off
-  the task reserves for the owner; real credentials or targets; every item of the task's
-  `Owner only:` line.
+- **Owner only:** the default classes above, every item of the task's `Owner only:` line, a sign-off the task
+  reserves, and a push or merge the owner's git rules ask about or deny (`agents-core:git-discipline`). A push
+  the rules allow is never a question.
 
 The rule below applies from the first phase to closeout. At each point where you would ask the owner:
 
@@ -221,14 +232,19 @@ more. An `at sup ask --no-block` never ends the turn: keep working, and when onl
 wait for, end the turn with `WAITING supervisor: <Q-id>`. Never wait in a shell loop that polls the
 inbox: the session then looks busy and nothing wakes it. A required check is never dropped because its
 lease is busy: wait for the grant. Only the owner, or an `Authorised:` line, may waive it.
-An owner-started task reads `decide` unless the owner set a level. When the task's supervisor level
-is `decide` or `full` (`at sup level` prints it), a `Run: BLOCKED` is
-sent back unless it is `Run: BLOCKED owner-only: <item>`: at `decide` a whole item of the task's
-`Owner only:` line or `data-loss: <path or command>`, at `full` only the `data-loss:` one. At every
-level the acts the tools refuse to every agent stop the run too: `review cap`, `new gate`, `provider
-login`, `peer disable` and `token budget`, each as `owner-only: <act>: <details>`, and the owner is
-notified. Ask everything else with `at sup ask`: the supervisor decides it at that level. At `strict`
-nothing changes.
+An owner-started task reads `decide` unless the owner set a level. The stop line depends on who runs:
+
+- **Unsupervised armed run:** `Run: BLOCKED owner-only: <class>: <item> | reply: <answer>`.
+- **Supervised worker at `decide`** (`at sup level` prints it): `Run: BLOCKED owner-only: <item>[: details]`,
+  where `<item>` is a whole item of the task's `Owner only:` line, with no class prefix. Without that line the
+  items are those of the default line, the class names. A tool owner act and `data-loss: <path or command>` pass
+  too.
+- **Supervised worker at `full`:** only a tool owner act or `data-loss: <path or command>`.
+
+A supervised worker needs no `| reply:`. A code-repo merge is never a stop, in any run. `new gate` is refused at
+`decide` and `full`, and `review cap` needs the `Note: review cap reached:` line. Ask everything else with
+`at sup ask`: the supervisor decides it at that level.
+
 Without a supervisor, a shared resource is taken with `at lease run` and a batch of long jobs gets a
 `Schedule:` line (`agents-core:execute-plan` step 5.9).
 

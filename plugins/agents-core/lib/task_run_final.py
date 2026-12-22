@@ -427,6 +427,7 @@ def finish(r, state):
             raise RunError("reviewed inputs changed during final review; preserve work and validate the new revision")
         failed = failed_reviews(results)
         note_blocking(r, decision, used, failed)
+        cap, _ = objective.allowance(r.objective_repo, r.task.taskid, "final", repair_limit(r, decision))
         if failed and used < cap and initial_clean:
             pending = prepare_repair(r, failed, used + 1, covered, decision, directory, jobs)
             results, covered, before_review, decision, record_stages = repair_final(r, state, pending, directory)
@@ -460,6 +461,7 @@ def finish(r, state):
     cap, used = objective.allowance(r.objective_repo, r.task.taskid, "final", repair_limit(r, decision))
     note_blocking(r, decision, used, {k: review_result(path.read_text(), path.name)
                                       for k, path in results.items() if not review_policy.passed(path)})
+    cap, _ = objective.allowance(r.objective_repo, r.task.taskid, "final", repair_limit(r, decision))
     write_followups(r, results)
     status = "passed" if ok else "exhausted" if used >= cap else "blocked"
     outcome = {"status": status, "identity": covered, "base": base, "head": r.head(), "criteria": r.criteria_digest(),

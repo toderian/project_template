@@ -18,6 +18,12 @@ Takeover, declared resources only (their use is visible): a `take` lease that is
 for `idle_minutes`, or an owed one, passes to the next taker. The entry's `restore` command runs first, in the
 directory that holds `.agents/`; when it fails the resource is owed. A lease taken with `--restore` passes only when
 the entry has a `restore` command. `at lease run` leases never pass: their process is the use.
+Long-lived holds: a declared resource (a preview, a dev server, a lab host) is held for a task with
+`at lease take <res> --for ID [--serve]`, beyond the command that took it. An entry with `"kind": "service"` or
+`"host"` needs no `match` and may carry `port`, `serve`, `stop`, `health` (command or URL), `url`, `restore` and
+`max_hours` (the TTL, default 24). Only a `take` of the declared entry takes such a hold over: by the overdue or owed rule above, or when the
+holder's task is archived or closed. It runs `stop` first (without one, ends the served process it recorded, only
+while its command line is unchanged), then `restore`. `release` ends what `--serve` started and runs `restore`.
 Exit codes: 0 ok, 2 usage, 3 refused. stdlib only.
 """
 from __future__ import annotations
@@ -25,6 +31,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import http.client
 import json
 import math
 import os
@@ -35,9 +42,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
+TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")  # also keeps glob characters out of the ledger lookup
 
 
 def session_source() -> str:
@@ -70,7 +79,7 @@ def start_time(pid: int):
 
 def alive(rec: dict) -> bool:
     pid = rec.get("pid")
-    if not isinstance(pid, int):
+    if not isinstance(pid, int) or pid <= 0:  # 0 and -1 name process groups and would read as alive
         return False
     try:
         os.kill(pid, 0)
@@ -84,14 +93,28 @@ def alive(rec: dict) -> bool:
     return True
 
 
+def cmdline(pid: int):
+    try:
+        return [os.fsdecode(a) for a in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[:-1]]
+    except OSError:
+        return None
+
+
+def served_running(served) -> bool:
+    """The recorded served process still runs: same pid, start time and command line. Without /proc: never."""
+    return bool(served) and start_time(served["pid"]) == served["start"] is not None and cmdline(served["pid"]) == served["argv"]
+
+
 def state_of(rec: dict) -> str:
     if rec.get("owed"):  # a takeover's restore command failed
         return "owed"
+    if rec.get("service") and rec["pid"] <= 0:  # no session pid to watch: it ends by release, task close or TTL
+        return "overdue" if time.time() > rec["start"] + rec["ttl"] * 60 else "held"
     if rec.get("auto"):  # taken by `guard`: lives by use, not by a process
         return "held" if time.time() < rec.get("last_use", rec["start"]) + rec["ttl"] * 60 else "free"
     if alive(rec):
         return "overdue" if time.time() > rec["start"] + rec["ttl"] * 60 else "held"
-    return "owed" if rec.get("restore") else "free"
+    return "owed" if rec.get("restore") or rec.get("cleanup") or served_running(rec.get("served")) else "free"
 
 
 def me(own_pid: bool = False) -> dict:
@@ -104,6 +127,8 @@ def me(own_pid: bool = False) -> dict:
 
 def is_holder(rec: dict, own_pid: bool = False) -> bool:
     m = me(own_pid)
+    if rec.get("service") and not rec.get("session"):  # taken outside a session: the checkout is the holder
+        return not m["session"] and rec.get("checkout") == checkouts()[0]
     if own_pid:  # `run`: this process is the holder; a shared session id says nothing about two commands of one session
         return m["pid"] == rec.get("pid") and m["pid_start"] == rec.get("pid_start")
     if m["session"] and rec.get("session"):
@@ -113,12 +138,19 @@ def is_holder(rec: dict, own_pid: bool = False) -> bool:
     return m["pid"] == rec.get("pid") and m["pid_start"] == rec.get("pid_start")
 
 
+def printable(value) -> str:
+    """A declared or recorded value without control characters: it reaches a terminal."""
+    return "".join(c for c in str(value) if c.isprintable())
+
+
 def describe(res: str, rec: dict) -> str:
     left = int(rec.get("last_use" if rec.get("auto") else "start", rec["start"]) + rec["ttl"] * 60 - time.time())
     when = f"{left // 60} min left" if left >= 0 else f"{-left // 60} min over"
     if rec.get("auto"):
         when = f"automatic, freed after {rec['ttl']:g} min without use ({max(left, 0) // 60} min left)"
     who = f"session {rec['session']}" if rec.get("session") else f"pid {rec.get('pid')}"
+    if rec.get("service"):
+        when += f", age {span(time.time() - rec.get('claimed', rec['start']))}" + (f", {printable(rec['url'])}" if rec.get("url") else "")
     return f"lease: {res} is {state_of(rec)}, holder {who}, task {rec.get('task') or '-'}, {when}"
 
 
@@ -147,6 +179,17 @@ def locked(wait=None):
         yield d
 
 
+def sane(rec: dict) -> dict:
+    """Drop a malformed `served` or `cleanup` value; a served pid of 1 or less would signal everything."""
+    s = rec.get("served")
+    if not (isinstance(s, dict) and type(s.get("pid")) is int and s["pid"] > 1 and type(s.get("start")) in (int, type(None))
+            and isinstance(s.get("argv"), list) and all(isinstance(a, str) for a in s["argv"])):
+        rec.pop("served", None)
+    if not isinstance(rec.get("cleanup"), dict):
+        rec.pop("cleanup", None)
+    return rec
+
+
 def read(d: Path, res: str):
     """The record and its state; a stale (free) file is removed here."""
     p = d / f"{res}.json"
@@ -159,6 +202,7 @@ def read(d: Path, res: str):
     if not ok:  # damaged record: free
         p.unlink(missing_ok=True)
         return None, "free"
+    sane(rec)
     st = state_of(rec)
     if st == "free":
         p.unlink(missing_ok=True)
@@ -203,19 +247,60 @@ def queue_text(q: list) -> str:
     return f"; {len(q)} waiting ({', '.join(str(w.get('task') or w.get('session') or w.get('pid')) for w in q)})" if q else ""
 
 
-def stale(rec: dict, st: str, entry) -> bool:
+def checkouts(cwd: str = ".") -> tuple:
+    """(checkout, main worktree) of `cwd`; both are `cwd` itself outside git."""
+    def git(*a):
+        p = subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True)
+        return p.stdout.strip() if p.returncode == 0 else ""
+    top = git("rev-parse", "--show-toplevel") or str(Path(cwd).resolve())
+    listed = git("worktree", "list", "--porcelain").split("\n")[0]
+    return top, listed.removeprefix("worktree ") or top
+
+
+def task_closed(rec: dict) -> bool:
+    """The holder's task is archived in its ledger, or (no task file) its run state is committed with every row done."""
+    task = rec.get("task")
+    if not task or not TASK.match(task):
+        return False
+    roots = [Path(r) for r in dict.fromkeys((rec.get("checkout"), rec.get("repo"))) if r and Path(r).is_dir()]
+    is_open = False
+    for root in roots:
+        ledger = root / "docs" / "tasks_manager"
+        here = any((ledger / "_todos").glob(f"{task}-*.md"))
+        if not here and any((ledger / "_todos_archived").glob(f"{task}-*.md")):
+            return True
+        is_open = is_open or here
+    if is_open:
+        return False
+    for root in roots:
+        for runs in ("docs/tasks_manager/_runs", "docs/_plans/_runs"):
+            state = root / runs / task / "state.md"
+            if state.is_file():
+                rows = re.findall(r"^\|\s*\d+[a-z]?\s*\|\s*([^|]*?)\s*\|", state.read_text(errors="replace"), re.M)
+                git = ["git", "-C", str(root)]
+                return (bool(rows) and set(rows) == {"committed"}
+                        and subprocess.run([*git, "ls-files", "--error-unmatch", str(state)], capture_output=True).returncode == 0
+                        and subprocess.run([*git, "diff", "--quiet", "HEAD", "--", str(state)], capture_output=True).returncode == 0)
+    return False
+
+
+def stale(rec: dict, st: str, entry, holding: bool = False) -> bool:
     """May another taker have this lease? See the module text, Takeover."""
     if not entry or rec.get("auto") or rec.get("bound"):
         return False
-    if (rec.get("restore") or st == "owed") and not entry.get("restore"):
+    service = rec.get("service")
+    if service and not holding:  # only a `take` of the declared service stops what the holder left running
         return False
-    if st == "owed":
+    cleans = entry.get("restore") or (service and (entry.get("stop") or rec.get("served")))
+    if (rec.get("restore") or st == "owed") and not cleans:
+        return False
+    if st == "owed" or (service and task_closed(rec)):
         return True
     idle = time.time() - max(rec.get("last_use", 0), rec["start"])
     return st == "overdue" and idle >= entry["idle_minutes"] * 60
 
 
-def run_restore(res: str, entry: dict, old: dict) -> bool:
+def run_restore(res: str, entry: dict, old: dict, token: str) -> bool:
     """The entry's restore command after a takeover; on failure the resource becomes owed. True when it may be used."""
     if not entry.get("restore"):
         return True
@@ -225,14 +310,13 @@ def run_restore(res: str, entry: dict, old: dict) -> bool:
     except (OSError, subprocess.SubprocessError):
         ok = False
     if not ok:
-        with locked() as d:
-            write(d, res, {**old, "owed": True, "restore": True})
+        swap(res, token, {**old, "token": token, "owed": True, "restore": True})
         print(f"lease: {res} could not be restored (`{entry['restore']}` failed); it is owed. The owner restores it, "
               f"then `at lease clear {res} --restored`", file=sys.stderr)
     return ok
 
 
-def take(res: str, ttl: float, task=None, reason=None, restore=False, own_pid=False, wait: float = 0) -> int:
+def take(res: str, ttl, task=None, reason=None, restore=False, own_pid=False, wait: float = 0, serve=False) -> int:
     """Take <res>, or with `wait` (minutes) queue for it. The waiter is this process: a killed wait leaves the queue."""
     w = {**me(True), "session": session_id() or None, "task": task, "since": time.time()}
     deadline = time.time() + wait * 60
@@ -242,27 +326,77 @@ def take(res: str, ttl: float, task=None, reason=None, restore=False, own_pid=Fa
         poll = 5.0
     told = False
     entry = resources(os.getcwd())[0].get(res)
+    service = bool(entry and entry.get("kind")) and not own_pid
+    if serve and not (service and entry.get("serve")):
+        print(f"lease take: {res} declares no service `serve` command in .agents/resources.json", file=sys.stderr)
+        return 2
+    if service and not task:
+        print(f"lease take: {res} is a declared {entry['kind']}; name the task with --for", file=sys.stderr)
+        return 2
+    ttl = ttl or (entry["max_hours"] * 60 if service else None)
+    if not ttl:
+        print(f"lease take: --ttl is required ({res} is not a declared service or host)", file=sys.stderr)
+        return 2
+
+    def pending(rec: dict) -> dict:
+        """What a new record keeps of one whose cleanup has not succeeded yet, marked as being cleaned by this process."""
+        kept = {"served": rec["served"]} if rec.get("served") else {}
+        return {**kept, "cleanup": {**me(True), "stop": True}}
+
+    def record(**extra) -> dict:
+        if service:
+            return {**hold_record(entry, task, reason, ttl, restore), **extra}
+        return {**me(own_pid), "token": os.urandom(8).hex(), "task": task, "reason": reason, "start": time.time(), "ttl": ttl, "restore": restore,
+                **extra, **({"bound": True} if own_pid else {})}
+
     while True:
-        taken_from = None
+        taken_from, mine, refused = None, None, ""
         with locked() as d:
             rec, st = read(d, res)
             q = waiters(d, res)
             first = not q or (q[0]["pid"], q[0].get("pid_start")) == (w["pid"], w["pid_start"])
             # the holder may re-take its own lease to renew the TTL; a free resource goes to the head of the queue
             mine_auto = rec and rec.get("auto") and rec.get("session") and rec["session"] == session_id()
-            if (rec and not rec.get("owed") and (is_holder(rec, own_pid) or mine_auto)) or (rec is None and first):
-                write(d, res, {**me(own_pid), "task": task, "reason": reason, "start": time.time(), "ttl": ttl, "restore": restore,
-                               **({"bound": True} if own_pid else {})})
-                waiters(d, res, drop=w)
-                return 0
-            if rec and first and stale(rec, st, entry):
+            if rec and service and (refused := foreign(res, rec, entry)):
+                pass
+            elif rec and busy(rec):
+                refused = f"lease: {res} is being cleaned up by pid {rec['cleanup']['pid']}; retry when it ends"
+            elif rec and not rec.get("owed") and rec.get("service") and is_holder(rec):
+                mine = rec
+                if service:  # renew; the running server stays, an interrupted cleanup runs again
+                    mine = record(**{k: rec[k] for k in ("claimed", "served", "token") if k in rec})
+                    if rec.get("cleanup"):
+                        taken_from, mine = rec, {**mine, **pending(rec)}
+                    write(d, res, mine)
+            elif (rec and not rec.get("owed") and (is_holder(rec, own_pid) or mine_auto)) or (rec is None and first):
+                mine = record(**({"token": rec["token"]} if rec and "token" in rec else {}))  # a renew is the same hold
+                write(d, res, mine)
+            elif rec and first and stale(rec, st, entry, holding=service):
                 taken_from = rec
-                write(d, res, {**me(own_pid), "task": task, "reason": reason, "start": time.time(), "ttl": ttl, "restore": restore,
-                               "took_from": rec.get("session"), **({"bound": True} if own_pid else {})})
+                # a served process stays recorded until it is stopped: a killed take must not forget it
+                mine = record(took_from=rec.get("session"), **(pending(rec) if service else {}))
+                write(d, res, mine)
+            if mine:
                 waiters(d, res, drop=w)
+        if refused:
+            with locked() as d:
+                waiters(d, res, drop=w)
+            print(refused, file=sys.stderr)
+            return 3
         if taken_from:
-            print(f"lease: {res} taken over: " + describe(res, taken_from).split(" is ", 1)[1], file=sys.stderr, flush=True)
-            return 0 if run_restore(res, entry, taken_from) else 3
+            again = service and taken_from.get("token") == mine["token"]
+            print(f"lease: {res} " + ("interrupted cleanup runs again: " if again else "taken over: ")
+                  + describe(res, taken_from).split(" is ", 1)[1], file=sys.stderr, flush=True)
+            if service:
+                if not cleanup(res, entry, taken_from, stop=True, token=mine["token"]):
+                    return 3
+                mine = {k: v for k, v in mine.items() if k not in ("served", "cleanup")}
+                if not swap(res, mine["token"], mine):
+                    return 3
+            elif not run_restore(res, entry, taken_from, mine["token"]):
+                return 3
+        if mine:
+            return start_server(res, entry, mine) if serve and not served_running(mine.get("served")) else 0
         with locked() as d:
             rec, st = read(d, res)
             q = waiters(d, res)
@@ -282,13 +416,206 @@ def take(res: str, ttl: float, task=None, reason=None, restore=False, own_pid=Fa
 def release(res: str, own_pid: bool = False) -> int:
     with locked() as d:
         rec, st = read(d, res)
-        if rec is None:
+        if rec is None or (own_pid and rec.get("service")):  # `run` under a service hold leaves the hold
             return 0
+        entry = resources(os.getcwd())[0].get(res)
         if not is_holder(rec, own_pid):
             print(f"lease: {res} is not yours to release. " + describe(res, rec), file=sys.stderr)
             return 3
-        (d / f"{res}.json").unlink(missing_ok=True)
+        if not rec.get("service"):
+            (d / f"{res}.json").unlink(missing_ok=True)
+            return 0
+        refused = foreign(res, rec, entry)
+        if busy(rec):
+            refused = f"lease: {res} is being cleaned up by pid {rec['cleanup']['pid']}; retry when it ends"
+        if refused:
+            print(refused, file=sys.stderr)
+            return 3
+        stop = bool(rec.get("served") or (rec.get("cleanup") or {}).get("stop"))
+        rec = {**rec, "cleanup": {**me(True), "stop": stop}}
+        write(d, res, rec)
+    if not cleanup(res, entry or {}, rec, stop=stop, token=rec.get("token")):
+        return 3
+    swap(res, rec.get("token"), None)
     return 0
+
+
+def busy(rec: dict) -> bool:
+    """A live process runs this record's cleanup: nobody else takes it, renews it or releases it."""
+    return alive(rec.get("cleanup") or {})
+
+
+def repo_of(root: str) -> str:
+    """The repository a declaration belongs to: its main worktree, so linked worktrees count as one."""
+    return checkouts(root)[1]
+
+
+def foreign(res: str, rec: dict, entry) -> str:
+    """The refusal when the hold was declared by another repository than the caller's `entry`: its `stop` and
+    `restore` are not ours to run. "" for the same repository or a plain lease."""
+    if not rec.get("service") or (entry and repo_of(entry["root"]) == rec.get("root")):
+        return ""
+    return f"lease: {res} was taken for {printable(rec.get('root'))}; take it over or release it from that repository"
+
+
+def swap(res: str, token, new) -> bool:
+    """Replace the record (`new` None: remove it) only while it still carries `token`."""
+    with locked() as d:
+        try:
+            current = json.loads((d / f"{res}.json").read_text()).get("token")
+        except (OSError, ValueError, AttributeError):
+            current = None
+        if token is None or current != token:
+            return False
+        if new is None:
+            (d / f"{res}.json").unlink(missing_ok=True)
+        else:
+            write(d, res, new)
+    return True
+
+
+def shell(entry: dict, command: str) -> bool:
+    try:
+        return subprocess.run(["sh", "-c", command], cwd=entry["root"], stdin=subprocess.DEVNULL, stdout=sys.stderr,
+                              timeout=entry["restore_timeout"] * 60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def end_served(served: dict) -> bool:
+    """Terminate the recorded process group; False when it cannot be shown to be gone. A pid that no longer runs the
+    recorded command is never signalled."""
+    pid = served["pid"]
+    if pid <= 1 or not Path("/proc/self/stat").exists():
+        print(f"lease: cannot verify pid {pid}; not killed", file=sys.stderr)
+        return False
+    now = start_time(pid)
+    if now is not None and now != served["start"]:  # reused pid; a live group keeps its id, so ours is gone
+        print(f"lease: pid {pid} no longer runs the recorded command; not killed", file=sys.stderr)
+        return True
+    try:
+        if not served_running(served) or os.getpgid(pid) != pid:
+            end = time.monotonic() + 1  # a group that was just stopped may still wait to be reaped
+            while group_alive(pid) and time.monotonic() < end:
+                time.sleep(0.05)
+            if group_alive(pid):
+                print(f"lease: process group {pid} no longer runs the recorded command; not killed", file=sys.stderr)
+            return not group_alive(pid)
+        # the last check beside the signal: the pid and command come from a file
+        if not (type(pid) is int and pid > 1 and pid != os.getpgrp() and served["argv"][:2] == ["sh", "-c"]):
+            print(f"lease: pid {pid} is not a `serve` shell; not killed", file=sys.stderr)
+            return False
+        for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 2)):
+            os.killpg(pid, sig)
+            end = time.monotonic() + wait
+            while group_alive(pid) and time.monotonic() < end:
+                time.sleep(0.05)
+            if not group_alive(pid):
+                return True
+    except ProcessLookupError:
+        return not group_alive(pid)
+    except OSError:
+        return False
+    return False
+
+
+def cleanup(res: str, entry: dict, rec: dict, stop: bool, token) -> bool:
+    """`stop` (or ending the recorded process) then `restore`, outside the table lock; a failure leaves <res> owed
+    while the record still carries `token`."""
+    ok, what = True, ""
+    if stop and entry.get("stop"):
+        ok, what = shell(entry, entry["stop"]), entry["stop"]
+    if ok and stop and rec.get("served") and (not entry.get("stop") or served_running(rec["served"])
+                                             or group_alive(rec["served"]["pid"])):
+        ok, what = end_served(rec["served"]), f"kill {rec['served']['pid']}"
+    if ok and entry.get("restore"):
+        ok, what = shell(entry, entry["restore"]), entry["restore"]
+    if not ok:
+        owed = {k: v for k, v in rec.items() if k != "cleanup"}
+        swap(res, token, {**owed, "token": token, "owed": True, "restore": True})
+        print(f"lease: {res} could not be restored (`{what}` failed); it is owed. The next `at lease take` retries, or "
+              f"the owner restores it, then `at lease clear {res} --restored`", file=sys.stderr)
+    return ok
+
+
+def hold_record(entry: dict, task, reason, ttl: float, restore: bool) -> dict:
+    """The record of a `take` of a service or host entry: it lives past this call, for <task>."""
+    top, main_top = checkouts()
+    pid = int(os.environ.get("CLAUDE_PID") or 0)  # without it the parent is a shell that dies with this call
+    now = time.time()
+    return {"service": True, "token": os.urandom(8).hex(), "root": repo_of(entry["root"]), "session": session_id() or None, "pid": pid, "pid_start": start_time(pid) if pid else None,
+            "task": task, "reason": reason, "start": now, "claimed": now, "ttl": ttl, "checkout": top, "repo": main_top,
+            "url": entry.get("url"), "restore": bool(restore or entry.get("restore") or entry.get("stop"))}
+
+
+def start_server(res: str, entry: dict, rec: dict) -> int:
+    """`serve` in its own process group, recorded in the lease; 3 and no lease when it fails at once."""
+    log = lease_dir() / f"{res}.serve.log"
+    # the trailing `exit` keeps sh from exec'ing (the command line stays) and keeps the command's status
+    argv = ["sh", "-c", entry["serve"] + "\nexit $?"]
+    with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as out:
+        os.fchmod(out.fileno(), 0o600)
+        proc = subprocess.Popen(argv, cwd=entry["root"], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+    rec["served"] = {"pid": proc.pid, "start": start_time(proc.pid), "argv": argv}
+    if not swap(res, rec["token"], rec):
+        end_served(rec["served"])
+        print(f"lease take: {res} changed hands before `serve` was recorded; the server is stopped", file=sys.stderr)
+        return 3
+    try:
+        code = proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        code = 0
+    if code:
+        swap(res, rec["token"], None)
+        # not signalled: `end_served` needs the running `serve` shell, which has exited; a background child may remain
+        left = f"; processes of group {proc.pid} may still run" if group_alive(proc.pid) else ""
+        print(f"lease take: `serve` of {res} exited {code}; no lease taken, see {log}{left}", file=sys.stderr)
+        return 3
+    return 0
+
+
+def span(secs: float) -> str:
+    m = int(max(0, secs)) // 60
+    return f"{m} min" if m < 120 else f"{m // 60} h"
+
+
+def healthy(entry: dict) -> str:
+    check = entry["health"]
+    if check.startswith(("http://", "https://")):
+        try:
+            with urllib.request.urlopen(check, timeout=5):
+                return "ok"
+        except (OSError, ValueError, http.client.HTTPException):
+            return "fail"
+    try:
+        p = subprocess.run(["sh", "-c", check], cwd=entry["root"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return "fail"
+    return "ok" if p.returncode == 0 else "fail"
+
+
+def held() -> list:
+    """(resource, record) of every live lease, without taking the lock or removing a file (read-only views)."""
+    out = []
+    for p in sorted(lease_dir().glob("*.json")):
+        try:
+            rec = sane(json.loads(p.read_text()))
+            if state_of(rec) != "free":
+                out.append((p.stem, rec))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return out
 
 
 def clear(res: str, restored: bool) -> int:
@@ -488,6 +815,19 @@ def resource_files(cwd: str) -> list:
     return [f for f in files if f.is_file()]
 
 
+def service_field_problem(e: dict) -> str:
+    """Why a service or host field is unusable; "" when none is."""
+    for k in ("serve", "stop", "health", "url"):
+        if e.get(k) is not None and not (isinstance(e[k], str) and e[k].strip()):
+            return f"`{k}` must be a non-empty string"
+    hours, port = e.get("max_hours", 24), e.get("port")
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not (math.isfinite(hours) and hours > 0):
+        return "`max_hours` must be a number above 0"
+    if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536):
+        return "`port` must be a port number"
+    return ""
+
+
 def resources(cwd: str):
     """({name: {"what", "match": [compiled], "idle_minutes"}}, [error, ...]); a bad entry is an error, not a resource."""
     out, errors = {"suite": {"what": DEFAULT_SUITE["what"], "match": [re.compile(x) for x in DEFAULT_SUITE["match"]],
@@ -506,13 +846,19 @@ def resources(cwd: str):
             if e is None:  # `"suite": null` turns a default off
                 out.pop(name, None)
                 continue
-            pats = e.get("match") if isinstance(e, dict) else None
+            kind = e.get("kind") if isinstance(e, dict) else None
+            long_lived = kind in ("service", "host")
+            pats = e.get("match", [] if long_lived else None) if isinstance(e, dict) else None
             idle = e.get("idle_minutes", 15) if isinstance(e, dict) else None
             wrap = e.get("wrap", False) if isinstance(e, dict) else False
             if not NAME.match(str(name)):
                 errors.append(f"{f}: {name!r}: the name must match [a-z0-9][a-z0-9-]*")
-            elif not (isinstance(pats, list) and pats and all(isinstance(x, str) and x for x in pats)):
+            elif kind is not None and not long_lived:
+                errors.append(f"{f}: {name}: `kind` must be service or host")
+            elif not (isinstance(pats, list) and (pats or long_lived) and all(isinstance(x, str) and x for x in pats)):
                 errors.append(f"{f}: {name}: `match` must be a list of regular expressions")
+            elif bad := service_field_problem(e):
+                errors.append(f"{f}: {name}: {bad}")
             elif isinstance(idle, bool) or not isinstance(idle, (int, float)) or not (math.isfinite(idle) and idle > 0):
                 errors.append(f"{f}: {name}: `idle_minutes` must be a number above 0")
             elif not isinstance(wrap, bool):
@@ -525,7 +871,9 @@ def resources(cwd: str):
                     elif isinstance(rt, bool) or not isinstance(rt, (int, float)) or not (math.isfinite(rt) and rt > 0):
                         errors.append(f"{f}: {name}: `restore_timeout_minutes` must be a number above 0")
                     else:
-                        out[name] = {"what": str(e.get("what") or ""), "match": [re.compile(x) for x in pats], "idle_minutes": idle,
+                        out[name] = {**{k: e.get(k) for k in ("serve", "stop", "health", "url", "port")},
+                                     "kind": kind, "max_hours": e.get("max_hours", 24),
+                                     "what": str(e.get("what") or ""), "match": [re.compile(x) for x in pats], "idle_minutes": idle,
                                      "restore": e.get("restore"), "restore_timeout": rt, "wrap": wrap,
                                      "root": str(f.parent.parent if f.parent.name == ".agents" else Path.home())}
                 except re.error as err:
@@ -613,7 +961,7 @@ def guard(payload: dict) -> int:
                     refused.append(passed + (describe(name, rec) if rec else f"lease: {name} is free") + queue_text(q)
                                    + f". Queue for it: `at job run --name {name}-lease -- at lease run {name} --wait <minutes> "
                                    f"--ttl <minutes> -- <command>`, then `at job wait {name}-lease`; for several commands "
-                                   f"`at lease take {name} --ttl <minutes> --wait <minutes>` and `at lease release {name}` after. "
+                                   f"`at lease take {name}{' --for <task>' if e.get('kind') else ''} --ttl <minutes> --wait <minutes>` and `at lease release {name}` after. "
                                    "Do other work meanwhile; never message or stop the holder.")
         except LockBusy as err:
             if refused:
@@ -625,19 +973,30 @@ def guard(payload: dict) -> int:
     return 3 if refused else 0
 
 
-def list_resources(cwd: str, as_json: bool) -> int:
+def list_resources(cwd: str, as_json: bool, health: bool = False) -> int:
     res, errors = resources(cwd)
     rows = []
     with locked() as d:
         for name, e in sorted(res.items()):
             rec, st = read(d, name)
             rows.append({"resource": name, "what": e["what"], "state": st, "holder": rec, "waiting": waiters(d, name)})
+    for r in rows:  # outside the lock: a health check may take seconds
+        e = res[r["resource"]]
+        r.update({k: e[k] for k in ("url",) if e.get(k)})
+        if e.get("health"):  # a checkout declares the command: it runs only when asked for
+            r.update({"health": healthy(e)} if health else {"health_check": e["health"]})
     if as_json:
         print(json.dumps({"resources": rows, "errors": errors}))
     else:
         for r in rows:
             line = describe(r["resource"], r["holder"]) if r["holder"] else f"lease: {r['resource']} is free"
-            print(line + queue_text(r["waiting"]) + (f"  [{r['what']}]" if r["what"] else ""))
+            if r.get("url") and not (r["holder"] or {}).get("url"):
+                line += f", {printable(r['url'])}"
+            if r.get("health"):
+                line += f", health {r['health']}"
+            if r.get("health_check"):
+                line += f", health check: {printable(r['health_check'])}"
+            print(line + queue_text(r["waiting"]) + (f"  [{printable(r['what'])}]" if r["what"] else ""))
     for e in errors:
         print(f"lease resources: {e}", file=sys.stderr)
     return 2 if errors else 0
@@ -661,7 +1020,8 @@ def main(argv: list) -> int:
     ap = argparse.ArgumentParser(prog="at lease")
     sub = ap.add_subparsers(dest="verb", required=True)
     t = sub.add_parser("take")
-    t.add_argument("--ttl", type=ttl_arg, required=True)
+    t.add_argument("--ttl", type=ttl_arg, help="minutes; a declared service or host defaults to its max_hours")
+    t.add_argument("--serve", action="store_true", help="start the service's `serve` command and record its process")
     t.add_argument("--for", dest="task")
     t.add_argument("--reason")
     t.add_argument("--restore", action="store_true")
@@ -679,6 +1039,7 @@ def main(argv: list) -> int:
     sub.add_parser("guard", help="hook use: read a PreToolUse payload on stdin; exit 3 refuses the command")
     rs = sub.add_parser("resources", help="the declared resources (.agents/resources.json and the host list) with holder and queue")
     rs.add_argument("--json", action="store_true")
+    rs.add_argument("--health", action="store_true", help="run each declared health check")
     for p in (t, r, c, sub.add_parser("release")):
         p.add_argument("resource")
     a = ap.parse_args(argv)
@@ -688,7 +1049,7 @@ def main(argv: list) -> int:
         except (ValueError, AttributeError, OSError):
             return 0  # an unreadable payload never refuses a command
     if a.verb == "resources":
-        return list_resources(os.getcwd(), a.json)
+        return list_resources(os.getcwd(), a.json, a.health)
     if a.verb != "list" and not NAME.match(a.resource):
         ap.error("resource must match [a-z0-9][a-z0-9-]*")
     if a.verb == "run" and not cmd:
@@ -696,7 +1057,7 @@ def main(argv: list) -> int:
     if a.verb != "run" and cmd:
         ap.error("unexpected --")
     if a.verb == "take":
-        return take(a.resource, a.ttl, a.task, a.reason, a.restore, wait=a.wait)
+        return take(a.resource, a.ttl, a.task, a.reason, a.restore, wait=a.wait, serve=a.serve)
     if a.verb == "run":
         return run(a.resource, a.ttl, cmd, a.task, a.wait)
     if a.verb == "release":

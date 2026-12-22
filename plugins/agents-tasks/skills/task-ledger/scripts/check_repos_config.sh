@@ -105,7 +105,7 @@ SLUG_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 AREA_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 WORK_MODES = {"default-branch", "task-branch", "same-branch", "read-only", "ask"}
 AUTONOMY_LEVELS = {"L0": 0, "L1": 1, "L2": 2, "L3": 3}
-DEFAULT_AUTONOMY_MAX = "L1"
+DEFAULT_AUTONOMY_MAX = "L3"
 REGISTRY_PATH = ROOT / ".config" / "repos.project.md"
 
 errors: list[str] = []

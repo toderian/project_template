@@ -31,7 +31,7 @@ controls where work happens. The strictest rule wins.
 | L1 local implementation | L1 | `same-branch`, `default-branch`, `task-branch` | `current-checkout` or `single-worktree` | Local commit after checks pass | push, PR, merge, deploy, force-push |
 | L1 workbook-backed execution | L1 | `same-branch`, `default-branch`, `task-branch` | `current-checkout` or `single-worktree` | One workbook-backed task slice completed, checked, logged, and locally committed | push, PR, merge, deploy, force-push, new runtime dependency |
 | L2 CI repair | L2 | `same-branch`, `default-branch`, `task-branch` | `single-worktree` | Push fix commits to the approved branch and report CI status | switching branch, opening PR, force-push, non-CI scope |
-| L3 draft PR validation | L3 | `same-branch`, `default-branch`, `task-branch` | `single-worktree` | Draft PR opened or updated, PR checks inspected, status reported | ready-for-review, merge, deploy, release, force-push |
+| L3 pull request | L3 | `same-branch`, `default-branch`, `task-branch` | `single-worktree` | Pull request opened or updated, ready once `at pr ready` passes, checks inspected, status reported | merge, deploy, release, force-push |
 
 ## Long-Task Planning Loop
 
@@ -88,7 +88,7 @@ Every recipe must name a stop point that can be checked. Examples:
 - "report findings"
 - "local commit created and checks passed"
 - "approved branch pushed and CI status reported"
-- "draft PR opened and PR checks inspected"
+- "pull request ready for review and PR checks inspected"
 
 Avoid open-ended stop points such as "finish the feature" unless the task itself decomposes the loop
 into phase-level checks and commits.

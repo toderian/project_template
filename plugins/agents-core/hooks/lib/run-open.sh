@@ -29,20 +29,41 @@ first_open_row() {
 # read_capped <file>: the file's first MiB, only for a regular readable file (run files are session-written)
 read_capped() { [ -f "$1" ] && [ -r "$1" ] && head -c 1048576 "$1" 2>/dev/null; }
 
-# pending_merge_urls <state.md>...: the url of every `Merge pending:` PR with no `Merged:` line, PR-url shaped only
+# pending_merge_urls <file>...: the url of every `Merge pending:` or `Awaiting merge:` PR with no `Merged:` line in
+# any of the files, PR-url shaped only
 pending_merge_urls() {
   local f
   for f in "$@"; do read_capped "${f}"; echo; done \
-    | awk '/^Merge pending:[[:space:]]/ && $3 != "" && !($3 in seen) { seen[$3] = 1; order[++n] = $3 }
-           /^Merged:[[:space:]]/ { merged[$2] = 1 }
+    | awk '/^Merge pending:[[:space:]]/ && $3 != "" { add($3) }
+           /^[^[:alnum:]]*Awaiting merge:/ { urls($0, 0) }
+           /^[^[:alnum:]]*Merged:[[:space:]]/ { urls($0, 1) }
+           function add(u) { if (!(u in seen)) { seen[u] = 1; order[++n] = u } }
+           # each url of a line, without the markdown around it: [#1](url), `url`, **url**
+           function urls(line, done, u) { while (match(line, /https:\/\/[A-Za-z0-9._~:\/?#@!$&=%+-]+/)) {
+             u = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH); sub(/[.:!?\/]+$/, "", u)
+             if (done) merged[u] = 1; else add(u) } }
            END { for (i = 1; i <= n; i++) if (!(order[i] in merged)) print order[i] }' \
     | grep -E '^https://[^/[:space:]]+/[^[:space:]]+/(pull|merge_requests)/[0-9]+$'
 }
 
+# whole_urls: each url of stdin on its own line, without trailing punctuation or slash, to compare as a whole
+whole_urls() {
+  grep -oE 'https://[A-Za-z0-9._~:/?#@!$&=%+-]+' | sed -E 's@[.:!?/]+$@@'
+}
+
 # awaiting_merge_only <task file> <state.md>: true when closeout left the task in _todos/ only for merges the owner
-# makes (D7): the task file has an `Awaiting merge:` line and the run state a pending merge
+# makes (D7): closeout wrote `Awaiting merge: <url>` in the task file, the run recorded that url (`PR:` or
+# `Merge pending:` in state.md) and it is not recorded `Merged:`. An open
+# PR alone is never enough: validation, the final review and closeout may still be ahead.
 awaiting_merge_only() {
-  read_capped "$1" | grep -q '^[^[:alnum:]]*Awaiting merge:' && [ -n "$(pending_merge_urls "$2")" ]
+  read_capped "$1" | grep -q '^[^[:alnum:]]*Awaiting merge:' || return 1
+  local url recorded awaited
+  recorded=$(read_capped "$2" | grep -E '^(PR|Merge pending):' | whole_urls)
+  awaited=$(read_capped "$1" | grep '^[^[:alnum:]]*Awaiting merge:' | whole_urls)
+  while IFS= read -r url; do
+    grep -qxF -- "${url}" <<< "${recorded}" && grep -qxF -- "${url}" <<< "${awaited}" && return 0
+  done < <(pending_merge_urls "$1" "$2")
+  return 1
 }
 
 # run_guard_open <marker>: one "  - <target>: <what is open>" line per open target; nothing when finished.
@@ -73,7 +94,7 @@ run_guard_open() {
           ROW=$(first_open_row "${A}")
           if [ -n "${ROW}" ]; then
             echo "  - ${A}: phase ${ROW}"
-          elif [ "${coordinator}" = 1 ] && ! python3 "$(dirname "${BASH_SOURCE[0]}")/../../lib/plan_receipt.py" "${A}"; then
+          elif [ "${coordinator}" = 1 ] && ! python3 -I "$(dirname "${BASH_SOURCE[0]}")/../../lib/plan_receipt.py" "${A}"; then
             echo "  - ${A}: final review and closeout require a current plan receipt; the execution worker records it after validation"
           fi
         else

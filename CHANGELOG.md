@@ -2,6 +2,71 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## Unreleased
+
+Fewer stops on the owner. Recorded downstream sessions stopped to ask permission for commands the rules already
+allowed, to hand the owner a `! command`, to wait for a merge, or on a question the run could decide. Run
+`at init` and then `at doctor` in each downstream repository after updating.
+
+- **One typed stop.** An unsupervised armed run may end a turn only on a wait or on
+  `Run: BLOCKED owner-only: <class>: <item> | reply: <answer>`, with a class from the one list in `grants.py`.
+  The free form is gone, and a missing `| reply:` is asked for once. `review cap` needs the run state's
+  `Note: review cap reached:` line; `new gate` is refused at levels `decide` and `full`. `at sup ask` applies the
+  same rule. A stop that only reports a push or pull request the git rules allow is sent back with the command.
+- **Waits and endings.** Any running subagent of the session justifies `Run: WAITING`. A closed-out run whose task
+  log holds `Awaiting merge: <url>` ends without `at pr merge`. A refusal the guard gave up on stays given up only
+  while the reason, the open list and the guarded rows are unchanged, and a new give-up notifies the owner again.
+  A handoff shows the resume command.
+- **`at pr ready` and `at pr status --wait`.** `at pr ready --task <ID> [--dry-run]` runs the repository's `ship`
+  list from `.agents/checks.json`: merge the base, bump, `at check`, push, open or un-draft the pull request; it
+  never merges. `at pr status --wait S` polls the recorded pull requests (at most one hour) and writes `Merged:`
+  to the run state. The seed settings do not allow `at pr ready`: it runs the commands of `.agents/checks.json`,
+  so each harness permission mode decides, and `at init` removes the rule from settings that have it.
+- **Owner rulings.** `at ruling add --class C --quote Q [--task ID] TEXT` and `at ruling list [--class C]` keep the
+  owner's standing answers in `.agents/rulings.md` (merged by union). A ruling needs the owner's quoted words and
+  is refused for release, deploy, data loss, credentials and merge, matched on the ruling's text as well as its
+  class. A run reads the rulings before it asks.
+- **Old settings and contracts are found.** The seed's force-push deny rules no longer match
+  `--force-with-lease`; `at init` and `at addon enable` replace the old rule in an existing
+  `.claude/settings.json` and say so, and refresh an unedited older `.claude/statusline.sh`. `at doctor` reports,
+  and never writes: an `ask` rule for a command the seed allows, an AGENTS.md that forbids what the seed contract
+  allows or lacks one of its autonomy bullets, and an older statusline. With the narrower deny, `--force-with-lease` on a protected branch is refused by the
+  plugin's git hook only.
+- **Review gates after a rebase.** A spent push review gate allows one more peer dispatch when the base has moved
+  (`auto_gates` in `.agents/review-policy.json`, default 1, 0 off, none for a strict run). A spent gate that refuses another dispatch writes
+  `Note: review cap reached: <kind> (<reason>)` when the review belongs to a run with a run state, an opened gate
+  of the same kind retires the note (`Note: review cap passed:`), and `at peer cap` accepts the spent row. A peer reply without a
+  verdict is forgiven twice per gate row; failures are classed `credits`, `policy`, `login` or `timeout`.
+- **Coordinator fence.** An armed coordinator may read and write its memory directory, read its own run directory
+  and this session's task outputs, run `date`, and pipe `at` output to `head`, `tail`, `grep` and `wc`. It may
+  not run `at pr ready`, `at lease take --serve` or `at lease resources --health`; workers run those. A
+  supervisor may `grep`, `tail` and `wc` its own tool results.
+- **Codex.** The no-question-while-work-is-open gate is registered for the Codex question tools. A read-only
+  Codex reviewer runs under a permission profile with a read-only root, network off and one writable scratch
+  directory, and keeps `--sandbox read-only` where the CLI has no profile support.
+- **Service leases and status.** `at lease take <res> --for ID [--serve]` holds a service or host that
+  `.agents/resources.json` declares (port, serve, stop, health, url, restore) for a task; a hold of a closed task
+  can be taken over after its server is stopped. `at lease resources --health` probes. `at task status --all`
+  lists every armed run on the machine. `at sup land` leaves untracked files it does not touch alone. `at reserve`
+  skips IDs used on other local and remote-tracking refs.
+- **Lease push of a run's own branch.** A run may update the branch it created with one exact command,
+  `git push <remote> --force-with-lease=<branch>:<sha> <branch>`, where the sha is the tip this checkout last
+  pushed; `at task run-state init` records the branch. In an armed run `git update-ref` on `refs/remotes/` and
+  writes into reflogs are refused.
+- **Hooks.** Grant reads (`at grant show`, `check`) pass; `reset` and `clean` pass in a temporary
+  repository in one strict form; the shell hook passes `curl … | shasum`, an escaped pipe and
+  `at peer run … & wait`. The git, coordinator, run-guard, context-guard, owner-grant and supervisor-guard hooks run their
+  own Python with `-I`, so a file in the repository cannot replace a module inside it. Calls through the `at`
+  wrapper do not yet: `resource-lease.sh`, `session-drift.sh`, and the `at` calls of the run-guard and
+  owner-grant hooks. In the run guard a matcher failure other than a timeout refuses the stop. Of 175 recorded false refusals of
+  the git hook only 4 are recovered: relaxations for a variable as a command word, merge-like paths and `gh api`
+  reads were removed after security audits found a merge bypass in each.
+- **Contract and skills.** The seed contract and the skills `execute-plan`, `unattended-run`, `git-discipline`,
+  `ask`, `subagent-protocol`, `supervise` and `complete-task` say the same as the tools: an authorised run decides
+  inside its scope and logs it, never asks permission for an allowed command, never hands the owner a
+  `! command` for one, and reads the owner's rulings first. The scripted driver's default level follows the
+  contract.
+
 ## 1.37.0 — 2026-12-19
 
 - **`at update` reaches every checkout.** It re-pins each Claude install record of every agents-template plugin:

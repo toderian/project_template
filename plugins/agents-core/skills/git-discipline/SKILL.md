@@ -46,7 +46,15 @@ the clean ones whose branch is merged or whose upstream is gone.
 Before a pull request is opened or marked ready, do every line of the `ship checklist` in the Commands part of
 the repo's `AGENTS.md` (a version bump, a merge of the base branch, a demo mode, a dev URL) and say in the pull
 request which lines you did. A repo without that line has no checklist; an owner who repeats such a step in
-chat is naming a line to add there.
+chat is naming a line to add there. For a tracked task a worker, never the coordinator, runs
+`at pr ready --task <ID>` from the checkout that holds the run state, with `--repo <code checkout>` in a split
+run. It runs the `ship` list of the code repo's `.agents/checks.json` in order (steps `merge-base`, `bump`,
+`check`, `push`, `pr`; format in `lib/check.py`), records `PR: <url>` in the run state and prints the link. It
+never merges, and a `pr` step with `draft: true` leaves a draft. It needs tracked files committed. A failed
+step exits 3 with one line: fix and rerun. With no `ship` list (exit 3) or no run state (exit 1), do the
+checklist by hand, then `git push -u origin <branch>` and `gh pr create`; checklist lines the list does not
+cover stay by hand. A split run pushes the hub closeout commit separately. Report "ready for review" only after
+the steps pass.
 
 For a new task branch, use the requested base, otherwise the repo's configured integration
 branch or, when unspecified, its default branch. In `ask` mode, use any work-mode and base
@@ -103,19 +111,24 @@ The owner's rules file decides what an agent may push and merge: `allow`, `ask` 
 <push|merge> <branch|glob> <allow|ask|deny>` (`rule unset ...` removes one); `at doctor` prints it.
 Before `at update` puts a current `at` on PATH, the `PARKED:` message prints the same command as
 `python3 <plugin>/lib/at.py grant rule ...`.
-Defaults: a push to `main`, `master` or `develop` asks, any other branch is allowed, a merge asks. A repo
-marked hub (`! at grant hub <path>`) allows a push on every branch. Force push is always refused. A push
-whose target the hook cannot resolve (bare `git push` after `cd`, `--all`, `--mirror`,
+Defaults: a push to `main`, `master` or `develop` asks, a merge asks, and every other branch is allowed, a
+default branch such as `trunk` or an integration branch such as `staging` included. Where such a branch must
+ask, the owner sets it with `at grant rule`. A repo
+marked hub (`! at grant hub <path>`) allows a push on every branch. Force push is refused, except `at pr stack --push` and, for the run's
+own checked-out branch, this exact command:
+`git push <remote> --force-with-lease=<branch>:<full sha> <branch>` (optionally `2>&1` and `| tail -N` or
+`| cat`). The sha is the tip this checkout last pushed, and the run state records that the run created the
+branch. A push whose target the hook cannot resolve (bare `git push` after `cd`, `--all`, `--mirror`,
 `push.default=matching`) takes the strictest rule of the file; name the remote and branch instead.
-The autonomy level says what the agent may do in the work (L2 pushes); the rules say what reaches which
-repo and branch. A push needs both. The `block-dangerous-git` hook answers with the rule:
+At autonomy L2 and above, and an owner-started run has L3, the rules alone decide each push. A push they
+allow is never a question and never a `Run: BLOCKED`. The `block-dangerous-git` hook answers with the rule:
 
 - `allow`: the push goes on to the review gates.
 - `PARKED:` (an `ask` rule): the action did not run. Ask the owner in chat, naming the branch and the
   commits. Keep a `Needs you:` line and go on with work that does not need it. The owner's plain yes
   (yes, ok, sure, go ahead, do it, push it, merge it: alone in the message, within 10 minutes) releases
   that one action: retry it once. A subagent cannot ask: report the parked action to the parent session.
-- `BLOCKED:` (a `deny` rule, or force push): do not retry. The owner changes the rule.
+- `BLOCKED:` (a `deny` rule, or a refused force push): do not retry. The owner changes the rule.
 
 **The check before a push.** A code checkout that carries `.agents/checks.json` passes `at check` on the
 commit it pushes; the hook refuses the push without that commit's stamp. That hook sees an agent's push
@@ -173,10 +186,11 @@ never rewrite pushed/shared history without explicit user approval.
 ## Autonomy ladder
 
 Autonomy levels cap how far an agent loop may proceed without asking again, layered on top of the
-branch/work-mode rules above. Default is **L1**. See `references/autonomy-levels.md` for the full
-ladder (L0 read-only inspection through L3 draft-PR validation), the merge rules, the explicit exclusions (deploy,
-release, force-push, history rewrite, mark-ready-for-review), and the resolution precedence when repo,
-task, and user autonomy signals conflict.
+branch/work-mode rules above. An owner-started run (the owner asked in chat to execute, implement, continue
+or ship a task or plan) defaults to **L3**: commit, push the work branch and open its pull request, ready for
+review once the ship checklist passes, no merge. A lower level applies only when the task's `Autonomy` field,
+the repo's `Autonomy max` or the owner's own words set it. No level authorizes a merge outside `at pr merge`, a release or a deploy.
+See `references/autonomy-levels.md` for the ladder, the merge rules, the other exclusions and resolution.
 
 ## Quality bar
 

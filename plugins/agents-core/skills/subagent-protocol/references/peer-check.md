@@ -84,7 +84,16 @@ the two disagree, the stricter one wins.
 - **Push gate:** one budget per pull request: three saved replies, the first review and two re-runs. A
   push of the reviewed branch keeps the budget. A new one starts when the reviewed commit is on a
   protected branch (the work was merged), or with `--new-gate "<owner reason>"` on changed content.
-- **What counts:** a reply saved to `--out`, whatever its verdict, exit 4 included. A dispatch that saves
+- **Moved base:** a spent gate opens one more by itself when the merge base moved forward, the content changed
+  and the run (named by the `--out` run folder) is at level `decide` or `full`, never `strict`. It is one
+  dispatch with no retry, its brief carries the open findings, and a task gets `auto_gates` of them
+  (`.agents/review-policy.json`, default 1, `0` off). Every refusal of a spent gate writes
+  `Note: review cap reached: <push|final> (<reason>)` to the run state, the reason being `auto gate used`,
+  `auto gates off`, `no recorded base`, `base not moved`, `content unchanged` or `strict run`.
+- **What counts:** a reply saved to `--out` with a verdict, exit 4 included. A gate forgives two saved replies
+  without a verdict; the next one counts. A failure is classed `credits`, `policy`, `login` or `timeout`
+  (`peer: failure class:` line). A retry will not fix `credits` or `policy`: a required peer or a spent automatic
+  gate notifies the owner at once; `warn` mode sends nothing, so the run reports it in its next status. A dispatch that saves
   no reply (exit 3, or 7 for a first timeout: rate limit, timeout, login, empty reply) uses no run. A
   reviewer run with `--gate phase` is outside the gate: no run, no lock, no stamp, and no park (no reply is a
   plain exit 3). Omitting `--rerun` preserves the
@@ -97,13 +106,14 @@ the two disagree, the stricter one wins.
   is recorded as `[I]`. A re-run that finds no new reproduced `[C]` ends the loop: file what is open and go
   to the cap step, even with a run left. An owner message to push or open the PR is a `Ruling:` and
   ends the loop at once.
-- **At the cap without a PASS (`FAIL-AT-CAP`):** file each open finding as a follow-up task, then
+- **At the cap without a PASS (`FAIL-AT-CAP`):** the run does not stop. Record the `Ruling:`, file each open
+  finding as a follow-up task, then
 
   ```bash
   at peer cap --report <last saved reply> --followup <ID> [<ID>...] [--early "<reason>"]
   ```
 
-  It refuses while the gate has a run left. `--early` lifts that once the gate holds one saved reply: the
+  It accepts a spent gate, an automatic one included, and refuses while the gate has a run left. `--early` lifts that once the gate holds one saved reply: the
   reason is `"Ruling: <the owner's words>"` or exactly `"no new reproduced [C]"`, and the PR line then reads
   `FAIL-AT-CAP early after N runs (<reason>)`. It stamps `HEAD`, records the ids in the stamp and the push
   receipt, and prints the lines for the PR description: `peer review: FAIL-AT-CAP after 3 runs; open
@@ -111,8 +121,10 @@ the two disagree, the stricter one wins.
   the owner reads them before the merge. Never run `at peer disable` to get past a failed review.
   Name every follow-up id in the task file too: the final and closeout checks and `at sup land` then
   count the stamp in place of the peer's PASS at that tip (the native reviews still need theirs). A `[C]`
-  inside an acceptance criterion is not a follow-up: stop on `Run: BLOCKED owner-only: review cap: <gate,
-  tip, finding>` so the owner rules on it.
+  inside an acceptance criterion is not a follow-up, nor is one whose acceptance loses data or evidence, inside
+  a criterion or not: stop on
+  `Run: BLOCKED owner-only: acceptance: <gate, tip, finding> | reply: <answer>` (`data-loss:` for a
+  loss; a supervised worker writes no class: `agents-core:unattended-run`) so the owner rules on it.
 - **Run state and rulings** may be committed after the stamp. The hook accepts commits that change
   only `docs/tasks_manager/` on top of a stamped commit.
 

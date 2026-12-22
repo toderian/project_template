@@ -23,6 +23,13 @@ SECRET = "PRIVATE_PAYLOAD_do_not_copy"
 
 
 def replay(home):
+    for text, action in (("Run: BLOCKED owner: publish", "publish"),
+                         ("Run: BLOCKED owner-only: deploy: api to prod | reply: deployed", "deploy"),
+                         ("Note: parked phase 1: owner-only: publish: the package | reply: go", "publish"),
+                         ("Run: BLOCKED owner-only: deploy: api to prod", None),
+                         ("Run: BLOCKED owner-only: external: deploy | reply: ok", None)):
+        named = handoff.ACTION.fullmatch(text)
+        assert (named[1] if named else None) == action, text
     # The only executables handoff can reach are the interpreter, its shell launcher and local Git.
     bin_dir = home / "bin"
     bin_dir.mkdir()

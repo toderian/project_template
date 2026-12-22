@@ -153,8 +153,49 @@ class Land(Base):
         self.task("TST-001", archived=False); self.refused("TST-001", "not closed out")
         wt = self.task("TST-002")
         write(wt / "stray.txt", "x"); self.refused("TST-002", "task worktree"); (wt / "stray.txt").unlink()
-        write(self.hub / "dirty.txt", "x"); self.refused("TST-002", "has uncommitted changes: dirty.txt; the session that wrote"); (self.hub / "dirty.txt").unlink()
+        write(self.hub / "dirty.txt", "x"); g(self.hub, "add", "dirty.txt")
+        self.refused("TST-002", "has uncommitted changes: dirty.txt; the session that wrote"); g(self.hub, "rm", "-qf", "dirty.txt")
+        write(self.hub / "src/tst_002.py", "mine")
+        self.refused("TST-002", "has uncommitted changes: src/tst_002.py; the session that wrote"); shutil.rmtree(self.hub / "src")
         self.refused("TST-404", "no branch")
+
+    def test_a_failed_git_status_refuses_the_landing(self):
+        self.task("TST-001")
+        bin_dir = self.tmp / "fakebin"; bin_dir.mkdir()
+        wrapper = bin_dir / "git"
+        wrapper.write_text(f'#!/bin/sh\ncase "$*" in *"status --porcelain -z"*) echo broken >&2; exit 128;; esac\nexec {shutil.which("git")} "$@"\n')
+        wrapper.chmod(0o755)
+        self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
+        self.refused("TST-001", "git status failed")
+
+    def test_a_failed_landing_keeps_what_another_session_did_to_untracked_files_meanwhile(self):
+        self.task("TST-001")
+        write(self.hub / "notes.txt", "old"); write(self.hub / "gone.txt", "old")
+        outside = self.tmp / "outside.txt"; write(outside, "outside")
+        (self.hub / "link.txt").symlink_to(outside)
+        hook = self.hub / ".git/hooks/pre-commit"
+        write(hook, f"#!/bin/sh\necho newer > notes.txt\nrm gone.txt\necho newer > {outside}\nexit 1\n"); hook.chmod(0o755)
+        g(self.hub, "config", "core.hooksPath", ".git/hooks")
+        p = self.sup("land", "TST-001")
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertEqual((self.hub / "notes.txt").read_text(), "newer\n")
+        self.assertFalse((self.hub / "gone.txt").exists())
+        self.assertEqual(outside.read_text(), "newer\n")
+        self.assertIn("changed during the landing, left as they are: gone.txt, notes.txt", p.stderr)
+
+    def test_an_untracked_ledger_file_refuses_a_landing_that_syncs_the_ledger(self):
+        self.task("TST-001")
+        write(self.hub / "docs/tasks_manager/_active.md", "x\n"); g(self.hub, "add", "-A"); g(self.hub, "commit", "-q", "-m", "ledger")
+        write(self.hub / "docs/tasks_manager/_todos/TST-009-F_theirs.md", "theirs")
+        self.refused("TST-001", "docs/tasks_manager/_todos/TST-009-F_theirs.md")
+        (self.hub / "docs/tasks_manager/_todos/TST-009-F_theirs.md").unlink()
+        (self.hub / "docs/areas").symlink_to(self.tmp)
+        self.refused("TST-001", "changes: docs/areas;")
+        (self.hub / "docs/areas").unlink()
+        write(self.hub / "docs/tasks_manager/_runs/x/notes.md", "theirs")
+        p = self.sup("land", "TST-001")
+        self.assertNotIn("uncommitted changes", p.stderr)
+        self.assertIn("left alone", p.stdout)
 
     def test_landing_checkout_off_default_branch_is_refused(self):
         self.task("TST-001"); g(self.hub, "checkout", "-q", "-b", "other"); self.refused("TST-001", "not main")

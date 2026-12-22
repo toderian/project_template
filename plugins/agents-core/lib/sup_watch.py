@@ -521,7 +521,7 @@ def _hub_dirt(profile: str) -> str:
 
 
 def hub_dirty_warning(hub) -> str | None:
-    """The warning `init` and `watch start` print when the hub checkout has uncommitted changes (a landing refuses then)."""
+    """The warning `init` and `watch start` print when the hub checkout has uncommitted changes (a landing may refuse then)."""
     try:
         p = subprocess.run(["git", "-C", str(hub), "status", "--porcelain"], capture_output=True, text=True, timeout=30,
                            env=_workers().clean_env())
@@ -529,8 +529,8 @@ def hub_dirty_warning(hub) -> str | None:
         return None
     if p.returncode or not p.stdout.strip():
         return None
-    return (f"warning: the hub {hub} has {len(p.stdout.splitlines())} uncommitted change(s); `at sup land` refuses until "
-            f"they are committed or removed")
+    return (f"warning: the hub {hub} has {len(p.stdout.splitlines())} uncommitted change(s); `at sup land` refuses on "
+            f"a staged or modified file, and on an untracked one the landing would overwrite")
 
 
 def _landing(profile: str, mem: dict, acts: list[str]) -> None:
@@ -848,7 +848,7 @@ def _budget(profile: str, mem: dict, acts: list[str]) -> None:
         spent = sup_digest.short_tokens(ieq)
         text = (f"token budget: {spent} input-equivalent tokens spent on this task, past its budget of "
                 f"{sup_digest.short_tokens(budget)}. Start no more review or fix rounds: commit what you have, record "
-                f"the open findings in state.md, and end on `Run: BLOCKED owner-only: token budget: {spent} spent`.")
+                f"the open findings in state.md, and end on `Run: BLOCKED owner-only: token budget: {spent} spent | reply: <new budget or stop>`.")
         with sup_state.locked(profile):  # the note file: hooks/sup-note.sh shows it to the busy worker after a Bash call
             sup_state.inbox_add(profile, task, text)
             sup_state.note_flag(profile, task, text)

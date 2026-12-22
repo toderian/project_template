@@ -106,6 +106,11 @@ def matches(root, task, rows):
     return True
 
 
+# A hold that names its action: the bare `owner: deploy`, or the typed stop `owner-only: deploy: <item> | reply: <words>`
+ACTION = re.compile(r" *(?:[-*] +)?(?:Phase [0-9]+: |Note: (?:parked |blocked )?(?:phase [0-9]+: )?|Run: BLOCKED )?"
+                    r"owner(?:-only| only)?: *(deploy|publish)(?:[.]? *|: *[^|]+\| *reply: *\S.*)", re.I)
+
+
 def project(root, task, revision):
     inputs = Sources(root)
     checkpoint, _ = restore.checkpoint(root, task, inputs=inputs, revision_info=revision)
@@ -117,9 +122,7 @@ def project(root, task, revision):
         lines = inputs.read(Path(record["state"])).decode().splitlines()
         for hold in record["recorded_owner_holds"]:
             line = lines[hold["action_state_line"] - 1]
-            named = re.fullmatch(r" *(?:[-*] +)?(?:Phase [0-9]+: |Note: (?:parked |blocked )?"
-                                 r"(?:phase [0-9]+: )?|Run: BLOCKED )?owner(?:-only| only)?: *(deploy|publish)[.]? *",
-                                 line, re.I)
+            named = ACTION.fullmatch(line)
             if named and hold["decision_owner"] == "owner":
                 hold["action"] = named[1].lower()
     # An accepted gate is the driver's historical assertion that the named checks returned zero.

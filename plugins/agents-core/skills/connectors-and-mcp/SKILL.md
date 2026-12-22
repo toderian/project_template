@@ -39,7 +39,7 @@ branch, repo, task, connector, or user rule wins.
 | L0 | Allowed when needed for inspection and authorized by the connector. | Not allowed. Report recommended actions instead. |
 | L1 | Allowed when needed to implement or verify local work. | Local repo writes only. External writes require asking. |
 | L2 | Allowed for the approved branch/CI workflow. | Narrow writes needed to update the approved branch or CI evidence; no broad issue/doc/chat writes. |
-| L3 | Allowed for draft PR validation. | Narrow draft PR creation/update and status validation. Stop before ready-for-review, merge, deploy, release, or broad notification writes. |
+| L3 | Allowed for the pull request. | Narrow PR creation/update, ready for review once the ship checklist passes, and status validation. Stop before merge, deploy, release, or broad notification writes. |
 
 Broad connector writes include creating or editing issues outside the named task, editing shared docs,
 posting to team chat, changing labels/project boards at scale, modifying cloud resources, updating

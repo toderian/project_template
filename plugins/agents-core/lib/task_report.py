@@ -753,9 +753,101 @@ def final_stage(root: Path, st: State, explicit: bool) -> str:
         return "final unknown"
 
 
+def running_jobs() -> list[dict]:
+    """The metadata of every `at job` still running, of any repository."""
+    import job
+    here = job.jobs_dir()
+    found = here.glob("*/meta.json") if os.environ.get("AGENTS_JOB_DIR") else here.parent.glob("*/*/meta.json")
+    metas = [(p.parent, job.read_meta(p.parent)) for p in sorted(found)]
+    return [m for d, m in metas if m and job.read_rc(d) is None and job.alive(m.get("pid"), m.get("start"))]
+
+
+def open_question(marker: Path, states: list[Path]) -> str:
+    """The recorded owner question of a run: the stop's `needs=` or BLOCKED text, else the newest `Needs you:` or
+    `Note: parked` line of a run state that still has an open row."""
+    try:
+        kv = dict(x.partition("=")[::2] for x in marker.with_name(marker.name + ".status")
+                  .read_text(errors="replace").split("\n") if "=" in x)
+    except OSError:
+        kv = {}
+    if kv.get("needs") or kv.get("kind") == "BLOCKED":
+        return kv.get("needs") or kv.get("text", "")
+    for sp in states:
+        try:
+            st = State(sp)
+        except (OSError, ValueError, IndexError):
+            continue
+        states_of = {r[1] for r in st.rows if len(r) > 1}
+        if states_of - {"committed"}:
+            for x in reversed(st.ledger):
+                if x.startswith("Note: parked") and "parked" not in states_of:
+                    continue  # answered: no row is parked any more
+                if m := re.match(r"(?:Needs you:|Note: parked(?: phase \d+)?:)\s*(.*)", x):
+                    return m.group(1)
+    return ""
+
+
+def status_all(guard: Path) -> int:
+    """One line per armed run of this machine, whatever its repository. Reads files only."""
+    import lease
+    leases, jobs = lease.held(), running_jobs()
+    shown, lines = set(), 0
+
+    def holds(name: str, rec: dict) -> str:
+        return f"{name} ({rec.get('task') or '-'})"
+
+    for marker in sorted(guard.iterdir()) if guard.is_dir() else []:
+        rows = marker_rows(marker)
+        stop = marker_stop(marker)
+        if not rows or (stop and stop[1] == "DONE"):
+            continue
+        parts, states, roots = [f"session {marker.name[:8]}"], [], []
+        for r in rows:
+            if r[0] == "task" and len(r) > 2:
+                root, rid = Path(r[1]), r[2]
+                sp = root / TASKS / "_runs" / rid / "state.md"
+            elif r[0] == "state":
+                sp = Path(r[1])
+                rid = sp.parent.name
+                root = next((x for x in sp.parents if (x / ".git").exists()), sp.parent)
+            else:
+                continue
+            roots.append(str(root))
+            what = "not started"
+            if sp.is_file():
+                states.append(sp)
+                try:
+                    st = State(sp)
+                    todo = [x for x in st.rows if len(x) > 1 and x[1] != "committed"]
+                    what = (f"phase {todo[0][0]} {todo[0][1]}" if todo else "every phase committed") + \
+                        f" ({len(st.rows) - len(todo)}/{len(st.rows)})"
+                except (OSError, ValueError, IndexError):
+                    what = "unreadable state.md"
+            parts.append(f"{rid} {what}")
+        running = [j.get("name", "?") for j in jobs if j.get("repo") in roots]
+        if running:
+            parts.append("job " + ", ".join(running))
+        if question := open_question(marker, states):
+            parts.append(f"Needs you: {question[:160]}")
+        mine = [(n, rec) for n, rec in leases if rec.get("session") == marker.name]
+        if mine:
+            shown.update(n for n, _ in mine)
+            parts.append("holds " + ", ".join(holds(n, rec) for n, rec in mine))
+        print(printable(" · ".join(parts)))
+        lines += 1
+    rest = ", ".join(holds(n, rec) for n, rec in leases if n not in shown)
+    if not lines:
+        print(printable("no armed run on this machine" + (f" · leases held: {rest}" if rest else "")))
+    elif rest:
+        print(printable(f"other leases held: {rest}"))
+    return 0
+
+
 def status_main(argv: list[str], repo: Path, guard: Path) -> int:
+    if argv == ["--all"]:
+        return status_all(guard)
     if any(a.startswith("-") for a in argv):
-        print("usage: at task status [<TASK-ID|run id>...]", file=sys.stderr)
+        print("usage: at task status [<TASK-ID|run id>...] | at task status --all", file=sys.stderr)
         return 2
     repo = repo.resolve()
     markers = []

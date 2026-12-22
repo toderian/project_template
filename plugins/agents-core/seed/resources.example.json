@@ -1,0 +1,17 @@
+{
+  "preview": {
+    "what": "the review preview of this repository",
+    "kind": "service",
+    "port": 3000,
+    "serve": "npm run dev -- --port 3000",
+    "health": "http://127.0.0.1:3000/",
+    "url": "http://127.0.0.1:3000/",
+    "max_hours": 24
+  },
+  "lab": {
+    "what": "shared lab nodes",
+    "kind": "host",
+    "match": ["\\bssh\\s+lab\\b"],
+    "restore": "./scripts/lab-reset.sh"
+  }
+}

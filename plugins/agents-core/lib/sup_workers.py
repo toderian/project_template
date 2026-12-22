@@ -465,7 +465,8 @@ def _blockers(profile: str, hub: Path | None, task: str) -> list[str]:
 
 
 def pending_merges(profile: str, task: str) -> list[tuple[str, str]]:
-    """(url, branch) of each code PR waiting for the owner's merge in `task`'s run state.md, when its worker is `done`:
+    """(url, branch) of each code PR waiting for the owner's merge in `task`'s run state.md, when its worker is `done`
+    (branch `-` for one only the task file's `Awaiting merge:` line names):
     such a PR never blocks a dependent task (D7), which starts stacked on the PR branch (stack_hint). The state.md is the
     one in the worker's worktree, else, once that is gone (after `at sup land`), the hub's. pr_merge.parse_pending reads
     it, so only a url and a branch it validated come back. An unreadable file or no done row gives [] (the blocker
@@ -482,7 +483,11 @@ def pending_merges(profile: str, task: str) -> list[tuple[str, str]]:
         except OSError:
             continue
         import pr_merge  # lazily: it imports this module for the repo registry
-        return list(pr_merge.parse_pending(text).items())
+        out = pr_merge.parse_pending(text)
+        for todo in sorted((Path(root) / "docs/tasks_manager/_todos").glob(f"{task}-*.md")):
+            for url in pr_merge.awaiting(text, todo.read_text(errors="replace")):
+                out.setdefault(url, "-")
+        return list(out.items())
     return []
 
 
@@ -497,9 +502,10 @@ def stack_hint(profile: str, task: str) -> str:
         ids = task_run.blocker_ids(_task_meta(hub, task).get("Blocked by", ""))
     except Refused:
         return ""
-    return "".join(f" Your blocker {b} has a code PR waiting for the owner's merge: {url} (branch {branch}). It is not a "
+    return "".join(f" Your blocker {b} has a code PR waiting for the owner's merge: {url}"
+                   f"{'' if branch == '-' else f' (branch {branch})'}. It is not a "
                    f"stop: before you change code in that repo, run `at pr stack {url} --branch <next> --task {task}` and "
-                   f"open your PR with {branch} as its base."
+                   f"open your PR with {'that PR’s head branch' if branch == '-' else branch} as its base."
                    for b in ids if st.TASK.match(b) for url, branch in pending_merges(profile, b))
 
 

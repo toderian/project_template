@@ -39,8 +39,8 @@ DANGEROUS_PATTERNS=(
   "${CB}chown[[:blank:]]+-R[[:blank:]]+.*[[:blank:]]+/[[:blank:]]*\$"
 
   # Untrusted-code-from-network execution
-  "${CB}curl[[:blank:]]+[^|]*\\|[[:blank:]]*(sudo[[:blank:]]+)?(bash|sh|zsh|fish)"
-  "${CB}wget[[:blank:]]+[^|]*\\|[[:blank:]]*(sudo[[:blank:]]+)?(bash|sh|zsh|fish)"
+  "${CB}curl[[:blank:]]+[^|]*\\|[[:blank:]]*(sudo[[:blank:]]+)?(bash|sh|zsh|fish)([0-9]+(\\.[0-9]+)*)?([^[:alnum:]_]|\$)"
+  "${CB}wget[[:blank:]]+[^|]*\\|[[:blank:]]*(sudo[[:blank:]]+)?(bash|sh|zsh|fish)([0-9]+(\\.[0-9]+)*)?([^[:alnum:]_]|\$)"
   "${CB}(bash|sh)[[:blank:]]+<\\([[:blank:]]*(curl|wget)"
   "${CB}eval[[:blank:]]+\"?\\\$\\((curl|wget)"
 
@@ -51,8 +51,13 @@ DANGEROUS_PATTERNS=(
   "${CB}systemctl[[:blank:]]+(poweroff|halt)"
 )
 
+# `\|` is a literal pipe character (a grep pattern), never a pipeline: dropped before matching. `\\|` is kept, and so
+# is everything next to `eval`, which reads its words a second time.
+PIPES=$COMMAND
+[[ "$COMMAND" == *eval* ]] || PIPES=$(printf '%s\n' "$COMMAND" | sed -E 's/(^|[^\\])\\\|/\1_/g')
+
 for pattern in "${DANGEROUS_PATTERNS[@]}"; do
-  if echo "$COMMAND" | grep -qE "$pattern"; then
+  if echo "$PIPES" | grep -qE "$pattern"; then
     echo "BLOCKED: '$COMMAND' matches dangerous pattern '$pattern'. The user has prevented you from doing this." >&2
     exit 2
   fi
@@ -79,8 +84,18 @@ PEER_SCAN=$(printf '%s\n' "$COMMAND" | tr -d '\r' | awk '
   | sed -E "s/'[^']*'|\"([^\"\\\\]|\\\\.)*\"/Q/g" \
   | sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&>>?//g; s/&&/ AND /g; s/\|\|/ OR /g; s/\|&/|/g')
 PEER_RUN='(^|[^[:alnum:]_-])at[[:blank:]]+peer[[:blank:]]+run([[:blank:]]|$)'
-if grep -qE "${PEER_RUN}[^;&|()]*[;)}[:blank:]]*&|(^|[^[:alnum:]_-])(nohup|setsid)([[:blank:]][^;&|()]*)?${PEER_RUN}" \
-    <<<"$PEER_SCAN"; then
+# A `&` that a later `wait` of the same shell collects is not detached: no group, subshell, compound or `disown` in the
+# command, and a `wait` with no argument after the last `&` (`wait $!` collects one job only). nohup and setsid are
+# refused either way.
+collected() {
+  local text
+  text=$(sed -E 's/(^|[[:blank:]])#.*//' <<<"$PEER_SCAN")
+  [[ "$text" != *[\(\)\{\}]* ]] && [[ "$text" == *'&'* ]] \
+    && ! grep -qE '(^|[^[:alnum:]_-])(disown|if|for|while|until|case)([^[:alnum:]_-]|$)' <<<"$text" \
+    && grep -qE '(^|;)[[:blank:]]*wait[[:blank:]]*($|;|[[:blank:]](AND|OR)[[:blank:]])' <<<"${text##*&}"
+}
+if grep -qE "(^|[^[:alnum:]_-])(nohup|setsid)([[:blank:]][^;&|()]*)?${PEER_RUN}" <<<"$PEER_SCAN" \
+  || { grep -qE "${PEER_RUN}[^;&|()]*[;)}[:blank:]]*&" <<<"$PEER_SCAN" && ! collected; }; then
   echo "BLOCKED: 'at peer run' is detached (&, nohup or setsid), so no completion notice reaches you and the session idles until something else wakes it. In Claude Code run the command with the Bash tool's run_in_background and wait for its notice; in Codex run it in the foreground. Do not poll the reply file in a sleep loop. See agents-core:subagent-protocol references/peer-check.md." >&2
   exit 2
 fi

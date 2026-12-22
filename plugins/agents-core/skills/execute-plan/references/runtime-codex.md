@@ -146,7 +146,7 @@ and continue any already authorized work.
 ## Scripted driver
 
 The delegated execution worker may run `at task run <TASK-ID> --harness codex`. Each reviewer uses
-`--sandbox read-only`. Implementers use `workspace-write`. The driver persists returned reports.
+a read-only permission profile with one per-run scratch directory (`--sandbox read-only` on a CLI without profiles). Implementers use `workspace-write`. The driver persists returned reports.
 Models and efforts default to the model policy. A Codex dispatch names a cyber access program only when
 the policy sets `codex_cyber`; the shipped policy sets none.
 The runtime keeps its ordinary hook-trust rules. Review new hook definitions through `/hooks`

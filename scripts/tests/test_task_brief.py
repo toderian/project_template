@@ -125,6 +125,7 @@ class RunState(unittest.TestCase):
         tmp = fresh(git=True); p = run(tmp, "run-state", "init", "TST-003", "--runtime", "claude", "--base", "abc1234")
         self.assertEqual(p.returncode, 0, p.stderr); s = (tmp / STATE).read_text()
         self.assertEqual(s.count("| pending |"), 3); self.assertIn("current_phase: 1", s); self.assertIn("runtime: claude", s)
+        self.assertIn("autonomy: L3", s)
         c = run(tmp, "run-state", "check", "TST-003"); self.assertEqual(c.returncode, 0, c.stderr); self.assertIn("OK run state valid", c.stdout)
         self.assertEqual(run(tmp, "run-state", "init", "TST-003").returncode, 1)
     def test_check_rejects_bad_status_missing_commit_and_bad_ledger_line(self):
@@ -383,6 +384,17 @@ class CodeCheckout(unittest.TestCase):
             self.assertIn("--out must", task_brief.out_refusal(tmp / "docs/_plans/_runs/guard/sess", tmp))
         finally:
             del os.environ["AGENTS_RUN_GUARD_DIR"]
+
+    def test_run_state_init_records_a_branch_it_can_call_the_runs_own_and_no_other(self):
+        tmp = fresh(git=True); git = lambda *a: subprocess.run(["git", "-C", str(tmp), *a], check=True)
+        git("update-ref", "refs/remotes/origin/shared", "HEAD")
+        def made(branch):
+            p = run(tmp, "run-state", "init", "TST-003", "--branch", branch, "--force"); self.assertEqual(p.returncode, 0, p.stderr)
+            return [ln for ln in (tmp / STATE).read_text().splitlines() if ln.startswith("Created:")]
+        self.assertEqual(made("feat/own"), [f"Created: feat/own {os.path.realpath(tmp / '.git')}"])
+        self.assertEqual(run(tmp, "run-state", "check", "TST-003").returncode, 0)
+        self.assertEqual(run(tmp, "run-state", "set", "TST-003", "--line", "Created: x /y").returncode, 2)
+        self.assertEqual([made(b) for b in ("shared", "main")], [[], []])
 
     def test_run_state_init_refuses_an_option_like_base_and_tree_patch_cannot_write(self):
         tmp = fresh(git=True); victim = tmp / "victim"; victim.write_text("keep\n")

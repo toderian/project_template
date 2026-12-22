@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for plugins/agents-core/lib/sup_ask.py: ask, need, answer, grant, queue, inbox and the chat-only guard."""
-import contextlib, io, json, os, sys, tempfile, time, unittest
+import contextlib, io, json, os, signal, sys, tempfile, time, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
@@ -438,11 +438,30 @@ class GrantLevels(unittest.TestCase):
         self.assertIsNone(sup_ask.escalation_refused(P, "TASK-1", "data-loss: rm -rf data/"))
         self.assertIn("decide it yourself", sup_ask.escalation_refused(P, "TASK-1", "extend the review rounds?"))
         # an act the tools refuse to every agent reaches the owner at any level, though no Owner only line names it
-        for act in ("review cap: gate 5 spent at b2cc8819", "new gate: owner reason needed", "provider login: codex",
-                    "peer disable: edge push", "token budget: 1.6M of 1.5M"):
+        for act in ("provider login: codex", "peer disable: edge push", "token budget: 1.6M of 1.5M"):
             self.assertIsNone(sup_ask.escalation_refused(P, "TASK-1", act), act)
             self.assertTrue(grants.owner_only_match(act, sup_ask.DATA_LOSS_ONLY), act)
         self.assertFalse(grants.owner_only_match("review caps are too low", sup_ask.DATA_LOSS_ONLY))
+
+    def test_a_new_gate_is_the_agents_and_a_review_cap_needs_the_note_at_decide_and_full(self):
+        st.write_json(st.root() / P / "packs/pk.json", {"name": "pk", "tasks": ["TASK-1"], "state": "running"})
+        cap, gate = "review cap: gate 5 spent at b2cc8819", "new gate: owner reason needed"
+        run = self.hub / "docs/tasks_manager/_runs/TASK-1"; run.mkdir(parents=True)
+        for level in ("decide", "full"):
+            grants.record(self.hub, [("task", "TASK-1", None, level)], "command", "test")
+            (run / "state.md").write_text("| 1 | pending |\n")
+            for act in (cap, gate):
+                self.assertIn("decide it yourself", sup_ask.escalation_refused(P, "TASK-1", act), (level, act))
+            (run / "state.md").write_text("| 1 | pending |\nNote: review cap reached: push (auto gate used)\n")
+            self.assertIsNone(sup_ask.escalation_refused(P, "TASK-1", cap), level)
+            self.assertIn("decide it yourself", sup_ask.escalation_refused(P, "TASK-1", gate), level)
+
+    def test_a_fifo_run_state_is_not_read(self):
+        run = self.hub / "docs/tasks_manager/_runs/TASK-1"; run.mkdir(parents=True)
+        os.mkfifo(run / "state.md")
+        signal.signal(signal.SIGALRM, lambda *_: self.fail("cap_reached blocked on a FIFO"))
+        signal.alarm(10); self.addCleanup(signal.alarm, 0)
+        self.assertFalse(sup_ask.cap_reached(P, self.hub, "TASK-1"))
 
     def test_decide_for_phrase(self):
         self.assertEqual(grants.from_prompt("Decide for TASK-1", self.hub), ["Recorded for TASK-1: level decide"])

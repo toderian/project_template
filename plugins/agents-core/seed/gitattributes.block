@@ -12,3 +12,6 @@
 *.zip binary
 *.gz binary
 *.tar binary
+
+# Owner rulings are append-only; concurrent appends merge by union.
+.agents/rulings.md merge=union

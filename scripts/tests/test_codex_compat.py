@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD_PATH = ROOT / "scripts" / "build.py"
@@ -17,6 +21,8 @@ spec = importlib.util.spec_from_file_location("agents_template_build", BUILD_PAT
 assert spec and spec.loader
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
+sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
+import task_run  # noqa: E402
 
 
 class SkillContractTests(unittest.TestCase):
@@ -150,6 +156,57 @@ class SkillContractTests(unittest.TestCase):
             self.assertIn("$agents-core:tdd", text)
         self.assertIn("$agents-tasks:add-task", mechanics)
         self.assertNotIn("$add-task", mechanics)
+
+    def test_codex_hooks_carry_the_question_gate_without_the_actor_checks(self) -> None:
+        generated = json.loads((ROOT / "plugins/agents-core/hooks/hooks.codex.json").read_text())["hooks"]
+        commands = [(group.get("matcher"), hook["command"]) for group in generated["PreToolUse"] for hook in group["hooks"]]
+        self.assertIn(("*", '"${PLUGIN_ROOT}"/hooks/coordinator-tools.sh question'), commands)
+        self.assertNotIn("dispatch-mode.sh", " ".join(command for _, command in commands))
+
+    def test_codex_read_only_reviewer_gets_scratch_and_no_writable_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp).resolve()
+            harness = task_run.Harness("codex", repo, ROOT / "plugins/agents-core", None, None, None,
+                                       repo / "driver.log", 30, None)
+            seen = {}
+
+            def fake(role, cmd, *, env, **_):
+                scratch = Path(env.get("TMPDIR", repo))
+                seen[role] = (cmd, env, scratch.is_dir())
+                return subprocess.CompletedProcess(cmd, 0, "ok", "")
+
+            with patch.object(harness, "_sh", side_effect=fake), patch.object(harness, "_codex_tools", return_value=[]), \
+                    patch("task_blind._probe", return_value=None), patch.dict(os.environ, {"PYTEST_ADDOPTS": "-q"}):
+                harness.run("reviewer", "review", writable=False)
+                harness.run("implementer", "build", writable=True)
+        cmd, env, existed = seen["reviewer"]
+        scratch = Path(env["TMPDIR"])
+        self.assertTrue(existed)
+        self.assertFalse(scratch.exists(), "the scratch directory goes with the run")
+        self.assertNotIn(repo, [scratch, *scratch.parents])
+        self.assertNotIn("--sandbox", cmd)  # the flag would override the permission profile
+        name = next(a for a in cmd if a.startswith("default_permissions=")).split('"')[1]
+        self.assertRegex(name, r"^at-review-[0-9a-f]{8,}$")
+        self.assertIn(f'permissions.{name}.filesystem={{":root"="read",{json.dumps(str(scratch))}="write"}}', cmd)
+        self.assertIn(f"permissions.{name}.network.enabled=false", cmd)
+        self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertEqual(env["PYTEST_ADDOPTS"], "-q -p no:cacheprovider")
+        cmd, env, _ = seen["implementer"]
+        self.assertEqual(cmd[cmd.index("--sandbox") + 1], "workspace-write")
+        self.assertNotIn("default_permissions", " ".join(cmd))
+
+    def test_codex_reviewer_stays_read_only_when_the_cli_has_no_permission_profiles(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp).resolve()
+            harness = task_run.Harness("codex", repo, ROOT / "plugins/agents-core", None, None, None,
+                                       repo / "driver.log", 30, None)
+            done = subprocess.CompletedProcess([], 0, "ok", "")
+            with patch.object(harness, "_sh", return_value=done) as sh, patch.object(harness, "_codex_tools", return_value=[]), \
+                    patch("task_blind._probe", return_value="unsupported"):
+                harness.run("reviewer", "review", writable=False)
+        cmd = sh.call_args.args[1]
+        self.assertEqual(cmd[cmd.index("--sandbox") + 1], "read-only")
+        self.assertNotIn("permissions.", " ".join(cmd).replace("default_permissions", "permissions."))
 
     def test_codex_hooks_keep_user_prompt_submit_and_drop_notification(self) -> None:
         generated = json.loads((ROOT / "plugins/agents-core/hooks/hooks.codex.json").read_text())["hooks"]

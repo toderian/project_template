@@ -712,6 +712,20 @@ class Workers(unittest.TestCase):
         self.assertEqual(sw.pending_merges("p", "TASK-1"), [(url, "feat/x")])
         self.assertIn(f"at pr stack {url} --branch <next> --task TASK-2", sw.worker_prompt("p", "TASK-2"))
 
+    def test_an_awaiting_merge_line_of_a_recorded_pr_gives_the_stack_hint(self):
+        self.running_pack(("TASK-1", "TASK-2"), parallel=True)
+        self.blocked("TASK-2", "TASK-1")
+        run = self.hub / "docs/tasks_manager/_runs/TASK-1"; run.mkdir(parents=True)
+        url = "https://github.com/acme/code/pull/7"
+        (run / "state.md").write_text(f"PR: {url}\n")
+        todo = self.hub / "docs/tasks_manager/_todos"; todo.mkdir(parents=True, exist_ok=True)
+        (todo / "TASK-1-F_x.md").write_text(f"- Awaiting merge: {url}\n- Awaiting merge: {url}9\n")
+        st.set_worker("p", SID % 1, task="TASK-1", state="done", cwd=str(self.t / "gone"))
+        self.assertEqual(sw.pending_merges("p", "TASK-1"), [(url, "-")])
+        prompt = sw.worker_prompt("p", "TASK-2")
+        self.assertIn(f"at pr stack {url} --branch <next> --task TASK-2", prompt)
+        self.assertNotIn("branch -", prompt)
+
     def test_an_archived_blocker_outside_the_pack_does_not_block_and_dash_or_none_names_no_blocker(self):
         arch = self.hub / "docs/tasks_manager/_todos_archived"; arch.mkdir(parents=True); (arch / "TASK-9-x.md").write_text("# x\n")
         self.running_pack(parallel=True)

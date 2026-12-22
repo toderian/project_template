@@ -311,6 +311,7 @@ class Harness:
         self.cost_usd = 0.0
         self._usage_lock = threading.Lock()
         self._last = threading.local()
+        self._profiles: bool | None = None
 
     def _claude_writer_tools(self, env):
         # Restricted file tools enforce checkout boundaries. Add a shell only on a host where
@@ -347,6 +348,19 @@ class Harness:
             return flags
         except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
             raise DispatchError("Codex cannot verify the role’s tool capabilities; check codex mcp list --json") from exc
+
+    def _codex_profiles(self) -> bool:
+        """Whether this Codex CLI enforces permission profiles: the blind validator's sandbox probe, once per run."""
+        if self._profiles is None:
+            from run_watch import SESSION_ENV
+            from task_blind import _probe
+            env = {k: v for k, v in os.environ.items() if k not in SESSION_ENV}  # as for the Codex role itself
+            try:
+                with tempfile.TemporaryDirectory() as directory:
+                    self._profiles = _probe(self, Path(directory), env) is None
+            except OSError:
+                self._profiles = False
+        return self._profiles
 
     def dispatch_metadata(self) -> dict:
         return getattr(self._last, "usage", {}).copy()
@@ -484,16 +498,40 @@ class Harness:
         out_file = self.log.parent / f"last-message-{role}-{uuid.uuid4().hex[:8]}.txt"  # parallel reviewers share a role
         # Retain the owner's persisted hook trust. The filesystem sandbox and denied escalation
         # apply independently of hook availability. Workers have no reason to launch other agents.
+        scratch = None
+        if writable:
+            sandbox = ["--sandbox", "workspace-write"]
+        elif not self._codex_profiles():
+            sandbox = ["--sandbox", "read-only"]  # a CLI without profiles could ignore them and run unsandboxed
+        else:
+            # A read-only role still runs tests: a permission profile with everything readable and only this per-run
+            # directory writable. No --sandbox flag: it would override the profile. The random name keeps an owner's
+            # own [permissions.*] table from merging into it.
+            scratch = os.path.realpath(tempfile.mkdtemp(prefix="at-scratch-"))
+            profile = f"at-review-{uuid.uuid4().hex[:12]}"
+            sandbox = ["-c", f'default_permissions="{profile}"',
+                       "-c", f'permissions.{profile}.filesystem={{":root"="read",{json.dumps(scratch)}="write"}}',
+                       "-c", f"permissions.{profile}.network.enabled=false"]
+            run_env.update(TMPDIR=scratch, PYTHONDONTWRITEBYTECODE="1",
+                           PYTEST_ADDOPTS=f'{run_env.get("PYTEST_ADDOPTS", "")} -p no:cacheprovider'.strip())
+        try:
+            return self._run_codex(role, system + "\n\n---\n\n" + prompt, sandbox, model, effort, out_file, run_env)
+        finally:
+            if scratch:
+                shutil.rmtree(scratch, ignore_errors=True)
+
+    def _run_codex(self, role: str, prompt: str, sandbox: list[str], model: str | None, effort: str | None,
+                   out_file: Path, run_env: dict[str, str]) -> tuple[str, None]:
         dispatch_cwd = str(self.repo.resolve())
         cmd = [self.driver_cmd or "codex", "exec", "-C", dispatch_cwd,
-               "--sandbox", "workspace-write" if writable else "read-only", "-c", 'approval_policy="never"',
+               *sandbox, "-c", 'approval_policy="never"',
                "--ignore-rules", "--disable", "apps", "--disable", "multi_agent", "--disable", "multi_agent_v2",
                "-c", "sandbox_workspace_write.writable_roots=[]", *self._codex_tools(run_env), "-o", str(out_file)]
         cmd += ["-m", model] if model else []
         if effort:
             cmd += ["-c", f'model_reasoning_effort="{effort}"']
         cmd += ["--cyber-access-program", self.cyber, "-"] if self.cyber else ["-"]
-        proc = self._sh(role, cmd, input=system + "\n\n---\n\n" + prompt, env=run_env)
+        proc = self._sh(role, cmd, input=prompt, env=run_env)
         self._log(role, cmd, proc)
         # Only the delimited startup banner identifies the provider thread. A response
         # can repeat the same labels in its text. Preserve the link even on a failed exit.
@@ -1116,6 +1154,24 @@ class Runner:
     def objective_paths(self):
         return objective_files(self.repo, self.objective_repo, self.task.taskid)
 
+    def autonomy(self) -> str:
+        """L3, lowered by the task's `Autonomy` row and by the `Autonomy max` of its repos in the registry (no `Repos`
+        row: of the only repo)."""
+        # simplicity: repeats task_repo_autonomy_max, which sits inside check_repos_config.sh; share it when that moves
+        import mdtables
+        import sup_workers
+        header, registry = None, {}
+        path = self.repo / ".config/repos.project.md"
+        for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+            cells = mdtables.split_table_row(line) if line.lstrip().startswith("|") else []
+            if cells[:1] == ["Repo"]:
+                header = cells
+            elif header and len(cells) == len(header) and not mdtables.is_separator(cells):
+                registry[cells[0]] = dict(zip(header, cells)).get("Autonomy max", "L3")
+        named = sup_workers._task_repos(self.repo, self.task.taskid, self.task.meta) & set(registry)
+        levels = [registry[slug] for slug in named or (registry if len(registry) == 1 else ())]
+        return min([x for x in (*levels, self.task.meta.get("Autonomy")) if x in ("L0", "L1", "L2", "L3")] or ["L3"])
+
     # -- state
     def open_state(self) -> State:
         path = self.runs / "state.md"
@@ -1132,7 +1188,7 @@ class Runner:
         if not existing:
             ns = argparse.Namespace(runtime=self.harness.name, base=self.head(),
                                     branch=self.git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip(),
-                                    work_mode="same-branch", autonomy="L1")
+                                    work_mode="same-branch", autonomy=self.autonomy())
             text = self.tb.render_state(self.task, self.repo, ns)
             if self.provider_profile:
                 state = State(path, text=text, write=self.write_output)
@@ -1392,6 +1448,7 @@ class Runner:
         round_no = c.gate["wave"]
         grew: list[set[str]] = []  # code files each fix round grew, in round order
         structural = None
+        c.cap, _ = task_objective.allowance(self.objective_repo, self.task.taskid, c.gate_name, c.limit)
         while not verdicts_pass(c.verdicts) and (c.gate.get("pending_wave") or round_no < c.cap):
             if any(v.get("operational") for v in c.verdicts.values()):
                 state.set(n, status="blocked")
@@ -1440,6 +1497,7 @@ class Runner:
             c.gate.update(verdicts=c.verdicts, reviewed_tree=self.reviewed_tree, wave=round_no, session=c.session)
             c.gate.pop("pending_wave")
             self.note_review(c.gate_name, c.gate, c.verdicts, c.limit, c.initial_policy)
+            c.cap, _ = task_objective.allowance(self.objective_repo, self.task.taskid, c.gate_name, c.limit)
             self.write_record(c.checkpoint_path, c.gate)
             if self.reviewed_tree == previous_tree and not verdicts_pass(c.verdicts):
                 c.gate.update(exhausted=True, stopped_at_cap=c.cap, blocker="repair left reviewed contents and failing criteria unchanged")
@@ -1597,7 +1655,7 @@ class Runner:
         """Record this round's blocking count (the convergence a supervisor extension needs) and keep its
         non-blocking findings as follow-ups; the caller writes gate.json."""
         task_objective.note_blocking(self.objective_repo, self.task.taskid, gate_name, limit, gate["wave"],
-                                     len(blocking_findings(verdicts)), policy["repair_ceiling"])
+                                     len(blocking_findings(verdicts)), policy["repair_ceiling"], policy["fix_cap"])
         kept = gate.setdefault("followups", {})
         for sev, text, stage in followup_findings(verdicts):
             kept.setdefault(finding_id(text), f"[{sev}] {text}  (from {stage})")

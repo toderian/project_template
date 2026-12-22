@@ -758,7 +758,7 @@ rm -rf "$ST_GUARD"
 # at notify: title is $1, stdin is the body, the command comes from AGENTS_NOTIFY_CMD or `git config` in the cwd
 NT="$(mktemp -d)"; NLOG="$NT/log"; NAT="$REPO/plugins/agents-core/bin/at"
 printf '#!/bin/sh\n{ echo "$1"; cat; } >> "%s"\n' "$NLOG" > "$NT/send.sh"; chmod +x "$NT/send.sh"
-printf 'body line\n' | env -u AGENTS_NOTIFY_CMD at notify "no command" >/dev/null 2>&1
+printf 'body line\n' | env -u AGENTS_NOTIFY_CMD GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null at notify "no command" >/dev/null 2>&1
 assert_eq "$?" "0" "at notify with nothing configured exits 0"
 assert_missing "$NLOG" "at notify with nothing configured sends nothing"
 printf 'body $(touch %s/pwn)\n' "$NT" | AGENTS_NOTIFY_CMD="$NT/send.sh" at notify 'the title; touch '"$NT"'/pwn2' >/dev/null 2>&1
@@ -1348,7 +1348,8 @@ assert_stdout_contains "$PEER_OUT" "peer codex (reviewer): FAIL, 2 finding(s), 1
   "the summary line counts each finding once"
 assert_contains "$PEER_REPO/docs/tasks_manager/_runs/peer-out/r.md" "Peer: codex (model gpt-test, effort medium), role reviewer" "the saved reply names the peer and model"
 assert_contains "$PEER_REPO/docs/tasks_manager/_runs/peer-out/r.md" "## Verdict: FAIL" "the saved reply holds the peer's text"
-assert_contains "$PEER_CALLS" "codex|depth=1|exec -C $PEER_REPO --sandbox read-only" "codex runs read-only, marked as a peer"
+# read-only: everything readable and one scratch directory writable, so the checkout is not
+assert_eq "$(grep -cE "^codex\|depth=1\|exec -C $PEER_REPO -c default_permissions=\"(at-review-[0-9a-f]+)\" -c permissions\.\1\.filesystem=\{\":root\"=\"read\",\"[^\"]*/at-scratch-[^\"/]*\"=\"write\"\} -c permissions\.\1\.network\.enabled=false " "$PEER_CALLS")" "1" "codex runs read-only, marked as a peer"
 assert_stdout_lacks "$(cat "$PEER_CALLS")" "--dangerously-bypass-hook-trust" "codex respects persisted hook trust"
 assert_contains "$PEER_CALLS" "-m gpt-test" "the model from agents.peers is passed on"
 assert_stdout_lacks "$(cat "$PEER_CALLS")" "--cyber-access-program" "codex runs under no cyber program unless the model policy sets codex_cyber"
@@ -2775,7 +2776,7 @@ case "$1 $2" in
     if [ -f "$GH_DIR/pr-$n.next" ]; then c=$(( $(cat "$GH_DIR/count-$n" 2>/dev/null || echo 0) + 1 )); echo "$c" > "$GH_DIR/count-$n"
       [ "$c" -ge 2 ] && mv "$GH_DIR/pr-$n.next" "$GH_DIR/pr-$n.json"; fi
     if [ -f "$GH_DIR/merged-$n" ]; then [ -f "$GH_DIR/fail-after" ] && { echo "HTTP 502" >&2; exit 1; }
-      echo '{"state":"MERGED","mergeCommit":{"oid":"m3rg3d"}}'; else cat "$GH_DIR/pr-$n.json"; fi ;;
+      echo '{"state":"MERGED","mergeCommit":{"oid":"3e59ed0"}}'; else cat "$GH_DIR/pr-$n.json"; fi ;;
   "pr merge") touch "$GH_DIR/merged-${3##*/}" ;;
   "api -X") ;;
   *) exit 1 ;;
@@ -2814,7 +2815,7 @@ assert_stdout_contains "$PR_OUT" "rc=0" "pr merge: a hub merge exits 0"
 assert_contains "$PR_GH/calls.log" "GH_HOST=github.com pr merge $HUB/1 --squash --match-head-commit $FEAT_SHA" \
   "pr merge: the repo's default method (squash, with merge commits also allowed), on the url's host, pinned to the head"
 assert_contains "$PR_GH/calls.log" "api -X DELETE repos/acme/hub/git/refs/heads/docs-x" "pr merge: the remote branch is deleted"
-assert_contains "$PR_STATE" "Merged: $HUB/1 m3rg3d " "pr merge: Merged: is written to state.md"
+assert_contains "$PR_STATE" "Merged: $HUB/1 3e59ed0 " "pr merge: Merged: is written to state.md"
 : > "$PR_LOG"
 prj 2 url="\"$HUB/2\"" mergeable='"CONFLICTING"'
 PR_OUT="$(pr_at merge "$HUB/2" --task PRT-001)"
@@ -2881,7 +2882,7 @@ git -C "$PRC" remote remove upstream
 # the owner squash-merges the base: --rebase moves next onto the default branch in a temporary worktree
 prg switch -q next; echo c > "$PRC/c.txt"; prg add c.txt; prg commit -qm next; prg push -q origin next; prg switch -q main
 prg merge -q --squash feat >/dev/null; prg commit -qm "feat (squash)"; prg push -q origin main
-prj 7 state='"MERGED"' mergeCommit='{"oid":"5qu45h"}' mergedAt='"2026-12-01T12:00:00Z"'
+prj 7 state='"MERGED"' mergeCommit='{"oid":"5c0a54ed"}' mergedAt='"2026-12-01T12:00:00Z"'
 PR_HEAD_BEFORE="$(git -C "$PRC" rev-parse HEAD) $(git -C "$PRC" symbolic-ref HEAD)"
 PR_OUT="$(pr_at stack --rebase next --task PRT-001)"
 assert_stdout_contains "$PR_OUT" "rebased next onto origin/main" "pr stack --rebase: rebases after a squash merge of the base"
@@ -2900,7 +2901,7 @@ assert_stdout_contains "$(pr_at stack --rebase main --task PRT-001)" "main is no
   "pr stack --rebase: a branch with no Stack: line is refused"
 # the owner merged the pending PR: at pr status writes Merged:
 PR_OUT="$(pr_at status --task PRT-001)"
-assert_contains "$PR_STATE" "Merged: $CODE/7 5qu45h 2026-12-01T12:00:00Z" "pr status: an owner merge writes Merged:"
+assert_contains "$PR_STATE" "Merged: $CODE/7 5c0a54ed 2026-12-01T12:00:00Z" "pr status: an owner merge writes Merged:"
 assert_stdout_lacks "$PR_OUT" "pending $CODE/7" "pr status: the merged PR no longer counts as pending"
 assert_stdout_contains "$PR_OUT" "pending $CODE/6" "pr status: a PR still open is listed"
 assert_stdout_contains "$PR_OUT" "rc=3" "pr status: exit 3 while a merge waits"
@@ -2911,7 +2912,7 @@ mkdir -p "$PRC/.git/agents/peer-reviewed"; touch "$PRC/.git/agents/peer-reviewed
 : > "$PR_LOG"; prj 8
 PR_OUT="$(pr_at merge "$CODE/8" --task PRT-001)"
 assert_stdout_contains "$PR_OUT" "merged $CODE/8 (code, under grant PRT-001)" "pr merge: a code PR with every gate merges under the grant"
-assert_contains "$PR_STATE" "Merged: $CODE/8 m3rg3d " "pr merge: the code merge writes Merged:"
+assert_contains "$PR_STATE" "Merged: $CODE/8 3e59ed0 " "pr merge: the code merge writes Merged:"
 assert_contains "$PR_STATE" " grant=PRT-001" "pr merge: Merged: names the grant"
 assert_contains "$PR_LOG" "merged $CODE/8 under grant PRT-001" "pr merge: a granted code merge notifies the owner"
 # after the merge call returned 0, a failing follow-up still records the merge and notifies
@@ -3039,7 +3040,7 @@ pr_owner rule unset github.com/acme/code merge main >/dev/null
 # the seed allows the gated commands and keeps asking for a raw gh pr merge
 assert_eq "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["permissions"]; print(d["allow"], "Bash(gh pr merge*)" in d["ask"])' \
   "$REPO/plugins/agents-core/seed/settings.json")" "['Bash(at pr merge:*)', 'Bash(at pr stack:*)', 'Bash(at pr status:*)'] True" \
-  "seed settings allow at pr merge|stack|status and keep the gh pr merge ask rule"
+  "seed settings allow at pr merge|stack|status, not ready (it runs checks.json commands), and keep the gh pr merge ask rule"
 
 # --- supervisor autonomy levels: the tick prompt, the escalation filter, the tick table, ready --pack ------
 # Hub .../lv-hub, profile lp, pack lpk (LVT-001 with its own `Owner only:` line, LVT-002 without). Levels are written
@@ -3115,10 +3116,12 @@ assert_stdout_contains "$(lv_esc LVT-001 'release: tag v3 now')" "refused: at le
 assert_stdout_contains "$(lv_esc LVT-001 'data-loss: rm -rf data/: drop the old runs')" "rc=0" "levels: at full a data-loss item is escalated"
 assert_stdout_contains "$(lv_esc LVT-001 'code-repo merge (unless granted): PR 7')" "a merge is never escalated" \
   "levels: at full a merge is refused"
-# the default Owner only: line is copied in run-guard.sh and sup_ask.py: both copies stay equal
-assert_eq "$(sed -nE 's/^DEFAULT_OWNER_ONLY="(.*)"$/\1/p' "$REPO/plugins/agents-core/hooks/run-guard.sh")" \
-  "$(sed -nE 's/^DEFAULT_OWNER_ONLY = "(.*)"$/\1/p' "$REPO/plugins/agents-core/lib/sup_ask.py")" \
-  "DEFAULT_OWNER_ONLY is the same in run-guard.sh and sup_ask.py"
+# the default Owner only: line lives in grants.py only; the supervisor reads it and holds every default class
+assert_eq "$(lv_py 'import sup_ask as s
+line = s.owner_only_line(None, None)
+print(line == grants.DEFAULT_OWNER_ONLY, [c for c in grants.OWNER_CLASSES if not grants.owner_only_match(c + ": x", line)],
+      grants.owner_only_match("review cap: gate 5", line))')" "True [] True" \
+  "levels: the supervisor's default line accepts every owner class, and review cap"
 # the lookup fails to strict
 assert_eq "$(lv_py 'grants.effective = lambda *a, **k: 1 / 0
 print(grants.level(sys.argv[2], "LVT-001", profile="lp"))')" "strict" "levels: a failing grant lookup reads strict"
@@ -3135,6 +3138,231 @@ LV_OUT="$(cd "$LV" && env -u AGENTS_SUPERVISOR XDG_STATE_HOME="$LV_STATE" AGENTS
   "$REPO/plugins/agents-core/bin/at" sup ready --pack lpk --profile lp 2>&1 >/dev/null)"
 assert_stdout_contains "$LV_OUT" "grants: pack lpk: level decide, merge not granted (level: pack lpk)" "ready --pack: prints the pack's level and merge grant"
 assert_stdout_contains "$LV_OUT" "grants: LVT-001: level full, merge not granted (level: LVT-001)" "ready --pack: ... and a task whose own grant differs"
+
+# --- landing beside another session's files ----------------------------------
+LAND="$WORKDIR/land"; mkdir -p "$LAND/hub"
+land_at() { (cd "$LAND/hub" && AGENTS_SUP_DIR="$LAND/sup" AGENTS_LEASE_DIR="$LAND/leases" at "$@" 2>&1); }
+land_git() { git -C "$LAND/hub" "$@"; }
+land_git init -q -b main; land_git config user.name t; land_git config user.email t@t; land_git config core.hooksPath .git/hooks
+echo base > "$LAND/hub/README.md"; land_git add -A; land_git commit -q -m base
+LAND_WT="$(land_at sup worktree TST-001 | tail -1)"
+mkdir -p "$LAND_WT/docs/tasks_manager/_todos_archived" "$LAND_WT/src"
+printf '## Add thing\n' > "$LAND_WT/docs/tasks_manager/_todos_archived/TST-001-F_x.md"; echo new > "$LAND_WT/src/new.txt"
+git -C "$LAND_WT" add -A; git -C "$LAND_WT" commit -q -m work
+echo half > "$LAND_WT/half.txt"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "land keeps the strict rule for the worker checkout: an untracked file refuses"
+assert_stdout_contains "$LAND_OUT" "task worktree" "land names the worker checkout"
+rm "$LAND_WT/half.txt"
+mkdir -p "$LAND/hub/notes"; echo theirs > "$LAND/hub/notes/other.txt"
+echo staged > "$LAND/hub/staged.txt"; land_git add staged.txt
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "land refuses a staged file"
+assert_stdout_contains "$LAND_OUT" "uncommitted changes" "land names the staged refusal"
+land_git rm -q -f staged.txt
+echo edited >> "$LAND/hub/README.md"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "land refuses a modified tracked file"
+assert_stdout_contains "$LAND_OUT" "README.md" "land names the modified file"
+land_git checkout -q -- README.md
+mkdir -p "$LAND/hub/src"; echo mine > "$LAND/hub/src/new.txt"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "land refuses an untracked file the merge would overwrite"
+assert_stdout_contains "$LAND_OUT" "src/new.txt" "land names the overlapping file"
+assert_eq "$(cat "$LAND/hub/src/new.txt")" "mine" "the overlapping untracked file is untouched"
+rm -rf "$LAND/hub/src"
+printf '#!/bin/sh\necho clobbered > notes/other.txt\nexit 1\n' > "$LAND/hub/.git/hooks/pre-commit"; chmod +x "$LAND/hub/.git/hooks/pre-commit"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "a landing whose commit fails refuses: $LAND_OUT"
+assert_eq "$(cat "$LAND/hub/notes/other.txt")" "clobbered" "a failed landing never writes an untracked file back over a newer edit"
+assert_stdout_contains "$LAND_OUT" "changed during the landing, left as they are: notes/other.txt" "a failed landing reports what changed"
+echo theirs > "$LAND/hub/notes/other.txt"
+assert_missing "$LAND/hub/src/new.txt" "a failed landing removes what the merge added"
+assert_eq "$(land_git status --porcelain --untracked-files=all)" "?? notes/other.txt" "a failed landing leaves only the other session's file"
+printf '#!/bin/sh\necho late > "%s/late.txt"\n' "$LAND_WT" > "$LAND/hub/.git/hooks/pre-commit"
+mkdir -p "$LAND/hub/docs/areas"; echo page > "$LAND/hub/docs/areas/theirs.md"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "a worker checkout that turns dirty during the landing is not removed: $LAND_OUT"
+assert_stdout_contains "$LAND_OUT" "left alone in $LAND/hub: " "land lists what it left alone"
+assert_stdout_contains "$LAND_OUT" "notes/other.txt" "the left-alone line names the file"
+assert_eq "$(cat "$LAND_WT/late.txt")" "late" "the dirty worker checkout survives cleanup untouched"
+assert_eq "$(land_git ls-files docs/areas)" "" "an existing untracked ledger page stays outside the landing commit"
+assert_eq "$(cat "$LAND/hub/docs/areas/theirs.md")" "page" "the untracked ledger page is untouched"
+rm "$LAND/hub/.git/hooks/pre-commit" "$LAND_WT/late.txt"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "0" "land succeeds beside an unrelated untracked file: $LAND_OUT"
+assert_eq "$(cat "$LAND/hub/notes/other.txt")" "theirs" "an unrelated untracked file survives the landing"
+assert_eq "$(land_git ls-files notes)" "" "the landing commit does not take the other session's file"
+
+# --- at task status --all ----------------------------------------------------
+ALL="$WORKDIR/all"; mkdir -p "$ALL/guard" "$ALL/leases" "$ALL/jobs" "$ALL/repo/docs/tasks_manager/_runs/AAA-001" "$ALL/other"
+git init -q "$ALL/repo"
+all_status() { (cd "$ALL/other" && AGENTS_RUN_GUARD_DIR="$ALL/guard" AGENTS_LEASE_DIR="$ALL/leases" AGENTS_JOB_DIR="$ALL/jobs" at task status --all 2>&1); }
+assert_eq "$(all_status)" "no armed run on this machine" "status --all with nothing armed is one line"
+printf -- '---\nrun: AAA-001\n---\n| Phase | Status | Attempt | Spec | Quality | Security | Open | Commit |\n|---|---|---|---|---|---|---|---|\n| 1 | committed | 1 | | | | 0 | abc |\n| 2 | parked | 1 | | | | 0 | |\n\nNote: parked phase 2: which region?\n' \
+  > "$ALL/repo/docs/tasks_manager/_runs/AAA-001/state.md"
+printf 'task\t%s\tAAA-001\n' "$ALL/repo" > "$ALL/guard/sess-one-1234"
+printf 'task\t%s\tBBB-001\n' "$ALL/repo" > "$ALL/guard/sess-done"; printf 'kind=DONE\n' > "$ALL/guard/sess-done.status"
+mkdir -p "$ALL/jobs/checks"
+sleep 30 & ALL_PID=$!
+printf '{"name": "checks", "pid": %s, "repo": "%s"}' "$ALL_PID" "$ALL/repo" > "$ALL/jobs/checks/meta.json"
+printf '{"pid": 0, "start": %s, "ttl": 60, "service": true, "session": "sess-one-1234", "task": "AAA-001"}' "$(date +%s)" > "$ALL/leases/preview.json"
+ALL_OUT="$(all_status)"
+kill "$ALL_PID"; wait "$ALL_PID" 2>/dev/null
+assert_eq "$ALL_OUT" "session sess-one · AAA-001 phase 2 parked (1/2) · job checks · Needs you: which region? · holds preview (AAA-001)" \
+  "status --all: one line per armed run of any repo, with job, question and leases; a DONE run is left out"
+sed -i 's/| 2 | parked |/| 2 | implementing |/' "$ALL/repo/docs/tasks_manager/_runs/AAA-001/state.md"
+assert_stdout_lacks "$(all_status)" "Needs you" "a park note with no parked row is answered"
+
+# --- at peer: a failed run is classed so a caller can act on it
+PEER_REPO="$WORKDIR/peer-class-repo"; mkdir -p "$PEER_REPO"
+git -C "$PEER_REPO" init -q .
+git -C "$PEER_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+cp "$REPO/scripts/tests/fixtures/fake-peer.py" "$PEER_BIN/codex"; chmod +x "$PEER_BIN/codex"  # removed by earlier cases
+PEER_OUT="$(peer 1 ok enable codex)"; assert_eq "$?" "0" "enable for the failure class: $PEER_OUT"
+PEER_OUT="$(peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/class.md")"
+assert_stdout_contains "$PEER_OUT" "peer: failure class: login" "a login failure is classed from the CLI's stderr: $PEER_OUT"
+
+# --- settings adoption, contract drift, statusline -------------------------------------------------
+AD="$WORKDIR/adopt"; AD_HOME="$WORKDIR/adopt-home"
+mkdir -p "$AD" "$AD_HOME/bin" "$AD_HOME/.claude/plugins/cache/agents-template/agents-core/0.0.1"
+# the harness stub: the inventory query fails (so the cache is read), every other command succeeds
+printf '#!/bin/sh\ncase "$*" in *list*) exit 1;; esac\nexit 0\n' > "$AD_HOME/bin/claude"; chmod +x "$AD_HOME/bin/claude"
+cd "$AD" || exit 1
+git init -q .
+ad_update() { HOME="$AD_HOME" PATH="$AD_HOME/bin:$PATH" AGENTS_NOTIFY_CMD=true at update --claude "$@" 2>&1; }
+ad_rules() { python3 -c 'import json,sys;print("\n".join(json.load(open(".claude/settings.json"))["permissions"].get(sys.argv[1],[])))' "$1"; }
+at init >/dev/null 2>&1
+AD_SEED="$REPO/plugins/agents-core/seed"
+AD_FRESH="$(at doctor 2>&1)"
+assert_stdout_lacks "$AD_FRESH" "contradicts the seed" "contract drift: the seed contract contradicts nothing"
+assert_stdout_lacks "$AD_FRESH" "seed bullet" "contract drift: a fresh seed misses no bullet"
+assert_stdout_lacks "$(ad_rules deny)" 'Bash(git push --force*)' "seed: no deny that also matches --force-with-lease"
+for rule in 'Bash(git push --force)' 'Bash(git push --force *)' 'Bash(git push * --force)' 'Bash(git push * --force *)' \
+            'Bash(git push * -f)' 'Bash(git push * -f *)'; do
+  assert_stdout_contains "$(ad_rules deny)" "$rule" "seed: denies $rule"
+done
+ad_stale() {
+  python3 - <<'PY'
+import json, pathlib
+p = pathlib.Path(".claude/settings.json")
+p.write_text(json.dumps({"model": "opus", "permissions": {
+    "allow": ["Bash(at pr merge:*)", "Bash(at pr ready:*)"],
+    "ask": ["Bash(at pr merge:*)", "Bash(at pr stack:*)", "Bash(git *agents.allowProtectedPush*)", "Bash(mine *)"],
+    "deny": ["Bash(git push --force*)", "Bash(mine-deny *)"]}}))
+PY
+}
+ad_stale
+assert_stdout_contains "$(at doctor 2>&1)" "ask: Bash(git *agents.allowProtectedPush*)" "at doctor names a retired ask rule"
+assert_stdout_contains "$(at doctor 2>&1)" '`Bash(at pr stack:*)` is in `ask` and asks even in bypass mode' \
+  "at doctor warns on an ask rule the seed allows"
+cp .claude/settings.json "$AD_HOME/settings.before"; cp AGENTS.md "$AD_HOME/AGENTS.before"
+assert_stdout_contains "$(at doctor 2>&1)" "deny: Bash(git push --force*)" "at doctor names the retired force deny"
+assert_eq "$(cmp .claude/settings.json "$AD_HOME/settings.before" && echo same)" "same" "at doctor leaves settings.json alone"
+ad_update >/dev/null; assert_eq "$?" "0" "at update exits 0 with a stubbed harness"
+assert_eq "$(cmp .claude/settings.json "$AD_HOME/settings.before" && cmp AGENTS.md "$AD_HOME/AGENTS.before" && echo same)" "same" \
+  "at update edits nothing in a repository"
+AD_INIT="$(at init 2>&1)"
+assert_stdout_contains "$AD_INIT" 'removed the deny rule `Bash(git push --force*)`, wrote `Bash(git push --force)`, ' \
+  "at init names the deny rule it replaced and what it wrote"
+assert_stdout_contains "$(ad_rules ask)" 'Bash(at pr merge:*)' "at init keeps an ask rule no seed shipped, though the seed allows it"
+assert_stdout_lacks "$(ad_rules ask)" 'allowProtectedPush' "at init drops the retired protected-push ask rule"
+assert_stdout_contains "$(ad_rules ask)" "Bash(mine *)" "at init keeps the repository's own ask rule"
+assert_stdout_contains "$(ad_rules allow)" "Bash(at pr merge:*)" "at init keeps the pr allow rule"
+assert_stdout_lacks "$(ad_rules allow)" "Bash(at pr ready:*)" "at init removes the retired pr ready allow rule"
+assert_stdout_contains "$AD_INIT" 'removed the allow rule `Bash(at pr ready:*)`' "at init says it removed the allow rule"
+assert_stdout_contains "$(ad_rules deny)" 'Bash(git push * --force)' "at init replaces the retired force deny"
+assert_stdout_contains "$(ad_rules deny)" 'Bash(mine-deny *)' "at init keeps the repository's own deny"
+assert_stdout_lacks "$(ad_rules deny)" 'Bash(git push --force*)' "at init removes the retired force deny"
+assert_stdout_lacks "$(at doctor 2>&1)" "the seed dropped" "at doctor is quiet about retired rules afterwards"
+
+# the add-on path merges a partial seed: only the replacement can give it the new force denies
+printf '{"permissions":{"deny":["Bash(git push --force*)"]}}\n' > .claude/settings.json
+HOME="$AD_HOME" at addon enable browser >/dev/null 2>&1
+printf '{"permissions":{"allow":["Bash(at pr ready:*)","Bash(mine *)"]}}\n' > "$AD_HOME/addon-settings.json"
+cp .claude/settings.json "$AD_HOME/addon-denied.json"; cp "$AD_HOME/addon-settings.json" .claude/settings.json
+assert_stdout_contains "$(HOME="$AD_HOME" at addon enable browser 2>&1)" 'removed the allow rule `Bash(at pr ready:*)`' \
+  "at addon enable says it removed the allow rule"
+assert_eq "$(ad_rules allow)" "Bash(mine *)" "at addon enable removes the retired pr ready allow rule only"
+cp "$AD_HOME/addon-denied.json" .claude/settings.json
+assert_eq "$(ad_rules deny)" "$(printf '%s\n' 'Bash(git push --force)' 'Bash(git push --force *)' 'Bash(git push * --force)' \
+  'Bash(git push * --force *)' 'Bash(git push * -f)' 'Bash(git push * -f *)')" "at addon enable replaces the retired force deny"
+
+# a permissions value that is no object is reported, not a crash
+printf '{"permissions":["x"]}\n' > .claude/settings.json
+assert_stdout_lacks "$(at doctor 2>&1)" "Traceback" "at doctor survives a permissions list"
+cp "$AD_HOME/settings.before" .claude/settings.json; at init >/dev/null 2>&1
+
+# only an unqualified "never push" contradicts the seed
+cp AGENTS.md "$AD_HOME/AGENTS.seeded"
+printf '\nNever push to master.\nNever push secrets.\nNever push\nsecrets to a remote.\n' >> AGENTS.md
+assert_stdout_lacks "$(at doctor 2>&1)" "contradicts the seed" "a qualified never-push rule is no contradiction"
+printf '\n- Never push.\n- Never pushes; ask.\n- Agents never push\n- Next rule.\n' >> AGENTS.md
+assert_eq "$(at doctor 2>&1 | grep -c 'contradicts the seed')" "3" "an unqualified never-push line is one"
+printf '## Autonomy and git\n\n- Own rule.\n' > AGENTS.md
+assert_stdout_contains "$(at doctor 2>&1)" "misses the seed bullet" "bullets are compared without a routing table"
+cp "$AD_HOME/AGENTS.seeded" AGENTS.md
+
+# the previous seed's autonomy line and plain push bans, each inside the section of a freshly seeded contract
+AD_N="$(($(grep -nx '## Autonomy and git' "$AD_HOME/AGENTS.seeded" | cut -d: -f1) + 2))"
+for line in '- Default autonomy is **L1** (local development): inspect, edit, and commit locally; no pushes and no' \
+            '- No pushes.' '- Never push.' '- Push only when the owner asks.' 'All pushes require owner approval.'; do
+  sed "$((AD_N - 1))r /dev/stdin" "$AD_HOME/AGENTS.seeded" <<<"$line" > AGENTS.md
+  assert_stdout_contains "$(at doctor 2>&1)" "AGENTS.md:$AD_N contradicts the seed: $line" "at doctor flags: $line"
+done
+for line in '- Never push to `main`.' '- Never force-push a protected branch.'; do
+  sed "$((AD_N - 1))r /dev/stdin" "$AD_HOME/AGENTS.seeded" <<<"$line" > AGENTS.md
+  assert_stdout_lacks "$(at doctor 2>&1)" "contradicts the seed" "at doctor accepts: $line"
+done
+cp "$AD_HOME/AGENTS.seeded" AGENTS.md
+
+# contract drift: an older, contradicting downstream contract
+python3 - <<'PY'
+import pathlib, re
+p = pathlib.Path("AGENTS.md")
+text = p.read_text()
+start = text.index("- **An authorisation in chat counts.**")
+end = text.index("\n- ", start + 2)
+text = text[:start] + text[end + 1:]
+text = re.sub(r"(?m)^- Commit after each coherent.*\n(  .*\n)*", "", text)
+text = text.replace("## Routing table", "- Pushes are human actions; agents commit locally at L1.\n\n## Routing table")
+text += "\nNever push without the owner.\n"
+p.write_bytes(text.replace("\n", "\r\n").encode())
+PY
+cp AGENTS.md "$AD_HOME/AGENTS.before"
+AD_DOC="$(at doctor 2>&1)"
+assert_eq "$(grep -c '^WARN .*misses the seed bullet' <<<"$AD_DOC")" "2" "at doctor: one WARN per missing seed bullet: $AD_DOC"
+assert_stdout_contains "$AD_DOC" 'misses the seed bullet "An authorisation in chat counts."' "at doctor names a bullet by its bold lead"
+assert_stdout_contains "$AD_DOC" 'misses the seed bullet "Commit after each coherent, reviewable slice' "... else by its first six words"
+assert_stdout_contains "$AD_DOC" "$(grep -A1 -F -- '- **An authorisation in chat counts.**' "$AD_SEED/AGENTS.md")" \
+  "at doctor gives the exact text to insert"
+AD_LINE="$(grep -n 'human actions' AGENTS.md | cut -d: -f1)"
+assert_stdout_contains "$AD_DOC" "AGENTS.md:$AD_LINE contradicts the seed: - Pushes are human actions" "at doctor gives file:line"
+assert_stdout_contains "$AD_DOC" "Never push without the owner." "at doctor scans the whole file"
+assert_eq "$(cmp AGENTS.md "$AD_HOME/AGENTS.before" && echo same)" "same" "at doctor changes nothing"
+printf '# AGENTS\n\n## Routing table\n\n| Your task | Use |\n|---|---|\n| x | y |\n' > AGENTS.md
+assert_stdout_contains "$(at doctor 2>&1)" 'no "## Autonomy and git" section' "at doctor reports a missing section once"
+cp "$AD_SEED/AGENTS.md" AGENTS.md
+
+# statusline: at doctor reports, at init refreshes an unedited older copy
+git -C "$REPO" show 1a5c485:plugins/agents-core/seed/statusline.sh > "$AD_HOME/old-statusline" 2>/dev/null
+if [[ -s "$AD_HOME/old-statusline" ]]; then  # a shallow CI clone has no history
+  cp "$AD_HOME/old-statusline" .claude/statusline.sh
+  assert_stdout_contains "$(at doctor 2>&1)" "older template statusline" "at doctor reports an older template statusline"
+  assert_eq "$(cmp .claude/statusline.sh "$AD_HOME/old-statusline" && echo same)" "same" "... and writes nothing"
+  assert_stdout_contains "$(at init 2>&1)" "updated  .claude/statusline.sh" "at init refreshes an older template statusline"
+  assert_eq "$(cmp .claude/statusline.sh "$AD_SEED/statusline.sh" && echo same)" "same" "... to the current seed"
+fi
+sed 's/$/\r/' "$AD_SEED/statusline.sh" > .claude/statusline.sh
+assert_stdout_lacks "$(at doctor 2>&1)" "statusline" "a current statusline with CRLF line endings is current"
+if [[ -s "$AD_HOME/old-statusline" ]]; then
+  cp "$AD_HOME/old-statusline" "$AD_HOME/linked-statusline"
+  ln -sf "$AD_HOME/linked-statusline" .claude/statusline.sh
+  at init >/dev/null 2>&1
+  assert_eq "$(cmp "$AD_HOME/linked-statusline" "$AD_HOME/old-statusline" && echo same)" "same" "at init writes through no statusline link"
+  rm .claude/statusline.sh
+fi
+printf '#!/bin/sh\necho mine\n' > .claude/statusline.sh
+assert_stdout_contains "$(at doctor 2>&1)" "customised statusline: run row missing" "at doctor warns on a customised statusline"
+at init >/dev/null 2>&1
+assert_contains .claude/statusline.sh "echo mine" "at init leaves a customised statusline alone"
+printf '#!/bin/sh\nat run-guard status --line\n' > .claude/statusline.sh
+assert_stdout_lacks "$(at doctor 2>&1)" "statusline:" "a customised statusline with the run row is quiet"
+assert_contains "$REPO/plugins/agents-core/lib/at.py" "\"$(sha256sum "$AD_SEED/statusline.sh" | cut -d' ' -f1)\"" \
+  "a changed seed statusline must add its hash to STATUSLINE_SEED_HASHES"
 
 # --- summary ----------------------------------------------------------------
 cd "$REPO" || exit 1
