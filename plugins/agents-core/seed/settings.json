@@ -24,13 +24,19 @@
   "permissions": {
     "allow": [
       "Bash(at pr merge:*)",
+      "Bash(at pr ready:*)",
       "Bash(at pr stack:*)",
       "Bash(at pr status:*)"
     ],
     "deny": [
       "Edit(./.creds/**)",
-      "Bash(git push --force*)",
+      "Bash(git push --force)",
+      "Bash(git push --force *)",
+      "Bash(git push * --force)",
+      "Bash(git push * --force *)",
       "Bash(git push -f*)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)",
       "mcp__claude_ai_Asana",
       "mcp__claude_ai_Atlassian",
       "mcp__claude_ai_Box",

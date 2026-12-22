@@ -1394,7 +1394,7 @@ for cmd in 'at sup status; rm -rf x' $'at sup status\nrm -rf x' 'at sup status >
 done
 # Each top-level `at` verb was read for "runs command text the caller supplies". Only `lease run` and `task run` do
 # (refused above), `check` runs the checkout's check list and `worktrees` removes worktrees (both refused whole); the rest start fixed programs or none. A new verb fails here until it is read and listed.
-cl_verbs='addon bootstrap check design dispatch doctor explore grant init job lease ledger migrate models notify peer pr repos-check reserve review-policy run-guard seed-path sup task update version wait worktrees'
+cl_verbs='addon bootstrap check design dispatch doctor explore grant init job lease ledger migrate models notify peer pr repos-check reserve review-policy ruling run-guard seed-path sup task update version wait worktrees'
 check "coordinator: every at verb is classified for the coordinator fence" "${cl_verbs}" \
   "$("${CL_AT}" -h | tr -d ' \n' | grep -o '{[^}]*}' | head -n 1 | tr -d '{}' | tr ',' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
 for cmd in 'at task brief X-1 --phase 1' 'at task brief --check docs/_plans/_runs/x/phase-1/brief.md' 'at sup land X-1' 'at sup land X-1 --dry-run' 'at run-guard status' 'at run-guard arm --coordinator X-1' \

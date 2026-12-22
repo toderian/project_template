@@ -30,6 +30,8 @@ Subcommands:
   addon        `list` | `status` | `enable <name>...` | `disable <name>...`: optional tools per repo
   reserve      wrapper: reserve an inbox idea or task filename
   repos-check  wrapper: validate `.config/repos.project.md`
+  ruling       `add --class C --quote Q [--task ID] TEXT` | `list [--class C]`: the owner's standing answers, in
+               `.agents/rulings.md`; never a permission
   seed-path    print the active agents-core seed AGENTS.md path
   version      print the agents-core plugin version
 
@@ -40,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -362,12 +365,23 @@ RETIRED_DENY_RULES = frozenset({
     # session from reading a credential the task needs, which the seed AGENTS.md permits. Writes
     # stay denied, and the hooks still refuse to stage or commit anything under `.creds/`.
     "Read(./.creds/**)",
+    # Seeded until 1.37.0. It also matched `--force-with-lease=<branch>:<sha>`, which the push hook lets through.
+    "Bash(git push --force*)",
 })
+# A retired deny rule that still has a job: what takes its place wherever it is removed. A bare `--force` or `-f`,
+# before or after the remote; the hook is the guard, these are the second layer.
+DENY_REPLACEMENTS = {
+    "Bash(git push --force*)": (
+        "Bash(git push --force)", "Bash(git push --force *)", "Bash(git push * --force)",
+        "Bash(git push * --force *)", "Bash(git push * -f)", "Bash(git push * -f *)"),
+}
 # Rules of the other lists the seed carried once and dropped. Adoption only adds, so without this a repo keeps them.
 RETIRED_RULES = {
     "deny": RETIRED_DENY_RULES,
     # Seeded 2026-11-10 to 2026-12-03. The push hook and the owner's git rules decide a protected push now; the
     # leftover ask rule made the owner confirm a push they had just asked for.
+    # Only a string an earlier seed shipped in this list is removed; anything else may be the owner's own
+    # confirmation. In `ask` from 04fa803 (1.6.0) up to 167f005 (1.21.0), gone in 9823950 (1.24.1).
     "ask": frozenset({"Bash(git *agents.allowProtectedPush*)"}),
 }
 
@@ -458,7 +472,14 @@ def merge_settings_json(dst_path: Path, seed_json: dict) -> str:
     existing_permissions = data.get("permissions")
     for kind, retired in RETIRED_RULES.items():
         if isinstance(existing_permissions, dict) and isinstance(existing_permissions.get(kind), list):
-            existing_permissions[kind] = [rule for rule in existing_permissions[kind] if rule not in retired]
+            rules = existing_permissions[kind]
+            replaced = [new for old in rules if old in retired for new in DENY_REPLACEMENTS.get(old, ())]
+            rules[:] = [rule for rule in rules if rule not in retired]
+            rules.extend(new for new in dict.fromkeys(replaced) if new not in rules)
+            for old, new in DENY_REPLACEMENTS.items():
+                if new[0] in replaced:  # the owner may have typed this rule: name it, so it can be put back
+                    print(f"{dst_path.name}: removed the {kind} rule `{old}`, wrote "
+                          + ", ".join(f"`{rule}`" for rule in new))
 
     for key in ("statusLine", "autoCompactWindow"):
         if key in seed_json and key not in data:
@@ -490,6 +511,32 @@ def _copy_tree(src: Path, dst_root: Path, report: list, repo: Path) -> None:
         report.append((str(target.relative_to(repo)), write_seed_file(path, target, overwrite=False)))
 
 
+# sha256 of every seed/statusline.sh shipped so far (`git log --follow`): a repo's copy with one of these was never
+# edited, so `at init` may replace it. Add the new hash whenever the seed file changes:
+# `git show <rev>:plugins/agents-core/seed/statusline.sh | sha256sum` (LF endings; a repo's CRLF is normalised).
+STATUSLINE_SEED_HASHES = frozenset({
+    "cf4112ffc7a4347d00715833d6f00043b2e65e1555ff68c7f8115863e2c05932",
+    "936496a13d59faab04233c46dcac0dce7c04b51d135cff1058a255c3a16e2925",
+    "0d4fc02bd1532581b2c174fae24b13ee7c09f92cefbff98aa2784f1d7f137adc",
+    "f2c313f807d26f2195d8497b9e3553cc7cb083bfb33fb976a203a74a65c15560",
+    "3f7db661577f366eff3df2c3797a60a5d88647f5c9468bc0c389865211e98a5f",
+    "091e892db8e3a65300eda3921273846955b586e546c60e92ef5d272ffa689254",
+})
+
+
+def _lf(path: Path) -> bytes:
+    return path.read_bytes().replace(b"\r\n", b"\n")
+
+
+def older_seed_statusline(path: Path) -> bool:
+    """Whether `path` is an unedited copy of a seed statusline, current or older (line endings aside).
+
+    A link is not: a refresh would write through it."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    return hashlib.sha256(_lf(path)).hexdigest() in STATUSLINE_SEED_HASHES
+
+
 def seed_repo(repo: Path, with_tasks: bool = False, with_artifacts: bool = False,
               with_workbooks: bool = False, with_repos: bool = False) -> list[tuple[str, str]]:
     """Write the downstream seed into `repo`. Returns a (path, status) report."""
@@ -499,8 +546,9 @@ def seed_repo(repo: Path, with_tasks: bool = False, with_artifacts: bool = False
     for name in ("AGENTS.md", "CLAUDE.md"):
         report.append((name, write_seed_file(seed / name, repo / name, overwrite=False)))
 
+    statusline = repo / ".claude" / "statusline.sh"
     report.append((".claude/statusline.sh", write_seed_file(
-        seed / "statusline.sh", repo / ".claude" / "statusline.sh", overwrite=False)))
+        seed / "statusline.sh", statusline, overwrite=older_seed_statusline(statusline))))
 
     settings = json.loads((seed / "settings.json").read_text())
     if with_tasks:
@@ -695,6 +743,113 @@ def seed_drift(repo_agents_md: str) -> tuple[str, list[str]]:
     return ("behind", missing) if missing else ("current", [])
 
 
+CONTRACT_SECTION = "## Autonomy and git"
+# Downstream lines that take back what the seed section grants.
+CONTRADICTIONS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    r"human[ -]actions?\b.{0,80}\bpush|\bpush.{0,80}\bhuman[ -]actions?\b",
+    r"commit locally at L1",
+    r"\bno push(es)? without\b",
+    r"\bnever push(es)?(?=\s*([.;]|$|without))",  # "never push to master" is a rule of its own
+))
+
+
+def _plain_words(text: str) -> str:
+    return " " + " ".join(re.findall(r"[a-z0-9]+", text.lower())) + " "
+
+
+def _contract_section(text: str) -> list[str] | None:
+    """The lines under the section heading, up to the next `## ` heading; None without the heading."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.rstrip() == CONTRACT_SECTION), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return lines[start + 1:end]
+
+
+def missing_contract_bullets(mine: list[str]) -> list[tuple[str, str]]:
+    """(name, exact text) of each seed bullet the section `mine` lacks.
+
+    A bullet is known by its bold lead phrase, else by its first six words.
+    """
+    try:
+        seed = _contract_section((core_root() / "seed" / "AGENTS.md").read_text()) or []
+    except OSError:
+        return []
+    bullets: list[list[str]] = []
+    inside = False
+    for line in seed:
+        if line.startswith("- "):
+            bullets.append([line])
+            inside = True
+        elif inside and line.startswith("  "):
+            bullets[-1].append(line)
+        else:
+            inside = False
+    have = _plain_words("\n".join(mine))
+    missing = []
+    for bullet in bullets:
+        flat = " ".join(line.strip() for line in bullet)[2:]
+        lead = re.match(r"\*\*(.+?)\*\*", flat)
+        name = lead[1] if lead else " ".join(flat.split()[:6])
+        if _plain_words(name) not in have:
+            missing.append((name, "\n".join(bullet)))
+    return missing
+
+
+def contradicting_lines(text: str) -> list[tuple[int, str]]:
+    """(line number, line) of each line that contradicts the seed; a phrase may wrap onto the next line."""
+    lines = text.splitlines()
+    found = []
+    for index, line in enumerate(lines):
+        here = line.replace("*", "")
+        after = lines[index + 1].strip() if index + 1 < len(lines) else ""
+        if re.match(r"[-#|+]|\* |\d+\. ", after):  # a new item or block, not the rest of this sentence
+            after = ""
+        joined = f"{here} {after.replace('*', '')}".rstrip()
+        for pattern in CONTRADICTIONS:
+            # a match that starts on the next line is reported there
+            if any(m.start() < len(here) for m in pattern.finditer(joined)):
+                found.append((index + 1, line.strip()))
+                break
+    return found
+
+
+def contract_findings(text: str, seeded: bool) -> list[tuple[str, str]]:
+    """Doctor warnings on the repo's contract. AGENTS.md is the owner's: nothing here writes it."""
+    out = [f"AGENTS.md:{number} contradicts the seed: {line}" for number, line in contradicting_lines(text)]
+    if seeded:
+        mine = _contract_section(text)
+        if mine is None:
+            out.append(f'AGENTS.md has no "{CONTRACT_SECTION}" section; copy it from `at seed-path`')
+        else:
+            out += [f'AGENTS.md "{CONTRACT_SECTION}" misses the seed bullet "{name}"; add to that section:\n{exact}'
+                    for name, exact in missing_contract_bullets(mine)]
+    return [("WARN", line) for line in out]
+
+
+def asked_allow_findings(settings: dict, seed_json: dict) -> list[tuple[str, str]]:
+    """A repo's `ask` rule that the seed allows. No seed shipped it in `ask`, so it is reported, never removed."""
+    have = settings.get("permissions")
+    have = have.get("ask") if isinstance(have, dict) else None
+    allowed = (seed_json.get("permissions") or {}).get("allow") or []
+    return [("WARN", f".claude/settings.json: `{rule}` is in `ask` and asks even in bypass mode; remove it from "
+                     "ask if you do not want the prompt")
+            for rule in (have if isinstance(have, list) else []) if rule in allowed]
+
+
+def statusline_findings(repo: Path) -> list[tuple[str, str]]:
+    path = repo / ".claude" / "statusline.sh"
+    seed = core_root() / "seed" / "statusline.sh"
+    if not path.is_file() or not seed.is_file() or _lf(path) == _lf(seed):
+        return []
+    if older_seed_statusline(path):
+        return [("WARN", "older template statusline in .claude/statusline.sh; `at init` refreshes it")]
+    if b"run-guard status --line" in path.read_bytes():
+        return []
+    return [("WARN", f"customised statusline: run row missing (.claude/statusline.sh; compare {seed})")]
+
+
 def _repo_doctor_findings(repo: Path) -> list[tuple[str, str]]:
     findings: list[tuple[str, str]] = []
 
@@ -726,6 +881,7 @@ def _repo_doctor_findings(repo: Path) -> list[tuple[str, str]]:
         else:
             findings.append(("OK", "AGENTS.md project slots are filled"))
         status, missing = seed_drift(text)
+        findings += contract_findings(text, status in ("behind", "current") or _contract_section(text) is not None)
         if status == "behind":
             findings.append(("WARN", f"AGENTS.md routing table is {len(missing)} row(s) behind the "
                                      f"plugin seed: {'; '.join(missing)} "
@@ -744,6 +900,8 @@ def _repo_doctor_findings(repo: Path) -> list[tuple[str, str]]:
                                   "still present — run `at migrate`"))
     else:
         findings.append(("OK", "no legacy `_base/` or `playbooks/` tree"))
+
+    findings += statusline_findings(repo)
 
     settings_path = repo / ".claude" / "settings.json"
     try:
@@ -775,6 +933,7 @@ def _repo_doctor_findings(repo: Path) -> list[tuple[str, str]]:
                                          "(run `at init`)"))
             elif seed_settings.get("permissions"):
                 findings.append(("OK", ".claude/settings.json carries the seed permission rules"))
+            findings += asked_allow_findings(settings, seed_settings)
             retired_rules = retired_permission_rules(settings)
             if retired_rules:
                 findings.append(("WARN", f".claude/settings.json carries {len(retired_rules)} permission rule(s) the seed "
@@ -2402,6 +2561,11 @@ def cmd_addon(args: argparse.Namespace) -> int:
     return addons.main(list(args.rest), repo_root(), _enable_extras)
 
 
+def cmd_ruling(args: argparse.Namespace) -> int:
+    import rulings  # lib/rulings.py
+    return rulings.main(args, repo_root())
+
+
 def cmd_repos_check(args: argparse.Namespace) -> int:
     return _run_tasks_script("check_repos_config.sh", list(args.rest))
 
@@ -2590,6 +2754,11 @@ def build_parser() -> argparse.ArgumentParser:
                                                  "default (local git config); `dispatch on|off` typed in a session wins")
     p_dispatch.add_argument("rest", nargs=argparse.REMAINDER)
     p_dispatch.set_defaults(func=cmd_dispatch)
+
+    import rulings
+    p_ruling = sub.add_parser("ruling", help="add | list: the owner's standing answers, in .agents/rulings.md")
+    rulings.configure(p_ruling)
+    p_ruling.set_defaults(func=cmd_ruling)
 
     p_addon = sub.add_parser("addon", help="list | status | enable <name>... | disable <name>...: optional "
                                            "tools (browser, shadcn) a repository switches on for itself")

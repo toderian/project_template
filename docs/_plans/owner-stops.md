@@ -192,10 +192,10 @@ Checks: `python3 scripts/tests/test_review_policy.py`; `bash scripts/tests/test-
 Files: `plugins/agents-core/lib/at.py` (ruling, init, doctor), a rulings module or the existing store it
 extends, `plugins/agents-core/seed/settings.json`, `scripts/tests/test-at.sh`, a new `scripts/tests/test_rulings.py`
 
-- [ ] `at ruling add|list` as in Interfaces; `add` refuses a missing quote and the five excluded classes.
-- [ ] `at init` removes an `ask` rule only when an earlier seed shipped that exact string in `ask`, and replaces
+- [x] `at ruling add|list` as in Interfaces; `add` refuses a missing quote and the five excluded classes.
+- [x] `at init` removes an `ask` rule only when an earlier seed shipped that exact string in `ask`, and replaces
   the retired force-push deny with forms that do not match `--force-with-lease`. An owner-written rule survives.
-- [ ] `at doctor` warns for an `ask` rule the seed has in `allow`, for each seed bullet of "Autonomy and git"
+- [x] `at doctor` warns for an `ask` rule the seed has in `allow`, for each seed bullet of "Autonomy and git"
   missing downstream (with the text), for each contradicting line (with file:line), and for a statusline that is
   an older template copy. It writes nothing.
 

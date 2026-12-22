@@ -9,7 +9,7 @@ branch: feat/owner-stops
 work_mode: task-branch
 autonomy: L3
 current_phase: 1
-updated: 2026-12-22T14:28:14
+updated: 2026-12-22T14:53:24
 ---
 # Run ledger — owner-stops
 
@@ -18,9 +18,9 @@ updated: 2026-12-22T14:28:14
 | 1 | implementing | 1 | — | — | — | 0 | — | — |
 | 2 | implementing | 1 | — | — | — | 0 | — | — |
 | 3 | implementing | 1 | — | — | — | 0 | — | — |
-| 4 | committed | 2 | PASS | PASS | PASS | 0 | (this commit) | — |
+| 4 | committed | 2 | PASS | PASS | PASS | 0 | c5900f9 | — |
 | 5 | implementing | 1 | — | — | — | 0 | — | — |
-| 6 | fixing | 1 | PASS | PASS | PASS | 12 | — | — |
+| 6 | committed | 2 | PASS | PASS | PASS | 0 | (this commit) | — |
 | 7 | implementing | 1 | — | — | — | 0 | — | — |
 | 8 | implementing | 1 | — | — | — | 0 | — | — |
 
@@ -47,3 +47,4 @@ Note: Phase 5 review FAIL (C:1 I:4 M:3), fix 1 sent; Phase 7 review FAIL (C:1 I:
 Note: Phase 4 follow-ups in (bash -p gate, push flags, oid check); test_pr_flow 38 tests, test-at 840 passed
 Decision: lanes are integrated in the order they pass review, not in the planned order — why: each phase commit runs the full suite (about 8 min) one at a time, and a ready lane should not wait for an unfinished one; overlaps in at.py, test-at.sh and run-all.sh are resolved by three-way apply — cost if wrong: one conflict resolved by hand per later lane
 Note: Phase 6 fix 1: re-review PASS (0 findings), 12 of 12 fixed; the class stem rule stays a substring match (it also refuses `emergency`; the cost is a rename)
+Decision: the coordinator may run at ruling add and at ruling list — why: it records the owner's quoted words and runs no caller-written command; found by the verb-classification test at P6 integration.

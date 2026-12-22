@@ -3038,8 +3038,8 @@ assert_eq "$(sess "$A merge $CODE/46 --task PRT-001; $A merge $CODE/47 --task PR
 pr_owner rule unset github.com/acme/code merge main >/dev/null
 # the seed allows the gated commands and keeps asking for a raw gh pr merge
 assert_eq "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["permissions"]; print(d["allow"], "Bash(gh pr merge*)" in d["ask"])' \
-  "$REPO/plugins/agents-core/seed/settings.json")" "['Bash(at pr merge:*)', 'Bash(at pr stack:*)', 'Bash(at pr status:*)'] True" \
-  "seed settings allow at pr merge|stack|status and keep the gh pr merge ask rule"
+  "$REPO/plugins/agents-core/seed/settings.json")" "['Bash(at pr merge:*)', 'Bash(at pr ready:*)', 'Bash(at pr stack:*)', 'Bash(at pr status:*)'] True" \
+  "seed settings allow at pr merge|ready|stack|status and keep the gh pr merge ask rule"
 
 # --- supervisor autonomy levels: the tick prompt, the escalation filter, the tick table, ready --pack ------
 # Hub .../lv-hub, profile lp, pack lpk (LVT-001 with its own `Owner only:` line, LVT-002 without). Levels are written
@@ -3135,6 +3135,133 @@ LV_OUT="$(cd "$LV" && env -u AGENTS_SUPERVISOR XDG_STATE_HOME="$LV_STATE" AGENTS
   "$REPO/plugins/agents-core/bin/at" sup ready --pack lpk --profile lp 2>&1 >/dev/null)"
 assert_stdout_contains "$LV_OUT" "grants: pack lpk: level decide, merge not granted (level: pack lpk)" "ready --pack: prints the pack's level and merge grant"
 assert_stdout_contains "$LV_OUT" "grants: LVT-001: level full, merge not granted (level: LVT-001)" "ready --pack: ... and a task whose own grant differs"
+
+# --- settings adoption, contract drift, statusline -------------------------------------------------
+AD="$WORKDIR/adopt"; AD_HOME="$WORKDIR/adopt-home"
+mkdir -p "$AD" "$AD_HOME/bin" "$AD_HOME/.claude/plugins/cache/agents-template/agents-core/0.0.1"
+# the harness stub: the inventory query fails (so the cache is read), every other command succeeds
+printf '#!/bin/sh\ncase "$*" in *list*) exit 1;; esac\nexit 0\n' > "$AD_HOME/bin/claude"; chmod +x "$AD_HOME/bin/claude"
+cd "$AD" || exit 1
+git init -q .
+ad_update() { HOME="$AD_HOME" PATH="$AD_HOME/bin:$PATH" AGENTS_NOTIFY_CMD=true at update --claude "$@" 2>&1; }
+ad_rules() { python3 -c 'import json,sys;print("\n".join(json.load(open(".claude/settings.json"))["permissions"].get(sys.argv[1],[])))' "$1"; }
+at init >/dev/null 2>&1
+AD_SEED="$REPO/plugins/agents-core/seed"
+AD_FRESH="$(at doctor 2>&1)"
+assert_stdout_lacks "$AD_FRESH" "contradicts the seed" "contract drift: the seed contract contradicts nothing"
+assert_stdout_lacks "$AD_FRESH" "seed bullet" "contract drift: a fresh seed misses no bullet"
+assert_stdout_lacks "$(ad_rules deny)" 'Bash(git push --force*)' "seed: no deny that also matches --force-with-lease"
+for rule in 'Bash(git push --force)' 'Bash(git push --force *)' 'Bash(git push * --force)' 'Bash(git push * --force *)' \
+            'Bash(git push * -f)' 'Bash(git push * -f *)'; do
+  assert_stdout_contains "$(ad_rules deny)" "$rule" "seed: denies $rule"
+done
+ad_stale() {
+  python3 - <<'PY'
+import json, pathlib
+p = pathlib.Path(".claude/settings.json")
+p.write_text(json.dumps({"model": "opus", "permissions": {
+    "allow": ["Bash(at pr merge:*)"],
+    "ask": ["Bash(at pr merge:*)", "Bash(at pr stack:*)", "Bash(git *agents.allowProtectedPush*)", "Bash(mine *)"],
+    "deny": ["Bash(git push --force*)", "Bash(mine-deny *)"]}}))
+PY
+}
+ad_stale
+assert_stdout_contains "$(at doctor 2>&1)" "ask: Bash(git *agents.allowProtectedPush*)" "at doctor names a retired ask rule"
+assert_stdout_contains "$(at doctor 2>&1)" '`Bash(at pr stack:*)` is in `ask` and asks even in bypass mode' \
+  "at doctor warns on an ask rule the seed allows"
+cp .claude/settings.json "$AD_HOME/settings.before"; cp AGENTS.md "$AD_HOME/AGENTS.before"
+assert_stdout_contains "$(at doctor 2>&1)" "deny: Bash(git push --force*)" "at doctor names the retired force deny"
+assert_eq "$(cmp .claude/settings.json "$AD_HOME/settings.before" && echo same)" "same" "at doctor leaves settings.json alone"
+ad_update >/dev/null; assert_eq "$?" "0" "at update exits 0 with a stubbed harness"
+assert_eq "$(cmp .claude/settings.json "$AD_HOME/settings.before" && cmp AGENTS.md "$AD_HOME/AGENTS.before" && echo same)" "same" \
+  "at update edits nothing in a repository"
+AD_INIT="$(at init 2>&1)"
+assert_stdout_contains "$AD_INIT" 'removed the deny rule `Bash(git push --force*)`, wrote `Bash(git push --force)`, ' \
+  "at init names the deny rule it replaced and what it wrote"
+assert_stdout_contains "$(ad_rules ask)" 'Bash(at pr merge:*)' "at init keeps an ask rule no seed shipped, though the seed allows it"
+assert_stdout_lacks "$(ad_rules ask)" 'allowProtectedPush' "at init drops the retired protected-push ask rule"
+assert_stdout_contains "$(ad_rules ask)" "Bash(mine *)" "at init keeps the repository's own ask rule"
+assert_stdout_contains "$(ad_rules allow)" "Bash(at pr merge:*)" "at init keeps the pr allow rule"
+assert_stdout_contains "$(ad_rules deny)" 'Bash(git push * --force)' "at init replaces the retired force deny"
+assert_stdout_contains "$(ad_rules deny)" 'Bash(mine-deny *)' "at init keeps the repository's own deny"
+assert_stdout_lacks "$(ad_rules deny)" 'Bash(git push --force*)' "at init removes the retired force deny"
+assert_stdout_lacks "$(at doctor 2>&1)" "the seed dropped" "at doctor is quiet about retired rules afterwards"
+
+# the add-on path merges a partial seed: only the replacement can give it the new force denies
+printf '{"permissions":{"deny":["Bash(git push --force*)"]}}\n' > .claude/settings.json
+HOME="$AD_HOME" at addon enable browser >/dev/null 2>&1
+assert_eq "$(ad_rules deny)" "$(printf '%s\n' 'Bash(git push --force)' 'Bash(git push --force *)' 'Bash(git push * --force)' \
+  'Bash(git push * --force *)' 'Bash(git push * -f)' 'Bash(git push * -f *)')" "at addon enable replaces the retired force deny"
+
+# a permissions value that is no object is reported, not a crash
+printf '{"permissions":["x"]}\n' > .claude/settings.json
+assert_stdout_lacks "$(at doctor 2>&1)" "Traceback" "at doctor survives a permissions list"
+cp "$AD_HOME/settings.before" .claude/settings.json; at init >/dev/null 2>&1
+
+# only an unqualified "never push" contradicts the seed
+cp AGENTS.md "$AD_HOME/AGENTS.seeded"
+printf '\nNever push to master.\nNever push secrets.\nNever push\nsecrets to a remote.\n' >> AGENTS.md
+assert_stdout_lacks "$(at doctor 2>&1)" "contradicts the seed" "a qualified never-push rule is no contradiction"
+printf '\n- Never push.\n- Never pushes; ask.\n- Agents never push\n- Next rule.\n' >> AGENTS.md
+assert_eq "$(at doctor 2>&1 | grep -c 'contradicts the seed')" "3" "an unqualified never-push line is one"
+printf '## Autonomy and git\n\n- Own rule.\n' > AGENTS.md
+assert_stdout_contains "$(at doctor 2>&1)" "misses the seed bullet" "bullets are compared without a routing table"
+cp "$AD_HOME/AGENTS.seeded" AGENTS.md
+
+# contract drift: an older, contradicting downstream contract
+python3 - <<'PY'
+import pathlib, re
+p = pathlib.Path("AGENTS.md")
+text = p.read_text()
+start = text.index("- **An authorisation in chat counts.**")
+end = text.index("\n- ", start + 2)
+text = text[:start] + text[end + 1:]
+text = re.sub(r"(?m)^- Commit after each coherent.*\n(  .*\n)*", "", text)
+text = text.replace("## Routing table", "- Pushes are human actions; agents commit locally at L1.\n\n## Routing table")
+text += "\nNever push without the owner.\n"
+p.write_bytes(text.replace("\n", "\r\n").encode())
+PY
+cp AGENTS.md "$AD_HOME/AGENTS.before"
+AD_DOC="$(at doctor 2>&1)"
+assert_eq "$(grep -c '^WARN .*misses the seed bullet' <<<"$AD_DOC")" "2" "at doctor: one WARN per missing seed bullet: $AD_DOC"
+assert_stdout_contains "$AD_DOC" 'misses the seed bullet "An authorisation in chat counts."' "at doctor names a bullet by its bold lead"
+assert_stdout_contains "$AD_DOC" 'misses the seed bullet "Commit after each coherent, reviewable slice' "... else by its first six words"
+assert_stdout_contains "$AD_DOC" "$(grep -A1 -F -- '- **An authorisation in chat counts.**' "$AD_SEED/AGENTS.md")" \
+  "at doctor gives the exact text to insert"
+AD_LINE="$(grep -n 'human actions' AGENTS.md | cut -d: -f1)"
+assert_stdout_contains "$AD_DOC" "AGENTS.md:$AD_LINE contradicts the seed: - Pushes are human actions" "at doctor gives file:line"
+assert_stdout_contains "$AD_DOC" "Never push without the owner." "at doctor scans the whole file"
+assert_eq "$(cmp AGENTS.md "$AD_HOME/AGENTS.before" && echo same)" "same" "at doctor changes nothing"
+printf '# AGENTS\n\n## Routing table\n\n| Your task | Use |\n|---|---|\n| x | y |\n' > AGENTS.md
+assert_stdout_contains "$(at doctor 2>&1)" 'no "## Autonomy and git" section' "at doctor reports a missing section once"
+cp "$AD_SEED/AGENTS.md" AGENTS.md
+
+# statusline: at doctor reports, at init refreshes an unedited older copy
+git -C "$REPO" show 1a5c485:plugins/agents-core/seed/statusline.sh > "$AD_HOME/old-statusline" 2>/dev/null
+if [[ -s "$AD_HOME/old-statusline" ]]; then  # a shallow CI clone has no history
+  cp "$AD_HOME/old-statusline" .claude/statusline.sh
+  assert_stdout_contains "$(at doctor 2>&1)" "older template statusline" "at doctor reports an older template statusline"
+  assert_eq "$(cmp .claude/statusline.sh "$AD_HOME/old-statusline" && echo same)" "same" "... and writes nothing"
+  assert_stdout_contains "$(at init 2>&1)" "updated  .claude/statusline.sh" "at init refreshes an older template statusline"
+  assert_eq "$(cmp .claude/statusline.sh "$AD_SEED/statusline.sh" && echo same)" "same" "... to the current seed"
+fi
+sed 's/$/\r/' "$AD_SEED/statusline.sh" > .claude/statusline.sh
+assert_stdout_lacks "$(at doctor 2>&1)" "statusline" "a current statusline with CRLF line endings is current"
+if [[ -s "$AD_HOME/old-statusline" ]]; then
+  cp "$AD_HOME/old-statusline" "$AD_HOME/linked-statusline"
+  ln -sf "$AD_HOME/linked-statusline" .claude/statusline.sh
+  at init >/dev/null 2>&1
+  assert_eq "$(cmp "$AD_HOME/linked-statusline" "$AD_HOME/old-statusline" && echo same)" "same" "at init writes through no statusline link"
+  rm .claude/statusline.sh
+fi
+printf '#!/bin/sh\necho mine\n' > .claude/statusline.sh
+assert_stdout_contains "$(at doctor 2>&1)" "customised statusline: run row missing" "at doctor warns on a customised statusline"
+at init >/dev/null 2>&1
+assert_contains .claude/statusline.sh "echo mine" "at init leaves a customised statusline alone"
+printf '#!/bin/sh\nat run-guard status --line\n' > .claude/statusline.sh
+assert_stdout_lacks "$(at doctor 2>&1)" "statusline:" "a customised statusline with the run row is quiet"
+assert_contains "$REPO/plugins/agents-core/lib/at.py" "\"$(sha256sum "$AD_SEED/statusline.sh" | cut -d' ' -f1)\"" \
+  "a changed seed statusline must add its hash to STATUSLINE_SEED_HASHES"
 
 # --- summary ----------------------------------------------------------------
 cd "$REPO" || exit 1
