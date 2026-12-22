@@ -1310,7 +1310,8 @@ check "coordinator: worker arms parent guard" 0 "$(cl_guard arm --coordinator "$
 check "coordinator: a re-arm retains active coordinator mode" 0 "$(cl_guard arm "${CL_STATE}"; grep -qx $'meta\tcoordinator\ton' "${AGENTS_RUN_GUARD_DIR}/direct"; echo $?)"
 check "coordinator: registered once for all native Claude tool names" 1 \
   "$(jq '[.hooks.PreToolUse[] | select(.matcher == "*") | .hooks[] | select(.command | endswith("/hooks/coordinator-tools.sh"))] | length' "${HOOKS_DIR}/hooks.json")"
-check "coordinator: Codex keeps its separate actor contract" 1 "$(grep -q coordinator-tools.sh "${HOOKS_DIR}/hooks.codex.json"; echo $?)"
+check "coordinator: Codex registers only the question gate, not the actor checks" '"${PLUGIN_ROOT}"/hooks/coordinator-tools.sh question' \
+  "$(jq -r '[.hooks.PreToolUse[].hooks[].command | select(contains("coordinator-tools.sh"))] | join(",")' "${HOOKS_DIR}/hooks.codex.json")"
 for tool in Bash PowerShell Read Write NotebookEdit mcp__example__write; do
   run_case "coordinator: parent must delegate ${tool}" "${CL_HOOK}" "$(cl_tool "${tool}")" 2
 done
@@ -1416,8 +1417,149 @@ for cmd in 'at check' 'at check --skip-commands' 'at worktrees prune --yes' 'at 
   'at explore --dir /tmp/x build' 'at explore --dir=/tmp/x build' 'at explore --di /tmp/x build' 'at explore build --d=/x' 'at explore --root /x build' 'at explore build --root=/x'; do
   run_case "coordinator: parent cannot run: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
 done
+for cmd in 'at lease take lab --ttl 5 --for X-1' 'at lease list' 'at lease resources' 'at lease resources --json' 'at lease release lab'; do
+  run_case "coordinator: parent still runs: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0
+done
+for cmd in 'at lease take lab --for X-1 --serve' 'at lease take lab --ttl 5 --for X-1 --ser' "at lease take lab --for X-1 '--serve'" \
+  'at lease resources --health' 'at lease resources --hea' 'at lease resources --health --json | head'; do
+  run_case "coordinator: parent cannot run: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
+done
+# a `#` word starts a shell comment: what follows it never reaches the command
+for cmd in 'at update # --check' 'at update #--check' 'at sup status | head # x'; do
+  run_case "coordinator: parent cannot run: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
+done
+run_case "coordinator: a quoted # is text" "${CL_HOOK}" "$(cl_tool Bash | jq '.tool_input.command="at notify \u0027# done\u0027"')" 0
+run_case "coordinator: parent polls a pull request: at pr status --wait" "${CL_HOOK}" \
+  "$(cl_tool Bash | jq '.tool_input.command="at pr status --task X-1 --wait 600"')" 0
+for cmd in 'at pr ready --task X-1' 'at pr ready --task X-1 --dry-run' "at pr 'ready' --task X-1" 'at pr --x ready' 'at pr ready --task X-1 2>&1 | tail'; do
+  run_case "coordinator: parent cannot run: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 2
+done
 run_case "coordinator: parent still runs: at sup preflight --resource full-suite" "${CL_HOOK}" \
   "$(cl_tool Bash | jq '.tool_input.command="at sup preflight --resource full-suite --task X-1"')" 0
+
+# The Codex question tools reach the same gate; `question` mode (the Codex registration) runs nothing else.
+cl_q() { printf '%s' "$1" | "${BASH_BIN}" "${CL_HOOK}" question >/dev/null 2>&1; echo $?; }
+for tool in AskUserQuestion request_user_input request_user_input_async; do
+  run_case "coordinator: ${tool} is refused while unblocked work is open" "${CL_HOOK}" "$(cl_tool "${tool}" ask-open)" 2
+  check "question gate: ${tool} is refused with unblocked work" 2 "$(cl_q "$(cl_tool "${tool}" ask-open)")"
+  check "question gate: ${tool} is refused in an armed non-coordinator run" 2 "$(cl_q "$(cl_tool "${tool}" ask-plain)")"
+  check "question gate: ${tool} is allowed once every open row is parked or blocked" 0 "$(cl_q "$(cl_tool "${tool}" ask-parked)")"
+  check "question gate: ${tool} is allowed in an unarmed session" 0 "$(cl_q "$(cl_tool "${tool}" ask-none)")"
+done
+for tool in Bash Read apply_patch; do
+  check "question gate: ${tool} passes in an armed coordinator session" 0 "$(cl_q "$(cl_tool "${tool}" ask-open)")"
+done
+
+# Coordinator reads: its memory directory (read and write), its own run directory, task output files, `date`,
+# and `at` or a reader piped into a filter.
+RD="$(realpath "${WORKDIR}")/reads"; RD_REPO="${RD}/repo"; RD_RUN="${RD_REPO}/docs/tasks_manager/_runs/RD-1"
+RD_PROJ="${RD}/claude/projects/-rd-repo"; RD_MEM="${RD_PROJ}/memory"; RD_OUT="${RD}/session/tasks/a1.output"
+mkdir -p "${RD_RUN}/replies" "${RD_REPO}/src" "${RD_MEM}" "${RD}/session/tasks" "${RD_REPO}/tasks" "${RD_REPO}/docs/tasks_manager/_runs/RD-2"
+git -C "${RD_REPO}" init -q
+printf '| 1 | pending |\n' > "${RD_RUN}/state.md"
+: > "${RD_RUN}/replies/r1.md"; : > "${RD_MEM}/note.md"; : > "${RD_OUT}"; : > "${RD_REPO}/src/app.py"
+: > "${RD_REPO}/tasks/x.output"; : > "${RD_REPO}/docs/tasks_manager/_runs/RD-2/state.md"
+ln -s "${RD_REPO}/src/app.py" "${RD_MEM}/link.md"; ln -s "${RD_REPO}/src/new.py" "${RD_MEM}/dangling.md"; ln -s "${RD_REPO}/src" "${RD_MEM}/dir"
+ln -s "${RD_REPO}/src/app.py" "${RD_RUN}/link.md"
+printf 'task\t%s\tRD-1\nmeta\tcoordinator\ton\n' "${RD_REPO}" > "${AGENTS_RUN_GUARD_DIR}/rd-task"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${RD_RUN}/state.md" > "${AGENTS_RUN_GUARD_DIR}/rd-state"
+# a standalone plan's state file outside a _runs/<ID>/ directory opens nothing around it
+printf '| 1 | pending |\n' > "${RD_REPO}/plan-state.md"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${RD_REPO}/plan-state.md" > "${AGENTS_RUN_GUARD_DIR}/rd-loose"
+rd_call() { # <tool> <path or command> [session]
+  jq -nc --arg t "$1" --arg v "$2" --arg s "${3:-rd-task}" --arg c "${RD_REPO}" --arg x "${RD_PROJ}/${3:-rd-task}.jsonl" \
+    '{session_id:$s,tool_name:$t,cwd:$c,transcript_path:$x,tool_input:(if $t == "Bash" then {command:$v} else {file_path:$v} end)}'
+}
+# a subagent's task output is a link to its transcript under the project
+mkdir -p "${RD_PROJ}/rd-task/subagents" "${RD_PROJ}/s1/subagents"
+: > "${RD_PROJ}/rd-task/subagents/agent-a2.jsonl"; : > "${RD_PROJ}/s1/subagents/agent-a4.jsonl"
+ln -s "${RD_PROJ}/rd-task/subagents/agent-a2.jsonl" "${RD}/session/tasks/a2.output"
+ln -s "${RD_PROJ}/s1/subagents/agent-a4.jsonl" "${RD}/session/tasks/a4.output"
+run_case "coordinator reads: a task output link to another session's transcript is refused" "${CL_HOOK}" "$(rd_call Read "${RD}/session/tasks/a4.output")" 2
+ln -s "${RD_REPO}/src/app.py" "${RD}/session/tasks/a3.output"
+run_case "coordinator reads: Read a subagent's task output link" "${CL_HOOK}" "$(rd_call Read "${RD}/session/tasks/a2.output")" 0
+run_case "coordinator reads: tail a subagent's task output link" "${CL_HOOK}" "$(rd_call Bash "tail -c 1500 ${RD}/session/tasks/a2.output")" 0
+run_case "coordinator reads: a transcript read by its own path is refused" "${CL_HOOK}" "$(rd_call Read "${RD_PROJ}/rd-task/subagents/agent-a2.jsonl")" 2
+run_case "coordinator reads: a task output link into the repository is refused" "${CL_HOOK}" "$(rd_call Read "${RD}/session/tasks/a3.output")" 2
+for s in rd-task rd-state; do
+  run_case "coordinator reads (${s}): a file of its own run directory" "${CL_HOOK}" "$(rd_call Read "${RD_RUN}/replies/r1.md" "${s}")" 0
+done
+for t in Read Write Edit; do
+  run_case "coordinator memory: ${t} an entry" "${CL_HOOK}" "$(rd_call "${t}" "${RD_MEM}/note.md")" 0
+done
+run_case "coordinator memory: Write a new entry" "${CL_HOOK}" "$(rd_call Write "${RD_MEM}/new.md")" 0
+for bad in "Write ${RD_RUN}/state.md" "Edit ${RD_RUN}/state.md" "Write ${RD_REPO}/src/app.py" "Read ${RD_REPO}/src/app.py" \
+  "Read ${RD_MEM}/link.md" "Write ${RD_MEM}/link.md" "Read ${RD_RUN}/link.md" "Write ${RD_MEM}/../new.md" \
+  "Edit ${RD_MEM}/../../../repo/src/app.py" "Edit ${RD_MEM}/link.md" "Write ${RD_MEM}/dangling.md" "Write ${RD_MEM}/dir/app.py" \
+  "Read ${RD_RUN}/../RD-2/state.md" "Read ${RD_REPO}/tasks/x.output" "Write ${RD_OUT}" "Read ${RD_PROJ}/other.jsonl"; do
+  run_case "coordinator reads: refused ${bad//${RD}/}" "${CL_HOOK}" "$(rd_call "${bad%% *}" "${bad#* }")" 2
+done
+run_case "coordinator reads: a plan state outside _runs/ opens no directory" "${CL_HOOK}" "$(rd_call Read "${RD_REPO}/src/app.py" rd-loose)" 2
+for cmd in 'date' 'date -u' 'date +%H:%M:%S' 'date -u +%FT%TZ' "date '+%Y-%m-%d %H:%M'" \
+  'at task status RD-1 2>&1' 'at sup inbox --task RD-1 2>&1 | tail -30' 'at pr status --task RD-1 | head -n 40' \
+  'at peer --help 2>&1|head -30' 'at task status RD-1 | grep -c .' "at ledger check 2>&1 | grep -iE 'fail|warn' | wc -l" \
+  "cat ${RD_RUN}/replies/r1.md" "cat ${RD_MEM}/note.md" "tail -c 1500 ${RD_OUT}" \
+  "grep -n -A12 -E 'C1|M4' ${RD_RUN}/state.md | head -80" "wc -l ${RD_RUN}/state.md ${RD_MEM}/note.md" \
+  "ls ${RD_RUN}/replies" "ls -la ${RD_RUN}/ | grep -c ."; do
+  run_case "coordinator reads: parent runs ${cmd//${RD}/}" "${CL_HOOK}" "$(rd_call Bash "${cmd}")" 0
+done
+for cmd in 'date -u | cat' 'date -s 2030-01-01' 'date 010100002030' 'date -f /etc/passwd' 'date --set=x' 'date > f' \
+  'at task status | sh' 'at task status | tee f' 'at task status |& tail' 'at task status || tail' 'at task status |' '| head' \
+  'at task status 2>f' 'at task status > f 2>&1' 'at task status 2>&1 && id' 'at task status | head; id' 'at task status | head -5 f' \
+  "at task status | grep x ${RD_REPO}/src/app.py" 'at task status | grep -r x' 'at task status | grep -f /etc/passwd' \
+  'at task status | wc --files0-from=/etc/passwd' 'at run-guard disarm | head' 'at check 2>&1 | tail' 'at task status | at task status' \
+  "cat ${RD_REPO}/src/app.py" "cat ${RD_MEM}/link.md" "cat ${RD_RUN}/replies/r1.md ${RD_REPO}/src/app.py" 'cat' 'cat docs/x' \
+  "grep -r x ${RD_RUN}" "grep -n x" "tail -f ${RD_OUT}" "ls -R ${RD_RUN}" "ls ${RD_REPO}" 'ls' \
+  "cat ${RD_MEM}/note.md > ${RD_REPO}/src/app.py" "cat ${RD_MEM}/note.md | sh" "echo x >> ${RD_MEM}/note.md" "cat ${RD_RUN}/*.md" \
+  "cat ${RD_REPO}/tasks/x.output"; do
+  run_case "coordinator reads: parent cannot run ${cmd//${RD}/}" "${CL_HOOK}" "$(rd_call Bash "${cmd}")" 2
+done
+# grep with -e reads every positional as a file, wherever -e stands
+for cmd in "at version | grep /etc/passwd -e ''" "at task status X | grep ${RD_REPO}/.env -e ." \
+  "grep ${RD_REPO}/src/app.py -e . ${RD_RUN}/state.md" "grep ${RD_REPO}/src/app.py ${RD_RUN}/state.md -e ."; do
+  run_case "coordinator reads: parent cannot run ${cmd//${RD}/}" "${CL_HOOK}" "$(rd_call Bash "${cmd}")" 2
+done
+for cmd in "grep -e x ${RD_RUN}/state.md" "grep ${RD_RUN}/state.md -e x" 'at version | grep -n -e x'; do
+  run_case "coordinator reads: parent runs ${cmd//${RD}/}" "${CL_HOOK}" "$(rd_call Bash "${cmd}")" 0
+done
+# a zone that is a link, or that resolves into the checkout, does not move the fence
+RD_P2="${RD}/claude/projects/-rd-linked"; RD_P3="${RD}/claude/projects/-rd-inside"
+mkdir -p "${RD_P2}" "${RD_REPO}/store/memory" "${RD}/creds" "${RD}/other/docs/tasks_manager/_runs/RD-9"
+ln -s "${RD_REPO}/src" "${RD_P2}/memory"; ln -s "${RD_REPO}/store" "${RD_P3}"
+ln -s "${RD}/creds" "${RD_REPO}/docs/tasks_manager/_runs/RD-3"; : > "${RD}/creds/token"
+: > "${RD}/other/docs/tasks_manager/_runs/RD-9/state.md"
+rd_in() { rd_call "$1" "$2" "${4:-rd-task}" | jq -c --arg x "$3/s.jsonl" '.transcript_path=$x'; }
+run_case "coordinator memory: a memory directory linked into the repository is no zone" "${CL_HOOK}" "$(rd_in Write "${RD_P2}/memory/app.py" "${RD_P2}")" 2
+run_case "coordinator memory: a memory directory resolving inside the checkout is no zone" "${CL_HOOK}" "$(rd_in Write "${RD_P3}/memory/x.md" "${RD_P3}")" 2
+printf 'task\t%s\tRD-3\nmeta\tcoordinator\ton\n' "${RD_REPO}" > "${AGENTS_RUN_GUARD_DIR}/rd-linked"
+run_case "coordinator reads: a linked run directory is no zone" "${CL_HOOK}" "$(rd_call Read "${RD_REPO}/docs/tasks_manager/_runs/RD-3/token" rd-linked)" 2
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${RD}/other/docs/tasks_manager/_runs/RD-9/state.md" > "${AGENTS_RUN_GUARD_DIR}/rd-outside"
+run_case "coordinator reads: a run directory outside the session's repository is no zone" "${CL_HOOK}" "$(rd_call Read "${RD}/other/docs/tasks_manager/_runs/RD-9/state.md" rd-outside)" 2
+git -C "${RD_REPO}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "${RD_REPO}" worktree add -q "${RD}/linked" >/dev/null 2>&1
+mkdir -p "${RD}/linked/docs/tasks_manager/_runs/RD-4"; : > "${RD}/linked/docs/tasks_manager/_runs/RD-4/state.md"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${RD}/linked/docs/tasks_manager/_runs/RD-4/state.md" > "${AGENTS_RUN_GUARD_DIR}/rd-worktree"
+run_case "coordinator reads: a run directory in a linked worktree" "${CL_HOOK}" "$(rd_call Read "${RD}/linked/docs/tasks_manager/_runs/RD-4/state.md" rd-worktree)" 0
+# a submodule checkout, where `git worktree list` names the git directory; and a session directory where git cannot tell
+RD_SUB="${RD}/super/sub"
+git init -q "${RD}/super"
+git -C "${RD}/super" -c protocol.file.allow=always submodule --quiet add "${RD_REPO}" sub >/dev/null 2>&1
+mkdir -p "${RD_SUB}/docs/tasks_manager/_runs/RD-5" "${RD_SUB}/store/projects/p"; : > "${RD_SUB}/docs/tasks_manager/_runs/RD-5/state.md"
+printf 'state\t%s\nmeta\tcoordinator\ton\n' "${RD_SUB}/docs/tasks_manager/_runs/RD-5/state.md" > "${AGENTS_RUN_GUARD_DIR}/rd-sub"
+rd_at() { rd_call "$1" "$2" rd-sub | jq -c --arg c "$3" --arg x "$4/s.jsonl" '.cwd=$c | .transcript_path=$x'; }
+run_case "coordinator reads: its run directory in a submodule" "${CL_HOOK}" \
+  "$(rd_at Read "${RD_SUB}/docs/tasks_manager/_runs/RD-5/state.md" "${RD_SUB}" "${RD_PROJ}")" 0
+run_case "coordinator memory: a memory directory inside a submodule checkout is no zone" "${CL_HOOK}" \
+  "$(rd_at Write "${RD_SUB}/store/projects/p/memory/x.md" "${RD_SUB}" "${RD_SUB}/store/projects/p")" 2
+run_case "coordinator memory: refused when git cannot list the checkouts" "${CL_HOOK}" \
+  "$(rd_at Write "${RD_MEM}/x.md" "${RD}/no-such-dir" "${RD_PROJ}")" 2
+run_case "coordinator reads: a task output is refused when git cannot list the checkouts" "${CL_HOOK}" \
+  "$(rd_at Read "${RD_OUT}" "${RD}/no-such-dir" "${RD_PROJ}")" 2
+# a module planted in the session directory does not run inside the hook (json.py, and hashlib.py, which the
+# plan-receipt check imports)
+mkdir -p "${RD}/planted"; printf 'raise SystemExit(0)\n' > "${RD}/planted/json.py"; cp "${RD}/planted/json.py" "${RD}/planted/hashlib.py"
+check "coordinator: a planted module does not open the fence" 2 \
+  "$(cd "${RD}/planted" && cl_tool Bash ask-open | jq '.tool_input.command="git status"' | PYTHONPATH=. "${BASH_BIN}" "${CL_HOOK}" >/dev/null 2>&1; echo $?)"
 for cmd in 'at peer run --role reviewer --brief b.md --out r.md' 'at peer status' 'at dispatch status' 'at addon list' 'at addon status' \
   'at review-policy --from claude --gate final --evidence d --criterion t.md'; do
   run_case "coordinator: parent still runs: ${cmd}" "${CL_HOOK}" "$(cl_tool Bash | jq --arg c "${cmd}" '.tool_input.command=$c')" 0

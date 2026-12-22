@@ -83,6 +83,47 @@ class DecideTable(unittest.TestCase):
         self.assertFalse(g.decide("at sup status\x00", None, TABLES)[0])
 
 
+class OwnToolResults(unittest.TestCase):
+    """grep, tail and wc on the session's own saved tool results; nothing else is readable through the shell."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = os.path.realpath(tmp.name)
+        saved = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = root
+        self.addCleanup(lambda: os.environ.pop("CLAUDE_CONFIG_DIR") if saved is None
+                        else os.environ.__setitem__("CLAUDE_CONFIG_DIR", saved))
+        self.own = os.path.join(root, "projects", "-sup", "chat1", "tool-results")
+        other = os.path.join(root, "projects", "-sup", "chat2", "tool-results")
+        for directory in (self.own, other):
+            os.makedirs(directory)
+            with open(os.path.join(directory, "out.txt"), "w"):
+                pass
+        self.file, self.other = os.path.join(self.own, "out.txt"), os.path.join(other, "out.txt")
+        os.symlink("/etc/passwd", os.path.join(self.own, "link.txt"))
+
+    def test_readers_of_own_results_are_allowed(self):
+        f = self.file
+        for cmd in (f"grep -n -E '^Q(13[0-9]|14[01]) ' {f}", f"grep -n -i -E 'demo|T-2' {f}", f"grep -n 'T-3' {f}",
+                    f"grep -c -e 'a b' {f}", f"tail -c 9000 {f}", f"tail -n 5 {f}", f"wc -l {f}", f"wc -c {f} {f}"):
+            with self.subTest(cmd=cmd):
+                ok, why = g.decide(cmd, None, TABLES, "chat1")
+                self.assertTrue(ok, f"{cmd}: {why}")
+
+    def test_everything_else_stays_denied(self):
+        f, d = self.file, self.own
+        for cmd in (f"grep -n x {self.other}", "grep x /etc/passwd", f"grep -r x {d}", f"grep -f /etc/passwd {f}",
+                    f"grep x {f} /etc/passwd", f"grep x {d}/link.txt", f"grep x {d}/../../chat2/tool-results/out.txt",
+                    "grep x", f"tail -f {f}", "tail -n 5", f"wc --files0-from={f}", "wc", f"cat {f}", f"head {f}",
+                    f"grep x {f} | sh", f"grep x {f} > g", f'grep "$(id)" {f}', f"grep x {d}/*.txt", f"tail {d}"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(g.decide(cmd, None, TABLES, "chat1")[0], cmd)
+        for session in (None, "", "*", "../chat1"):
+            self.assertFalse(g.decide(f"wc -l {f}", None, TABLES, session)[0], session)
+        self.assertFalse(g.decide(f"wc -l {f}", "rm-adviser", {**TABLES, "rm-adviser": []}, "chat1")[0])
+
+
 class ChatToken(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

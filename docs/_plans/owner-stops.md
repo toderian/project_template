@@ -120,13 +120,13 @@ Files: `plugins/agents-core/hooks/coordinator-tools.sh`, `plugins/agents-core/ho
 `scripts/build.py`, `plugins/agents-core/lib/sup_guard.py`, `plugins/agents-core/lib/task_run.py`,
 `plugins/agents-core/hooks/tests/test-hooks.sh`, `scripts/tests/test_codex_compat.py`
 
-- [ ] The coordinator may read and write its memory directory, read its own run directory, run `date`, and pipe
+- [x] The coordinator may read and write its memory directory, read its own run directory, run `date`, and pipe
   an `at` command to `head`, `tail`, `grep` or `wc`.
-- [ ] The coordinator may not run `at pr ready`; `at pr status --wait` is allowed.
-- [ ] The question gate is carried by the generated Codex hooks for the Codex question tool; it is marked
+- [x] The coordinator may not run `at pr ready`; `at pr status --wait` is allowed.
+- [x] The question gate is carried by the generated Codex hooks for the Codex question tool; it is marked
   unverified until a live Codex event confirms the tool name. Actor checks stay Claude-only.
-- [ ] `sup-guard` allows `grep -E`, `tail` and `wc` on the supervisor's own tool results.
-- [ ] A read-only headless reviewer gets a per-run temp directory, `PYTHONDONTWRITEBYTECODE=1` and the pytest
+- [x] `sup-guard` allows `grep -E`, `tail` and `wc` on the supervisor's own tool results.
+- [x] A read-only headless reviewer gets a per-run temp directory, `PYTHONDONTWRITEBYTECODE=1` and the pytest
   cache off; the repository stays read-only.
 
 Checks: `bash plugins/agents-core/hooks/tests/test-hooks.sh`; `python3 scripts/build.py --check`; `python3 scripts/tests/test_codex_compat.py`

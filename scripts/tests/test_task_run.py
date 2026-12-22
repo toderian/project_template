@@ -382,7 +382,7 @@ class TaskRun(unittest.TestCase):
         self.assertIn('-m gpt-6.1-terra -c model_reasoning_effort="medium" -\n', log)  # implementer; no cyber program
         self.assertIn('-m gpt-6.2-sol -c model_reasoning_effort="medium" -\n', log)    # reviewers: the escalation role
         self.assertNotIn("--cyber-access-program", log)
-        self.assertIn("--sandbox read-only", log)
+        self.assertRegex(log, r'-c permissions\.at-review-[0-9a-f]+\.filesystem=\{":root"="read",')
         self.assertNotIn("--dangerously-bypass-hook-trust", log)
         h = task_run.Harness("codex", tmp, ROOT / "plugins/agents-core", None, None, None, tmp / "x.log", 1, None)
         self.assertEqual(h.label(), "codex, model gpt-6.1-terra/gpt-6.2-sol, effort medium")

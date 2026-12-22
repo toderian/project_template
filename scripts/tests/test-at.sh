@@ -1348,7 +1348,8 @@ assert_stdout_contains "$PEER_OUT" "peer codex (reviewer): FAIL, 2 finding(s), 1
   "the summary line counts each finding once"
 assert_contains "$PEER_REPO/docs/tasks_manager/_runs/peer-out/r.md" "Peer: codex (model gpt-test, effort medium), role reviewer" "the saved reply names the peer and model"
 assert_contains "$PEER_REPO/docs/tasks_manager/_runs/peer-out/r.md" "## Verdict: FAIL" "the saved reply holds the peer's text"
-assert_contains "$PEER_CALLS" "codex|depth=1|exec -C $PEER_REPO --sandbox read-only" "codex runs read-only, marked as a peer"
+# read-only: everything readable and one scratch directory writable, so the checkout is not
+assert_eq "$(grep -cE "^codex\|depth=1\|exec -C $PEER_REPO -c default_permissions=\"(at-review-[0-9a-f]+)\" -c permissions\.\1\.filesystem=\{\":root\"=\"read\",\"[^\"]*/at-scratch-[^\"/]*\"=\"write\"\} -c permissions\.\1\.network\.enabled=false " "$PEER_CALLS")" "1" "codex runs read-only, marked as a peer"
 assert_stdout_lacks "$(cat "$PEER_CALLS")" "--dangerously-bypass-hook-trust" "codex respects persisted hook trust"
 assert_contains "$PEER_CALLS" "-m gpt-test" "the model from agents.peers is passed on"
 assert_stdout_lacks "$(cat "$PEER_CALLS")" "--cyber-access-program" "codex runs under no cyber program unless the model policy sets codex_cyber"

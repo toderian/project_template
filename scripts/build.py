@@ -75,10 +75,14 @@ def render_codex_hooks(claude_hooks: dict) -> dict:
     hooks = json.loads(text)
     hooks["hooks"] = {k: v for k, v in hooks.get("hooks", {}).items() if k in CODEX_HOOK_EVENTS}
     # Claude supplies per-call agent_id; Codex workers may share their parent's
-    # session_id and do not have this actor contract. Both main-thread-only checks stay Claude only.
-    claude_only = ('"${PLUGIN_ROOT}"/hooks/coordinator-tools.sh', '"${PLUGIN_ROOT}"/hooks/dispatch-mode.sh tool')
+    # session_id and do not have this actor contract. Both main-thread-only checks stay Claude only. The question
+    # gate in coordinator-tools.sh needs no actor, so Codex runs that script in its `question` mode.
     for group in hooks["hooks"].get("PreToolUse", []):
-        group["hooks"] = [hook for hook in group["hooks"] if hook.get("command") not in claude_only]
+        group["hooks"] = [hook for hook in group["hooks"]
+                          if hook.get("command") != '"${PLUGIN_ROOT}"/hooks/dispatch-mode.sh tool']
+        for hook in group["hooks"]:
+            if hook.get("command") == '"${PLUGIN_ROOT}"/hooks/coordinator-tools.sh':
+                hook["command"] += " question"
     if "PreToolUse" in hooks["hooks"]:  # Codex has no Agent tool, so that matcher never fires there
         hooks["hooks"]["PreToolUse"] = [g for g in hooks["hooks"]["PreToolUse"] if g["hooks"] and g.get("matcher") != "Agent"]
     for group in hooks["hooks"].get("PreToolUse", []) + hooks["hooks"].get("PostToolUse", []):

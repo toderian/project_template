@@ -17,7 +17,7 @@ exist (it exits 5 when they never do, so two phases run one after the other fail
 also write "phase <N>" to that file (two lanes then conflict).
 Implementers write src/phase<N>.py (cwd is the repo). Calls are appended to FAKE_CALLS.
 """
-import json, os, sys, pathlib
+import json, os, re, sys, pathlib
 if os.environ.get("FAKE_ENV_LOG"):
     with open(os.environ["FAKE_ENV_LOG"], "a") as fh:
         fh.write(json.dumps(sorted(k for k in os.environ if k.startswith(("CLAUDE_", "CODEX_")) or k == "CLAUDECODE")) + "\n")
@@ -26,6 +26,8 @@ scenario = os.environ.get("FAKE_SCENARIO", "pass")
 argv = sys.argv[1:]
 if argv[:3] == ["mcp", "list", "--json"]:
     print("[]"); sys.exit(0)
+if argv[:1] == ["sandbox"] and "-P" in argv:  # the permission-profile probe: its command writes `probe` in the cwd
+    pathlib.Path("probe").write_text("ok"); sys.exit(0)
 if argv[-2:] == ["sandbox", "status"]:
     print('{"enabled":true,"strictMode":true}'); sys.exit(0)
 
@@ -34,6 +36,15 @@ if codex and role == "implementer" and os.environ.get("FAKE_CODEX_THREAD"):
     print(f"OpenAI Codex v0.173.0\n--------\nsession id: {os.environ['FAKE_CODEX_THREAD']}\n--------", file=sys.stderr)
     if scenario == "codex-failed":
         sys.exit(1)
+def profile_mode(argv):
+    """`read-only` only for a profile that reads everything, has no network and writes nowhere but the run's TMPDIR."""
+    name = next((a.split("=", 1)[1].strip('"') for a in argv if a.startswith("default_permissions=")), None)
+    prefix = f"permissions.{name}.filesystem="
+    entries = dict(re.findall(r'("[^"]*")="(\w+)"', next((a[len(prefix):] for a in argv if a.startswith(prefix)), "")))
+    writes = [json.loads(path) for path, access in entries.items() if access != "read"]
+    safe = (entries.get('":root"') == "read" and f"permissions.{name}.network.enabled=false" in argv
+            and writes == [os.environ.get("TMPDIR")])
+    return "read-only" if safe else "-"
 def claude_prompt(argv):
     # Parse like the real CLI: options with values consume exactly one argument each
     # (tool lists are comma-joined, so a space-separated list here would be a driver bug);
@@ -56,7 +67,7 @@ if not codex and not prompt.startswith(("Project:", "Fix round", "A prior implem
     sys.stderr.write(f"fake claude: prompt does not look like a driver prompt: {prompt[:60]!r}\n"); sys.exit(3)
 calls = pathlib.Path(os.environ["FAKE_CALLS"]); calls.parent.mkdir(parents=True, exist_ok=True)
 with calls.open("a") as fh:
-    mode = argv[argv.index("--permission-mode") + 1] if "--permission-mode" in argv else (argv[argv.index("--sandbox") + 1] if "--sandbox" in argv else "-")
+    mode = argv[argv.index("--permission-mode") + 1] if "--permission-mode" in argv else (argv[argv.index("--sandbox") + 1] if "--sandbox" in argv else profile_mode(argv))
     allowed = argv[argv.index("--allowedTools") + 1] if "--allowedTools" in argv else "-"
     budget = argv[argv.index("--max-budget-usd") + 1] if "--max-budget-usd" in argv else "-"
     effort = argv[argv.index("--effort") + 1] if "--effort" in argv else next(

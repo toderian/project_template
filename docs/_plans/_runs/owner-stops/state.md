@@ -9,19 +9,19 @@ branch: feat/owner-stops
 work_mode: task-branch
 autonomy: L3
 current_phase: 1
-updated: 2026-12-22T15:32:26
+updated: 2026-12-22T15:48:58
 ---
 # Run ledger — owner-stops
 
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
 | 1 | implementing | 1 | — | — | — | 0 | — | — |
-| 2 | implementing | 1 | — | — | — | 0 | — | — |
+| 2 | committed | 2 | PASS | PASS | PASS | 0 | (this commit) | — |
 | 3 | implementing | 1 | — | — | — | 0 | — | — |
 | 4 | committed | 2 | PASS | PASS | PASS | 0 | c5900f9 | — |
 | 5 | committed | 2 | PASS | PASS | PASS | 0 | 394e763 | — |
 | 6 | committed | 2 | PASS | PASS | PASS | 0 | 569a198 | — |
-| 7 | committed | 3 | PASS | PASS | PASS | 0 | (this commit) | — |
+| 7 | committed | 3 | PASS | PASS | PASS | 0 | 1950266 | — |
 | 8 | implementing | 1 | — | — | — | 0 | — | — |
 
 Decision: lanes in worktrees ../project_template-owner-stops-pN on branches feat/owner-stops-pN; lanes do not commit, the execution worker commits each reviewed lane and merges it into feat/owner-stops — why: the main checkout is the live plugin for other sessions — cost if wrong: one extra merge per lane
@@ -48,3 +48,12 @@ Note: Phase 4 follow-ups in (bash -p gate, push flags, oid check); test_pr_flow 
 Decision: lanes are integrated in the order they pass review, not in the planned order — why: each phase commit runs the full suite (about 8 min) one at a time, and a ready lane should not wait for an unfinished one; overlaps in at.py, test-at.sh and run-all.sh are resolved by three-way apply — cost if wrong: one conflict resolved by hand per later lane
 Note: Phase 6 fix 1: re-review PASS (0 findings), 12 of 12 fixed; the class stem rule stays a substring match (it also refuses `emergency`; the cost is a rename)
 Decision: the coordinator may run at ruling add and at ruling list — why: it records the owner's quoted words and runs no caller-written command; found by the verb-classification test at P6 integration.
+Decision: P1 round 2 completed, not a third round — why: round 2 dropped relaxations with no open finding (shell hook, grant reads, merge word in a path, variable resolver) and recovered 4 of 175 recorded rows; the brief's "base rule for everything else" was meant for the seven listed relaxations. Restored from the round-1 tree what both audits passed; the strict forms stay for `gh api` in `$( )`, the lease push and the push redirect rule; imports in a file heredoc stay dropped. One re-review and one security re-audit follow; a High in a restored relaxation sends that relaxation back to the base rule by ruling, with no further round.
+Decision: P1 criterion 3 narrowed — why: a Python heredoc whose prose names the grant modules stays denied; the hook cannot tell prose from an import without parsing Python.
+Decision: the notify assertion in test-at.sh is isolated from the machine's global git config at integration — why: the owner's global config gained a notify command during the run; the test must not read it and the config is not the run's to change.
+Note: follow-up: pre-existing hook holes found by the P1 audits: `f(){ gh "$@"; }; f pr merge 1`; `git push origin --mirror>/dev/null`; `git push origin feat/x ";" +HEAD:main`; `python3 -m lib.at grant …`, `import_module("lib.at")`, `runpy.run_module("lib.at")`; `gh api -X PATCH …/git/refs/heads/main` with a literal sha and `gh api -X DELETE` on branch protection; `: $((1<<E))` heredoc misread.
+Note: follow-up: P2: `at` subcommands that print a caller-named file (`--brief`, `--out`, `--state`) are not confined for the coordinator; `Read /any/tasks/x.output` outside the repository passes; another task's `_runs/<ID>` in the same repository can be armed and read; `| grep -- -x` is refused.
+Note: follow-up: P3: strict context mode does not detect a script written to a file and run later, nor code passed to `perl` or `node`; the push offer is narrow by design.
+Note: follow-up: 103 older files under docs/_plans/ (in the base, already public) hold machine paths or downstream names; not changed by this run; the owner decides whether to scrub them.
+Note: unverified: whether Codex fires PreToolUse for `request_user_input` and `request_user_input_async`.
+Decision: test-codex-live.sh manifest counts updated at integration — why: P2 adds one generated Codex hook entry; the lane could not run that suite.

@@ -311,6 +311,7 @@ class Harness:
         self.cost_usd = 0.0
         self._usage_lock = threading.Lock()
         self._last = threading.local()
+        self._profiles: bool | None = None
 
     def _claude_writer_tools(self, env):
         # Restricted file tools enforce checkout boundaries. Add a shell only on a host where
@@ -347,6 +348,19 @@ class Harness:
             return flags
         except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
             raise DispatchError("Codex cannot verify the role’s tool capabilities; check codex mcp list --json") from exc
+
+    def _codex_profiles(self) -> bool:
+        """Whether this Codex CLI enforces permission profiles: the blind validator's sandbox probe, once per run."""
+        if self._profiles is None:
+            from run_watch import SESSION_ENV
+            from task_blind import _probe
+            env = {k: v for k, v in os.environ.items() if k not in SESSION_ENV}  # as for the Codex role itself
+            try:
+                with tempfile.TemporaryDirectory() as directory:
+                    self._profiles = _probe(self, Path(directory), env) is None
+            except OSError:
+                self._profiles = False
+        return self._profiles
 
     def dispatch_metadata(self) -> dict:
         return getattr(self._last, "usage", {}).copy()
@@ -484,16 +498,40 @@ class Harness:
         out_file = self.log.parent / f"last-message-{role}-{uuid.uuid4().hex[:8]}.txt"  # parallel reviewers share a role
         # Retain the owner's persisted hook trust. The filesystem sandbox and denied escalation
         # apply independently of hook availability. Workers have no reason to launch other agents.
+        scratch = None
+        if writable:
+            sandbox = ["--sandbox", "workspace-write"]
+        elif not self._codex_profiles():
+            sandbox = ["--sandbox", "read-only"]  # a CLI without profiles could ignore them and run unsandboxed
+        else:
+            # A read-only role still runs tests: a permission profile with everything readable and only this per-run
+            # directory writable. No --sandbox flag: it would override the profile. The random name keeps an owner's
+            # own [permissions.*] table from merging into it.
+            scratch = os.path.realpath(tempfile.mkdtemp(prefix="at-scratch-"))
+            profile = f"at-review-{uuid.uuid4().hex[:12]}"
+            sandbox = ["-c", f'default_permissions="{profile}"',
+                       "-c", f'permissions.{profile}.filesystem={{":root"="read",{json.dumps(scratch)}="write"}}',
+                       "-c", f"permissions.{profile}.network.enabled=false"]
+            run_env.update(TMPDIR=scratch, PYTHONDONTWRITEBYTECODE="1",
+                           PYTEST_ADDOPTS=f'{run_env.get("PYTEST_ADDOPTS", "")} -p no:cacheprovider'.strip())
+        try:
+            return self._run_codex(role, system + "\n\n---\n\n" + prompt, sandbox, model, effort, out_file, run_env)
+        finally:
+            if scratch:
+                shutil.rmtree(scratch, ignore_errors=True)
+
+    def _run_codex(self, role: str, prompt: str, sandbox: list[str], model: str | None, effort: str | None,
+                   out_file: Path, run_env: dict[str, str]) -> tuple[str, None]:
         dispatch_cwd = str(self.repo.resolve())
         cmd = [self.driver_cmd or "codex", "exec", "-C", dispatch_cwd,
-               "--sandbox", "workspace-write" if writable else "read-only", "-c", 'approval_policy="never"',
+               *sandbox, "-c", 'approval_policy="never"',
                "--ignore-rules", "--disable", "apps", "--disable", "multi_agent", "--disable", "multi_agent_v2",
                "-c", "sandbox_workspace_write.writable_roots=[]", *self._codex_tools(run_env), "-o", str(out_file)]
         cmd += ["-m", model] if model else []
         if effort:
             cmd += ["-c", f'model_reasoning_effort="{effort}"']
         cmd += ["--cyber-access-program", self.cyber, "-"] if self.cyber else ["-"]
-        proc = self._sh(role, cmd, input=system + "\n\n---\n\n" + prompt, env=run_env)
+        proc = self._sh(role, cmd, input=prompt, env=run_env)
         self._log(role, cmd, proc)
         # Only the delimited startup banner identifies the provider thread. A response
         # can repeat the same labels in its text. Preserve the link even on a failed exit.

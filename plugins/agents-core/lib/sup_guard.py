@@ -19,7 +19,8 @@ the main table. `<profile>-adviser` and `<profile>-operator` use their own table
 "main" or "tools". An agent type without a table is denied; main, programs and tools are reserved and never
 valid agent types. The file (env AGENTS_SUP_GUARD_TABLES, JSON) must be a regular file owned by the uid and not
 group/world-writable; an unreadable or invalid file denies everything. Any tool outside DEFAULT_TOOLS is denied.
-DEFAULT_MAIN holds only `at sup ...` commands, `at lease list` and `at pr merge` (the merge gate, which enforces the
+The main session may also run grep, tail and wc over its own saved tool results
+(READERS). DEFAULT_MAIN holds only `at sup ...` commands, `at lease list` and `at pr merge` (the merge gate, which enforces the
 owner's grant itself): no git, gh or claude.
 
 Rule: {"argv": [...], "flags": {...}, "args": [...], "required": [...], "chat": bool}
@@ -98,6 +99,14 @@ TEXT_QUOTED_DENY = QUOTED_DENY - set("<>")
 TOKEN_RE = re.compile(r"[a-f0-9]{16,64}")
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
 MAX_LEN = 8192
+# Readers of the session's own saved tool results (<config>/projects/<slug>/<session>/tool-results/): the flags that
+# stand alone and those that take a value. No recursion, follow or pattern-file flag is listed.
+READERS = {
+    "grep": (re.compile(r"-[ivEFnocwxqhHs]+|-[ABCm][0-9]+"), {"-A", "-B", "-C", "-m", "-e"}),
+    "tail": (re.compile(r"-[nc]?[0-9]+|-[qv]"), {"-n", "-c"}),
+    "wc": (re.compile(r"-[lwcm]+"), set()),
+}
+SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 SAFE_RUN = re.compile(r"[A-Za-z0-9_@%+=:,./-]+")  # what shlex.quote leaves unquoted (its \w is ASCII: letters, digits, _)
 SQUOTE = re.compile(r"'[^']*'")
 
@@ -325,6 +334,36 @@ def _control(c: str) -> bool:
     return ord(c) < 32 or 127 <= ord(c) < 160
 
 
+def _own_result(path, session_id):
+    """True when path resolves to a file in this session's tool-results directory."""
+    if not (session_id and SESSION_RE.fullmatch(str(session_id)) and os.path.isabs(path)):
+        return False
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    real = os.path.realpath(path)
+    parts = os.path.relpath(real, os.path.realpath(os.path.join(config, "projects"))).split(os.sep)
+    return len(parts) == 4 and parts[0] != ".." and parts[1:3] == [session_id, "tool-results"] and os.path.isfile(real)
+
+
+def reads_own_results(argv, session_id):
+    """True for grep, tail or wc with listed flags over files of the session's own tool results only."""
+    alone, valued = READERS[argv[0]]
+    operands, pattern_flag, rest = [], False, iter(argv[1:])
+    for tok in rest:
+        if tok in valued:
+            value = next(rest, None)
+            if value is None or tok != "-e" and not re.fullmatch(r"\+?[0-9]+", value):
+                return False
+            pattern_flag |= tok == "-e"
+        elif tok.startswith("-"):
+            if not alone.fullmatch(tok):
+                return False
+        else:
+            operands.append(tok)
+    if argv[0] == "grep" and not pattern_flag:
+        operands = operands[1:]
+    return bool(operands) and all(_own_result(p, session_id) for p in operands)
+
+
 def decide(command, agent_type, tables, session_id=None):
     """Return (allowed, reason). Pure apart from the chat-token file check."""
     if not isinstance(command, str):
@@ -334,7 +373,11 @@ def decide(command, agent_type, tables, session_id=None):
     if any(_control(c) for c in command):
         return False, "shell metacharacter or control character"
     parts = _unquoted(command)
-    quoted_deny = TEXT_QUOTED_DENY if command.startswith(TEXT_COMMANDS) else QUOTED_DENY
+    sup = os.environ.get("AGENTS_SUPERVISOR")
+    main = not agent_type or bool(sup and agent_type == f"{sup}-supervisor")
+    # A reader's quoted words are patterns (`|`, `$`, braces): inside single quotes the shell expands nothing.
+    reader = main and command.split(" ", 1)[0] in READERS
+    quoted_deny = set() if reader else TEXT_QUOTED_DENY if command.startswith(TEXT_COMMANDS) else QUOTED_DENY
     if parts is None or any(c in META for c in parts[0]) or any(c in quoted_deny for w in parts[1] for c in w):
         return False, "shell metacharacter or control character"
     try:
@@ -343,6 +386,10 @@ def decide(command, agent_type, tables, session_id=None):
         return False, "unparsable quoting"
     if not argv:
         return False, "empty command"
+    if reader:  # before the canonical-quoting rule: `_unquoted` already leaves the shell one reading
+        if reads_own_results(argv, session_id):
+            return True, "own tool results"
+        return False, "grep, tail and wc read only this session's own tool results, with listed flags"
     if shlex.join(argv) != command:
         return False, "non-canonical quoting (single quotes, one space between tokens)"
     if "=" in argv[0]:
@@ -351,7 +398,6 @@ def decide(command, agent_type, tables, session_id=None):
         return False, "program path not listed"
     if agent_type in RESERVED:
         return False, "reserved agent_type"
-    sup = os.environ.get("AGENTS_SUPERVISOR")
     key = "main" if not agent_type or (sup and agent_type == f"{sup}-supervisor") else agent_type
     rules = tables.get(key)
     if not isinstance(rules, list):
