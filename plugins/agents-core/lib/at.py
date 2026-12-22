@@ -16,7 +16,7 @@ Subcommands:
   pr           `merge <PR-URL> --task ID` | `stack <PR-URL> --branch NAME --task ID` | `stack --rebase|--push NAME --task ID` |
                `status --task ID`: the run's merge gate (hub PRs merge, code PRs need an owner merge grant), stacking
   notify       `<title> [--event KEY --session ID]`: send title + stdin body through the owner's notify command
-  lease        `take <res> --ttl MIN [--for ID] [--restore] [--wait MIN]` | `release` | `list [--json]` | `clear <res> --restored` | `run <res> [--wait MIN] -- CMD` | `resources [--json]`: host-wide single-holder leases with a waiting queue; `.agents/resources.json` declares resources (default `suite` = full tests and heavy builds, which must run as `at lease run suite --wait 60 -- CMD`; `"suite": null` disables it)
+  lease        `take <res> --ttl MIN [--for ID] [--restore] [--wait MIN]` | `release` | `list [--json]` | `clear <res> --restored` | `run <res> [--wait MIN] -- CMD` | `resources [--json]` | `take <res> --for ID [--serve]` (declared service or host): host-wide single-holder leases with a waiting queue; `.agents/resources.json` declares resources (default `suite` = full tests and heavy builds, which must run as `at lease run suite --wait 60 -- CMD`; `"suite": null` disables it)
   check        `[--base REV] [--skip-commands] [--json]`: the gate before a push of a code checkout: the commands of `.agents/checks.json`
                plus flags on what the branch adds (modules only tests import, round-named tests, large fixtures); a pass stamps HEAD.
                `--install-hook` | `--uninstall-hook`: the git pre-push hook that asks for that stamp on every push
@@ -1910,7 +1910,7 @@ def cmd_wait(args: argparse.Namespace) -> int:
 
 def cmd_task(args: argparse.Namespace) -> int:
     if not args.rest:
-        die("usage: at task brief <TASK_ID> --phase N | at task brief --check FILE | at task restore <TASK_ID> | at task run-state init|check|show|set <TASK_ID> | at task log <TASK_ID> TEXT | at task tick <TASK_ID> --phase N|--acceptance | at task phase start|package|verdicts|commit <TASK_ID> N | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final | at task status [<ID>...]", code=2)
+        die("usage: at task brief <TASK_ID> --phase N | at task brief --check FILE | at task restore <TASK_ID> | at task run-state init|check|show|set <TASK_ID> | at task log <TASK_ID> TEXT | at task tick <TASK_ID> --phase N|--acceptance | at task phase start|package|verdicts|commit <TASK_ID> N | at task run <TASK_ID>... | at task size <TASK_ID> --phase N|--final | at task status [<ID>...|--all]", code=2)
     if args.rest[0] == "native-usage":
         import task_native_usage
         return task_native_usage.main(args.rest[1:], repo_root())
@@ -1946,7 +1946,8 @@ def cmd_task(args: argparse.Namespace) -> int:
         import task_report  # lib/task_report.py, next to this file
         if tasks := find_tasks_root():
             sys.path.append(str(tasks / "skills" / "task-ledger" / "scripts"))
-        return task_report.status_main(list(args.rest[1:]), repo_root(), run_guard_dir())
+        repo = Path.cwd() if "--all" in args.rest else repo_root()  # --all reads the whole machine, from anywhere
+        return task_report.status_main(list(args.rest[1:]), repo, run_guard_dir())
     if args.rest[0] == "handoff":
         scripts = tasks_root() / "skills" / "task-ledger" / "scripts"
         sys.path.insert(0, str(scripts))
@@ -2674,7 +2675,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_reserve.add_argument("rest", nargs=argparse.REMAINDER)
     p_reserve.set_defaults(func=cmd_reserve)
 
-    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | brief --check FILE | wait-check <TASK_FILE> | restore <TASK_ID> | handoff --task ID PATH | run-state init|check|show|set <TASK_ID> | log <TASK_ID> TEXT | tick <TASK_ID> --phase N|--acceptance | phase start|package|verdicts|commit <TASK_ID> N | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...]")
+    p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | brief --check FILE | wait-check <TASK_FILE> | restore <TASK_ID> | handoff --task ID PATH | run-state init|check|show|set <TASK_ID> | log <TASK_ID> TEXT | tick <TASK_ID> --phase N|--acceptance | phase start|package|verdicts|commit <TASK_ID> N | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...|--all]")
     p_task.add_argument("rest", nargs=argparse.REMAINDER)
     p_task.set_defaults(func=cmd_task)
 

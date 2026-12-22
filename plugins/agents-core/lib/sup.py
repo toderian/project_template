@@ -116,6 +116,47 @@ def dirty_paths(path: Path, limit: int = 5) -> str:
     return ", ".join(rows[:limit]) + (f" +{len(rows) - limit} more" if len(rows) > limit else "")
 
 
+def untracked_files(path: Path) -> list[str]:
+    return git_z(path, "ls-files", "--others", "--exclude-standard")
+
+
+def ledger_reads(path: str) -> bool:
+    """`path` is something `at ledger sync` reads: task and inbox files, the area registry and pages, the roadmap;
+    or a link standing in for a directory of them. Run state (`_runs/`) is only checked for orphans."""
+    parts = Path(path).parts
+    if parts[:2] == ("docs", "areas") or parts == ("docs", "tasks_manager"):
+        return True
+    return (parts[:2] == ("docs", "tasks_manager")
+            and (parts[2].startswith(("_todos", "_inbox")) or parts[2] in ("_areas.md", "_roadmap.md")))
+
+
+def landing_leaves(main: Path, default: str, merged: str | None) -> list[str]:
+    """The untracked files of the landing checkout that the landing leaves alone. Refuses on any staged or modified
+    tracked file, on an untracked one that overlaps a path the merge changes, and when those paths cannot be computed.
+    `merged` None: the landing commit exists and no merge runs."""
+    status = git(main, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")  # not git_out: it strips
+    if status.returncode:
+        raise Refuse(f"git status failed in {main}: {(status.stderr.strip().splitlines() or ['?'])[-1]}")
+    rows = [x for x in status.stdout.split("\0") if x]
+    if not rows:
+        return []
+    loose = [r[3:].rstrip("/") for r in rows if r.startswith("?? ")]
+    hit = [r[3:] for r in rows if not r.startswith("?? ")]  # staged or modified: always refused
+    if not hit and merged:
+        p = git(main, "diff", "--name-only", "--no-renames", "-z", default, merged)
+        changed = {f for f in p.stdout.split("\0") if f}
+        above = {str(q) for c in changed for q in Path(c).parents[:-1]}
+        hit = loose if p.returncode else [f for f in loose if f in changed or f in above
+                                          or any(str(q) in changed for q in Path(f).parents[:-1])]
+        if not hit and (main / ACTIVE).is_file():  # the ledger sync reads these and `add -u` would commit their rows
+            hit = [f for f in loose if ledger_reads(f)]
+    if hit:
+        named = ", ".join(hit[:5]) + (f" +{len(hit) - 5} more" if len(hit) > 5 else "")
+        raise Refuse(f"landing checkout {main} has uncommitted changes: {named}; the session that wrote "
+                     "them commits or removes them, then the landing is retried")
+    return loose
+
+
 def _with_lease(name: str, fn, tid: str):
     import lease  # lib/lease.py
     if lease.take(name, ttl=10, task=tid, reason="sup land", own_pid=True):
@@ -227,8 +268,19 @@ def block_merge(main: Path, ours: str, theirs: str, path: str) -> str | None:
     return p.stdout if p.returncode == 0 else None
 
 
+def stamp(path: Path):
+    """What tells a changed file from an untouched one, without following a symlink; None when it is gone."""
+    try:
+        st = path.lstat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
 def squash_and_commit(main: Path, tid: str, branch: str, task_file: str, body: str = "",
                       reviewed_tip: str | None = None) -> None:
+    # another session's untracked files (cmd_land checked they do not overlap): never staged, never rewritten
+    others = {f: stamp(main / f) for f in untracked_files(main)}
     try:
         p = git(main, "merge", "--squash", reviewed_tip or f"refs/heads/{branch}")
         if p.returncode:
@@ -245,8 +297,8 @@ def squash_and_commit(main: Path, tid: str, branch: str, task_file: str, body: s
                 else:
                     git_out(main, "checkout", "--ours", "--", f)
                 git_out(main, "add", "--", f)
-        # the checkout was clean, so an untracked file now is one the branch stopped ignoring: staging it would commit it
-        loose = git_z(main, "ls-files", "--others", "--exclude-standard")
+        # a new untracked file now is one the branch stopped ignoring: staging it would commit it
+        loose = [f for f in untracked_files(main) if f not in others]
         if loose:
             raise Refuse(f"{branch} stops ignoring {loose[0]}, which the hub holds: landing would commit it; "
                          f"keep the ignore line on the branch, or move the hub's copy away")
@@ -255,7 +307,8 @@ def squash_and_commit(main: Path, tid: str, branch: str, task_file: str, body: s
         # created ledger pages in its two directories. A file another writer drops elsewhere in the checkout now is neither committed
         # nor, on a failure, reset away.
         git_out(main, "add", "-u")
-        if pages := git_z(main, "ls-files", "--others", "--exclude-standard", "--", "docs/areas", "docs/tasks_manager"):
+        if pages := [f for f in git_z(main, "ls-files", "--others", "--exclude-standard", "--", "docs/areas", "docs/tasks_manager")
+                     if f not in others]:
             git_out(main, "add", "--", *pages)
         if git(main, "diff", "--cached", "--quiet").returncode == 0:
             raise Refuse(f"nothing to land: {branch} adds nothing to the default branch")
@@ -264,7 +317,10 @@ def squash_and_commit(main: Path, tid: str, branch: str, task_file: str, body: s
         kind, title = (m.group(1), heading[m.end():]) if m else ("feat", heading)
         git_out(main, "commit", "-q", "-m", f"{kind}: {tid} {title}\n\nTask: {tid}\nArchive: refs/archive/task/{tid}\n{body}")
     except BaseException:
-        git(main, "reset", "--hard", "HEAD")  # the landing checkout was clean before the merge
+        git(main, "reset", "--hard", "HEAD")  # no tracked change before the merge; `reset` leaves untracked files
+        if moved := sorted(f for f, before in others.items() if stamp(main / f) != before):
+            # never written back: the newer content is another session's work
+            print(f"sup: changed during the landing, left as they are: {', '.join(moved)}", file=sys.stderr)
         raise
 
 
@@ -362,11 +418,10 @@ def cmd_land(args) -> int:
     if not task_file:
         raise Refuse(f"task {tid} is not closed out on {branch}: no file in {ARCHIVED}/")
     wt = worktree_of(main, branch)
+    # strict for the worker checkout (untracked files count too, `worktree remove` would take them); only the
+    # landing checkout tolerates untracked files (landing_leaves)
     if wt and is_dirty(wt):
         raise Refuse(f"task worktree {wt} has uncommitted changes: {dirty_paths(wt)}")
-    if is_dirty(main):
-        raise Refuse(f"landing checkout {main} has uncommitted changes: {dirty_paths(main)}; the session that wrote "
-                     "them commits or removes them, then the landing is retried")
     if hidden := [e[2:] for e in git_z(main, "ls-files", "-v") if e[0].islower()]:  # assume-unchanged: `status` does not show an edit
         index = {e.split("\t", 1)[1]: e.split()[1] for e in git_z(main, "ls-files", "-s")}
         for f in hidden:
@@ -406,6 +461,9 @@ def cmd_land(args) -> int:
             raise Refuse(f"git cannot compute the merge for landing {tid} (no merge-tree --write-tree before git 2.38, or unrelated histories): merge or rebase "
                          f"{default} into {branch} in the task worktree, then rerun `sup land {tid}`")
         merged = (f"refs/heads/{branch}", [])
+    left = landing_leaves(main, default, merged[0] if merged else None)
+    if left:
+        print(f"left alone in {main}: {', '.join(left[:5])}" + (f" +{len(left) - 5} more" if len(left) > 5 else ""))
     synced = (main / ACTIVE).is_file()
     if merged and (hand := [f for f in merged[1] if f not in GENERATED
                             and not (synced and block_merge(main, default, f"refs/heads/{branch}", f) is not None)]):
@@ -444,7 +502,8 @@ def cmd_land(args) -> int:
                 or git_out(main, "rev-parse", f"refs/heads/{default}") != destination
                 or git_out(main, "symbolic-ref", "--short", "HEAD") != default):
             raise Refuse(f"{tid}: destination or task branch changed during landing; inspect the updated range and retry")
-        if is_dirty(main) or (wt and is_dirty(wt)):
+        landing_leaves(main, default, merged[0] if merged else None)
+        if wt and is_dirty(wt):
             raise Refuse(f"{tid}: a checkout changed during landing; preserve those edits and retry")
         if pack:
             try:

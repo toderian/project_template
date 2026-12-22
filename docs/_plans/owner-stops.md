@@ -209,12 +209,12 @@ Files: `plugins/agents-core/lib/lease.py`, `plugins/agents-core/lib/task_report.
 `plugins/agents-tasks/skills/task-ledger/scripts/reserve_work_item.sh`, a seed resources example,
 `scripts/tests/test_lease.py`, `scripts/tests/test-at.sh`
 
-- [ ] Service and host resources as in Interfaces, on the existing take, release and list; the failed-restore
+- [x] Service and host resources as in Interfaces, on the existing take, release and list; the failed-restore
   and live-holder protections stay; a PID is stopped only when its command line matches the record.
-- [ ] `at task status --all` as in Interfaces.
-- [ ] `at sup land` no longer refuses for untracked files outside the paths the landing changes. A staged or
+- [x] `at task status --all` as in Interfaces.
+- [x] `at sup land` no longer refuses for untracked files outside the paths the landing changes. A staged or
   modified tracked file still refuses. Tests: unrelated untracked files survive a successful and a failed landing.
-- [ ] The id reservation also reads ids on every local and remote-tracking ref.
+- [x] The id reservation also reads ids on every local and remote-tracking ref.
 
 Checks: `python3 scripts/tests/test_lease.py`; `bash scripts/tests/test-at.sh`
 

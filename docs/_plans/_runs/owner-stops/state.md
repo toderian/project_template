@@ -9,7 +9,7 @@ branch: feat/owner-stops
 work_mode: task-branch
 autonomy: L3
 current_phase: 1
-updated: 2026-12-22T15:15:39
+updated: 2026-12-22T15:32:26
 ---
 # Run ledger — owner-stops
 
@@ -19,9 +19,9 @@ updated: 2026-12-22T15:15:39
 | 2 | implementing | 1 | — | — | — | 0 | — | — |
 | 3 | implementing | 1 | — | — | — | 0 | — | — |
 | 4 | committed | 2 | PASS | PASS | PASS | 0 | c5900f9 | — |
-| 5 | committed | 2 | PASS | PASS | PASS | 0 | (this commit) | — |
+| 5 | committed | 2 | PASS | PASS | PASS | 0 | 394e763 | — |
 | 6 | committed | 2 | PASS | PASS | PASS | 0 | 569a198 | — |
-| 7 | implementing | 1 | — | — | — | 0 | — | — |
+| 7 | committed | 3 | PASS | PASS | PASS | 0 | (this commit) | — |
 | 8 | implementing | 1 | — | — | — | 0 | — | — |
 
 Decision: lanes in worktrees ../project_template-owner-stops-pN on branches feat/owner-stops-pN; lanes do not commit, the execution worker commits each reviewed lane and merges it into feat/owner-stops — why: the main checkout is the live plugin for other sessions — cost if wrong: one extra merge per lane

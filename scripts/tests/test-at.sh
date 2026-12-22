@@ -758,7 +758,7 @@ rm -rf "$ST_GUARD"
 # at notify: title is $1, stdin is the body, the command comes from AGENTS_NOTIFY_CMD or `git config` in the cwd
 NT="$(mktemp -d)"; NLOG="$NT/log"; NAT="$REPO/plugins/agents-core/bin/at"
 printf '#!/bin/sh\n{ echo "$1"; cat; } >> "%s"\n' "$NLOG" > "$NT/send.sh"; chmod +x "$NT/send.sh"
-printf 'body line\n' | env -u AGENTS_NOTIFY_CMD at notify "no command" >/dev/null 2>&1
+printf 'body line\n' | env -u AGENTS_NOTIFY_CMD GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null at notify "no command" >/dev/null 2>&1
 assert_eq "$?" "0" "at notify with nothing configured exits 0"
 assert_missing "$NLOG" "at notify with nothing configured sends nothing"
 printf 'body $(touch %s/pwn)\n' "$NT" | AGENTS_NOTIFY_CMD="$NT/send.sh" at notify 'the title; touch '"$NT"'/pwn2' >/dev/null 2>&1
@@ -3135,6 +3135,74 @@ LV_OUT="$(cd "$LV" && env -u AGENTS_SUPERVISOR XDG_STATE_HOME="$LV_STATE" AGENTS
   "$REPO/plugins/agents-core/bin/at" sup ready --pack lpk --profile lp 2>&1 >/dev/null)"
 assert_stdout_contains "$LV_OUT" "grants: pack lpk: level decide, merge not granted (level: pack lpk)" "ready --pack: prints the pack's level and merge grant"
 assert_stdout_contains "$LV_OUT" "grants: LVT-001: level full, merge not granted (level: LVT-001)" "ready --pack: ... and a task whose own grant differs"
+
+# --- landing beside another session's files ----------------------------------
+LAND="$WORKDIR/land"; mkdir -p "$LAND/hub"
+land_at() { (cd "$LAND/hub" && AGENTS_SUP_DIR="$LAND/sup" AGENTS_LEASE_DIR="$LAND/leases" at "$@" 2>&1); }
+land_git() { git -C "$LAND/hub" "$@"; }
+land_git init -q -b main; land_git config user.name t; land_git config user.email t@t; land_git config core.hooksPath .git/hooks
+echo base > "$LAND/hub/README.md"; land_git add -A; land_git commit -q -m base
+LAND_WT="$(land_at sup worktree TST-001 | tail -1)"
+mkdir -p "$LAND_WT/docs/tasks_manager/_todos_archived" "$LAND_WT/src"
+printf '## Add thing\n' > "$LAND_WT/docs/tasks_manager/_todos_archived/TST-001-F_x.md"; echo new > "$LAND_WT/src/new.txt"
+git -C "$LAND_WT" add -A; git -C "$LAND_WT" commit -q -m work
+echo half > "$LAND_WT/half.txt"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "land keeps the strict rule for the worker checkout: an untracked file refuses"
+assert_stdout_contains "$LAND_OUT" "task worktree" "land names the worker checkout"
+rm "$LAND_WT/half.txt"
+mkdir -p "$LAND/hub/notes"; echo theirs > "$LAND/hub/notes/other.txt"
+echo staged > "$LAND/hub/staged.txt"; land_git add staged.txt
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "land refuses a staged file"
+assert_stdout_contains "$LAND_OUT" "uncommitted changes" "land names the staged refusal"
+land_git rm -q -f staged.txt
+echo edited >> "$LAND/hub/README.md"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "land refuses a modified tracked file"
+assert_stdout_contains "$LAND_OUT" "README.md" "land names the modified file"
+land_git checkout -q -- README.md
+mkdir -p "$LAND/hub/src"; echo mine > "$LAND/hub/src/new.txt"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "land refuses an untracked file the merge would overwrite"
+assert_stdout_contains "$LAND_OUT" "src/new.txt" "land names the overlapping file"
+assert_eq "$(cat "$LAND/hub/src/new.txt")" "mine" "the overlapping untracked file is untouched"
+rm -rf "$LAND/hub/src"
+printf '#!/bin/sh\necho clobbered > notes/other.txt\nexit 1\n' > "$LAND/hub/.git/hooks/pre-commit"; chmod +x "$LAND/hub/.git/hooks/pre-commit"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "a landing whose commit fails refuses: $LAND_OUT"
+assert_eq "$(cat "$LAND/hub/notes/other.txt")" "clobbered" "a failed landing never writes an untracked file back over a newer edit"
+assert_stdout_contains "$LAND_OUT" "changed during the landing, left as they are: notes/other.txt" "a failed landing reports what changed"
+echo theirs > "$LAND/hub/notes/other.txt"
+assert_missing "$LAND/hub/src/new.txt" "a failed landing removes what the merge added"
+assert_eq "$(land_git status --porcelain --untracked-files=all)" "?? notes/other.txt" "a failed landing leaves only the other session's file"
+printf '#!/bin/sh\necho late > "%s/late.txt"\n' "$LAND_WT" > "$LAND/hub/.git/hooks/pre-commit"
+mkdir -p "$LAND/hub/docs/areas"; echo page > "$LAND/hub/docs/areas/theirs.md"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "3" "a worker checkout that turns dirty during the landing is not removed: $LAND_OUT"
+assert_stdout_contains "$LAND_OUT" "left alone in $LAND/hub: " "land lists what it left alone"
+assert_stdout_contains "$LAND_OUT" "notes/other.txt" "the left-alone line names the file"
+assert_eq "$(cat "$LAND_WT/late.txt")" "late" "the dirty worker checkout survives cleanup untouched"
+assert_eq "$(land_git ls-files docs/areas)" "" "an existing untracked ledger page stays outside the landing commit"
+assert_eq "$(cat "$LAND/hub/docs/areas/theirs.md")" "page" "the untracked ledger page is untouched"
+rm "$LAND/hub/.git/hooks/pre-commit" "$LAND_WT/late.txt"
+LAND_OUT="$(land_at sup land TST-001)"; assert_eq "$?" "0" "land succeeds beside an unrelated untracked file: $LAND_OUT"
+assert_eq "$(cat "$LAND/hub/notes/other.txt")" "theirs" "an unrelated untracked file survives the landing"
+assert_eq "$(land_git ls-files notes)" "" "the landing commit does not take the other session's file"
+
+# --- at task status --all ----------------------------------------------------
+ALL="$WORKDIR/all"; mkdir -p "$ALL/guard" "$ALL/leases" "$ALL/jobs" "$ALL/repo/docs/tasks_manager/_runs/AAA-001" "$ALL/other"
+git init -q "$ALL/repo"
+all_status() { (cd "$ALL/other" && AGENTS_RUN_GUARD_DIR="$ALL/guard" AGENTS_LEASE_DIR="$ALL/leases" AGENTS_JOB_DIR="$ALL/jobs" at task status --all 2>&1); }
+assert_eq "$(all_status)" "no armed run on this machine" "status --all with nothing armed is one line"
+printf -- '---\nrun: AAA-001\n---\n| Phase | Status | Attempt | Spec | Quality | Security | Open | Commit |\n|---|---|---|---|---|---|---|---|\n| 1 | committed | 1 | | | | 0 | abc |\n| 2 | parked | 1 | | | | 0 | |\n\nNote: parked phase 2: which region?\n' \
+  > "$ALL/repo/docs/tasks_manager/_runs/AAA-001/state.md"
+printf 'task\t%s\tAAA-001\n' "$ALL/repo" > "$ALL/guard/sess-one-1234"
+printf 'task\t%s\tBBB-001\n' "$ALL/repo" > "$ALL/guard/sess-done"; printf 'kind=DONE\n' > "$ALL/guard/sess-done.status"
+mkdir -p "$ALL/jobs/checks"
+sleep 30 & ALL_PID=$!
+printf '{"name": "checks", "pid": %s, "repo": "%s"}' "$ALL_PID" "$ALL/repo" > "$ALL/jobs/checks/meta.json"
+printf '{"pid": 0, "start": %s, "ttl": 60, "service": true, "session": "sess-one-1234", "task": "AAA-001"}' "$(date +%s)" > "$ALL/leases/preview.json"
+ALL_OUT="$(all_status)"
+kill "$ALL_PID"; wait "$ALL_PID" 2>/dev/null
+assert_eq "$ALL_OUT" "session sess-one · AAA-001 phase 2 parked (1/2) · job checks · Needs you: which region? · holds preview (AAA-001)" \
+  "status --all: one line per armed run of any repo, with job, question and leases; a DONE run is left out"
+sed -i 's/| 2 | parked |/| 2 | implementing |/' "$ALL/repo/docs/tasks_manager/_runs/AAA-001/state.md"
+assert_stdout_lacks "$(all_status)" "Needs you" "a park note with no parked row is answered"
 
 # --- at peer: a failed run is classed so a caller can act on it
 PEER_REPO="$WORKDIR/peer-class-repo"; mkdir -p "$PEER_REPO"

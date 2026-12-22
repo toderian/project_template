@@ -116,12 +116,27 @@ pad_id() {
   fi
 }
 
+# The ledger file names on every local and remote-tracking branch (no fetch): an ID taken on a branch that is not
+# checked out here is taken too.
+ref_names() {
+  local rev
+  git -C "${REPO_ROOT}" for-each-ref --format='%(objectname)' refs/heads refs/remotes 2>/dev/null | sort -u |
+    while read -r rev; do
+      git -C "${REPO_ROOT}" ls-tree -r --name-only "$rev" -- docs/tasks_manager/_todos docs/tasks_manager/_todos_archived \
+        docs/tasks_manager/_inbox docs/tasks_manager/_inbox_archived 2>/dev/null || true
+    done | sort -u
+}
+
+# Read before the locks: the scan can take longer than a waiter waits for them.
+REFS=()
+scan_refs() { mapfile -t REFS < <(ref_names); }
+
+# A scanned number has at most 8 digits, one fewer than the high-water mark accepts: the next ID must fit the mark.
 highest_inbox_id() {
   local high=0 base n
-  for path in "${INBOX}"/I-*_*.md "${INBOX_ARCHIVED}"/I-*_*.md; do
-    [[ -e "$path" ]] || continue
+  for path in "${INBOX}"/I-*_*.md "${INBOX_ARCHIVED}"/I-*_*.md "${REFS[@]+"${REFS[@]}"}"; do
     base="$(basename "$path")"
-    [[ "$base" =~ ^I-([0-9]+)_ ]] || continue
+    [[ "$base" =~ ^I-([0-9]{1,8})_ ]] || continue
     n=$((10#${BASH_REMATCH[1]}))
     (( n > high )) && high="$n"
   done
@@ -130,10 +145,9 @@ highest_inbox_id() {
 
 highest_task_id() {
   local prefix="$1" high=0 base n
-  for path in "${TODOS}/${prefix}"-*-*_*.md "${ARCHIVED}/${prefix}"-*-*_*.md; do
-    [[ -e "$path" ]] || continue
+  for path in "${TODOS}/${prefix}"-*-*_*.md "${ARCHIVED}/${prefix}"-*-*_*.md "${REFS[@]+"${REFS[@]}"}"; do
     base="$(basename "$path")"
-    [[ "$base" =~ ^${prefix}-([0-9]+)-[FDCR]_ ]] || continue
+    [[ "$base" =~ ^${prefix}-([0-9]{1,8})-[FDCR]_ ]] || continue
     n=$((10#${BASH_REMATCH[1]}))
     (( n > high )) && high="$n"
   done
@@ -150,9 +164,10 @@ id_exists() {
 }
 
 # Host-wide high-water mark, so two checkouts of one repo never reserve the same ID: the lock and
-# one number file per prefix live under the state directory, keyed by the git common dir. If that
-# directory cannot be made or written (or there is no absolute git common dir), HWM_BASE stays empty
-# and only the per-checkout lock and scan apply.
+# one number file per prefix live under the state directory, keyed by the git common dir. Without an
+# absolute git common dir, HWM_BASE stays empty and only the per-checkout lock and scan apply. A state
+# directory that cannot be made or written refuses the reservation: neither the files nor the refs show
+# another checkout's uncommitted reservation.
 HWM_BASE=""
 HOST_LOCK=""
 init_state() {
@@ -160,7 +175,8 @@ init_state() {
   common="$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
   [[ "$common" == /* ]] || return 0
   key="$(printf '%s' "$common" | cksum | cut -d' ' -f1)"
-  mkdir -p "$dir" 2>/dev/null && [[ -w "$dir" ]] || return 0
+  mkdir -p "$dir" 2>/dev/null && [[ -w "$dir" ]] ||
+    die "cannot write the reservation state directory ${dir}; no ID allocated (another checkout's reservation would be invisible)"
   HOST_LOCK="${dir}/${key}.lock"
   HWM_BASE="${dir}/${key}"
 }
@@ -169,7 +185,7 @@ init_state() {
 with_hwm() {
   local scan="$1" prefix="$2" mark=0
   [[ -n "$HWM_BASE" && -r "${HWM_BASE}-${prefix}" ]] && mark="$(cat "${HWM_BASE}-${prefix}" 2>/dev/null)"
-  [[ "$mark" =~ ^[0-9]+$ ]] || mark=0
+  [[ "$mark" =~ ^[0-9]{1,9}$ ]] || mark=0
   (( mark > scan )) && scan="$mark"
   printf '%s' "$scan"
 }
@@ -285,6 +301,7 @@ case "${1:-}" in
     [[ $# -eq 2 ]] || { usage >&2; exit 2; }
     require_initialized
     init_state
+    scan_refs
     acquire_lock
     reserve_inbox "$2"
     ;;
@@ -292,6 +309,7 @@ case "${1:-}" in
     [[ $# -eq 4 ]] || { usage >&2; exit 2; }
     require_initialized
     init_state
+    scan_refs
     acquire_lock
     reserve_task "$2" "$3" "$4"
     ;;

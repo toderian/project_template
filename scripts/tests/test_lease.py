@@ -5,6 +5,19 @@ AT = str(ROOT / "plugins/agents-core/bin/at")
 RESERVE = ROOT / "plugins/agents-tasks/skills/task-ledger/scripts/reserve_work_item.sh"
 
 
+def kill_group(pid, argv):
+    """SIGKILL the group of a pid read from a record, only when it is still the `sh -c` leader recorded as `argv`:
+    pid 1 would signal every process of the user, 0 the runner's own group."""
+    if type(pid) is not int or pid <= 1 or not isinstance(argv, list) or argv[:2] != ["sh", "-c"]:
+        return
+    try:
+        if os.getpgid(pid) == pid != os.getpgrp() and \
+                pathlib.Path(f"/proc/{pid}/cmdline").read_bytes() == b"".join(os.fsencode(a) + b"\0" for a in argv):
+            os.killpg(pid, 9)
+    except (OSError, TypeError):
+        pass
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -437,6 +450,325 @@ class Lease(Base):
         self.assertEqual(sorted(p.name for p in self.dir.iterdir() if p.name.startswith(".tmp")), [])
 
 
+class Service(Base):
+    """`take` of a declared service or host: a hold for a task that outlives the call."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = pathlib.Path(self.tmp.name) / "repo"
+        (self.root / ".agents").mkdir(parents=True)
+        (self.root / "docs/tasks_manager/_todos").mkdir(parents=True)
+        (self.root / "docs/tasks_manager/_todos_archived").mkdir()
+        self.log = pathlib.Path(self.tmp.name) / "log"
+        self.addCleanup(self.reap)
+        self.a, self.b = self.session("a"), self.session("b")
+
+    def session(self, name):
+        return {"CLAUDE_CODE_SESSION_ID": name, "CLAUDE_PID": str(self.child().pid)}
+
+    def reap(self):
+        for f in self.dir.glob("*.json"):
+            served = json.loads(f.read_text()).get("served")
+            if isinstance(served, dict):
+                kill_group(served.get("pid"), served.get("argv"))
+
+    def declare(self, **entry):
+        (self.root / ".agents/resources.json").write_text(json.dumps({"preview": {"kind": "service", **entry}}))
+
+    def take(self, env, task="AUTH-001", *extra):
+        return self.at("take", "preview", "--for", task, *extra, env=env, cwd=self.root)
+
+    def record(self):
+        return json.loads((self.dir / "preview.json").read_text())
+
+    def running(self, pid):
+        try:
+            return pathlib.Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] != "Z"
+        except OSError:
+            return False
+
+    def gone(self, pid):
+        end = time.time() + 5
+        while self.running(pid) and time.time() < end:
+            time.sleep(0.05)
+        return not self.running(pid)
+
+    def close(self, task):
+        (self.root / f"docs/tasks_manager/_todos_archived/{task}-F_x.md").write_text("x")
+
+    def test_take_records_the_task_and_served_process_and_refuses_a_second_holder_in_one_line(self):
+        self.declare(serve="sleep 30", url="http://lab.invalid/")
+        self.assertEqual(self.take(self.a, "AUTH-001", "--serve").returncode, 0)
+        rec = self.record()
+        self.assertEqual((rec["task"], rec["session"], rec["ttl"], rec["checkout"]), ("AUTH-001", "a", 24 * 60, str(self.root.resolve())))
+        self.assertTrue(self.running(rec["served"]["pid"]))
+        refused = self.take(self.b, "AUTH-002")
+        self.assertEqual(refused.returncode, 3)
+        self.assertEqual(len(refused.stderr.strip().splitlines()), 1, refused.stderr)
+        for part in ("session a", "task AUTH-001", "age 0 min"):
+            self.assertIn(part, refused.stderr)
+        self.assertEqual(self.take(self.a, "AUTH-001", "--serve").returncode, 0)  # renew: the same server
+        self.assertEqual(self.record()["served"], rec["served"])
+
+    def test_closed_task_takeover_stops_the_old_holder_before_the_new_server_starts(self):
+        self.declare(serve=f"echo serve >> {self.log}; sleep 30", stop=f"echo stop >> {self.log}")
+        self.assertEqual(self.take(self.a, "AUTH-001", "--serve").returncode, 0)
+        old = self.record()["served"]["pid"]
+        self.close("AUTH-001")
+        r = self.take(self.b, "AUTH-002", "--serve")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        time.sleep(0.2)
+        self.assertEqual(self.log.read_text().split(), ["serve", "stop", "serve"])
+        self.assertEqual((self.record()["task"], self.record()["took_from"]), ("AUTH-002", "a"))
+        self.assertTrue(self.gone(old))  # the fake `stop` only logged: the recorded process is ended too
+
+    def test_takeover_without_stop_ends_the_recorded_process(self):
+        self.declare(serve="sleep 30")
+        self.take(self.a, "AUTH-001", "--serve")
+        pid = self.record()["served"]["pid"]
+        self.close("AUTH-001")
+        self.assertEqual(self.take(self.b, "AUTH-002").returncode, 0)
+        self.assertTrue(self.gone(pid))
+        self.assertNotIn("served", self.record())
+
+    def test_a_process_with_another_command_line_is_never_killed(self):
+        self.declare(serve="sleep 30")
+        self.assertEqual(self.take(self.a, "AUTH-001", "--serve").returncode, 0)
+        rec = self.record()
+        kill_group(rec["served"]["pid"], rec["served"]["argv"])
+        self.assertTrue(self.gone(rec["served"]["pid"]))
+        other = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        self.addCleanup(lambda: (other.kill(), other.wait()))
+        rec["served"]["pid"] = other.pid
+        rec["served"]["start"] = int(pathlib.Path(f"/proc/{other.pid}/stat").read_text().rpartition(")")[2].split()[19])
+        (self.dir / "preview.json").write_text(json.dumps(rec))
+        self.close("AUTH-001")
+        r = self.take(self.b, "AUTH-002")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("not killed", r.stderr)
+        self.assertEqual(self.states(), {"preview": "owed"})
+        rec = self.record()
+        rec["served"]["start"] += 1  # the pid was reused: the recorded process is gone
+        (self.dir / "preview.json").write_text(json.dumps(rec))
+        self.assertEqual(self.take(self.b, "AUTH-002").returncode, 0)
+        self.assertIsNone(other.poll())
+
+    def test_an_open_task_keeps_its_hold_until_overdue(self):
+        self.declare(max_hours=1)
+        (self.root / "docs/tasks_manager/_todos/AUTH-001-F_x.md").write_text("x")
+        self.take(self.a)
+        self.assertEqual(self.take(self.b, "AUTH-002").returncode, 3)
+        rec = self.record()
+        rec["start"] -= 2 * 3600
+        (self.dir / "preview.json").write_text(json.dumps(rec))
+        self.assertEqual(self.take(self.b, "AUTH-002").returncode, 0)
+
+    def test_a_committed_run_state_closes_a_task_without_a_task_file(self):
+        self.declare()
+        git = lambda *a: subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git("init", "-q")
+        state = self.root / "docs/_plans/_runs/my-plan/state.md"
+        state.parent.mkdir(parents=True)
+        state.write_text("| 1 | committed |\n")
+        self.take(self.a, "my-plan")
+        self.assertEqual(self.take(self.b, "AUTH-002").returncode, 3)  # not committed yet
+        git("add", "-A"); git("commit", "-q", "-m", "s")
+        self.assertEqual(self.take(self.b, "AUTH-002").returncode, 0)
+
+    def test_a_dead_session_leaves_the_server_to_be_stopped_by_the_next_taker(self):
+        self.declare(serve="sleep 30")
+        holder = self.child()
+        self.take({"CLAUDE_CODE_SESSION_ID": "a", "CLAUDE_PID": str(holder.pid)}, "AUTH-001", "--serve")
+        pid = self.record()["served"]["pid"]
+        holder.kill(); holder.wait()
+        self.assertEqual(self.states(), {"preview": "owed"})
+        self.assertEqual(self.take(self.b, "AUTH-002").returncode, 0)
+        self.assertTrue(self.gone(pid))
+
+    def test_release_ends_the_server_and_runs_restore_for_the_holder_only(self):
+        self.declare(serve="sleep 30", restore=f"echo restore >> {self.log}")
+        self.take(self.a, "AUTH-001", "--serve")
+        pid = self.record()["served"]["pid"]
+        self.assertEqual(self.at("release", "preview", env=self.b, cwd=self.root).returncode, 3)
+        self.assertEqual(self.at("release", "preview", env=self.a, cwd=self.root).returncode, 0)
+        self.assertTrue(self.gone(pid))
+        self.assertEqual(self.log.read_text().split(), ["restore"])
+        self.assertEqual(self.states(), {})
+
+    def test_a_failed_stop_leaves_the_resource_owed(self):
+        self.declare(stop="exit 1")
+        self.take(self.a)
+        self.close("AUTH-001")
+        r = self.take(self.b, "AUTH-002")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("is owed", r.stderr)
+        self.assertEqual(self.states(), {"preview": "owed"})
+
+    def test_a_failing_serve_leaves_no_lease(self):
+        self.declare(serve="exit 7")
+        self.assertEqual(self.take(self.a, "AUTH-001", "--serve").returncode, 3)
+        self.assertEqual(self.states(), {})
+
+    def test_resources_runs_the_health_check_only_with_the_health_flag(self):
+        self.declare(url="http://lab.invalid/\x1b[2J", health=f"echo ran >> {self.log}", stop="true", what="box\x1b")
+        line = self.at("resources", cwd=self.root).stdout.splitlines()[0]
+        self.assertEqual(line, f"lease: preview is free, http://lab.invalid/[2J, health check: echo ran >> {self.log}  [box]")
+        self.at("resources", "--json", cwd=self.root)
+        self.assertFalse(self.log.exists())
+        self.take(self.a)
+        self.assertNotIn("\x1b", self.at("list").stdout)
+        line = self.at("resources", "--health", cwd=self.root).stdout.splitlines()[0]
+        for part in ("held", "session a", "task AUTH-001", "age 0 min", "http://lab.invalid/", "health ok"):
+            self.assertIn(part, line)
+
+    def waiting_command(self, then="true"):
+        """A shell command that marks `started`, then waits for the file `go`."""
+        t = self.tmp.name
+        return f"touch {t}/started; while [ ! -e {t}/go ]; do sleep 0.05; done; {then}"
+
+    def popen_until_started(self, env, *args):
+        p = subprocess.Popen([AT, "lease", *args], env={**self.env, **env}, cwd=self.root, start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.poll() is None and os.killpg(p.pid, 9), p.wait()))
+        started = pathlib.Path(self.tmp.name) / "started"
+        end = time.time() + 10
+        while not started.exists() and time.time() < end:
+            time.sleep(0.02)
+        self.assertTrue(started.exists())
+        return p
+
+    def test_a_release_in_progress_is_not_taken_over_and_never_removes_another_record(self):
+        self.declare(restore=self.waiting_command())
+        self.take(self.a)
+        self.close("AUTH-001")
+        release = self.popen_until_started(self.a, "release", "preview")
+        r = self.take(self.b, "AUTH-002")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("being cleaned up", r.stderr)
+        (self.dir / "preview.json").write_text(json.dumps({**self.record(), "token": "someone-else"}))
+        (pathlib.Path(self.tmp.name) / "go").touch()
+        self.assertEqual(release.wait(timeout=20), 0)
+        self.assertEqual(self.record()["token"], "someone-else")
+
+    def test_a_killed_takeover_reruns_the_stop_on_the_next_take(self):
+        self.declare(serve="sleep 30", stop=self.waiting_command(f"echo stop >> {self.log}"))
+        self.take(self.a, "AUTH-001", "--serve")
+        pid = self.record()["served"]["pid"]
+        self.close("AUTH-001")
+        taker = self.popen_until_started(self.b, "take", "preview", "--for", "AUTH-002")
+        os.killpg(taker.pid, 9)
+        taker.wait()
+        self.assertTrue(self.running(pid))
+        (pathlib.Path(self.tmp.name) / "go").touch()
+        r = self.take(self.b, "AUTH-002")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.log.read_text().split(), ["stop"])
+        self.assertTrue(self.gone(pid))  # `stop` exited 0 without ending it: the recorded process is ended too
+        self.assertNotIn("served", self.record())
+
+    def test_another_repository_cannot_take_over_or_release(self):
+        self.declare(serve="sleep 30")
+        self.take(self.a, "AUTH-001", "--serve")
+        pid = self.record()["served"]["pid"]
+        self.close("AUTH-001")
+        other = pathlib.Path(self.tmp.name) / "other"
+        (other / ".agents").mkdir(parents=True)
+        (other / ".agents/resources.json").write_text(json.dumps({"preview": {"kind": "service", "stop": f"echo other >> {self.log}"}}))
+        for args, env in ((("take", "preview", "--for", "B-1"), self.b), (("release", "preview"), self.a)):
+            r = self.at(*args, env=env, cwd=other)
+            self.assertEqual(r.returncode, 3, r.stderr)
+            self.assertIn(str(self.root.resolve()), r.stderr)
+        self.assertFalse(self.log.exists())
+        self.assertTrue(self.running(pid))
+
+    def test_a_linked_worktree_is_the_same_repository(self):
+        self.declare()
+        git = lambda *a: subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git("init", "-q"); git("add", "-A"); git("commit", "-q", "-m", "r")
+        wt = pathlib.Path(self.tmp.name) / "wt"
+        git("worktree", "add", "-q", str(wt))
+        self.assertEqual(self.at("take", "preview", "--for", "AUTH-001", env=self.a, cwd=wt).returncode, 0)
+        self.assertEqual(self.at("release", "preview", env=self.a, cwd=self.root).returncode, 0)
+
+    def test_a_server_that_outlives_its_shell_leaves_the_resource_owed(self):
+        self.declare(serve="sleep 30 &\nsleep 1")
+        self.take(self.a, "AUTH-001", "--serve")
+        pid = self.record()["served"]["pid"]
+        self.assertTrue(self.gone(pid))
+        r = self.at("release", "preview", env=self.a, cwd=self.root)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(self.states(), {"preview": "owed"})
+
+    def test_a_recorded_command_that_is_not_a_serve_shell_is_never_signalled(self):
+        self.declare(serve="sleep 30")
+        self.take(self.a)
+        other = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        self.addCleanup(lambda: (other.kill(), other.wait()))
+        start = int(pathlib.Path(f"/proc/{other.pid}/stat").read_text().rpartition(")")[2].split()[19])
+        (self.dir / "preview.json").write_text(json.dumps({**self.record(), "served": {"pid": other.pid, "start": start, "argv": ["sleep", "30"]}}))
+        r = self.at("release", "preview", env=self.a, cwd=self.root)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("not a `serve` shell", r.stderr)
+        self.assertIsNone(other.poll())
+
+    def test_a_recorded_pid_of_zero_or_less_does_not_read_as_a_live_holder(self):
+        self.declare()
+        self.take(self.a)
+        rec = self.record()
+        for pid in (0, -1):
+            (self.dir / "preview.json").write_text(json.dumps({**rec, "service": False, "pid": pid}))
+            self.assertEqual(self.states(), {})
+
+    def test_a_late_restore_failure_does_not_overwrite_a_newer_plain_hold(self):
+        (self.root / ".agents/resources.json").write_text(json.dumps(
+            {"box": {"match": ["box1"], "idle_minutes": 1, "restore": self.waiting_command("exit 4")}}))
+        self.assertEqual(self.at("take", "box", "--ttl", "5", env=self.a, cwd=self.root).returncode, 0)
+        f = self.dir / "box.json"
+        rec = json.loads(f.read_text()); rec["start"] -= 3600
+        f.write_text(json.dumps(rec))
+        taker = self.popen_until_started(self.b, "take", "box", "--ttl", "5")
+        newer = {**json.loads(f.read_text()), "token": "newer", "session": "c"}
+        f.write_text(json.dumps(newer))
+        (pathlib.Path(self.tmp.name) / "go").touch()
+        self.assertEqual(taker.wait(timeout=20), 3)
+        self.assertEqual(json.loads(f.read_text()), newer)
+
+    def test_a_forged_or_malformed_served_value_is_ignored(self):
+        self.declare()
+        self.take(self.a)
+        rec = self.record()
+        self.addCleanup((self.dir / "preview.json").unlink, missing_ok=True)  # before `reap`: no forged record survives
+        for served in ({"pid": 1, "start": 1, "argv": ["init"]}, "junk", {"pid": "x"}):
+            (self.dir / "preview.json").write_text(json.dumps({**rec, "served": served}))
+            r = self.at("list", "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("served", json.loads(r.stdout)[0])
+
+    def test_the_serve_log_is_private(self):
+        self.declare(serve="true")
+        self.take(self.a, "AUTH-001", "--serve")
+        self.assertEqual((self.dir / "preview.serve.log").stat().st_mode & 0o777, 0o600)
+
+    def test_the_guard_refusal_of_a_service_names_the_task_flag(self):
+        self.declare(match=["lab1"])
+        self.take(self.a)
+        r = self.at("guard", input=json.dumps({"session_id": "s2", "cwd": str(self.root), "tool_input": {"command": "ssh lab1"}}))
+        self.assertIn("at lease take preview --for <task> --ttl", r.stderr)
+
+    def test_the_seed_example_declares_valid_resources(self):
+        example = json.loads((ROOT / "plugins/agents-core/seed/resources.example.json").read_text())
+        del example["preview"]["health"]  # no probe of a fixed port
+        (self.root / ".agents/resources.json").write_text(json.dumps(example))
+        out = self.at("resources", "--json", cwd=self.root)
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertEqual([x["resource"] for x in json.loads(out.stdout)["resources"]], ["lab", "preview", "suite"])
+
+    def test_a_service_needs_a_task_and_other_resources_still_need_a_ttl(self):
+        self.declare()
+        self.assertEqual(self.at("take", "preview", env=self.a, cwd=self.root).returncode, 2)
+        self.assertEqual(self.at("take", "disk", env=self.a, cwd=self.root).returncode, 2)
+
+
 class Reserve(Base):
     def repo(self, root, prefix="AUTH"):
         tm = root / "docs/tasks_manager"
@@ -467,6 +799,27 @@ class Reserve(Base):
         self.assertTrue(a.endswith("AUTH-001-F_thing.md"), a)
         self.assertTrue(b.endswith("AUTH-002-F_thing.md"), b)
 
+    def test_ids_on_other_local_and_remote_tracking_branches_are_skipped(self):
+        def g(*a):
+            return subprocess.run(["git", "-C", str(self.main), "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        base = g("symbolic-ref", "--short", "HEAD")
+        for branch, path in (("feat", "_todos/AUTH-007-F_a.md"), ("far", "_todos_archived/AUTH-009-F_b.md")):
+            g("checkout", "-q", "-b", branch, base)
+            (self.main / "docs/tasks_manager" / path).write_text("x")
+            g("add", "-f", f"docs/tasks_manager/{path}"); g("commit", "-q", "-m", branch)
+        g("update-ref", "refs/remotes/origin/far", "far")
+        g("checkout", "-q", base); g("branch", "-q", "-D", "far")
+        self.assertTrue(self.reserve(self.wt).stdout.strip().endswith("AUTH-010-F_thing.md"))
+
+    def test_an_id_with_too_many_digits_on_a_branch_is_ignored(self):
+        def g(*a):
+            subprocess.run(["git", "-C", str(self.main), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        for n in ("999999999", "9223372036854775807"):  # the first would make the next ID outgrow the mark
+            (self.main / f"docs/tasks_manager/_todos/AUTH-{n}-F_x.md").write_text("x")
+        g("add", "-A"); g("commit", "-q", "-m", "huge")
+        self.assertTrue(self.reserve(self.wt).stdout.strip().endswith("AUTH-001-F_thing.md"))
+
     def test_stale_host_lock_is_taken_over(self):
         self.reserve(self.main)
         lock = next((pathlib.Path(self.env["XDG_STATE_HOME"]) / "agents-template/reserve").glob("*.lock"), None)
@@ -478,15 +831,13 @@ class Reserve(Base):
         (d / f"{key}.lock/pid").write_text(str(dead.pid))
         self.assertTrue(self.reserve(self.wt).stdout.strip().endswith("AUTH-002-F_thing.md"))
 
-    def test_unwritable_state_behaves_as_before(self):
+    def test_unwritable_state_refuses_and_names_the_path(self):
         blocker = pathlib.Path(self.tmp.name) / "file"
         blocker.write_text("")
-        env = {"XDG_STATE_HOME": str(blocker)}
-        a = self.reserve(self.main, env)
-        b = self.reserve(self.wt, env)
-        self.assertEqual((a.returncode, b.returncode, a.stderr, b.stderr), (0, 0, "", ""))
-        self.assertTrue(a.stdout.strip().endswith("AUTH-001-F_thing.md"))
-        self.assertTrue(b.stdout.strip().endswith("AUTH-001-F_thing.md"))  # as today: the checkouts do not see each other
+        r = self.reserve(self.main, {"XDG_STATE_HOME": str(blocker)})
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn(f"{blocker}/agents-template/reserve", r.stderr)
+        self.assertEqual(list((self.main / "docs/tasks_manager/_todos").iterdir()), [])
 
 
 if __name__ == "__main__":

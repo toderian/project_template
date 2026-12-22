@@ -521,7 +521,7 @@ def _hub_dirt(profile: str) -> str:
 
 
 def hub_dirty_warning(hub) -> str | None:
-    """The warning `init` and `watch start` print when the hub checkout has uncommitted changes (a landing refuses then)."""
+    """The warning `init` and `watch start` print when the hub checkout has uncommitted changes (a landing may refuse then)."""
     try:
         p = subprocess.run(["git", "-C", str(hub), "status", "--porcelain"], capture_output=True, text=True, timeout=30,
                            env=_workers().clean_env())
@@ -529,8 +529,8 @@ def hub_dirty_warning(hub) -> str | None:
         return None
     if p.returncode or not p.stdout.strip():
         return None
-    return (f"warning: the hub {hub} has {len(p.stdout.splitlines())} uncommitted change(s); `at sup land` refuses until "
-            f"they are committed or removed")
+    return (f"warning: the hub {hub} has {len(p.stdout.splitlines())} uncommitted change(s); `at sup land` refuses on "
+            f"a staged or modified file, and on an untracked one the landing would overwrite")
 
 
 def _landing(profile: str, mem: dict, acts: list[str]) -> None:
