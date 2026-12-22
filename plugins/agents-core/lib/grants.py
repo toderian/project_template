@@ -465,8 +465,12 @@ def effective(cwd, task: str | None = None, pack: str | None = None, profile: st
     for kind, name in (("task", task), ("pack", pack), ("profile", profile)):
         if not name or not _in_force(key, root, kind, name):
             continue
-        rec = sup_state.read_json(store_root() / key / f"{kind}-{name}.json", {})
+        path = store_root() / key / f"{kind}-{name}.json"
+        rec = sup_state.read_json(path, {})
         if not rec:
+            if out["level"] is None and path.exists():  # it may have held `strict`: never read a level past it
+                out["level"] = "strict"
+                out["from"].append(f"level: {label(kind, name)} (unreadable record)")
             continue
         if not merge_set and kind != "profile" and isinstance(rec.get("merge"), bool):
             out["merge"], merge_set = rec["merge"], True

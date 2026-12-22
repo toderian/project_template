@@ -1392,6 +1392,7 @@ class Runner:
         round_no = c.gate["wave"]
         grew: list[set[str]] = []  # code files each fix round grew, in round order
         structural = None
+        c.cap, _ = task_objective.allowance(self.objective_repo, self.task.taskid, c.gate_name, c.limit)
         while not verdicts_pass(c.verdicts) and (c.gate.get("pending_wave") or round_no < c.cap):
             if any(v.get("operational") for v in c.verdicts.values()):
                 state.set(n, status="blocked")
@@ -1440,6 +1441,7 @@ class Runner:
             c.gate.update(verdicts=c.verdicts, reviewed_tree=self.reviewed_tree, wave=round_no, session=c.session)
             c.gate.pop("pending_wave")
             self.note_review(c.gate_name, c.gate, c.verdicts, c.limit, c.initial_policy)
+            c.cap, _ = task_objective.allowance(self.objective_repo, self.task.taskid, c.gate_name, c.limit)
             self.write_record(c.checkpoint_path, c.gate)
             if self.reviewed_tree == previous_tree and not verdicts_pass(c.verdicts):
                 c.gate.update(exhausted=True, stopped_at_cap=c.cap, blocker="repair left reviewed contents and failing criteria unchanged")
@@ -1597,7 +1599,7 @@ class Runner:
         """Record this round's blocking count (the convergence a supervisor extension needs) and keep its
         non-blocking findings as follow-ups; the caller writes gate.json."""
         task_objective.note_blocking(self.objective_repo, self.task.taskid, gate_name, limit, gate["wave"],
-                                     len(blocking_findings(verdicts)), policy["repair_ceiling"])
+                                     len(blocking_findings(verdicts)), policy["repair_ceiling"], policy["fix_cap"])
         kept = gate.setdefault("followups", {})
         for sev, text, stage in followup_findings(verdicts):
             kept.setdefault(finding_id(text), f"[{sev}] {text}  (from {stage})")

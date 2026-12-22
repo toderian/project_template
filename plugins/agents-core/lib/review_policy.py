@@ -59,14 +59,14 @@ def rules(data):
         gates = item.get("gates")
         fields(gates, GATES)
         for gate, rule in gates.items():
-            fields(rule, {"perspectives", "providers", "fix_cap", "repair_ceiling", "separate_native"})
+            fields(rule, {"perspectives", "providers", "fix_cap", "repair_ceiling", "auto_gates", "separate_native"})
             if type(rule.get("separate_native", False)) is not bool:
                 raise PolicyError(f"{gate}.separate_native must be boolean")
             for key, allowed in (("perspectives", PHASE if gate == "phase" else PERSPECTIVES), ("providers", PROVIDERS)):
                 values = rule.get(key, [])
                 if not isinstance(values, list) or not all(isinstance(s, str) and s in allowed for s in values):
                     raise PolicyError(f"invalid {key} in {gate}: allowed {sorted(allowed)}")
-            for key in ("fix_cap", "repair_ceiling"):
+            for key in ("fix_cap", "repair_ceiling", "auto_gates"):
                 if type(rule.get(key, 0)) is not int or rule.get(key, 0) < 0:
                     raise PolicyError(f"{gate}.{key} must be a nonnegative integer")
             yield gate, rule, pattern
@@ -83,6 +83,7 @@ def resolve(code, hub=None, *, code_rev="HEAD", hub_rev="HEAD", gate="final", pa
     if gate not in GATES:
         raise PolicyError(f"unknown review gate {gate}")
     perspectives, providers, caps, ceilings, sources, blockers = set(), set(), [], [], [], []
+    autos = []
     separate_native = False
     revisions = {}
     locations = [(code, code_rev)] + ([(hub, hub_rev)] if hub != code else [])
@@ -105,6 +106,8 @@ def resolve(code, hub=None, *, code_rev="HEAD", hub_rev="HEAD", gate="final", pa
                     caps.append(rule["fix_cap"])
                 if "repair_ceiling" in rule:
                     ceilings.append(rule["repair_ceiling"])
+                if "auto_gates" in rule:
+                    autos.append(rule["auto_gates"])
                 sources.append({"repo": str(checkout), "revision": rev, "file": POLICY, "path": pattern, **rule})
         except (ValueError, UnicodeError) as exc:
             raise PolicyError(f"{checkout}/{POLICY}@{rev}: {exc}") from exc
@@ -121,11 +124,11 @@ def resolve(code, hub=None, *, code_rev="HEAD", hub_rev="HEAD", gate="final", pa
             blockers.append(f"{code}: {gate} requires {name}: {why}; check local consent with at peer status --from {caller}")
     effective = dict(separate_native=separate_native, perspectives=sorted(perspectives), providers=sorted(providers),
                      fix_cap=min(caps) if caps else GATES[gate])
-    # A gate has no room past its cap unless a committed policy sets `repair_ceiling`: the owner opts in to the
-    # supervisor extension. The ceiling stays out of the fingerprint: raising it never invalidates recorded evidence.
-    ceiling = min(ceilings) if ceilings else (min(caps) if caps else GATES[gate])
-    return dict(**effective, fingerprint=digest(effective), repair_ceiling=ceiling, gate=gate, code=str(code), hub=str(hub),
-                revisions=revisions, caller=caller, selected_peer=selected[0] if selected else None,
+    # Repairs may run past the cap, up to two more, while the blocking count keeps reaching new minima; a committed
+    # `repair_ceiling` wins. The ceiling stays out of the fingerprint: raising it never invalidates recorded evidence.
+    ceiling = min(ceilings) if ceilings else effective["fix_cap"] + 2
+    return dict(**effective, fingerprint=digest(effective), repair_ceiling=ceiling,
+                auto_gates=min(autos) if autos else 1, gate=gate, code=str(code), hub=str(hub), revisions=revisions, caller=caller, selected_peer=selected[0] if selected else None,
                 blockers=blockers, sources=sources)
 
 

@@ -15,14 +15,19 @@ without the peer", never as a failed review, unless this checkout set `agents.pe
 retry time and notifies the owner once; the caller holds only that push and goes on with other work.
 `agents.peerRequired=warn` (the default where a peer is listed) prints a `WARN` line instead. When the
 calling CLI is the only one listed, a reviewer run uses a fresh read-only session of that CLI (self-peer).
-4 a reply was saved but its findings count disagrees with its lines (no stamp).
+4 a reply was saved but its findings count disagrees with its lines (no stamp). A run without a verdict is never
+counted, and a failure is classed `credits`, `policy`, `login` or `timeout` (`peer: failure class:` line and
+<git-common-dir>/agents/peer-failure.json).
 
 The push stamp is written in two states only: a reviewer reply that is a clean PASS, or `at peer cap`
 after the budget is spent and every open finding is filed as a follow-up task (FAIL-AT-CAP). In a required
 checkout a reviewer run counts toward its push gate (<git-common-dir>/agents/peer-gates/): three saved
 replies, the first review and two re-runs. A dispatch that saves no reply uses no run. A push of the
 reviewed branch does not start a new budget; the reviewed commit reaching a protected branch does, and
-so does the owner's `--new-gate` reason.
+so does the owner's `--new-gate` reason. A run at level decide or full (grants.level, task read from the run
+folder of `--out`) opens a new gate by itself when the merge base moved since the spent gate (`auto: base moved to
+<sha>`), with the open findings added to its brief. It is worth one dispatch, whatever comes back; the push gate's
+`auto_gates` policy key sets how many a task gets. A refusal after that is noted in the run's state.md.
 
 `oc-glm` (GLM through OpenCode) may be listed too, but it is advisory only: a plain review never picks it, it
 never satisfies a review gate or provider, and it never stamps. `at peer run --advisory` runs the listed advisory
@@ -54,7 +59,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import grants  # lib/grants.py, next to this file
 import model_policy  # lib/model_policy.py, next to this file
+import review_policy
+import task_objective
 import task_run  # lib/task_run.py, next to this file
 
 CLIS = ("claude", "codex", task_run.GLM_CLI)
@@ -69,14 +77,23 @@ MISMATCH = 4  # reply saved, but its findings header and the parsed lines disagr
 CAPPED = 5  # required checkout: a --rerun after the gate's first review and GATE_RERUNS re-runs
 RETRY_NOW = 7  # required gate: the first no-reply (timeout); retry at once with a longer --timeout, no park
 MOVED_HEAD = 6  # the implementer committed or moved HEAD; its reply is saved, the caller inspects
+# Read from the provider CLI's last output, never from the whole stream: it can echo the brief.
+FAILURE_HINTS = (
+    ("credits", ("credit balance", "insufficient credit", "out of credits", "insufficient_quota",
+                 "exceeded your current quota", "billing hard limit", "payment required")),
+    ("policy", ("usage policy", "content policy", "content_policy", "cyber_policy", "violates our", "flagged for",
+                "flagged as")),
+    ("login", ("not logged in", "login required", "unauthorized", "authentication", "please run /login")),
+)
 PARK_RETRY = 3600  # seconds until a required review that found no peer is tried again
 PARK_ASK = 24 * 3600  # parked this long, the owner decides: keep waiting, or switch the checkout to warn
+VERDICTLESS_FREE = 2  # replies without a verdict a push gate forgives; the next one counts
 GATE_RERUNS = 2  # peer-check.md "Push stamp in a required checkout": at most two runs after the first
 SCOPE_FENCE = "Scope fence: read-only; do not edit files, commit, or start agents.\n\n"
 IMPLEMENTER_FENCE = ("Scope fence: edit only the files the brief allows; do not commit, push, reset, stash, "
                      "or start agents. The caller reviews and commits your work.\n\n")
 IMPLEMENTER_TIMEOUT = 3600
-IMPLEMENTER_RUNS = 3  # first run + two fix rounds per phase; a fourth counted dispatch exits CAPPED
+IMPLEMENTER_RUNS = 3  # first run + two fix rounds per phase; more only when the phase allowance grants it
 UNCOUNTED = ("NEEDS_CONTEXT", "BLOCKED")  # replies that did no implementer work do not count
 # `## Verdict: PASS`, `## Plan verdict: REVISE`, `## Architecture verdict: PROCEED` ...
 ANY_VERDICT_RE = re.compile(r"^\s*(?:#+\s*)?(?:\w+ )?[Vv]erdict:\s*([A-Z_]+)\b", re.M)
@@ -141,12 +158,16 @@ def head_sha(repo: Path) -> str | None:
 
 def patch_id(repo: Path, sha: str = "HEAD") -> str | None:
     """Id of the branch diff against the protected branch; block-dangerous-git.sh computes the same one."""
+    base = _merge_base(repo, sha)
+    return _diff_patch_id(repo, base, sha) if base else None
+
+
+def _merge_base(repo: Path, sha: str = "HEAD") -> str | None:
     names = (_git_config(repo, "--get", "agents.protectedBranches").stdout.strip() or "main master develop").split()
     for name in names:
         for ref in (f"refs/heads/{name}", f"refs/remotes/origin/{name}"):  # local only, no network
-            base = _git_out(repo, "merge-base", ref, sha)
-            if base:
-                return _diff_patch_id(repo, base, sha)
+            if base := _git_out(repo, "merge-base", ref, sha):
+                return base
     return None
 
 
@@ -237,6 +258,11 @@ def _history(base: Path, target: str) -> list:
     return history
 
 
+def _is_ancestor(repo: Path, old: str, new: str) -> bool:
+    return subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", "--end-of-options", old, new],
+                          capture_output=True).returncode == 0
+
+
 def _delivered(repo: Path, remote: str, head: str | None) -> bool:
     """The reviewed commit is on a protected branch of the remote (or its default branch): that work was merged, so
     the next review belongs to new work. A push of the feature branch itself is not delivery."""
@@ -246,17 +272,66 @@ def _delivered(repo: Path, remote: str, head: str | None) -> bool:
     prefix = f"refs/remotes/{remote}/"
     for name in (_git_out(repo, "for-each-ref", "--format=%(refname)", prefix.rstrip("/")) or "").splitlines():
         short = name[len(prefix):]
-        if (short == "HEAD" or any(fnmatch.fnmatchcase(short, pattern) for pattern in patterns)) and subprocess.run(
-                ["git", "-C", str(repo), "merge-base", "--is-ancestor", "--end-of-options", head, name],
-                capture_output=True).returncode == 0:
+        if (short == "HEAD" or any(fnmatch.fnmatchcase(short, p) for p in patterns)) and _is_ancestor(repo, head, name):
             return True
     return False
 
 
+def _run_task(out: str | None) -> tuple[Path, str] | None:
+    """(ledger checkout, task or plan slug) of the run folder that holds `out`."""
+    if not out:
+        return None
+    parts = Path(out).resolve().parts
+    for folder in RUN_FOLDERS:
+        want = tuple(folder.split("/"))
+        for i in range(1, len(parts) - len(want) - 1):
+            if parts[i:i + len(want)] == want:
+                return Path(*parts[:i]), parts[i + len(want)]
+    return None
+
+
+def _auto_count(store: Path, history: list, task: str) -> int:
+    """Auto gates already used: the larger of this branch's since its last other gate and this task's on any
+    branch, so neither another `--out` folder nor another branch name buys more."""
+    here = 0
+    for row in reversed(history):
+        if not str(row.get("reason", "")).startswith("auto: "):
+            break
+        here += 1
+    everywhere = 0
+    for path in store.glob("*.json"):
+        with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
+            everywhere += sum(row.get("task") == task and str(row.get("reason", "")).startswith("auto: ")
+                              for row in json.loads(path.read_text()))
+    return max(here, everywhere)
+
+
+def _auto_limit(repo: Path, base: str, caller_cli: str | None) -> int:
+    """`auto_gates` of the push gate, the stricter of the trusted base and HEAD; an unreadable policy allows none."""
+    try:
+        return min(review_policy.resolve(repo, code_rev=rev, gate="push", caller=caller_cli)["auto_gates"]
+                   for rev in (base, "HEAD"))
+    except review_policy.PolicyError:
+        return 0
+
+
+def _note_cap(args, found: tuple[Path, str], why: str) -> None:
+    """`Note: review cap reached: <kind> (<why>)` in the run state, once per kind: the run guard reads it."""
+    prefix = f"Note: review cap reached: {getattr(args, 'gate', None) or 'push'} ("
+    for folder in RUN_FOLDERS:
+        state = found[0] / folder / found[1] / "state.md"
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            text = state.read_text(encoding="utf-8")
+            if not any(line.startswith(prefix) for line in text.splitlines()):
+                state.write_text(f"{text.rstrip()}\n{prefix}{why})\n", encoding="utf-8")
+
+
 @contextlib.contextmanager
 def push_reservation(repo: Path, args, fix_cap=GATE_RERUNS):
-    """Own the push gate across one dispatch and yield `saved(reviewed_sha)`, which the caller invokes once a reply is
-    on disk: only then is the run counted. The kernel drops the lock on death, so a killed dispatch uses no run."""
+    """Own the push gate across one dispatch and yield `saved(reviewed_sha, still_open, verdict)`, which the caller
+    invokes once a reply came back: a reply with a verdict counts the run (and a new gate); a gate forgives
+    VERDICTLESS_FREE replies without one. The kernel drops the lock on death, so a killed dispatch uses no run. An auto gate is the exception: it is recorded before its one dispatch, so
+    no outcome buys a second (`saved.single`, with the spent gate's open findings in `saved.carried`)."""
     base, remote, target, tip = _gate_store(repo, args)
     counter = base.with_suffix(".json")
     with base.with_suffix(".lock").open("a") as lock:
@@ -264,7 +339,16 @@ def push_reservation(repo: Path, args, fix_cap=GATE_RERUNS):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise GateError(f"review already in progress for {remote}/{target}; wait for its result") from None
+
+        def store() -> None:
+            with tempfile.NamedTemporaryFile(mode="w", dir=base.parent, delete=False) as handle:
+                json.dump(history, handle)
+            Path(handle.name).replace(counter)
+
+        # One lock for the whole store, from the auto-gate count to its record: two branches of one task open one gate.
+        whole = (base.parent / "store.lock").open("a")
         try:
+            fcntl.flock(whole, fcntl.LOCK_EX)
             history = _history(base, target)
             row = history[-1] if history else {}
             reason = args.new_gate
@@ -275,27 +359,57 @@ def push_reservation(repo: Path, args, fix_cap=GATE_RERUNS):
             if reason and (not reason.strip() or row.get("content") == content or row.get("head") == head_sha(repo)):
                 raise GateError("a new scope needs changed reviewed content and an owner's reason")
             merged = bool(row) and _delivered(repo, remote, row.get("head"))
-            if reason or not row or merged:
+            auto, carried = None, []
+            now_base = _merge_base(repo)
+            found = _run_task(getattr(args, "out", None))
+            single = bool(row.get("single")) and not reason and not merged
+            if not reason and not merged and (single or row.get("runs", 0) >= fix_cap + 1):
+                limit = _auto_limit(repo, now_base or "HEAD", caller(getattr(args, "from_cli", None))) if found else 0
+                used = _auto_count(base.parent, history, found[1]) if found else 0
+                if (not single and used < limit and row.get("content") != content and row.get("base") and now_base
+                        and now_base != row["base"] and _is_ancestor(repo, row["base"], now_base)
+                        and grants.level(*found) in ("decide", "full")):
+                    auto, carried = f"auto: base moved to {now_base[:9]}", row.get("open", [])
+                else:
+                    if found and (single or not limit or used >= limit):
+                        _note_cap(args, found, "auto gate used" if single or limit else "auto gates off")
+                    spent = "used its one automatic dispatch" if single else f"already had {row['runs']} peer runs"
+                    raise GateError(f"this push gate {spent}. File each open finding as a follow-up task, then "
+                                    "`at peer cap --report <last reply> --followup <ID>...` writes the stamp; new work "
+                                    "needs the owner's `--new-gate` reason")
+            if reason or auto or not row or merged:
+                previous = row
                 row = dict(remote_tip=tip, runs=0, target=f"{remote}/{target}",
-                           reason=reason or ("reviewed work merged" if history else "first review"))
+                           reason=reason or auto or ("reviewed work merged" if history else "first review"))
                 history.append(row)
-            if row["runs"] >= fix_cap + 1:
-                raise GateError(f"this push gate already had {row['runs']} peer runs. File each open finding as a "
-                                "follow-up task, then `at peer cap --report <last reply> --followup <ID>...` writes "
-                                "the stamp; new work needs the owner's `--new-gate` reason")
+                if auto:  # recorded now: the dispatch is spent even when nothing comes back
+                    row.update(task=found[1], single=True, open=carried, base=now_base,
+                               head=previous.get("head"), content=previous.get("content"))
+                    store()
+                    print(f"peer: new push gate ({auto}), one dispatch")
+            single = bool(row.get("single"))
         except (ValueError, KeyError, TypeError) as exc:
             raise GateError(f"unreadable push budget in {counter}; inspect the saved history: {exc}") from exc
-        print(f"peer: run {row['runs'] + 1} of {fix_cap + 1} in this push gate")
+        finally:
+            whole.close()
+        allowed = 1 if single else fix_cap + 1
+        print(f"peer: run {row['runs'] + 1} of {allowed} in this push gate")
 
-        def saved(reviewed: str | None) -> int:
+        def saved(reviewed: str | None, still_open: tuple = (), verdict: bool = True) -> int | None:
+            """Runs left in the gate, or None when this reply was not counted."""
+            if not verdict and row.get("verdictless", 0) < VERDICTLESS_FREE:
+                row["verdictless"] = row.get("verdictless", 0) + 1
+                store()
+                return None
             row["runs"] += 1
             row["head"] = reviewed or head_sha(repo)
             row["content"] = content
-            with tempfile.NamedTemporaryFile(mode="w", dir=base.parent, delete=False) as handle:
-                json.dump(history, handle)
-            Path(handle.name).replace(counter)
-            return fix_cap + 1 - row["runs"]
+            row["base"] = _merge_base(repo, row["head"])
+            row["open"] = list(still_open) if verdict or still_open else row.get("open", [])
+            store()
+            return allowed - row["runs"]
 
+        saved.carried, saved.single = carried, single
         yield saved
 
 
@@ -357,9 +471,32 @@ def _park_file(repo: Path) -> Path | None:
     return (repo / common) / "agents" / "peer-parked.json" if common else None
 
 
-def _park(repo: Path, reason: str, core_root: Path) -> tuple[float, float, bool]:
+def classify(reason: str, output: str = "") -> str | None:
+    """`credits`, `policy`, `login`, `timeout` or None (unknown, or transient such as a rate limit)."""
+    if "no reply within" in reason or re.search(r"exited -\d", reason):
+        return "timeout"
+    text = f"{output}\n{reason}".casefold()
+    return next((name for name, keys in FAILURE_HINTS if any(key in text for key in keys)), None)
+
+
+def _last_output(proc: subprocess.CompletedProcess) -> str:
+    """The end of a failed CLI's streams; a Claude JSON reply gives its `result` text."""
+    out = proc.stdout or ""
+    with contextlib.suppress(ValueError, AttributeError, TypeError):
+        out = str(json.loads(out).get("result", ""))
+    return "\n".join(line for text in (out, proc.stderr or "") for line in text.strip().splitlines()[-5:])
+
+
+def _notify(repo: Path, core_root: Path, title: str, body: str) -> None:
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run([str(core_root / "bin" / "at"), "notify", title], input=body, text=True, cwd=str(repo),
+                       capture_output=True, timeout=60, check=False)
+
+
+def _park(repo: Path, reason: str, core_root: Path, cause: str | None = None) -> tuple[float, float, bool]:
     """A required review found no peer: keep (since, retry_after, ask) in <git-common-dir>/agents/peer-parked.json
-    and notify the owner once when the park begins and once when it reaches PARK_ASK. A saved reply removes it."""
+    and notify the owner once when the park begins and once when it reaches PARK_ASK. A `cause` of credits or policy,
+    which a retry will not fix, is notified once too, however old the park. A saved reply removes it."""
     path, now = _park_file(repo), time.time()
     try:
         data = json.loads(path.read_text())
@@ -368,18 +505,20 @@ def _park(repo: Path, reason: str, core_root: Path) -> tuple[float, float, bool]
         data, since = {}, now
     ask = now - since >= PARK_ASK
     event = "ask" if ask else "parked"
-    if data.get("notified") != event:
+    causes = data.get("causes", [])
+    fresh = cause in ("credits", "policy") and cause not in causes
+    if data.get("notified") != event or fresh:
         title = f"peer review parked: {repo.name}" if not ask else f"peer review parked for 24 h: {repo.name}"
+        if fresh:
+            title, causes = f"{title} ({cause})", [*causes, cause]
         body = (f"No peer answered a required review in {repo}: {' '.join(reason.split())}\n"
                 + ("Decide: keep waiting, or switch this checkout to warn (git config agents.peerRequired warn).\n" if ask
                    else "The run holds only this push, retries every hour and goes on with other work.\n"))
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run([str(core_root / "bin" / "at"), "notify", title], input=body, text=True, cwd=str(repo),
-                           capture_output=True, timeout=60, check=False)
+        _notify(repo, core_root, title, body)
     if path:
         with contextlib.suppress(OSError):
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(dict(since=since, retry_after=now + PARK_RETRY, reason=reason, notified=event)))
+            path.write_text(json.dumps(dict(since=since, retry_after=now + PARK_RETRY, reason=reason, notified=event, causes=causes)))
     return since, now + PARK_RETRY, ask
 
 
@@ -388,12 +527,25 @@ def _no_gate(args) -> bool:
     return args.advisory or (args.role == "reviewer" and args.gate == "phase")
 
 
-def _unavailable(reason: str, repo: Path, advisory: bool = False, core_root: Path | None = None) -> int:
-    """`core_root` is passed by a review run only: a status call or an advisory run never parks."""
+def _unavailable(reason: str, repo: Path, advisory: bool = False, core_root: Path | None = None,
+                 cause: str | None = None, spent: bool = False) -> int:
+    """`core_root` is passed by a review run only: a status call or an advisory run never parks. `spent`: this was an
+    auto gate's one dispatch, so a rerun is refused and neither a retry nor a park is advised."""
     if mode(repo) == "warn" and not advisory:  # before the reason line: callers read the last line as the reason
         print(f"WARN: no peer review ({REQUIRED_KEY}=warn); a feature-branch push goes through. Say "
               "`peer review: skipped (<reason>)` in the PR description. Send no other reviewer in the peer's place.")
+    cause = cause or (classify(reason) if core_root else None)
+    if cause:
+        print(f"peer: failure class: {cause}")
+    if cause in ("credits", "policy"):  # a retry will not fix these: the owner's notice names them
+        reason = f"{reason}; failure class: {cause}"
     print(f"peer: unavailable ({' '.join(reason.split())})")
+    if spent:
+        if cause in ("credits", "policy"):
+            _notify(repo, core_root, f"peer review failed ({cause}): {repo.name}", f"{repo}: {' '.join(reason.split())}\n")
+        print("BLOCKED: the automatic gate's one dispatch is used and brought no review. Do not run it again: file the "
+              "open findings as follow-up tasks, then `at peer cap --report <last saved reply> --followup <ID>...`.")
+        return UNAVAILABLE
     if required(repo) and not advisory:  # an advisory peer is never a gate
         if core_root is None:
             print(f"BLOCKED: peer review is required in this checkout ({REQUIRED_KEY}) and no peer is available; "
@@ -406,7 +558,7 @@ def _unavailable(reason: str, repo: Path, advisory: bool = False, core_root: Pat
                 print(f"RETRY NOW: the peer timed out once; run the same command again now with "
                       f"`--timeout {2 * int(late.group(1))}`. A second no-reply parks the push.")
                 return RETRY_NOW
-        since, retry, ask = _park(repo, reason, core_root)
+        since, retry, ask = _park(repo, reason, core_root, cause)
         clock = lambda t: datetime.fromtimestamp(t).isoformat(timespec="minutes")
         print(f"PARKED: peer review is required in this checkout ({REQUIRED_KEY}) and no peer answered. Hold this "
               f"push only and finish the other work. Write `Parked: peer review, retry after {clock(retry)}` in the "
@@ -517,6 +669,20 @@ def implementer_checkout(state: Path, tasks_scripts: Path | None) -> tuple[Path 
     return None, "", f"code checkout {code} {problem}; fix: edit `branch:` in {state} to the code checkout's branch"
 
 
+def implementer_cap(state: Path, phase: int) -> int:
+    """Counted implementer runs a phase may use: the first run plus its repair allowance (task_objective), which an
+    extension raises. A state without a readable objective keeps IMPLEMENTER_RUNS."""
+    try:
+        task = (state_front(state.read_text(encoding="utf-8")) or {}).get("task")
+        hub = _git_out(state.resolve().parent, "rev-parse", "--show-toplevel")
+        if not task or not hub:
+            return IMPLEMENTER_RUNS
+        cap, used = task_objective.allowance(Path(hub), task, f"phase-{phase}", review_policy.GATES["phase"])
+    except (task_objective.ObjectiveError, OSError, KeyError, TypeError):
+        return IMPLEMENTER_RUNS
+    return max(IMPLEMENTER_RUNS, 1 + max(cap, used))  # a reserved repair wave is already authorized
+
+
 def run_implementer(args: argparse.Namespace, repo: Path, core_root: Path, brief: str,
                     tasks_scripts: Path | None) -> int:
     peer, reason, code = implementer_peer(args, repo)
@@ -532,7 +698,7 @@ def run_implementer(args: argparse.Namespace, repo: Path, core_root: Path, brief
         return code
     runs = Path(args.state).parent / f"phase-{args.phase}" / "implementer-runs"
     done = len(runs.read_text(encoding="utf-8").splitlines()) if runs.is_file() else 0
-    if done >= IMPLEMENTER_RUNS:
+    if done >= implementer_cap(Path(args.state), args.phase):
         print(f"at peer run: phase {args.phase} already had {done} implementer runs; fix-loop cap reached: rule on "
               "the open findings (`Ruling:` lines), do not re-dispatch")
         return CAPPED
@@ -680,6 +846,14 @@ def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts
 
 def run_review(args, repo, core_root, brief, cli, model, effort, gate, saved=None):
     env = {DEPTH_ENV: "1"}
+    spent = bool(saved and saved.single)
+
+    def no_review(why: str, cause: str | None = None) -> int:
+        return _unavailable(why, repo, _no_gate(args), core_root, cause, spent)
+
+    if saved and saved.carried:
+        brief += ("\nStill open from the previous push gate (check each against this range):\n"
+                  + "\n".join(f"- {line}" for line in saved.carried))
     reviewed = head_sha(repo)  # the commit under review; HEAD may move while the peer runs
     with contextlib.ExitStack() as stack:
         tmp = stack.enter_context(tempfile.TemporaryDirectory())
@@ -694,11 +868,21 @@ def run_review(args, repo, core_root, brief, cli, model, effort, gate, saved=Non
             timeout = args.timeout  # The task driver also honors an explicit zero-second limit.
         harness = task_run.Harness(cli, repo, core_root, model, None, None, Path(tmp) / "peer.log",
                                    timeout, args.task_budget_usd, effort=effort)
+        failed_output, dispatch = [""], harness._sh
+
+        def keep_failure(*a, **kw):
+            proc = dispatch(*a, **kw)
+            if proc.returncode:
+                failed_output[0] = _last_output(proc)
+            return proc
+
+        harness._sh = keep_failure  # the harness reduces stderr to a fixed phrase; the class needs the CLI's words
         try:
             started = task_run.evidence.stamp()
             message, session = harness.run(args.role, brief, writable=False, env=env)
             finished = task_run.evidence.stamp()
-            if message.strip() and task_run.parse_status(message) == "MISSING":
+            if (message.strip() and task_run.parse_status(message) == "MISSING"
+                    and not (saved and saved.single)):  # an auto gate is one dispatch, no format retry
                 again, _ = harness.run(args.role, task_run.STATUS_REMINDER + brief, writable=False,
                                        session=session, env=env)
                 if task_run.parse_status(again) != "MISSING":
@@ -714,9 +898,17 @@ def run_review(args, repo, core_root, brief, cli, model, effort, gate, saved=Non
                         with contextlib.suppress(OSError):
                             os.write(args.usage_fd, data)
         except task_run.RunError as exc:
-            return _unavailable(str(exc), repo, _no_gate(args), core_root)
+            return no_review(str(exc), classify(str(exc), failed_output[0]))
     if not message.strip():
-        return _unavailable(f"{cli} returned an empty reply", repo, _no_gate(args), core_root)
+        return no_review(f"{cli} returned an empty reply")
+    verdicts = ANY_VERDICT_RE.findall(message)
+    # A CLI may report a failure as its reply: short, no status, no verdict, no findings. A real review that mentions
+    # billing is not one.
+    if (not verdicts and task_run.parse_status(message) == "MISSING" and len(message) < 600
+            and not task_run.findings(message) and (cause := classify("", message))):
+        if saved and not spent:
+            saved(reviewed, verdict=False)
+        return no_review(f"{cli} returned no verdict", cause)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     advisory = ", advisory" if args.advisory else ""
@@ -724,10 +916,16 @@ def run_review(args, repo, core_root, brief, cli, model, effort, gate, saved=Non
     out.write_text(f"Peer: {cli} ({describe(*shown)}), role {args.role}{advisory}, "
                    f"{task_run.now_iso()}\n\n"
                    f"{message.rstrip()}\n", encoding="utf-8")
-    left = saved(reviewed) if saved else None  # a reply is on disk: this run now counts toward the push gate
+    # a reply with a verdict is on disk: only that counts toward the push gate
+    still_open = [] if verdicts[-1:] == ["PASS"] else [f"[{sev}] {text}" for sev, text in
+                                                      dict.fromkeys(task_run.findings(message))]
+    left = saved(reviewed, still_open, bool(verdicts)) if saved and (verdicts or not spent) else None
+    if saved and not verdicts:
+        print("peer: no verdict; the auto gate's one dispatch is used: file the open findings, then `at peer cap`" if spent
+              else "peer: no verdict, so this run is not counted in the push gate" if left is None
+              else f"peer: no verdict, but the gate forgives only {VERDICTLESS_FREE}: this run is counted")
     if not _no_gate(args) and (parked := _park_file(repo)):
         parked.unlink(missing_ok=True)  # the peer answered: the park, if any, is over
-    verdicts = ANY_VERDICT_RE.findall(message)
     found = list(dict.fromkeys(task_run.findings(message)))  # a reply may list a finding twice
     critical = sum(1 for severity, _ in found if severity == "C")
     count, mismatch = len(found), ""
@@ -822,7 +1020,11 @@ def cmd_cap(args: argparse.Namespace, repo: Path) -> int:
         print(f"at peer cap: {exc}")
         return CAPPED
     row = history[-1] if history else {}
-    runs = 0 if _delivered(repo, remote, row.get("head")) else row.get("runs", 0)  # merged work: a new gate, no runs yet
+    merged = _delivered(repo, remote, row.get("head"))  # merged work: a new gate, no runs yet
+    runs = 0 if merged else row.get("runs", 0)
+    open_before = []
+    if row.get("single") and not merged:  # an auto gate is spent by its dispatch, whatever that brought back
+        cap, runs, open_before = 1, 1, row.get("open", []) if not row.get("runs") else []
     early = args.early and " ".join(args.early.split())
     if early and not (re.match(r"Ruling: \S", early) or early == "no new reproduced [C]"):
         print('at peer cap: --early takes a quoted owner "Ruling: ..." or exactly "no new reproduced [C]"', file=sys.stderr)
@@ -841,9 +1043,9 @@ def cmd_cap(args: argparse.Namespace, repo: Path) -> int:
     print(f"peer: FAIL-AT-CAP stamp on {(sha or '')[:9]}; follow-ups: {ids}")
     print("Put these lines in the PR description, criticals first:")
     print(f"peer review: FAIL-AT-CAP {shown}; open findings parked in {ids}")
-    for severity, finding in dict.fromkeys(task_run.findings(text)):
-        if severity == "C":
-            print(f"- [C] {finding}")
+    criticals = [f"[C] {finding}" for severity, finding in task_run.findings(text) if severity == "C"]
+    for line in dict.fromkeys(criticals + [x for x in open_before if x.startswith("[C] ")]):
+        print(f"- {line}")
     return 0
 
 
@@ -884,7 +1086,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--state", help="--role implementer only: the run's state.md; its frontmatter must say "
                                      "`implementer: <cli>`, written only when the owner asked for that CLI")
     run.add_argument("--phase", type=int, help=f"--role implementer only: the phase; a fourth counted run of one "
-                                                f"phase exits {CAPPED} (fix-loop cap)")
+                                                f"phase exits {CAPPED} (fix-loop cap) unless the phase allowance was extended")
     run.add_argument("--model", help="model for this call; default is the one in agents.peers, else the CLI's own")
     run.add_argument("--effort", help="reasoning effort for this call, as the peer CLI names it (e.g. low, medium, "
                                       "high); default is the one in agents.peers, else the CLI's own")

@@ -3136,6 +3136,15 @@ LV_OUT="$(cd "$LV" && env -u AGENTS_SUPERVISOR XDG_STATE_HOME="$LV_STATE" AGENTS
 assert_stdout_contains "$LV_OUT" "grants: pack lpk: level decide, merge not granted (level: pack lpk)" "ready --pack: prints the pack's level and merge grant"
 assert_stdout_contains "$LV_OUT" "grants: LVT-001: level full, merge not granted (level: LVT-001)" "ready --pack: ... and a task whose own grant differs"
 
+# --- at peer: a failed run is classed so a caller can act on it
+PEER_REPO="$WORKDIR/peer-class-repo"; mkdir -p "$PEER_REPO"
+git -C "$PEER_REPO" init -q .
+git -C "$PEER_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+cp "$REPO/scripts/tests/fixtures/fake-peer.py" "$PEER_BIN/codex"; chmod +x "$PEER_BIN/codex"  # removed by earlier cases
+PEER_OUT="$(peer 1 ok enable codex)"; assert_eq "$?" "0" "enable for the failure class: $PEER_OUT"
+PEER_OUT="$(peer 1 error run --role reviewer --brief "$WORKDIR/peer-brief.md" --out "$PEER_REPO/docs/tasks_manager/_runs/peer-out/class.md")"
+assert_stdout_contains "$PEER_OUT" "peer: failure class: login" "a login failure is classed from the CLI's stderr: $PEER_OUT"
+
 # --- settings adoption, contract drift, statusline -------------------------------------------------
 AD="$WORKDIR/adopt"; AD_HOME="$WORKDIR/adopt-home"
 mkdir -p "$AD" "$AD_HOME/bin" "$AD_HOME/.claude/plugins/cache/agents-template/agents-core/0.0.1"

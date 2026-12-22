@@ -9,7 +9,7 @@ branch: feat/owner-stops
 work_mode: task-branch
 autonomy: L3
 current_phase: 1
-updated: 2026-12-22T14:53:24
+updated: 2026-12-22T15:15:39
 ---
 # Run ledger — owner-stops
 
@@ -19,8 +19,8 @@ updated: 2026-12-22T14:53:24
 | 2 | implementing | 1 | — | — | — | 0 | — | — |
 | 3 | implementing | 1 | — | — | — | 0 | — | — |
 | 4 | committed | 2 | PASS | PASS | PASS | 0 | c5900f9 | — |
-| 5 | implementing | 1 | — | — | — | 0 | — | — |
-| 6 | committed | 2 | PASS | PASS | PASS | 0 | (this commit) | — |
+| 5 | committed | 2 | PASS | PASS | PASS | 0 | (this commit) | — |
+| 6 | committed | 2 | PASS | PASS | PASS | 0 | 569a198 | — |
 | 7 | implementing | 1 | — | — | — | 0 | — | — |
 | 8 | implementing | 1 | — | — | — | 0 | — | — |
 

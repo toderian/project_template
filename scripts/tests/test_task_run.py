@@ -446,8 +446,17 @@ if E("AT_TASK_ROLE") == "reviewer":
     if "integrated result" in sys.argv[2]:
         if E("WRAP_PROMPTS"): open(E("WRAP_PROMPTS"), "a").write(sys.argv[2])
         if E("WRAP_WAVE_FAIL"): reply("## Status: DONE\\n## Verdict: FAIL\\n## Findings: 1 (C:1 I:0 M:0)\\n1. [C] src/x.py:1 - broken\\n## Report: r.md")
+if E("WRAP_FALL") == ph and E("AT_TASK_ROLE") == "reviewer" and E("AT_TASK_STAGE") == "quality":
+    with open(E("FAKE_CALLS") + ".fall", "a") as fh: fh.write("x")  # these replies never reach the call log
+    left = 4 - os.path.getsize(E("FAKE_CALLS") + ".fall")  # 3, then 2, 1, 0
+    if left > 0:
+        lines = "\\n".join(f"{i}. [C] src/x.py:{i} - defect {i}" for i in range(1, left + 1))
+        reply(f"## Status: DONE\\n## Verdict: FAIL\\n## Findings: {left} (C:{left} I:0 M:0)\\n{lines}\\n## Report: r.md")
 if E("AT_TASK_ROLE") == "reviewer" and E("AT_TASK_STAGE") == "quality" and ph == E("WRAP_PHASE"):
     reply(f"## Status: DONE_WITH_CONCERNS\\n## Verdict: FAIL\\n{E('WRAP_HEADER', HDR)}\\n1. [{E('WRAP_SEV')}] src/x.py:1 - naming\\n## Report: r.md")
+if E("WRAP_FALL") == ph and E("AT_TASK_ROLE") == "implementer" and sys.argv[2].startswith(("Fix round", "Two fix rounds")):
+    open(f"src/phase{ph}.py", "w").write(f"fix {time.time()}\\n")  # changes, never grows: no structural block
+    reply("## Status: DONE\\n## Summary: fixed")
 if E("AT_TASK_ROLE") == "implementer":
     task = glob.glob("docs/tasks_manager/_todos/TST-003-*.md")[0]; t = open(task).read()
     if E("WRAP_FIXBLOCK") and sys.argv[2].startswith("Fix round"):
@@ -545,6 +554,13 @@ class Marks(unittest.TestCase):
         tmp, p = self.cap(None); self.assertEqual((p.returncode, rows(tmp)[0]), (4, "parked"), p.stdout + p.stderr)
         # the same finding every round: the blocking set does not shrink, so only the owner can extend
         self.assertIn("Note: parked phase 1: owner-only: phase-1 at its repair cap; blocking 1→1→1;", state(tmp))
+    def test_one_run_repairs_past_the_cap_while_the_count_falls_but_never_past_a_lower_max_rounds(self):
+        for limit, code, row, rounds in (("3", 0, "committed", 3), ("1", 1, "blocked", 1)):  # the phase cap is 2
+            tmp = repo(); guard = tmp.parent / (tmp.name + ".guard"); guard.mkdir(); self.addCleanup(shutil.rmtree, guard)
+            (guard / "m1").write_text(f"task\t{tmp.resolve()}\tTST-003\n")  # an armed run reads level decide
+            p = run_ids(tmp, ["TST-003"], "--phase", "1", "--max-rounds", limit, WRAP_FALL="1", AGENTS_RUN_GUARD_DIR=str(guard))
+            self.assertEqual((p.returncode, rows(tmp)[0]), (code, row), p.stdout + p.stderr)
+            self.assertEqual(len(re.findall(r"Phase 1: fix round", state(tmp))), rounds, state(tmp))
     def test_an_implementer_rewriting_the_task_file_to_continue_does_not_change_the_rule(self):  # 1
         tmp, p = self.cap(None, line="At review cap: park", WRAP_EDIT_CAP="1"); self.assertEqual((p.returncode, rows(tmp)[0]), (4, "parked"), p.stdout + p.stderr)
     def test_a_chain_applies_the_flag_to_every_task(self):  # 1

@@ -75,7 +75,7 @@ Out: release and version bump; edits in downstream repositories (see Owner actio
 | `at pr status --wait S [--interval S]` | P4 | reuses the existing poll loop; writes `Merged:` to the run state once per PR; exit 0 all merged, today's pending code at the timeout, 3 with one line for closed-unmerged or a `gh` failure |
 | `at pr ready --task <ID> [--dry-run] [--title T] [--body-file F]` | P4 | runs the repository's ship checklist: merge the base, run its `bump` command, `at check`, push through the push hook, create or un-draft the PR, print the links; a step already done is skipped on a rerun (a `bump` is done when its commit is on the branch and not yet on the remote); exit 3 with one line when a step fails; never merges; a worker runs it, not the coordinator |
 | `Run: BLOCKED owner-only: <item> \| reply: <words or command>` | P3 | the accepted BLOCKED form in every armed run; `<item>` matches the tool items, the task's `Owner only:` items or a default class: `scope`, `acceptance`, `security`, `money`, `legal`, `data-loss`, `release`, `deploy`, `credentials`, `external` |
-| `at ruling add --class C --quote Q [--task ID] TEXT`, `at ruling list [--class C]` | P6 | durable per-repository owner rulings; line `- <date> [<class>] <text> — owner: "<quote>"`; a later ruling of a class is listed last and wins |
+| `at ruling add --class C --quote Q [--task ID] TEXT`, `at ruling list [--class C]` | P6 | durable per-repository owner rulings; line `- <date> [<class>] <text> (from: <task|chat>) — owner: "<quote>"`; a later ruling of a class is listed last and wins |
 | `at lease` service resources | P7 | `.agents/resources.json` entries of kind `service` (`port`, `serve`, `stop`, `health`, `url`) or `host` (`restore`); a hold records the task; takeover gains one reason: the holder's task is archived or closed; `bound` leases are never taken |
 | `at task status --all` | P7 | one line per armed run on this machine: task, phase, row status, running job, `Needs you`, held leases |
 | `auto_gates` in `.agents/review-policy.json` | P5 | default 1 |
@@ -175,15 +175,16 @@ Checks: `python3 scripts/tests/test_pr_flow.py`; `bash scripts/tests/test-at.sh`
 Files: `plugins/agents-core/lib/peer.py`, `plugins/agents-core/lib/review_policy.py`,
 `plugins/agents-core/lib/task_objective.py`, `scripts/tests/test_review_policy.py`, `scripts/tests/test-at.sh`
 
-- [ ] One automatic gate per task and gate kind on a moved base, as in Decisions; the new gate's brief carries
+- [x] One automatic gate per task and gate kind on a moved base, as in Decisions; the new gate's brief carries
   the open findings. Deny tests: `strict`, exhausted, `auto_gates: 0`, same base, unavailable peer, and a second
   request after the one dispatch returned no verdict. A refusal writes `Note: review cap reached: <kind> (<auto
   gate used|auto gates off>)` to the run state once.
-- [ ] A saved reply without a verdict is not counted; its reason is classified `credits`, `policy`, `login` or
+- [x] A saved reply without a verdict is forgiven twice per gate row and the third counts;
+  its reason is classified `credits`, `policy`, `login` or
   `timeout`, and `credits` and `policy` are reported at once.
-- [ ] The default repair ceiling is the cap plus two; a round past the cap runs only while the blocking count
+- [x] The default repair ceiling is the cap plus two; a round past the cap runs only while the blocking count
   reached a new minimum within the last two rounds. A policy file's `repair_ceiling` wins.
-- [ ] The implementer cap reads the phase allowance.
+- [x] The implementer cap reads the phase allowance.
 
 Checks: `python3 scripts/tests/test_review_policy.py`; `bash scripts/tests/test-at.sh`
 

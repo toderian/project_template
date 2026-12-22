@@ -13,6 +13,7 @@ LIB = Path(__file__).resolve().parents[2] / "plugins/agents-core/lib"
 sys.path.insert(0, str(LIB))
 import peer
 import review_policy as policy
+import task_objective
 import task_report
 
 
@@ -439,6 +440,8 @@ class ConvergingReview(unittest.TestCase):
         task_objective.note_blocking(self.repo, "X-001", "phase-1", 3, 1, 2, 5)
         self.assertEqual(ask(), ("phase-1 at its repair cap; hint", "decide"))
         task_objective.note_blocking(self.repo, "X-001", "phase-1", 3, 2, 2, 5)
+        self.assertEqual(ask()[1], "decide")  # the minimum was new within the last two rounds
+        task_objective.note_blocking(self.repo, "X-001", "phase-1", 3, 3, 2, 5)
         self.assertEqual(ask()[1], "owner-only")  # stalled
 
     def test_peer_required_is_read_as_a_string_and_unset_warns_only_where_a_peer_is_listed(self):
@@ -525,6 +528,350 @@ class PeerOut(unittest.TestCase):
             with patch("sys.stderr"):
                 self.assertEqual(peer.cmd_run(argparse.Namespace(**{**vars(args), "out": str(state)}), tmp, tmp), 2)
             self.assertEqual(state.read_text(), "---\ntask: T-1\n---\n")
+
+
+class GateExtensions(unittest.TestCase):
+    """Push gates, repair rounds and implementer runs that extend themselves inside the grant."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name).resolve()
+        self.git("init", "-qb", "main")
+        self.git("config", "user.name", "test")
+        self.git("config", "user.email", "test@local")
+        self.commit("base")
+        self.git("checkout", "-qb", "feature")
+        self.run = self.repo / "docs/tasks_manager/_runs/X-001"
+        self.run.mkdir(parents=True)
+        self.level_patch = patch("grants.level", return_value="decide")
+        self.level = self.level_patch.start()
+        self.addCleanup(self.level_patch.stop)
+
+    def git(self, *argv):
+        return subprocess.check_output(["git", "-C", str(self.repo), *argv], text=True).strip()
+
+    def commit(self, text, name="code.txt"):
+        (self.repo / name).write_text(text)
+        self.git("add", name)
+        self.git("commit", "-qm", text)
+
+    def gate(self, verdict="FAIL", new_gate=None, out="r.md"):
+        """One dispatch that saves a reply; returns the newest gate row."""
+        args = argparse.Namespace(target=None, new_gate=new_gate, out=str(self.run.parent / "X-001" / out))
+        with patch("builtins.print"), peer.push_reservation(self.repo, args) as saved:
+            saved(None, verdict)
+        rows = [json.loads(p.read_text()) for p in (self.repo / ".git/agents/peer-gates").glob("*.json")]
+        return rows[0][-1]
+
+    def spend(self, verdict="FAIL"):
+        for _ in range(3):
+            self.gate(verdict)
+
+    def refused(self, why="already had 3"):
+        with self.assertRaisesRegex(peer.GateError, why):
+            self.gate()
+
+    def notes(self):
+        return [x for x in (self.run / "state.md").read_text().splitlines() if x.startswith("Note: review cap")]
+
+    def move_base(self, text):
+        self.git("checkout", "-q", "main")
+        self.commit(text, text + ".txt")
+        base = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature")
+        self.git("rebase", "-q", "main")
+        return base
+
+    def test_a_spent_gate_reopens_once_when_the_base_moves(self):
+        self.commit("one")
+        self.spend()
+        self.refused()  # unchanged content
+        self.commit("fix")
+        self.refused()  # changed content on the same base, even after a FAIL
+        base = self.move_base("upstream")
+        row = self.gate()
+        self.assertEqual((row["reason"], row["runs"], row["task"]), (f"auto: base moved to {base[:9]}", 1, "X-001"))
+        self.refused("one automatic dispatch")  # the auto gate is one dispatch
+        report = self.run / "r.md"
+        report.write_text("Peer: codex (model default), role reviewer, now\n")
+        with patch("builtins.print"):  # that one run spends the gate, so the follow-up stamp is open
+            self.assertEqual(peer.main(["cap", "--from", "claude", "--report", str(report), "--followup", "X-002"],
+                                       self.repo, LIB.parent), 0)
+        self.move_base("again")
+        self.refused("one automatic dispatch")
+        self.assertEqual(self.gate(new_gate="Ruling: again")["reason"], "Ruling: again")
+
+    def test_a_refusal_is_noted_once_only_when_no_auto_gate_is_left(self):
+        (self.run / "state.md").write_text("---\ntask: X-001\n---\n")
+        self.commit("one")
+        self.spend()
+        self.refused()  # the auto gate is still available: the base has not moved yet
+        self.assertEqual(self.notes(), [])
+        self.move_base("upstream")
+        self.gate()
+        self.assertEqual(self.notes(), [])
+        for _ in range(2):
+            self.refused("one automatic dispatch")
+        self.assertEqual(self.notes(), ["Note: review cap reached: push (auto gate used)"])
+
+    def test_a_strict_run_or_a_policy_of_zero_opens_no_gate(self):
+        (self.run / "state.md").write_text("---\ntask: X-001\n---\n")
+        self.commit("one")
+        self.spend()
+        self.move_base("upstream")
+        self.level.return_value = "strict"
+        self.refused()
+        self.level.return_value = "decide"
+        (self.repo / ".agents").mkdir()
+        (self.repo / policy.POLICY).write_text(json.dumps({"version": 1, "gates": {"push": {"auto_gates": 0}}}))
+        self.git("add", policy.POLICY)
+        self.git("commit", "-qm", "policy")
+        self.refused()
+        self.assertEqual(self.notes(), ["Note: review cap reached: push (auto gates off)"])
+        self.assertEqual(policy.resolve(self.repo, gate="push")["auto_gates"], 0)
+        (self.repo / policy.POLICY).write_text(json.dumps({"version": 1, "gates": {"push": {"auto_gates": -1}}}))
+        self.git("commit", "-qam", "bad")
+        with self.assertRaisesRegex(policy.PolicyError, "nonnegative"):
+            policy.resolve(self.repo, gate="push")
+
+    def test_an_auto_gate_carries_the_open_findings_and_is_spent_by_one_verdictless_dispatch(self):
+        self.commit("one")
+        for _ in range(3):
+            code, out = self.review("## Status: DONE\n## Verdict: FAIL\n## Findings\n1. [C] code.txt:1 - racy")
+            self.assertEqual(code, 0, out)
+        self.move_base("upstream")
+        with patch("peer.pick", return_value=(None, "codex is not on PATH")):
+            code, out = self.review("")
+        self.assertEqual(code, peer.UNAVAILABLE, out)  # nothing was dispatched, so the auto gate is still there
+        code, out = self.review("No status and no verdict.")
+        self.assertEqual((code, self.counted(), self.dispatches), (0, 3, 1), out)
+        self.assertIn("auto: base moved to", out)
+        self.assertIn("Still open from the previous push gate", self.sent)
+        self.assertIn("[C] code.txt:1 - racy", self.sent)
+        code, out = self.review("## Status: DONE\n## Verdict: PASS")
+        self.assertEqual((code, self.dispatches), (peer.CAPPED, 0), out)
+
+    def spend_reviews(self, finding="1. [C] code.txt:1 - racy"):
+        self.commit("one")
+        for _ in range(3):
+            code, out = self.review(f"## Status: DONE\n## Verdict: FAIL\n## Findings\n{finding}")
+            self.assertEqual(code, 0, out)
+
+    def cap(self):
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = peer.main(["cap", "--from", "claude", "--report", str(self.run / "r.md"), "--followup", "X-002"],
+                             self.repo, LIB.parent)
+        return code, out.getvalue()
+
+    def spent_dispatch(self, error):
+        """The auto gate's one dispatch brings nothing: no rerun advice, a noted refusal, and `cap` still stamps."""
+        (self.run / "state.md").write_text("---\ntask: X-001\n---\n")
+        self.spend_reviews()
+        self.move_base("upstream")
+        code, out = self.review(error=peer.task_run.RunError(error))
+        self.assertEqual(code, peer.UNAVAILABLE, out)
+        self.assertIn("at peer cap", out.splitlines()[-1])
+        self.assertNotIn("RETRY NOW", out)
+        self.assertNotIn("PARKED", out)
+        code, out = self.review("## Status: DONE\n## Verdict: PASS")
+        self.assertEqual((code, self.dispatches), (peer.CAPPED, 0), out)
+        self.assertEqual(self.notes(), ["Note: review cap reached: push (auto gate used)"])
+        code, out = self.cap()
+        self.assertEqual(code, 0, out)
+        self.assertIn("- [C] code.txt:1 - racy", out)
+
+    def test_a_timed_out_auto_dispatch_leaves_the_follow_up_stamp(self):
+        self.spent_dispatch("reviewer: no reply within 900s")
+
+    def test_a_failed_login_on_the_auto_dispatch_leaves_the_follow_up_stamp(self):
+        self.spent_dispatch("reviewer: codex exited 1: provider login required")
+
+    def test_two_rows_of_one_task_open_one_auto_gate_between_them(self):
+        import threading, time
+        self.commit("one")
+        other = Path(str(self.repo) + "-two")
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(other)])
+        self.git("worktree", "add", "-q", "-b", "second", str(other), "feature")
+        args = argparse.Namespace(target=None, new_gate=None, out=str(self.run / "r.md"))
+        opened, refused = [], []
+
+        def dispatch(checkout, keep):
+            try:
+                with peer.push_reservation(checkout, args) as saved:
+                    keep(saved)
+            except peer.GateError as exc:
+                refused.append(str(exc))
+
+        with patch("builtins.print"):
+            for checkout in (self.repo, other):
+                for _ in range(3):
+                    dispatch(checkout, lambda saved: saved(None))
+            self.move_base("upstream")
+            subprocess.check_output(["git", "-C", str(other), "rebase", "-q", "main"])
+            count = peer._auto_count
+
+            def slow(*a):
+                found = count(*a)
+                time.sleep(0.3)  # the other row reads the count before this one records, unless one lock holds both
+                return found
+
+            with patch("peer._auto_count", slow):
+                threads = [threading.Thread(target=dispatch, args=(c, opened.append)) for c in (self.repo, other)]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+        self.assertEqual((len(opened), len(refused)), (1, 1), refused)
+
+    def test_a_base_that_moved_backwards_opens_no_gate(self):
+        self.git("checkout", "-q", "main")
+        self.commit("second", "second.txt")
+        self.git("checkout", "-q", "feature")
+        self.git("rebase", "-q", "main")
+        self.commit("one")
+        self.spend()
+        self.git("rebase", "-q", "--onto", "main~1", "main")
+        self.refused()
+
+    def test_a_base_policy_of_zero_wins_over_a_head_that_allows_a_gate(self):
+        (self.run / "state.md").write_text("---\ntask: X-001\n---\n")
+        self.commit("one")
+        self.spend()
+        rule = lambda n: json.dumps({"version": 1, "gates": {"push": {"auto_gates": n}}})
+        self.git("checkout", "-q", "main")
+        (self.repo / ".agents").mkdir()
+        (self.repo / policy.POLICY).write_text(rule(0))
+        self.git("add", policy.POLICY)
+        self.git("commit", "-qm", "base policy")
+        self.git("checkout", "-q", "feature")
+        self.git("rebase", "-q", "main")
+        (self.repo / policy.POLICY).write_text(rule(1))
+        self.git("commit", "-qam", "head policy")
+        self.refused()
+        self.assertEqual(self.notes(), ["Note: review cap reached: push (auto gates off)"])
+
+    def test_the_third_reply_without_a_verdict_counts(self):
+        for counted in (0, 0, 1, 2):
+            code, out = self.review("## Status: DONE\nLooked at it.")
+            self.assertEqual((code, self.counted()), (0, counted), out)
+
+    def test_a_short_reply_with_findings_is_saved_even_when_it_mentions_a_failure_word(self):
+        code, out = self.review("## Findings\n1. [C] code.txt:1 - authentication is skipped")
+        self.assertEqual(code, 0, out)
+        self.assertIn("authentication is skipped", (self.run / "r.md").read_text())
+        self.assertNotIn("failure class", out)
+
+    def test_an_unreadable_grant_record_reads_strict(self):
+        import grants
+        self.level_patch.stop()
+        self.addCleanup(self.level_patch.start)
+        card = self.repo / "docs/tasks_manager/_todos/X-001-fixture.md"  # a task grant counts for an open task only
+        card.parent.mkdir(parents=True)
+        card.write_text("# X-001\n")
+        guard = self.repo / ".git/guard"
+        guard.mkdir()
+        (guard / "m1").write_text(f"task\t{self.repo}\tX-001\n")
+        with patch.dict(os.environ, {"AGENTS_RUN_GUARD_DIR": str(guard), "XDG_STATE_HOME": str(self.repo / ".git/state")}):
+            self.assertEqual(grants.level(self.repo, "X-001"), "decide")
+            record = grants.store_root() / grants.repo_key(self.repo) / "task-X-001.json"
+            record.parent.mkdir(parents=True)
+            record.write_text('{"level": "strict"')
+            self.assertEqual(grants.level(self.repo, "X-001"), "strict")
+
+    def test_an_already_notified_park_still_sends_a_credits_notice_once(self):
+        core = self.repo / ".git/core"
+        (core / "bin").mkdir(parents=True)
+        (core / "bin/at").write_text('#!/bin/sh\necho "$2" >> "$(dirname "$0")/sent"\n')
+        (core / "bin/at").chmod(0o755)
+        for cause in (None, None, "credits", "credits", None):
+            peer._park(self.repo, "no peer", core, cause)
+        sent = (core / "bin/sent").read_text().splitlines()
+        self.assertEqual(len(sent), 2, sent)
+        self.assertIn("credits", sent[1])
+
+    def review(self, reply=None, error=None):
+        """`at peer run` in a required checkout with a stubbed peer CLI; returns (exit code, output)."""
+        import contextlib, io
+        self.git("config", peer.CONFIG_KEY, "codex")
+        self.git("config", peer.REQUIRED_KEY, "true")
+        brief = self.run / "brief.md"
+        brief.write_text("Review HEAD.\n")
+        out = io.StringIO()
+        argv = ["run", "--from", "claude", "--role", "reviewer", "--brief", str(brief), "--out", str(self.run / "r.md")]
+        stub = dict(side_effect=error) if error else dict(return_value=(reply, None))
+        with patch("peer.shutil.which", return_value="/fake/bin"), patch("peer._park", return_value=(0, 0, False)), \
+                patch.object(peer.task_run.Harness, "run", **stub) as run, contextlib.redirect_stdout(out):
+            run.return_value = (reply, None)
+            code = peer.main(argv, self.repo, LIB.parent)
+        self.dispatches = run.call_count
+        self.sent = run.call_args.args[1] if run.called else ""
+        return code, out.getvalue()
+
+    def counted(self):
+        return sum(row["runs"] for p in (self.repo / ".git/agents/peer-gates").glob("*.json")
+                   for row in json.loads(p.read_text()))
+
+    def test_a_run_without_a_verdict_is_not_counted_and_its_failure_is_classed(self):
+        for reply, error, cause in (
+                ("Credit balance is too low", None, "credits"),
+                ("This request was flagged as violating the usage policy.", None, "policy"),
+                (None, "reviewer: codex exited 1: provider login required", "login"),
+                (None, "reviewer: codex exited -9: check the provider CLI in this checkout", "timeout")):
+            code, out = self.review(reply, error and peer.task_run.RunError(error))
+            self.assertEqual(code, peer.UNAVAILABLE, out)
+            self.assertIn(f"peer: failure class: {cause}", out)
+            self.assertEqual(self.counted(), 0)
+        code, out = self.review("## Status: DONE\n## Verdict: FAIL")
+        self.assertEqual((code, self.counted()), (0, 1), out)
+
+    def test_the_class_comes_from_the_end_of_the_cli_output(self):
+        done = subprocess.CompletedProcess([], 1, json.dumps({"result": "Credit balance is too low"}), "")
+        self.assertEqual(peer.classify("exited 1", peer._last_output(done)), "credits")
+        echo = subprocess.CompletedProcess([], 1, "", "brief: fix authentication\n" + "x\n" * 5 + "boom")
+        self.assertIsNone(peer.classify("exited 1: check the provider CLI in this checkout", peer._last_output(echo)))
+        self.assertIsNone(peer.classify("exited 1: provider rate or quota limit"))
+
+    def test_repairs_run_past_the_cap_only_while_the_count_reaches_new_minima(self):
+        for history, expected in (([10, 6, 3, 3, 2], True), ([10, 6, 3, 3], True), ([3, 3, 3], False),
+                                  ([4, 4], False), ([4, 2], True), ([2, 4], False), ([4, 2, 2, 2], False)):
+            self.assertEqual((history, task_objective.converging(history)), (history, expected))
+        for wave, count in enumerate((10, 6, 3)):
+            if wave:
+                task_objective.reserve(self.repo, "X-001", "phase-1", 2, f"w{wave}")
+            task_objective.note_blocking(self.repo, "X-001", "phase-1", 2, wave, count, 4)
+        self.assertEqual(task_objective.allowance(self.repo, "X-001", "phase-1", 2), (3, 2))
+        self.assertEqual(task_objective.allowance(self.repo, "X-001", "phase-1", 0), (0, 2))
+        task_objective.note_blocking(self.repo, "X-001", "phase-1", 2, 2, 3, 4, policy_cap=3)  # caller's limit 2 < cap 3
+        self.assertEqual(task_objective.allowance(self.repo, "X-001", "phase-1", 2), (2, 2))
+        task_objective.note_blocking(self.repo, "X-001", "phase-1", 2, 2, 3, 4, policy_cap=2)
+        self.level.return_value = "strict"
+        self.assertEqual(task_objective.allowance(self.repo, "X-001", "phase-1", 2), (2, 2))
+        self.level.return_value = "decide"
+        task_objective.reserve(self.repo, "X-001", "phase-1", 2, "w3")
+        with self.assertRaisesRegex(task_objective.ObjectiveError, "exhausted"):
+            task_objective.reserve(self.repo, "X-001", "phase-1", 2, "unreviewed")
+
+    def test_the_default_ceiling_is_the_cap_plus_two_and_a_policy_ceiling_wins(self):
+        self.assertEqual(policy.resolve(self.repo, gate="phase")["repair_ceiling"], 4)
+        (self.repo / ".agents").mkdir()
+        (self.repo / policy.POLICY).write_text(json.dumps({"version": 1, "gates": {"phase": {"repair_ceiling": 2}}}))
+        self.git("add", policy.POLICY)
+        self.git("commit", "-qm", "policy")
+        self.assertEqual(policy.resolve(self.repo, gate="phase")["repair_ceiling"], 2)
+
+    def test_a_granted_phase_extension_allows_a_fourth_implementer_run(self):
+        state = self.run / "state.md"
+        state.write_text("---\ntask: X-001\n---\n")
+        self.assertEqual(peer.implementer_cap(state, 1), 3)
+        task_objective.exhaust(self.repo, "X-001", "phase-1", 2)
+        with patch("builtins.print"):
+            self.assertEqual(task_objective.main(["extend", "X-001", "--gate", "phase-1", "--extra", "1",
+                                                  "--authorized-by", "owner", "--reason", "go on"], self.repo), 0)
+        self.assertEqual(peer.implementer_cap(state, 1), 4)
+        self.assertEqual(peer.implementer_cap(state, 2), 3)
 
 
 FAKE_GIT = """#!/usr/bin/python3
