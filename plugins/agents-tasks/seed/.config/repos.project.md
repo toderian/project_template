@@ -14,7 +14,7 @@ Allowed values:
 - branch fields: branch name, `N/A`, or `unknown`
 - `Work mode`: `default-branch`, `task-branch`, `same-branch`, `read-only`, or `ask`
 - `Autonomy max`: optional permission ceiling, one of `L0`, `L1`, `L2`, or `L3`; omit the column to
-  keep the default `L1`
+  keep the default `L3`
 - `Areas`: comma-separated area slugs or `N/A`
 
 Work mode meaning:
@@ -33,5 +33,5 @@ skill); the stricter rule wins. Validate this file with `at repos-check` (add `-
 
 | Repo | Required | Role | Default branch | Integration branch | Work mode | Autonomy max | Areas | Notes |
 |------|----------|------|----------------|--------------------|-----------|--------------|-------|-------|
-| this-project | yes | Primary repo | master | master | default-branch | L1 | global | Rename to this repo's slug |
-| example-service | no | Example related repo | unknown | unknown | ask | L1 | N/A | Replace or remove this example row |
+| this-project | yes | Primary repo | master | master | default-branch | L3 | global | Rename to this repo's slug |
+| example-service | no | Example related repo | unknown | unknown | ask | L3 | N/A | Replace or remove this example row |

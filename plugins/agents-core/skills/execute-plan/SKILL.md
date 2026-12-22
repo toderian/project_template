@@ -19,8 +19,11 @@ resume, parallel run or closeout. It briefs workers, dispatches independent revi
 their evidence, decides within the owner's grant and reports status. Pure questions can be answered directly.
 
 Repository actions go to workers. The coordinator runs `at` itself, one plain command per call (no `;`, `|`, `&`,
-`$`, backtick, `<`, `>`, parenthesis, backslash or newline), except `at lease run`, `at task run`, `at job run`
-and `--check` on `at task phase`: they run a command the caller writes. Git, file reads and edits, tests and
+`$`, backtick, `<`, `>`, parenthesis, backslash or newline; `2>&1` and a pipe into `head`, `tail`, `grep` or
+`wc` are allowed), except `at lease run`, `at task run`, `at job run`
+and `--check` on `at task phase`: they run a command the caller writes. It also runs `date`, reads its run
+directory, and reads and writes its memory directory. `at pr ready`, `at lease take --serve` and
+`at lease resources --health` run repository commands, so a worker runs them. Git, file reads and edits, tests and
 commits stay with workers. An `implementer` edits and runs scoped checks. An `execution-worker` inspects the
 checkout, prepares briefs and diffs, persists reports, runs checks, updates state and performs authorized
 commits, integration and closeout, one bounded assignment and one writable checkout at a time. Reviewers return
@@ -62,18 +65,22 @@ that action. Honor an explicit run-wide stop.
 
 - Step 3 arms the run guard. From then on a turn may end mid-run only when the last message carries, on a line
   of its own, `Run: WAITING <live task or timer ID> <optional description>` or
-  `Run: BLOCKED <what only the owner can decide>`; a Stop hook sends anything else back to the first open row.
+  `Run: BLOCKED owner-only: <class>: <item> | reply: <answer>`; a Stop hook sends anything else back to the first open row.
   The description of a `WAITING` names what runs, what starts next and an ETA (`phase 3 review; then commit;
   ~6 min`), so the owner never has to ask for status. An out-of-turn `WAITING` requires a running job **and a verified way to wake this coordinator on this
   client**; without it, use the native wait in the open turn (a worker notification alone cannot collect its
-  result). `BLOCKED` is for when no open row can proceed without the owner. A merge is never a stop: `at pr merge`,
-  and on a refusal stack the next work with `at pr stack <url>`. A `PARKED:` push is a parked row, not a stop. Under an owner grant (an `### Unattended run`
-  section or `at grant`) the only stop is `Run: BLOCKED owner-only: <one item of the task's Owner only: line>`;
-  `Run: BLOCKED owner: <text>` is for a run with neither. `Merge pending:` PRs never keep a run open.
+  result). `BLOCKED` is for when no open row can proceed without the owner. Every unsupervised armed run accepts
+  only this form, `<class>` a default class (`agents-core:unattended-run`,
+  "Default decisions"). In place of `<class>: <item>` it also takes a whole item of the task's `Owner only:`
+  line, or a tool item (`review cap` only once
+  `state.md` carries a `Note: review cap reached:` line, `new gate` only at level `strict`). A merge is never a
+  stop: `at pr merge`, and on a refusal stack the next work with `at pr stack <url>`. A `PARKED:` push is a
+  parked row; a push the git rules allow is never a question or a stop. A context limit ends on `Run: HANDOFF`;
+  no limit is written as an owner block. `Merge pending:` PRs never keep a closed-out run open.
 - Every run applies the decision classes of `agents-core:unattended-run` step 5: a decide-class item (a retry,
   a step existing evidence covers, a scope-preserving choice) you decide and log as
   a `Decision:` line; an owner-only item you park, and continue with what does not depend on it. An owner-started
-  run reads level `decide` unless the owner set another.
+  run reads level `decide` unless the owner set another, and applies that skill's "Default decisions".
 - Only an owner-only item reaches the owner, through `agents-core:ask` once, never as a bare sentence; under a
   supervisor through `at sup ask`. Batch every open question into one ask per wake. Until it is answered, every
   later progress or status message keeps `Needs you: <the question, one line>` just above its `Run:` line, never
@@ -132,9 +139,9 @@ references/spec-lifecycle.md and record each source and its status in one execut
 
 ### 2. Resolve repo scope, branch policy and autonomy
 
-Single repo on its default branch with no `Repos` row: record `work_mode: default-branch`, `autonomy: L1`
-(or the task's stricter `Autonomy`) and move on. Otherwise resolve each repo's work mode, branch and effective
-autonomy as in [references/repo-scope.md](references/repo-scope.md). No level authorizes deploy or release;
+Single repo on its default branch with no `Repos` row: record `work_mode: default-branch`, `autonomy: L3`
+(lower only as the task's `Autonomy`, the repo's `Autonomy max` or the owner's words set) and move on. Otherwise resolve each repo's work mode, branch and effective
+autonomy as in [references/repo-scope.md](references/repo-scope.md). The git rules decide each push at L2 and above. No level authorizes a merge outside `at pr merge`, a release or a deploy;
 merges go only through `at pr merge <PR-URL> --task <ID>`, and a refused code PR is stacked on, never a stop.
 
 ### 3. Protect the worktree and open the run
@@ -241,14 +248,16 @@ One plan per coordinator session: after closeout end the run normally and start 
    reads only `findings-R.md`, the fix diff and that size file (`re-review-R.md`; a security finding goes to the
    `security-auditor` → `re-review-R-security.md`). Reopen another perspective when the repair changes its
    boundary. Admit only newly demonstrated critical regressions or unmet criteria; record each disposition; then
-   run `verdicts` again. **Structural-round rule** (only where a review policy allows a third round): when rounds 1 and 2 each grew the same code file, round 3
+   run `verdicts` again. **Structural-round rule** (when a third round runs): when rounds 1 and 2 each grew the same code file, round 3
    uses the structural prompt (briefs.md §"Fix prompts") on the strongest model; if it still grows the file, row
-   → `blocked` with a note naming the shape problem, and ask the user; never adjudicate it away with a `Ruling:`.
-8. **Adjudicate at the cap.** Two rounds is the whole loop: a third round re-argues the second. File each
-   still-open finding as a follow-up (`phase-N/followups.md`; closeout turns them into tasks), then decide each
-   and record a `Ruling:` line in `state.md` through the execution worker. A gate is extended only where the
-   committed review policy sets a `repair_ceiling` above its cap
-   ([references/scripted-driver.md](references/scripted-driver.md) §"Scripted resume and objective budgets").
+   → `blocked` with a note naming the shape problem, ask nothing, and go on with independent work; never
+   adjudicate it away with a `Ruling:`.
+8. **Adjudicate at the cap.** At a cap or ceiling the run records a `Ruling:`, files follow-ups and continues; it parks an item only when it is owner-only.
+   Past the two rounds, another runs only at level `decide` or `full`, while the blocking count reached a new
+   minimum within the last two, up to the repair ceiling (default: cap plus two;
+   [references/scripted-driver.md](references/scripted-driver.md) §"Scripted resume and objective budgets").
+   Then file each still-open finding as a follow-up (`phase-N/followups.md`; closeout turns them into tasks),
+   record a `Ruling:` line for each in `state.md` through the execution worker, and continue.
    A remaining required failure stays blocking. A finding whose acceptance loses data or evidence needs
    the owner's ruling in chat (`agents-core:subagent-protocol` §"Fix loop"), not yours. If every path forward is
    a guess, row → `blocked`, preserve the failing input, worktree and smallest decision needed. Park the item and
@@ -345,8 +354,22 @@ After the final review passes, delegate verified tracked-task closeout to the ex
 `agents-tasks:complete-task`, without waiting for a separate closure request. Close only when the whole task
 scope is complete, including other repositories; continue an authorized task chain after closeout succeeds, else
 report the blocker and keep dependent tasks waiting. Wait in-turn for the closeout worker's terminal result even
-after its last write (a committed row can make the Stop hook report `DONE` early), then answer the owner from it. Save memory notes after the run closes; the armed gate denies `Write` and `Edit`.
+after its last write (a committed row can make the Stop hook report `DONE` early), then answer the owner from it. The armed gate denies `Write` and `Edit` outside the memory directory.
 On failure, reconcile the writes before retrying.
+
+**Ready for review.** Before the run says a PR is ready, a worker runs `at pr ready --task <ID>` from the
+checkout that holds the run state, with `--repo <code checkout>` in a split run (`agents-core:git-discipline`;
+`--dry-run` shows the steps). With no `ship` list or no run state, it does the ship checklist by hand, then
+`git push -u origin <branch>` and `gh pr create`. For a UI change, first serve the
+`preview:` line of `AGENTS.md` Commands when it is filled: a worker runs
+`at lease take <resource> --for <TASK-ID> --serve` when the resource declares `serve`; else it takes the lease
+without `--serve` (`--ttl <minutes>` for an entry with no `kind`) and runs the `preview:` command itself. It
+checks a declared `health` with `at lease resources --health` and reports the URL, without asking
+([references/context-budget.md](references/context-budget.md) §"Waiting and status reads").
+
+**Stacked work** learns of a merge with `at pr status --task <ID> --wait <seconds, at most 3600>`: exit 0 all
+merged; 3 at the timeout (`pending` lines), and at once for a PR closed unmerged, a `gh` failure or no recorded
+PR. Wait only when open work needs the merge; a pending merge never holds a closed-out run.
 
 Merges at closeout: open the hub PR when the hub branch is not the default one, record it as `PR: <url>` and run
 `at pr merge` on it in the same step (it waits up to 10 min for pending checks); on a refusal fix it and retry

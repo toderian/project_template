@@ -69,7 +69,7 @@ checkout that holds the code diff, because `--required` is set per checkout. If 
 the run writes `Parked: peer review, retry after <time>` in `state.md`, finishes every lane that does not need that
 push, and runs the peer again at that time. In `warn` mode (the default where a peer is listed) exit 3 prints a
 `WARN` line: the push goes ahead, the PR description says `peer review: skipped (<reason>)`, and no other reviewer
-takes the peer's place. Exit 7 (`RETRY NOW:`) is a first timeout: run the same command again at once with the
+takes the peer's place. A `credits` or `policy` failure sends the owner no notice in `warn` mode: report it in your next status (`agents-core:subagent-protocol` references/peer-check.md). Exit 7 (`RETRY NOW:`) is a first timeout: run the same command again at once with the
 `--timeout` it names; only a second timeout in a row parks.
 `at task run-state check <TASK-ID> --final` fails when phases are committed, `final-review-peer.md` is missing
 and the `code_repo` checkout requires the peer.
@@ -110,7 +110,7 @@ re-run, in place of a review after every fix.
    loop: file what is open and run `at peer cap --report <last reply> --followup <ID>... --early "no new
    reproduced [C]"`. An owner message to push or open the PR ends it the same way, with `--early "Ruling:
    <the owner's words>"`. A new reproduced `[C]` follows §"Final repair": one more wave where it is
-   authorized, else a follow-up.
+   authorized, else a follow-up; one whose acceptance loses data or evidence is the owner's.
 
 ## Final repair (step 7)
 

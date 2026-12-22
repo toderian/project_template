@@ -17,8 +17,8 @@ steps instead (reviews, fixes, handoff writes and stops are never refused).
 Without a supervisor the owner is notified to clear the session and start
 `agents-core:execute-plan <TASK-ID>` again; under a supervisor (`AGENTS_SUPERVISOR` set) the supervisor starts the fresh session.
 Where the guard is not armed (`at run-guard arm` exited 3), keep the budget by hand: finish the
-phase, write the `Note: handoff:` line, commit, and end the turn on
-`Run: BLOCKED context budget: start a fresh session and run agents-core:execute-plan <ids>` so the owner sees it.
+phase, write the `Note: handoff:` line, commit, say "start a fresh session and run agents-core:execute-plan
+<ids>", and end the turn on `Run: HANDOFF`. A limit is never a `Run: BLOCKED`.
 
 ## Waiting and status reads
 
@@ -75,6 +75,12 @@ Every wake re-reads the whole context, so a wait costs tokens per wake, not per 
   owner restores it. Declare `restore` for a resource a half-finished run leaves unusable. Add the
   entry in the commit that creates a resource other sessions can reach; patterns cover the commands that
   change or load it, not the ones that only read (`docker logs`).
+- An entry with `"kind": "service"` or `"host"` (a preview, a lab) needs no `match` and may carry `port`,
+  `serve`, `stop`, `health`, `url`, `restore` and `max_hours` (the TTL, default 24). Hold it with
+  `at lease take <name> --for <TASK-ID>`; `serve` starts only with `--serve`, and `at lease release <name>` ends
+  what that started and runs `restore`. `at lease resources --health` runs the health checks; the plain listing
+  runs nothing. The next `take` takes such a hold over when its task is archived (with no task file: its run
+  state is committed with every row done), else by the overdue rule above. The coordinator runs neither `--serve` nor `--health`.
 - A check that repeats (CI status, a fleet command) is one job that loops it and speaks only on a change or
   failure (exit 1: the check failed; exit 0: its output changed), so the main thread takes no turn between changes. Pass the check as arguments so its quotes survive:
   `at job run --name C -- sh -c 'f=1; while :; do o=$("$@" 2>&1) || { echo "$o"; exit 1; }; [ -z "$f" ] && [ "$o" != "$p" ] && { echo "$o"; exit 0; }; f=; p=$o; sleep S; done' check <cmd…>`.

@@ -28,7 +28,7 @@ them run in parallel. Do not use it for one task: run `agents-core:execute-plan`
    (the worker's start prompt tells it to dispatch reviewers with it) and
    `token_budget_per_task` (input-equivalent tokens: input 1, cache write 1.25, cache read 0.1, output 5, summed over
    every session of the task; default 5M, 0 = off; past it the watcher tells the worker to stop on
-   `Run: BLOCKED owner-only: token budget` instead of starting more review rounds and notifies you once).
+   `Run: BLOCKED owner-only: token budget | reply: <new budget or stop>` instead of starting more review rounds and notifies you once).
    `context_budget` (tokens of context, default 150000, 0 = off): past it the watcher tells the worker to finish
    its phase, hand off in `state.md` and end on `Run: HANDOFF`, then starts a fresh session of the task that resumes
    from `state.md`; `max_handoffs` (config, default 5) caps them per task, and past it you get a GAVE_UP notice.

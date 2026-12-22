@@ -718,7 +718,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_state.add_argument("--base", default="unknown", help="base git revision (init)")
     p_state.add_argument("--branch", default="unknown", help="branch name (init)")
     p_state.add_argument("--work-mode", default="default-branch", help="resolved work mode (init)")
-    p_state.add_argument("--autonomy", default="L1", help="resolved autonomy level (init)")
+    p_state.add_argument("--autonomy", default="L3", help="resolved autonomy level (init)")
     p_state.add_argument("--code-repo", default="", help="checkout holding the code diff when it is not this one: "
                          "path or absolute path (init; default: this checkout)")
     p_state.add_argument("--final", action="store_true", help="the run is at its end: also require "

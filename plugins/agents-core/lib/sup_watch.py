@@ -848,7 +848,7 @@ def _budget(profile: str, mem: dict, acts: list[str]) -> None:
         spent = sup_digest.short_tokens(ieq)
         text = (f"token budget: {spent} input-equivalent tokens spent on this task, past its budget of "
                 f"{sup_digest.short_tokens(budget)}. Start no more review or fix rounds: commit what you have, record "
-                f"the open findings in state.md, and end on `Run: BLOCKED owner-only: token budget: {spent} spent`.")
+                f"the open findings in state.md, and end on `Run: BLOCKED owner-only: token budget: {spent} spent | reply: <new budget or stop>`.")
         with sup_state.locked(profile):  # the note file: hooks/sup-note.sh shows it to the busy worker after a Bash call
             sup_state.inbox_add(profile, task, text)
             sup_state.note_flag(profile, task, text)

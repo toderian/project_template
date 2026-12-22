@@ -142,8 +142,10 @@ Never ignore an escalation or force the same approach without changes.
 
 ## Fix loop
 
-When a review returns `FAIL` or blocking findings, the parent runs at most **two** fix rounds per
-slice, within the resolved gate allowance, then adjudicates. Consumed rounds survive resume and escalation. Findings of all reviewers and the peer are merged by site (file and line), never by class, each distinct failing
+When a review returns `FAIL` or blocking findings, the parent runs **two** fix rounds per slice, within the
+resolved gate allowance. At level `decide` or `full` further rounds run one at a time while the blocking count
+reached a new minimum within the last two, up to the repair ceiling (default: cap plus two). Then it
+adjudicates. Consumed rounds survive resume and escalation. Findings of all reviewers and the peer are merged by site (file and line), never by class, each distinct failing
 input kept, and one round fixes them all. Each round hands the implementer the numbered open-findings list verbatim
 (never a paraphrase, never the whole review; its `Check:` line is scoped to the fix, never the full suite) and is followed by a re-review scoped to those findings
 and the fix diff only. A new finding a re-review raises outside those findings joins the loop only
@@ -162,7 +164,7 @@ same file. Closeout files each one that still holds as a task or an inbox idea.
 | Round | Who | Prompt |
 |---|---|---|
 | 1–2 | the same implementer, resumed where the runtime allows; otherwise a fresh dispatch with the findings file | "Address findings 1..n; do not touch anything else." |
-| 3 | a fresh implementer on the strongest model class | "A prior implementer attempted this slice twice; you own it now. Findings: …" |
+| 3 and later | a fresh implementer on the strongest model class | "A prior implementer attempted this slice twice; you own it now. Findings: …" |
 
 At the cap the parent decides each open finding within its grant. The execution worker records a line the
 next reader can audit:
@@ -177,11 +179,11 @@ parent's to accept: it needs the owner's ruling in chat, quoted in the line. Wit
 stays open. A failing baseline or check stays on record; the same quoted ruling is the only way to accept the
 loss.
 
-A failed required check or unresolved blocker at cap needs a decision, and the parent takes it. Preserve the
-failing case, evidence and worktree. At the cap the parent files each open finding as a follow-up task, parks the item and keeps working; it does
-not add rounds on its own. A gate has room past its cap only where the committed review policy sets a
-`repair_ceiling` for it: `agents-core:execute-plan` references/scripted-driver.md §"Scripted resume and objective
-budgets".
+At a cap or ceiling the run records a `Ruling:`, files follow-ups and continues; it parks an item only when it is owner-only.
+A `[C]` whose acceptance loses data or evidence, inside an acceptance criterion or not, is the owner's.
+Preserve the failing case, evidence and worktree, file each open finding as a follow-up task, park a phase
+whose required criterion still fails and keep working. The ceiling and its policy key:
+`agents-core:execute-plan` references/scripted-driver.md §"Scripted resume and objective budgets".
 
 ## Escape ratchet
 
@@ -263,7 +265,7 @@ set on the dispatch outranks the role card's default, which is the policy's Clau
 | Exploration, search, a status read | `status` |
 | Implementation | `implementer` (`--variant budget` for a mechanical slice with exact examples, `--variant risky` for a risky one) |
 | Review of one phase, scoped re-review | `reviewer` |
-| A third fix round, where a review policy allows one | `escalation` |
+| A fix round past the cap | `escalation` |
 | Final review | `final-reviewer` |
 | Security review, plan critique | `security-auditor`, `plan-critic` |
 

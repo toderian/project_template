@@ -125,6 +125,7 @@ class RunState(unittest.TestCase):
         tmp = fresh(git=True); p = run(tmp, "run-state", "init", "TST-003", "--runtime", "claude", "--base", "abc1234")
         self.assertEqual(p.returncode, 0, p.stderr); s = (tmp / STATE).read_text()
         self.assertEqual(s.count("| pending |"), 3); self.assertIn("current_phase: 1", s); self.assertIn("runtime: claude", s)
+        self.assertIn("autonomy: L3", s)
         c = run(tmp, "run-state", "check", "TST-003"); self.assertEqual(c.returncode, 0, c.stderr); self.assertIn("OK run state valid", c.stdout)
         self.assertEqual(run(tmp, "run-state", "init", "TST-003").returncode, 1)
     def test_check_rejects_bad_status_missing_commit_and_bad_ledger_line(self):

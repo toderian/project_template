@@ -100,8 +100,9 @@ What `at task run-state check` enforces:
   cost if wrong: …`.
 - Parked rows: a `Note: parked: <question>` (or the driver's `Note: parked phase N: <why>`) may carry its class as
   the first word after the colon: `decide:` is a decision the run's autonomy level lets it take, `owner-only:` one
-  only the owner takes. A phase parked at its repair cap is `decide` while its blocking findings shrink and the cap
-  is under the repair ceiling, else `owner-only`. At level `decide` or `full` the run guard refuses
+  only the owner takes. A phase parked at its repair cap is `decide` while its blocking count reaches a new minimum and the cap
+  is under the repair ceiling, else `owner-only`. This class is the driver's label, not a verdict on the findings:
+  when none is owner-only, record a `Ruling:`, file follow-ups and continue. At level `decide` or `full` the run guard refuses
   `Run: BLOCKED owner-only: …` while a `decide` park is open: decide those first. A note with no class is not a
   `decide` park: the run guard does not list it and it never holds back an owner-only stop.
 - Merge lines: `PR: <url>` (written when you open a PR, hub PRs included; `at pr merge` merges only a listed PR),
@@ -122,7 +123,7 @@ session for direct task execution. A plain `arm` keeps the ordinary run guard. B
 (`~/.local/state/agents-template/run-guard/<session id>`): the targets, plus `meta` lines (`pid`,
 `cwd`, `armed`). While a guarded task is still in `_todos/`, or a guarded `state.md` has a row that is
 not `committed`, the plugin's Stop hook (`run-guard.sh`) ends a turn only on a `Run: WAITING …` or
-`Run: BLOCKED …` line (typed reasons below). Unsupervised Codex returns a `WAITING` stop to the
+`Run: BLOCKED owner-only: <class>: <item> | reply: <answer>` line (typed reasons below). Unsupervised Codex returns a `WAITING` stop to the
 open turn because it has no verified wake. A supervised session (`AGENTS_SUPERVISOR` set) past its context budget may also
 end on `Run: HANDOFF` as its last line, which records `kind=HANDOFF` and has the supervisor start a fresh
 session that resumes from `state.md`; only after the supervisor sent it a context budget note (which the
@@ -151,21 +152,26 @@ session asks through `at sup ask` instead. The line stays in every message until
 
 Typed `BLOCKED` reasons. A merge is never a stop, in any run: `Run: BLOCKED merge: …`, or a `BLOCKED`
 naming a PR url, is sent back (counted like any send-back) with "run `at pr merge`; if it refuses,
-the owner is notified; stack the next work with `at pr stack <url>` and continue". A run is strict
-when an armed task (or the plan named by a `state.md` target's `task_file:`) has an
-`### Unattended run` section, or `at grant show <TASK-ID>` reports a grant record. A strict run lets
-`BLOCKED` through only as `Run: BLOCKED owner-only: <item>`, where `at grant check owner-only` finds
-the item whole in that section's `Owner only:` line (the `agents-core:unattended-run` default line
-when the task names none; the generic "anything that loses data or
-evidence" takes `owner-only: data-loss: <path or command>`). Every line also carries the tool owner acts
-`review cap`, `new gate`, `provider login`, `peer disable` and `token budget`: the tools refuse them to
-every agent, so `owner-only: review cap: <gate and tip>` stops any run. Anything else is sent back with "decide
-it inside `Authorised`/`Defaults`, add a `Decision:` line, continue"; the five-send-back cap still
-lets a real stop the line misses through. `Run: BLOCKED owner: <text>` stays valid for a run with
-no section and no grant. A supervised worker gets no strict check here. An unreadable task file, or an
-`at` that times out (5 s `timeout`) or is missing, fails open. A task target whose rows are all
-`committed`, whose `state.md` holds a `Merge pending:` PR with no `Merged:` line, and whose task file
-has the `Awaiting merge:` line closeout writes, is finished. When nothing is open the `DONE` notice
+the owner is notified; stack the next work with `at pr stack <url>` and continue". Every unsupervised armed
+run, with or without an `### Unattended run` section or a grant, lets `BLOCKED` through only as
+`Run: BLOCKED owner-only: <class>: <item> | reply: <answer>`, `<answer>` being what the owner should answer.
+The part before `|` is one of:
+
+- `<class>: <item>` for a default class: `scope`, `acceptance`, `security`, `money`, `legal`, `data-loss`,
+  `release`, `deploy`, `credentials`, `external`;
+- a whole item of the task's `Owner only:` line (a child task without the section inherits its parent's; the
+  generic "anything that loses data or evidence" takes `data-loss: <path or command>`);
+- a tool owner act: `provider login`, `peer disable`, `token budget`; `review cap` only when a guarded state
+  file holds a `Note: review cap reached:` line; `new gate` only at level `strict`.
+
+A line without `| reply:` is sent back once. A line that names a push or PR the git rules allow is sent back
+with the push command. At level `decide` or `full` an owner item is also sent back while a `decide:` park is
+open. Anything else is sent back with the accepted form; the five-send-back cap still lets a real stop the line
+misses through. A supervised worker (`AGENTS_SUPERVISOR`) needs no `| reply:`: below level `decide` any reason
+stops it; at `decide` it takes an item of the `Owner only:` line (without one, of the default line with its classes), a
+tool owner act or `data-loss:`; at `full` only tool owner acts and `data-loss:`. A slow or failing matcher fails open. A task target whose rows are all
+`committed` and whose Execution log has an `Awaiting merge: <url>` line for each unmerged PR is finished. When
+nothing is open the `DONE` notice
 lists every such PR ("N merges wait for you: …").
 
 `at run-guard arm --watch [--allow-bypass] [--budget-usd 4] [--max-resumes 4] [--interval 600]

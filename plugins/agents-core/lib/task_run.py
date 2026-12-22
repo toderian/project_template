@@ -1170,7 +1170,7 @@ class Runner:
         if not existing:
             ns = argparse.Namespace(runtime=self.harness.name, base=self.head(),
                                     branch=self.git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip(),
-                                    work_mode="same-branch", autonomy="L1")
+                                    work_mode="same-branch", autonomy="L3")
             text = self.tb.render_state(self.task, self.repo, ns)
             if self.provider_profile:
                 state = State(path, text=text, write=self.write_output)

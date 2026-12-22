@@ -228,18 +228,18 @@ Files: `plugins/agents-core/seed/AGENTS.md`, `plugins/agents-core/skills/git-dis
 `plugins/agents-core/skills/setup-project/`, `plugins/agents-tasks/skills/complete-task/`,
 `plugins/agents-tasks/skills/task-ledger/` (autonomy default text), the `agents-tasks` seed repo defaults, `README.md`
 
-- [ ] The seed and `agents-core:git-discipline` say: the git rules decide a push; an owner-started run pushes
+- [x] The seed and `agents-core:git-discipline` say: the git rules decide a push; an owner-started run pushes
   and opens the PR where they allow it. "A push needs both" is gone, and no default text tells an owner-started
   run to stay local.
-- [ ] `agents-core:execute-plan` runs `at pr ready` through a worker before "ready", uses `at pr status --wait`
+- [x] `agents-core:execute-plan` runs `at pr ready` through a worker before "ready", uses `at pr status --wait`
   for stacked work, serves the `preview:` under a lease when the seed declares one, and ends a context limit
   with `Run: HANDOFF`, never as an owner block.
-- [ ] `agents-core:unattended-run` has a default decision table and an owner-only list equal to the guard's.
-- [ ] `agents-core:ask` reads `at ruling list` before a question, records a standing owner answer with
+- [x] `agents-core:unattended-run` has a default decision table and an owner-only list equal to the guard's.
+- [x] `agents-core:ask` reads `at ruling list` before a question, records a standing owner answer with
   `at ruling add`, and adds a `Findings:` line.
-- [ ] `agents-core:setup-project` adoption inserts the seed bullets `at doctor` lists and raises contradicting
+- [x] `agents-core:setup-project` adoption inserts the seed bullets `at doctor` lists and raises contradicting
   lines once.
-- [ ] Every `SKILL.md` stays under 500 lines; skills are named by full id.
+- [x] Every `SKILL.md` stays under 500 lines; skills are named by full id.
 
 Checks: `python3 scripts/build.py --check`; `python3 scripts/tests/test_skill_commands.py`
 

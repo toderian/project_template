@@ -72,6 +72,17 @@ the owner's routing policy and preserve the repo's other instructions.
 Watch the size: `at doctor` warns past 200 lines, and adding rows can cross it. If it does, say so —
 trimming a downstream's own content is the user's call, not yours.
 
+## 2a. "Autonomy and git" matches the seed
+
+After `at init`, `at doctor` warns for each seed bullet of "Autonomy and git" that the repo's `AGENTS.md` lacks
+(with its exact text), and for lines that contradict the seed (`AGENTS.md:<line>`).
+
+- **Missing bullets:** insert them without asking; they are additive. Keep the repo's own lines. A bullet that
+  would sit beside a stricter local line (the L3 one beside "no pushes") goes into the question below instead.
+- **Contradicting lines:** raise them to the owner once, all in one question, recommending deletion. Change
+  them only on the answer. Doctor matches only a few phrasings, so also read the section for older autonomy
+  wording, such as `Default autonomy is **L1**`, and put it in the same question.
+
 ## 2b. Removed skill ids
 
 Releases occasionally delete a skill whose job another one now covers. `at doctor` warns
@@ -150,4 +161,4 @@ with the `What changed:` / `Why:` / `Checks:` body the repo's own `AGENTS.md` as
 ## 6. Report
 
 Say what changed, what `at doctor` says now, and every decision left to the user: a collision you
-did not resolve, a size warning you crossed, a legacy tree needing `at migrate`. Do not push.
+did not resolve, a size warning you crossed, a legacy tree needing `at migrate`.

@@ -9,20 +9,20 @@ branch: feat/owner-stops
 work_mode: task-branch
 autonomy: L3
 current_phase: 1
-updated: 2026-12-22T16:37:22
+updated: 2026-12-22T16:50:38
 ---
 # Run ledger — owner-stops
 
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
-| 1 | committed | 3 | PASS | PASS | PASS | 0 | (this commit) | — |
+| 1 | committed | 3 | PASS | PASS | PASS | 0 | 850e9cd | — |
 | 2 | committed | 2 | PASS | PASS | PASS | 0 | 9b17e46 | — |
 | 3 | committed | 2 | PASS | PASS | PASS | 0 | 4f4b7bb | — |
 | 4 | committed | 2 | PASS | PASS | PASS | 0 | c5900f9 | — |
 | 5 | committed | 2 | PASS | PASS | PASS | 0 | 394e763 | — |
 | 6 | committed | 2 | PASS | PASS | PASS | 0 | 569a198 | — |
 | 7 | committed | 3 | PASS | PASS | PASS | 0 | 1950266 | — |
-| 8 | implementing | 1 | — | — | — | 0 | — | — |
+| 8 | committed | 2 | PASS | PASS | n/a | 0 | (this commit) | — |
 
 Decision: lanes in worktrees ../project_template-owner-stops-pN on branches feat/owner-stops-pN; lanes do not commit, the execution worker commits each reviewed lane and merges it into feat/owner-stops — why: the main checkout is the live plugin for other sessions — cost if wrong: one extra merge per lane
 Decision: P1 and P2 start before the architecture review returns — why: pattern fixes backed by recorded denials — cost if wrong: one fix round

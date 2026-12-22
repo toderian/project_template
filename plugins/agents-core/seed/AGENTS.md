@@ -55,30 +55,30 @@ you can describe in one sentence skips Frame and Critique — never Test.
 
 ## Autonomy and git
 
-- Default autonomy is **L1** (local development): inspect, edit, and commit locally; no pushes and no
-  destructive or remote operations without an explicit ask. Full ladder: `agents-core:git-discipline`.
+- The git rules decide a push. An owner-started run (the owner asked in chat to execute, implement, continue or
+  ship a task or plan) has autonomy **L3**: commit, push the work branch, open its pull request; only a task's
+  `Autonomy`, the repo's `Autonomy max` or the owner's words set it lower. From L2 up `at grant rule` decides
+  each push (`main`, `master`, `develop` and merges ask; any other branch is allowed unless a rule says
+  otherwise). An allowed push is never a question or `Run: BLOCKED`.
+  No level authorizes a merge outside `at pr merge`, a release or a deploy. On `PARKED:` ask the owner in chat,
+  keep a `Needs you:` line and go on; their plain yes releases that one action. `BLOCKED:` is a deny: do not retry. Ladder: `agents-core:git-discipline`.
 - Work on the current or default branch unless the task, this file, or `.config/repos.project.md` says
   otherwise. Do not open a branch merely because commits will happen.
-- Push and merge follow the owner's per-repo rules (allow, ask or deny; `agents-core:git-discipline`).
-  `PARKED:` means ask the owner in chat, keep a `Needs you:` line and go on; the owner's plain yes
-  releases that one action. `BLOCKED:` is a deny: do not retry.
 - Plugin hooks block force push, `git reset --hard`, `git clean -f`, `git branch -D`, forced staging,
   writes into `.creds/` and other secret paths, and dangerous shell. A block is a guardrail: ask, do not
   route around it. Task-file conventions are reminders only; `at ledger check` is the gate. A role
   subagent that finishes without its `## Status:` block is sent back once to add it.
 - **An authorisation in chat counts.** When the owner tells you to finish, continue or run work ("go on",
-  "finish it", "do everything remaining"), that work is authorised up to merge-ready: checks pass, the
-  branch is committed and, where the git rules allow it, pushed with its PR open. Before that, end a turn
-  only on an owner-only decision (`agents-core:unattended-run`, "Decision classes") or on a verified wake.
+  "finish it", "do everything remaining"), that work is authorised up to merge-ready. Before that, end a
+  turn only on an owner-only decision (`agents-core:unattended-run`), a verified wake or `Run: HANDOFF`.
   A phase summary, a proposal, "should I continue?" or "ready for you to test" with known fixes open is
   not a stop: do what you would recommend and report it. The owner testing in parallel does not hold
   your fixes. An ad-hoc request outside such work stays as asked: do it, propose anything more.
 - In a tracked run, a verified wake uses `Run: WAITING <live task or timer ID> <optional description>`.
-  Without a verified wake, wait in-turn or report `Run: BLOCKED <owner-only decision>` once
-  everything else is committed or parked; the run guard sends a phase summary back. A run marked
-  `Execution: unattended` writes its report with `at task report <TASK-ID>` to
-  `docs/tasks_manager/_reports/`, and a watched run (`Watch: on`) may be restarted with `claude
-  --resume` after its process dies: resume from `state.md`, do not start over.
+  Without one, wait in-turn, or once everything else is committed or parked report
+  `Run: BLOCKED owner-only: <class>: <item> | reply: <answer>`; a phase summary is sent back. A run marked
+  `Execution: unattended` writes `at task report <TASK-ID>` to `docs/tasks_manager/_reports/`. A watched run
+  (`Watch: on`) restarted after its process dies resumes from `state.md`; do not start over.
 - Before you report work as blocked or waiting (a status, `Run: BLOCKED`, a parked row), check the
   blocker again now: the blocking task's status, the merge, the file or the resource. A blocker taken
   from an earlier turn, a summary or `state.md` is a claim until you have checked it.
@@ -174,9 +174,13 @@ Skills carry the detail; this file only routes. Follow the skill that covers the
 
 ### Commands
 
+A run serves a declared `preview:` (command, URL, resources) under `at lease`, unasked, before "UI ready".
+
 <!-- TODO-FILL: the real test / lint / build / run commands and their gotchas, one per line, e.g.
      - test: `make test` (needs a running database; `make test-unit` for the fast subset)
      - ship checklist, done before every pull request: version bump, merge the base branch, demo mode, dev URL -->
+
+- preview:
 
 ### Domain rules and invariants
 

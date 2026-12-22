@@ -125,7 +125,11 @@ when either check reports a missing requirement.
 
 A task whose work is on a branch is delivered when that branch is pushed and its pull request is open. For each
 checkout that holds the task's commits: `git status -sb` shows no `ahead`, and `gh pr view` shows a pull request
-that is open or merged. Otherwise push (the owner's git rules decide) and open the pull request before step 7.
+that is open or merged. Otherwise have a worker run `at pr ready --task <ID>` before step 7, from the checkout
+that holds the run state (`--repo <code checkout>` in a split run): it runs the `ship` list, pushes (the owner's
+git rules decide) and opens the pull request. With no `ship` list or no run state, the worker does the ship
+checklist by hand, then `git push -u origin <branch>` and `gh pr create`. Never report a PR as ready for
+review before the ship checklist passes. For a UI change, serve the repo's declared `preview:` first, under `at lease`.
 A branch that exists only in one checkout is lost with it, and "landed" on a local branch is not delivered.
 
 When `docs/tasks_manager/_runs/<TASK-ID>/state.md` exists: open the hub PR if the hub branch is not the
@@ -134,7 +138,10 @@ in the same step (it waits up to 10 min for pending checks). A hub PR is never a
 question: on a refusal (a conflict, a failed check) fix it and retry once, then park it with a `Note:`.
 Then run `at pr status --task <TASK-ID>`. While it exits 3 (a code PR still `Merge pending:`), do not
 archive: keep the task in `_todos/` with `Status: in_progress`, add an execution-log line `Awaiting
-merge: <urls>`, list the URLs in the report, and come back here once `at pr status` exits 0.
+merge: <urls>`, list the URLs in the report, and come back here once `at pr status` exits 0. A closed-out
+run does not wait for that merge. Open work stacked on the PR learns of it with
+`at pr status --task <TASK-ID> --wait <seconds>`; exit 3 with a closed-unmerged or `gh` line is a failure to
+report, not a pending merge.
 
 ### 7. Archive
 
@@ -162,7 +169,9 @@ before reporting success.
 
 Commit the task's closeout and generated ledger changes with explicit pathspecs under the repo's
 commit rules. If committing is prohibited or fails, report closeout as uncommitted and do not advance
-the task chain as though it finished. Continue to the next already-authorized task after validation
+the task chain as though it finished. When the task is delivered on a branch, have the worker rerun
+`at pr ready --task <TASK-ID>` (or the manual push) after the closeout commit so the pull request holds it. In a
+split run that pushes only code: push the hub closeout commit separately. Continue to the next already-authorized task after validation
 and the closeout commit succeed; no separate "close this task" prompt is needed.
 
 ### 9. Optional downstream commit squash

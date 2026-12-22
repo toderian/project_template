@@ -89,6 +89,10 @@ at task run AUTH-001 --check "make test"   # drive the whole execute-plan loop f
 at task report AUTH-001               # morning report of a run: commits, decisions, parked questions (docs/tasks_manager/_reports/)
 at doctor --usage AUTH-001            # inspect routing and usage for one task without writing a report
 at task status                        # one line per open run: committed/total, current row, last note, last stop
+at task status --all                  # one line per armed run on this machine, with what needs you and held leases
+at pr ready --task AUTH-001           # the `ship` list of .agents/checks.json: merge base, bump, check, push, PR; never merges
+at pr status --task AUTH-001 --wait 600  # wait for the recorded pull requests to merge
+at ruling list                        # your standing answers; add: at ruling add --class C --quote "..." TEXT
 at run-guard status                   # what this session must finish before its turn may end (disarm: at run-guard disarm)
 at run-guard arm --watch --budget-usd 4 AUTH-001   # plus a watchdog that restarts the session if its process dies
 at lease run full-suite --wait 30 -- make test  # one holder per shared resource on this host, others queue (take|release|list|clear|resources; exit 3 = refused)

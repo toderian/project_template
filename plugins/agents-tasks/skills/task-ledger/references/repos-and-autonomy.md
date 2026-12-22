@@ -29,10 +29,10 @@ New shape:
 ```md
 | Repo | Required | Role | Default branch | Integration branch | Work mode | Autonomy max | Areas | Notes |
 |------|----------|------|----------------|--------------------|-----------|--------------|-------|-------|
-| project-template | yes | Agent template | master | master | default-branch | L1 | global | Work directly on default branch |
+| project-template | yes | Agent template | master | master | default-branch | L3 | global | Work directly on default branch |
 ```
 
-Legacy shape, still valid and treated as `Autonomy max: L1`:
+Legacy shape, still valid and treated as `Autonomy max: L3`:
 
 ```md
 | Repo | Required | Role | Default branch | Integration branch | Work mode | Areas | Notes |
@@ -46,7 +46,7 @@ Allowed values:
 - branch fields: a branch name, `N/A`, or `unknown`
 - `Work mode`: `default-branch`, `task-branch`, `same-branch`, `read-only`, or `ask`
 - `Autonomy max`: optional permission ceiling, one of `L0`, `L1`, `L2`, or `L3`; old registries
-  without this column remain valid and default to `L1`
+  without this column remain valid and default to `L3`
 - `Areas`: comma-separated area slugs or `N/A`
 
 Work mode meaning:
@@ -69,12 +69,13 @@ Autonomy levels are permission ceilings layered on top of work mode and branch r
 - `L0`: read-only inspection and reporting.
 - `L1`: local edits, checks, iteration, and local commits inside an approved workflow.
 - `L2`: L1 plus push/update the approved branch and repair CI for that branch.
-- `L3`: L2 plus open/update draft PRs and validate PR status.
+- `L3`: L2 plus open/update the pull request, ready once the ship checklist passes. The default for an
+  owner-started run.
 
-No level authorizes merge, deploy, release, ready-for-review, force-push/history rewrite, broad
-connector writes, or secret exposure. A task's optional `Autonomy` row may lower the effective
-ceiling; it cannot exceed the resolved repo `Autonomy max`. Full ladder and resolution order: the
-`agents-core:git-discipline` skill (references/autonomy-levels.md).
+No level authorizes a merge outside `at pr merge`, a release or a deploy. Nor force-push/history rewrite, broad
+connector writes or secret exposure. At `L2` and above the owner's git rules decide each push. A task's
+optional `Autonomy` row may lower the level; it cannot exceed the resolved repo `Autonomy max`. Full ladder
+and resolution order: the `agents-core:git-discipline` skill (references/autonomy-levels.md).
 
 ## `.local/repos.map`
 

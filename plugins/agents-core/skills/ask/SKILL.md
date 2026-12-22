@@ -24,6 +24,8 @@ the format below, the ones you asked badly included.
 - A fact you can find (code, tests, docs, a command, the web): find it, do not ask.
 - A choice that is cheap to undo and has a conventional answer: take it, say so in one line.
 - A decision already made in this conversation, the task file or a `Ruling:` / `Decision:` line: use it.
+- Read `at ruling list [--class <class>]` first: it prints the standing rulings in `.agents/rulings.md`. What
+  one answers is not asked; a later ruling of a class wins. A ruling is never a permission.
 - Inside a run, another repair or review round, dropping a step existing evidence already covers, and
   any choice that keeps the agreed scope are the coordinator's: decide, log a `Decision:` line, go on
   (the classes in `agents-core:unattended-run` step 5).
@@ -45,6 +47,8 @@ another open question waits for the next round. Order by what unblocks the most 
 
 **Context:** <what you were doing, what you found, why the repo cannot decide it. 2–4 sentences.
 Full names for files, tasks, hosts and jobs; nothing that needs earlier chat to resolve.>
+
+**Findings:** <what you found that led to the question; at most two lines>
 
 **Question:** <one sentence ending in a question mark>
 
@@ -70,7 +74,7 @@ Full names for files, tasks, hosts and jobs; nothing that needs earlier chat to 
 
 - **The harness has a structured question tool** (an interactive menu): use it. One menu question per
   decision, up to the tool's limit per call, further questions in a second call. The user may see
-  only the dialog, so the question text itself carries the Context and the question, each option's
+  only the dialog, so the question text itself carries the Context, the Findings and the question, each option's
   description carries its consequence, and the recommended option is first and labelled. Put
   `Affects` and `If you don't answer` into the question text when they change the choice.
 - **No such tool:** the Markdown block above, then one line that says how to answer
@@ -85,6 +89,13 @@ Full names for files, tasks, hosts and jobs; nothing that needs earlier chat to 
 
 After the answers: restate each decision in one line, record it where the work keeps decisions (the
 task file, or a `Decision:` line in the run state), and continue.
+
+When an answer sets a standing preference ("always", "from now on", the same question answered before),
+record it: `at ruling add --class <class> --quote "<the owner's words>" [--task <ID>] <text>`, and commit
+`.agents/rulings.md` with the work. It appends `- <date> [<class>] <text> (from: <task|chat>) — owner: "<quote>"`.
+Classes: `fix-or-defer`, `review-cap`, `implementer`, `branch`, `lab`, `preview`, `speed`, `run-order`, `push`, or
+another `[a-z0-9-]+` slug. A class containing `release`, `deploy`, `data-loss`, `credential` or `merge` is
+refused: those are asked each time.
 
 ## Quality bar
 
