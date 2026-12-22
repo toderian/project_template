@@ -36,8 +36,10 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # run-guard.sh runs this file isolated (-I)
 import lease
 import sup_state as st
+from grants import DEFAULT_OWNER_ONLY  # the one owner-item list
 
 REFUSED = "at: sup: only the owner's chat may run this"
 REFUSED_WORKER = "at: sup: a worker session may not run this"
@@ -455,8 +457,6 @@ def _queue(profile: str, _task, a) -> int:
     return 0
 
 
-# run-guard.sh's DEFAULT_OWNER_ONLY, for a task whose `### Unattended run` section names no `Owner only:` line
-DEFAULT_OWNER_ONLY = "Owner only: code-repo merge (unless granted), release, deploy, anything that loses data or evidence"
 DATA_LOSS_ONLY = "Owner only: anything that loses data or evidence"  # grants.owner_only_match: `data-loss: <path or command>`
 MERGE_WORD = re.compile(r"[\W_]*(code-repo )?merge\b", re.I)
 CODE_MERGE = re.compile(r"[\W_]*code-repo merge\b", re.I)
@@ -475,10 +475,29 @@ def owner_only_line(hub, task: str | None) -> str:
     return next((ln for ln in sec if re.match(r"[^a-z0-9]*owner only[^a-z0-9]*:", ln.lower())), DEFAULT_OWNER_ONLY)
 
 
+def cap_reached(profile: str, hub, task: str | None) -> bool:
+    """True when the task's run state, in its worker's checkout or in the hub, says no further review gate is given."""
+    if not task or not st.TASK.fullmatch(task):
+        return False
+    worker = st.worker_for(profile, task=task) or {}
+    for repo in (worker.get("cwd"), hub):
+        state = Path(repo) / "docs/tasks_manager/_runs" / task / "state.md" if repo else None
+        try:
+            if not state or not state.is_file():  # a FIFO would hang the caller under the profile lock
+                continue
+            with state.open("rb") as f:
+                text = f.read(1 << 20).decode(errors="replace")
+        except OSError:
+            continue
+        if re.search(r"^Note: review cap reached:", text, re.M):
+            return True
+    return False
+
+
 def escalation_refused(profile: str, task: str | None, text: str) -> str | None:
     """Why the task's autonomy level keeps this escalation from the owner, or None. `strict` escalates anything;
-    `decide` only a whole `Owner only:` item (grants.owner_only_match) or `data-loss: <path or command>`; `full` only
-    the data-loss one. A merge is never escalated at these levels (D7). Level lookup failing reads as `strict`."""
+    `decide` only a whole `Owner only:` item, a tool owner act (grants.owner_acts: no new gate, a review cap only with
+    its note) or `data-loss: <path or command>`; `full` only the act and data-loss ones. A merge is never escalated at these levels (D7). Level lookup failing reads as `strict`."""
     import grants
     try:
         hub = st.hub(profile)
@@ -493,9 +512,10 @@ def escalation_refused(profile: str, task: str | None, text: str) -> str | None:
              f"and the dependent work goes on stacked on its branch; {hint}")
     if CODE_MERGE.match(text):  # the default line's "code-repo merge (unless granted)": the agent does not merge, no stop
         return merge
-    if grants.owner_only_match(text, DATA_LOSS_ONLY):
+    acts = grants.owner_acts(False, cap_reached(profile, hub, task))
+    if grants.armed_owner_match(text, [DATA_LOSS_ONLY], acts, ()):
         return None
-    if lvl == "decide" and grants.owner_only_match(text, owner_only_line(hub, task)):
+    if lvl == "decide" and grants.armed_owner_match(text, [owner_only_line(hub, task)], acts, ()):
         return None  # before the merge word: an item such as "merge conflicts in <path>" still escalates
     if MERGE_WORD.match(text):
         return merge

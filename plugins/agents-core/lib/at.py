@@ -2128,7 +2128,7 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
             print("run-guard: status " + printable(" | ".join(x for x in status.read_text(errors="replace").split("\n") if x)))
         count, sent, watch = (marker.with_name(marker.name + x) for x in (".count", ".sent", ".watch"))
         if count.is_file():
-            print("run-guard: sent back " + printable(count.read_text(errors="replace").strip()[:10]) + " time(s) in a row")
+            print("run-guard: sent back " + printable(count.read_text(errors="replace").strip().split(" ")[0][:10]) + " time(s) in a row")
         if sent.is_dir():
             print("run-guard: notified " + printable(", ".join(sorted(e.name for e in sent.iterdir())) or "nothing"))
         if watch.exists():
@@ -2206,12 +2206,12 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
         out.write("\n".join(lines) + "\n")
     os.replace(tmp, marker)
     if source == "codex" and not os.environ.get("AGENTS_SUPERVISOR"):
-        waiting = "wait for workers inside this turn; report `Run: BLOCKED <decision>` only when no target can advance"
+        waiting = "wait for workers inside this turn; report `Run: BLOCKED owner-only: <item> | reply: <words>` only when no target can advance"
     else:
         job = "<job>"
         if coordinator and not os.environ.get("AGENTS_SUPERVISOR"):
             job = "<live task or timer ID> <optional description>"
-        waiting = f"the turn ends only on `Run: WAITING {job}` or `Run: BLOCKED <decision>` until they are done"
+        waiting = f"the turn ends only on `Run: WAITING {job}` or `Run: BLOCKED owner-only: <item> | reply: <words>` until they are done"
     print(f"run-guard: armed for this session ({len(lines) - len(meta)} target(s)); {waiting}")
     import peer  # lib/peer.py, next to this file
     peer_note = [t for level, t in peer.doctor_findings(repo_root()) if level != "OK"] or (

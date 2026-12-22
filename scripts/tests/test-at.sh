@@ -3116,10 +3116,12 @@ assert_stdout_contains "$(lv_esc LVT-001 'release: tag v3 now')" "refused: at le
 assert_stdout_contains "$(lv_esc LVT-001 'data-loss: rm -rf data/: drop the old runs')" "rc=0" "levels: at full a data-loss item is escalated"
 assert_stdout_contains "$(lv_esc LVT-001 'code-repo merge (unless granted): PR 7')" "a merge is never escalated" \
   "levels: at full a merge is refused"
-# the default Owner only: line is copied in run-guard.sh and sup_ask.py: both copies stay equal
-assert_eq "$(sed -nE 's/^DEFAULT_OWNER_ONLY="(.*)"$/\1/p' "$REPO/plugins/agents-core/hooks/run-guard.sh")" \
-  "$(sed -nE 's/^DEFAULT_OWNER_ONLY = "(.*)"$/\1/p' "$REPO/plugins/agents-core/lib/sup_ask.py")" \
-  "DEFAULT_OWNER_ONLY is the same in run-guard.sh and sup_ask.py"
+# the default Owner only: line lives in grants.py only; the supervisor reads it and holds every default class
+assert_eq "$(lv_py 'import sup_ask as s
+line = s.owner_only_line(None, None)
+print(line == grants.DEFAULT_OWNER_ONLY, [c for c in grants.OWNER_CLASSES if not grants.owner_only_match(c + ": x", line)],
+      grants.owner_only_match("review cap: gate 5", line))')" "True [] True" \
+  "levels: the supervisor's default line accepts every owner class, and review cap"
 # the lookup fails to strict
 assert_eq "$(lv_py 'grants.effective = lambda *a, **k: 1 / 0
 print(grants.level(sys.argv[2], "LVT-001", profile="lp"))')" "strict" "levels: a failing grant lookup reads strict"

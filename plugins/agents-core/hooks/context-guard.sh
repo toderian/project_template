@@ -35,6 +35,37 @@ grep -qx 'kind=DONE' "${MARKER}.status" 2>/dev/null && exit 0  # a finished run:
 CMD=$(printf '%s' "${INPUT}" | jq -r '.tool_input.command // ""' 2>/dev/null)
 WORD='(^|[^[:alnum:]_.-])'  # the command word starts here: `git`, `/path/to/at`, after `;`, `&&` or `(`
 
+# FORMS: stdin is a Bash command. Exit 0 and print what is left to scan when the whole command is one of three forms
+# whose quoted text cannot execute: `cat > <path> <<'TAG'`, `git commit` with a literal message, or one `at` call with
+# single-quoted notes. Exit 1: any other command, which the caller scans raw.
+IFS= read -r -d '' FORMS <<'PY' || true
+import re, sys
+s = sys.stdin.read()
+PATH = r"[A-Za-z0-9._/~-]+"
+WORD = r"[A-Za-z0-9._/:=,@%+-]+"
+GAP = r"[ \t]+"
+
+
+def heredoc(tag):
+    """`<<'TAG'`, its body and the closing line; the quoted tag makes the body literal."""
+    return rf"<<'(?P<{tag}>[A-Za-z_]\w*)'\n(?:(?!(?P={tag})(?:\n|\Z))[^\n]*\n)*(?P={tag})"
+
+
+def message(tag):
+    return rf"""(?:'[^']*'|"\$\(cat {heredoc(tag)}\n\)")"""
+
+
+option = rf"(?:-[aqsnv]*m ?{message('m')}|--message[= ]{message('l')}|-F ?(?:'[^']*'|{PATH})|-[aqsnv]+|--[a-z][a-z-]*)"
+note = r"(?:--line|--note|--summary|--why)[ =]'[^']*'"
+if re.fullmatch(rf"cat > {PATH} {heredoc('c')}\n?", s, re.ASCII) or re.fullmatch(
+        rf"git(?:{GAP}-C{GAP}{PATH})?{GAP}commit(?:{GAP}{option})*(?:{GAP}-F - {heredoc('f')})?\n?", s, re.ASCII):
+    sys.exit(0)
+if re.fullmatch(rf"(?:{PATH}/)?at(?:{GAP}(?:{note}|{WORD}))+\n?", s, re.ASCII):
+    sys.stdout.write(re.sub(note, " ", s))
+    sys.exit(0)
+sys.exit(1)
+PY
+
 note() {
   echo "context $1 past the budget: start no new phase; finish this one, write \`Note: handoff:\` in state.md," \
     "commit, end the turn on \`Run: HANDOFF\` (or run \`/compact\`, then re-read state.md and continue)."
@@ -81,9 +112,16 @@ inflight() {
 if [ "${MODE}" = pre ]; then
   FILE=$(printf '%s' "${INPUT}" | jq -r '.tool_input.file_path // ""' 2>/dev/null)
   AGENT=$(printf '%s' "${INPUT}" | jq -r 'select(.tool_name == "Agent") | .tool_input.subagent_type // ""' 2>/dev/null)
-  # The handoff note this guard asks for names the next command (`--line "Note: handoff: ... Next: at task phase
-  # start ..."`): drop a quoted --line value before the match, so the note is never read as the command it quotes.
-  SCAN=$(printf '%s\n' "${CMD}" | sed -E ":a;\$!{N;ba};s/(--line[[:space:]=]+)\"[^\"]*\"/\1/g;s/(--line[[:space:]=]+)'[^']*'/\1/g")
+  # The handoff note and the state commit name the next command (`--line "Note: handoff: ... Next: at task phase
+  # start ..."`, `git commit -m '...'`, a heredoc, a patch of state.md). The command is scanned raw, a quoted --line
+  # value aside, except: the added lines an apply_patch call writes to a document, and the whole-command FORMS.
+  if [ "$(printf '%s' "${INPUT}" | jq -r '.tool_name // ""' 2>/dev/null)" = apply_patch ]; then
+    SCAN=$(printf '%s\n' "${CMD}" | awk '
+      /^\*\*\* / { doc = /^\*\*\* (Add|Update) File: .*\.(md|txt|json|yaml|yml|toml)$/ }
+      !(doc && /^\+/)')
+  elif ! SCAN=$(printf '%s' "${CMD}" | python3 -I -c "${FORMS}" 2>/dev/null); then
+    SCAN=$(printf '%s\n' "${CMD}" | sed -E ":a;\$!{N;ba};s/(--line[[:space:]=]+)\"[^\"]*\"/\1/g;s/(--line[[:space:]=]+)'[^']*'/\1/g")
+  fi
   case "${FILE}" in */_runs/*/phase-*/brief.md) ;; *)
     printf '%s\n' "${SCAN}" | grep -qE "${WORD}at[[:space:]]+task[[:space:]]+(brief|phase[[:space:]]+start)([[:space:]]|\$)|^\*\*\* (Add|Update) File: .*_runs/[^/]+/phase-[^/]+/brief\.md\$" \
       || { [ "${AGENT}" = implementer ] && ! inflight; } || exit 0 ;;

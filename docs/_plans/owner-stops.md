@@ -137,20 +137,20 @@ Files: `plugins/agents-core/hooks/run-guard.sh`, `plugins/agents-core/hooks/lib/
 `plugins/agents-core/hooks/context-guard.sh`, `plugins/agents-core/lib/grants.py` (owner-item list only),
 `plugins/agents-core/hooks/tests/test-hooks.sh`
 
-- [ ] `Run: WAITING` is accepted for a live background subagent of this session; the cause of the repeated
+- [x] `Run: WAITING` is accepted for a live background subagent of this session; the cause of the repeated
   identical refusals is fixed inside the existing five-refusal cap.
-- [ ] The owner-item list has one source for the guard and `grants.py`. It keeps today's items and gains the
+- [x] The owner-item list has one source for the guard and `grants.py`. It keeps today's items and gains the
   default classes. An armed run without a grant gets the strict check: free-form `Run: BLOCKED owner: <text>` is
   sent back with the list.
-- [ ] At level `decide` or `full`, `new gate` is not an accepted BLOCKED item, and `review cap` is accepted only
+- [x] At level `decide` or `full`, `new gate` is not an accepted BLOCKED item, and `review cap` is accepted only
   when the run state holds `Note: review cap reached: <kind> (…)`, which P5 writes when it refuses another gate.
   Both outcomes are tested. P3 also owns the shared-default assertion (`test-at.sh`) and the supervisor reader
   (`sup_ask.py`).
-- [ ] A BLOCKED without `| reply:` is sent back once asking for it.
-- [ ] A BLOCKED that names a push or a PR the git rules allow is sent back with the push command.
-- [ ] A run with every row committed and closeout's `Awaiting merge:` line ends, also when no `Merge pending:`
+- [x] A BLOCKED without `| reply:` is sent back once asking for it.
+- [x] A BLOCKED that names a push or a PR the git rules allow is sent back with the push command.
+- [x] A run with every row committed and closeout's `Awaiting merge:` line ends, also when no `Merge pending:`
   line exists. Deny test: rows committed, PR open, no closeout line.
-- [ ] Strict context mode lets the handoff note and the state commit through; the stop message gives the owner
+- [x] Strict context mode lets the handoff note and the state commit through; the stop message gives the owner
   the exact resume command.
 
 Checks: `bash plugins/agents-core/hooks/tests/test-hooks.sh`

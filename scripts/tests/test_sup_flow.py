@@ -324,7 +324,7 @@ sys.exit(at.main(sys.argv[1:]))
         hooks = json.loads((LIB.parent / "hooks/hooks.codex.json").read_text())["hooks"]["Stop"]
         command, = [h["command"] for entry in hooks for h in entry["hooks"] if "run-guard.sh" in h["command"]]
         stop = dict(hook_event_name="Stop", session_id=session, cwd=str(self.hub),
-                    last_assistant_message="DOC-001 needs wording.\nRun: BLOCKED owner-only: published wording")
+                    last_assistant_message="DOC-001 needs wording.\nRun: BLOCKED owner-only: published wording | reply: ok")
         result = subprocess.run(["bash", "-c", command], input=json.dumps(stop), cwd=self.hub, env=env,
                                 text=True, capture_output=True, check=True, timeout=15)
         self.assertEqual(result.stdout.strip(), "{}")

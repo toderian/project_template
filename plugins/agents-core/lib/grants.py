@@ -518,15 +518,41 @@ GENERIC_DATA_LOSS = "anything that loses data"
 # and a task past its token budget. No task's `Owner only:` line names them, yet nobody else can clear them, so every
 # line carries them: a run at any autonomy level stops and escalates on them instead of parking without a word.
 TOOL_OWNER_ITEMS = ("review cap", "new gate", "provider login", "peer disable", "token budget")
+# The owner's by default in every armed run, whether or not the task's `Owner only:` line names them.
+OWNER_CLASSES = ("scope", "acceptance", "security", "money", "legal", "data-loss", "release", "deploy", "credentials",
+                 "external")
+# The default line of agents-core:unattended-run, for a task whose `### Unattended run` section names no `Owner only:`
+# line (sup_ask.owner_only_line): the classes above; `data-loss` only through the generic item, which needs a path.
+DEFAULT_OWNER_ONLY = ("Owner only: code-repo merge (unless granted), "
+                      + ", ".join(x for x in OWNER_CLASSES if x != "data-loss") + ", anything that loses data or evidence")
 
 
-def owner_only_match(reason: str, owner_only_line: str) -> bool:
+def owner_acts(owner_rules_gates: bool, cap_reached: bool) -> list[str]:
+    """The TOOL_OWNER_ITEMS an armed run may stop on (hooks/run-guard.sh): `review cap` only when the run state says no
+    further gate is given (`Note: review cap reached:`), `new gate` only when `owner_rules_gates` (level strict); at
+    level decide or full the run rules it itself."""
+    return [x for x in TOOL_OWNER_ITEMS
+            if (x != "review cap" or cap_reached) and (x != "new gate" or owner_rules_gates)]
+
+
+def armed_owner_match(reason: str, owner_only_lines: list[str], acts: list[str], classes: tuple = OWNER_CLASSES) -> bool:
+    """owner_only_match for the Stop hook of an armed run: a whole item of a task's `Owner only:` line, one of `acts`
+    (owner_acts) or one of `classes` (`data-loss` only as `data-loss: <path or command>`)."""
+    r = _norm(reason)
+    for item in (*classes, *acts):
+        if (r == item and item != "data-loss") or (r.startswith(item + ":") and r[len(item) + 1:].strip()):
+            return True
+    return any(owner_only_match(reason, line, tool_items=False) for line in owner_only_lines if line.strip())
+
+
+def owner_only_match(reason: str, owner_only_line: str, tool_items: bool = True) -> bool:
     """True when `reason` is a whole comma- or semicolon-separated item of the `Owner only:` line or of
     TOOL_OWNER_ITEMS (alone, or followed by `:` and details), compared after normalising case and spaces; never a
     substring. The generic item "anything that loses data or evidence" matches only a reason `data-loss: <path or
     command>`."""
     line = re.sub(r"^\W*owner only\W*:", "", owner_only_line.strip(), flags=re.I)
-    items = [_norm(x) for x in re.split(r"[,;]", line) if _norm(x)] + list(TOOL_OWNER_ITEMS)
+    items = [_norm(x) for x in re.split(r"[,;]", line) if _norm(x)]
+    items += TOOL_OWNER_ITEMS if tool_items else ()
     r = _norm(reason)
     for item in items:
         if item.startswith(GENERIC_DATA_LOSS):

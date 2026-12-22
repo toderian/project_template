@@ -9,15 +9,15 @@ branch: feat/owner-stops
 work_mode: task-branch
 autonomy: L3
 current_phase: 1
-updated: 2026-12-22T15:48:58
+updated: 2026-12-22T16:14:15
 ---
 # Run ledger — owner-stops
 
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
 | 1 | implementing | 1 | — | — | — | 0 | — | — |
-| 2 | committed | 2 | PASS | PASS | PASS | 0 | (this commit) | — |
-| 3 | implementing | 1 | — | — | — | 0 | — | — |
+| 2 | committed | 2 | PASS | PASS | PASS | 0 | 9b17e46 | — |
+| 3 | committed | 2 | PASS | PASS | PASS | 0 | (this commit) | — |
 | 4 | committed | 2 | PASS | PASS | PASS | 0 | c5900f9 | — |
 | 5 | committed | 2 | PASS | PASS | PASS | 0 | 394e763 | — |
 | 6 | committed | 2 | PASS | PASS | PASS | 0 | 569a198 | — |
@@ -57,3 +57,8 @@ Note: follow-up: P3: strict context mode does not detect a script written to a f
 Note: follow-up: 103 older files under docs/_plans/ (in the base, already public) hold machine paths or downstream names; not changed by this run; the owner decides whether to scrub them.
 Note: unverified: whether Codex fires PreToolUse for `request_user_input` and `request_user_input_async`.
 Decision: test-codex-live.sh manifest counts updated at integration — why: P2 adds one generated Codex hook entry; the lane could not run that suite.
+Ruling: P1 at the fix cap (2 rounds): the round-2 re-review failed on one false refusal and the security re-audit on four High bypasses. No third round. Each failing relaxation goes back to the base rule: (d) the variable resolver is removed (three audits each found new writers); (c) keeps the path rules but the base whole-command `/merges` test returns wherever a `gh api` segment exists; (f) the `gh api` read form is removed (it recovered no recorded row and had a Medium bypass); (i) the new deny for a word after a redirect on a push is removed (it refused `git commit -m "… <a@b.com>"` followed by a push). Kept: (a) with a version-suffix fix, (b), (e), (g), (h), (j). The final review round carries a security seat over the merged hooks.
+Note: follow-up: git hook variable resolver in a strict form (one literal assignment, no grouping, function, here-string or brace expansion anywhere in the command): 44 to 62 of the 175 recorded false refusals depend on it.
+Note: follow-up: pre-existing hook holes found by the P1 round-2 audit: `m=-XPUT; p=merge; gh api -t ';' $m "repos/o/r/pulls/5/$p"` (a quoted `;` splits the call); a heredoc tag with a hyphen (`<<E-F`) is read as `E`, so commands after the body are dropped as heredoc text; `cp -r .git/logs /tmp/backup` is refused in an armed run.
+Decision: test_sup_flow.py stop fixture gains `| reply:` at P3 integration — why: the reviewed P3 change asks once for a missing reply, and the test is about the maintenance worker return — cost if wrong: one line reverted
+Note: follow-up: P3: maintenance_handoff.py does not read `deploy` or `publish` from a recorded `Run: BLOCKED owner-only: … | reply: …` line; context-budget.md still shows a free-form `Run: BLOCKED context budget:` line.

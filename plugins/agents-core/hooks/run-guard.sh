@@ -4,23 +4,25 @@
 # if its last message says why, on a line of its own:
 #
 #   Run: WAITING <live task or timer ID> <optional description> (direct Claude coordinator)
-#   Run: BLOCKED <what only the owner can decide>
+#   Run: BLOCKED owner-only: <item> | reply: <words or command>
 # An unsupervised Codex coordinator waits for workers inside its current turn. A completion
 # notification alone does not establish that the client will start another parent turn.
 #
 # A merge is never a stop (D7): `Run: BLOCKED merge: …`, or a BLOCKED naming a PR url, is sent back with the
-# `at pr stack` hint. A strict run (an armed task has an `### Unattended run` section, or `at grant show <TASK>` reports
-# a grant record) lets BLOCKED through only as `Run: BLOCKED owner-only: <item>` that `at grant check owner-only`
-# matches against a task's `Owner only:` line (a child task without the section inherits its Parent's, up to 3 levels);
-# anything else is sent back (counted). A supervised worker (AGENTS_SUPERVISOR set) is strict only when `sup_ask.py
-# level` reads its task's autonomy level as decide (its `Owner only:` line, or a `data-loss:` item) or full (a
-# `data-loss:` item only: the tick decides the rest, D5); at every level the tool owner acts of grants.TOOL_OWNER_ITEMS
-# (review cap, new gate, provider login, peer disable, token budget) stop it too; the send-back says to ask the supervisor with `at sup ask`.
+# `at pr stack` hint; a BLOCKED that is no owner item and only names a push or a new PR of the current branch that the
+# git rules allow, with the push command. Every armed
+# run lets BLOCKED through only for an owner item (lib/grants.py: owner_items, or a whole item of a task's
+# `Owner only:` line; a child task without the section inherits its Parent's, up to 3 levels), with a `| reply:` part
+# (asked for once); anything else is sent back (counted). `review cap` needs a `Note: review cap reached:` line in a
+# guarded state file; at level decide or full a new gate is the run's to rule. A supervised worker (AGENTS_SUPERVISOR set) needs no reply part, and is strict only when `sup_ask.py
+# level` reads its task's autonomy level as decide (the items above) or full (tool owner acts and `data-loss:`: the
+# tick decides the rest, D5); the send-back says to ask the supervisor with `at sup ask`.
 # At level decide or full (a grant record's level, or the supervised level) an owner-only BLOCKED is sent back while a
 # guarded state file holds an open `Note: parked ... decide:` park (decide_parks): the run decides those first.
-# A direct Claude coordinator's WAITING is accepted when any word on it is a live task or timer id, or when exactly one
+# A direct Claude coordinator's WAITING is accepted when any word on it is a live task or timer id, or when a
 # subagent is in flight; the send-back lists the live ids.
-# A slow or failing `at` or `sup_ask.py`, or an unreadable task file, fails open (today's guard).
+# A slow matcher or a slow or failing `sup_ask.py` fails open, a failing matcher does not; an unreadable task file adds
+# no items.
 # The DONE notice lists every `Merge pending:` PR of the run's state files with no `Merged:` line.
 #
 # A WAITING stop may carry `Needs you: <question>` just above its Run: line: the owner is notified (kind ASK)
@@ -29,7 +31,7 @@
 # A supervised worker (AGENTS_SUPERVISOR set) may also end on `Run: HANDOFF` as its last line: it passed its
 # context budget and handed off in state.md; the supervisor's watcher starts a fresh session for the task.
 # An unsupervised session may end on it too once hooks/context-guard.sh wrote <session_id>.ctx (its context past the
-# budget): the stop is HANDOFF and the owner is told to `/clear`, then `/agents-core:execute-plan <ids>`.
+# budget): the stop is HANDOFF and the owner is told (notice and systemMessage) to `/clear`, then `/agents-core:execute-plan <ids>`.
 #
 # As the Notification hook (`run-guard.sh notification`), an armed run's permission prompt notifies the owner (kind
 # PROMPT), or, for a supervised worker, queues a watcher notice of kind `prompt`; see the entry point below.
@@ -50,7 +52,8 @@
 # <session_id>.sent/<key>: one empty file per owner notification already sent (write_status also
 #   notifies, through `at notify`; see notify_owner).
 #
-# Never traps a session: no marker, no jq, an empty final message, five sent-backs in a row, or
+# Never traps a session: no marker, no jq, an empty final message, five sent-backs in a row (then every repeat of that same refusal while
+# no state row changes), or
 # nothing open but a state file that no longer exists all let the stop through.
 
 umask 077  # the guard dir and its files hold message text: private
@@ -92,6 +95,7 @@ write_status() {
     echo "last_stop=$(date +%Y-%m-%dT%H:%M:%S%z)"
     echo "kind=$1"
     echo "text=${text}"
+    echo "needs=${ASK:-}"
     echo "transcript=$(printf '%s' "${INPUT}" | jq -r '.transcript_path // ""' | ascii)"
     echo "mode=$(printf '%s' "${INPUT}" | jq -r '.permission_mode // ""' | ascii)"
   } > "${tmp}"; } 2>/dev/null && mv -f "${tmp}" "${MARKER}.status" 2>/dev/null || rm -f "${tmp}"
@@ -107,12 +111,14 @@ sup_event() {
   local lib="$(dirname "${BASH_SOURCE[0]}")/../lib/sup_event.py" t=()
   [ -n "${AGENTS_SUPERVISOR:-}" ] || return 1
   command -v timeout >/dev/null && t=(timeout 5)
-  "${t[@]}" python3 "${lib}" "$@" --session "${SESSION}" 2>/dev/null
+  "${t[@]}" python3 -I "${lib}" "$@" --session "${SESSION}" 2>/dev/null
 }
 
 # sup_signal <kind>: the same stop as an event in the supervisor's log. SUP_HANDLED=1 when it was written and the
 # supervisor's watcher is alive: the tick decides, so notify_owner stays quiet.
 SUP_HANDLED=""
+KEY=""  # the refusal the cap gave up on (.count, the GAVE_UP notice)
+ASK=""  # the `Needs you:` question of this stop, written to .status for `at task status --all`
 sup_signal() {
   local what=() out
   case "$1" in
@@ -136,7 +142,9 @@ notify_owner() {
   at="$(cd "$(dirname "${BASH_SOURCE[0]}")/../bin" 2>/dev/null && pwd)/at"
   cwd=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""')  # the harness's cwd, never the marker's (session-writable)
   [ -x "${at}" ] || return 0
-  [ "$1" = GAVE_UP ] && set -- GAVE_UP "the guard let a stop through (details: at run-guard status)"  # never relay the message
+  # never relay the message; the refusal's key makes a later give-up on another state a new notice
+  [ "$1" = GAVE_UP ] && set -- GAVE_UP "the guard let a stop through (details: at run-guard status)" \
+    "$(printf '%s' "GAVE_UP ${KEY}" | cksum | cut -d' ' -f1)"
   ids=$(awk -F'\t' '$1 == "task" { sub(/\r$/, "", $3); printf "%s ", $3 }' "${MARKER}" 2>/dev/null | ascii | cut -c1-100)
   title="Run $1: ${ids}${2}"
   [ "$1" = DONE ] && title="Run finished: ${ids}${MERGE_NOTE}"
@@ -156,7 +164,7 @@ notify_owner() {
 sup_prompt() {
   local t=()
   command -v timeout >/dev/null && t=(timeout 10)
-  ( qid=$("${t[@]}" python3 - "$(dirname "${BASH_SOURCE[0]}")/../lib" "${SESSION}" "$1" "$2" <<'PY' 2>/dev/null
+  ( qid=$("${t[@]}" python3 -I - "$(dirname "${BASH_SOURCE[0]}")/../lib" "${SESSION}" "$1" "$2" <<'PY' 2>/dev/null
 import os, sys
 sys.path.insert(0, sys.argv[1])
 import sup_state as s
@@ -230,10 +238,29 @@ has_active_phase() {
 pending_merges() {
   local kind a b files=()
   while IFS=$'\t' read -r kind a b; do
-    [ "${kind}" = task ] && a="${a}/docs/tasks_manager/_runs/${b}/state.md"
+    if [ "${kind}" = task ]; then
+      files+=("$(compgen -G "${a}/docs/tasks_manager/_todos/${b}-*.md" | head -1)")
+      a="${a}/docs/tasks_manager/_runs/${b}/state.md"
+    fi
     files+=("${a}")
   done < <(marker_targets)
   [ "${#files[@]}" -gt 0 ] && pending_merge_urls "${files[@]}"
+}
+# resume_targets: what /agents-core:execute-plan takes: a task's id; a plan's `task_file:`, else its state.md. A target
+# with a character outside [A-Za-z0-9._/-] (free text the owner would paste) is printed as `?`
+resume_targets() {
+  local kind a b plan LC_ALL=C
+  while IFS=$'\t' read -r kind a b; do
+    if [ "${kind}" = task ]; then
+      case "${b}" in *[!A-Za-z0-9._/-]*) b='?' ;; esac
+      printf '%s\n' "${b}"; continue
+    fi
+    plan=$(read_capped "${a}" | awk 'NR == 1 && !/^---/ { exit } NR > 1 && /^---/ { exit }
+      /^task_file:/ { sub(/^task_file:[[:space:]]*/, ""); sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, ""); print; exit }')
+    plan=${plan:-${a}}
+    case "${plan}" in *[!A-Za-z0-9._/-]*) plan='?' ;; esac
+    printf '%s\n' "${plan}"
+  done < <(marker_targets)
 }
 ascii_lines() { LC_ALL=C tr -cd '\012\040-\176'; }
 
@@ -330,23 +357,22 @@ unattended_owner_only() {
   fi
   [ -z "${out}" ] || printf '%s\n' "${out}"
 }
-# the default line of agents-core:unattended-run, for a strict task whose file names none
-DEFAULT_OWNER_ONLY="Owner only: code-repo merge (unless granted), release, deploy, anything that loses data or evidence"
-# strict_scan: STRICT=1 when an armed task has an `### Unattended run` section, a merge grant in force or a level record
-# (`at grant show <ID>`: `merge allowed` or `level <name>`; a revoked merge is no grant); OWNER_ONLY holds
-# their `Owner only:` lines. A state target's plan is its frontmatter `task_file:`, relative to its checkout. Once.
-STRICT="" OWNER_ONLY="" SCANNED="" RUN_LEVEL=""
+# strict_scan: every armed run is strict (STRICT=1). OWNER_ONLY holds the `Owner only:` lines of its targets; a
+# state target's plan is its frontmatter `task_file:`, relative to its checkout. OWNER_REVIEWS=1 when a target's level
+# is strict (review cap and new gate are then the owner's); an owner-started run with no record reads decide. Once.
+STRICT="" OWNER_ONLY="" SCANNED="" RUN_LEVEL="" OWNER_REVIEWS=""
 strict_scan() {
-  local kind a b file root out granted shown
+  local kind a b file root out shown
   [ -z "${SCANNED}" ] || return 0
   SCANNED=1
+  STRICT=1
   while IFS=$'\t' read -r kind a b; do
-    file="" granted=""
+    file=""
     if [ "${kind}" = task ]; then
       file=$(compgen -G "${a}/docs/tasks_manager/_todos/${b}-*.md" | head -1)
       shown=""
       printf '%s' "${b}" | grep -qE '^[A-Z][A-Z0-9]*-[0-9]+$' && shown=$(at_bounded "${a}" grant show "${b}" | head -c 4096)
-      printf '%s\n' "${shown}" | grep -qE '^grant [^:]*: merge allowed;|; level (strict|decide|full)( |$)' && granted=1
+      printf '%s\n' "${shown}" | grep -qE '; level strict( |$)|; level unset( \(|$)' && OWNER_REVIEWS=1
       # the run's level for decide_parks: decide or full on any guarded task
       printf '%s\n' "${shown}" | grep -qE '; level (decide|full)( |$)|; level unset, runs as (decide|full)( |$)' && RUN_LEVEL=decide
     else
@@ -358,10 +384,7 @@ strict_scan() {
     fi
     out=""
     [ -n "${file}" ] && out=$(unattended_owner_only "${file}")
-    [ -n "${out}${granted}" ] || continue
-    STRICT=1
-    out=$(printf '%s\n' "${out}" | sed 1d)
-    OWNER_ONLY+="${out:-${DEFAULT_OWNER_ONLY}}"$'\n'
+    OWNER_ONLY+=$(printf '%s\n' "${out}" | sed 1d)$'\n'
   done < <(marker_targets)
 }
 # sup_scan: for a supervised worker, `sup_ask.py level` (the tick's own reading: grants.level, and the task's
@@ -375,10 +398,11 @@ sup_scan() {
   [ -z "${SCANNED}" ] || return 0
   SCANNED=1
   command -v timeout >/dev/null && t=(timeout 5)
-  out=$(CLAUDE_CODE_SESSION_ID="${SESSION}" "${t[@]}" python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/sup_ask.py" level \
+  out=$(CLAUDE_CODE_SESSION_ID="${SESSION}" "${t[@]}" python3 -I "$(dirname "${BASH_SOURCE[0]}")/../lib/sup_ask.py" level \
     2>/dev/null | head -c 4096 | ascii_lines)
+  [ "$(printf '%s\n' "${out}" | head -1)" = "level strict" ] && OWNER_REVIEWS=1
   case "$(printf '%s\n' "${out}" | head -1)" in
-    "level decide") line=$(printf '%s\n' "${out}" | sed -n 2p); OWNER_ONLY="${line:-${DEFAULT_OWNER_ONLY}}"$'\n' ;;
+    "level decide") OWNER_ONLY="$(printf '%s\n' "${out}" | sed -n 2p)"$'\n' ;;  # sup_ask fills in the default line
     "level full") OWNER_ONLY="" ;;
     *) return 0 ;;
   esac
@@ -387,18 +411,77 @@ sup_scan() {
 }
 # scan_run: the strict check that fits the session (sup_scan under AGENTS_SUPERVISOR, else strict_scan)
 scan_run() { if [ -n "${AGENTS_SUPERVISOR:-}" ]; then sup_scan; else strict_scan; fi; }
-# owner_only_stop <reason>: true when the reason is `owner-only: <item>` (at most 300 characters) and a task's
-# `Owner only:` line holds the item, or when `at grant check` timed out or is missing (124, 127: fail open)
-owner_only_stop() {
-  local item line rc
-  item=$(printf '%s' "$1" | sed -nE 's/^[*_`]*owner-only[*_`]*:[[:space:]]*//p')
-  [ -n "${item}" ] && [ "${#item}" -le 300 ] || return 1
-  while IFS= read -r line; do
-    [ -n "${line}" ] || continue
-    at_bounded / grant check owner-only --reason "${item}" --line "${line}" >/dev/null; rc=$?
-    case "${rc}" in 0|124|127) return 0 ;; esac
-  done <<< "${OWNER_ONLY}"
+# cap_reached: true when a guarded state file says no further review gate is given (`Note: review cap reached:`)
+cap_reached() {
+  local kind a b
+  while IFS=$'\t' read -r kind a b; do
+    [ "${kind}" = task ] && a="${a}/docs/tasks_manager/_runs/${b}/state.md"
+    read_capped "${a}" | grep -q '^Note: review cap reached:' && return 0
+  done < <(marker_targets)
   return 1
+}
+
+# owner_items_check <item>: lib/grants.py is the one owner-item list. Sets ITEMS (the default items of this run,
+# for the send-back) and returns 0 when <item> (at most 300 characters) is one of them or of a task's `Owner only:`
+# line, or when the matcher is too slow or there is no python3 (124, 127: fail open); 1 otherwise.
+ITEMS=""
+owner_items_check() {
+  local t=() rc classes=1 item="$1"
+  [ "${#item}" -le 300 ] || item=""  # also keeps the argument under the exec limit
+  [ "${SUP_LEVEL}" = full ] || [ "${SUP_LEVEL}" = decide ] && classes=""
+  command -v timeout >/dev/null && t=(timeout 5)
+  ITEMS=$(printf '%s' "${OWNER_ONLY}" | "${t[@]}" python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import grants
+item, rules, classes, reached = sys.argv[2], bool(sys.argv[3]), bool(sys.argv[4]), bool(sys.argv[5])
+acts = grants.owner_acts(rules, reached)
+# a supervised worker has no default classes: the supervisor decides what is not on the task line or a tool owner act
+classes = grants.OWNER_CLASSES if classes else ()
+print(", ".join([*classes, *acts]))
+ok = item and grants.armed_owner_match(item, sys.stdin.read().split("\n"), acts, classes)
+sys.exit(0 if ok else 3)' "$(dirname "${BASH_SOURCE[0]}")/../lib" "${item}" "${OWNER_REVIEWS}" "${classes}" "$(cap_reached && echo 1)" 2>/dev/null); rc=$?
+  [ -n "${item}" ] || return 1
+  case "${rc}" in 0|124|127) return 0 ;; esac
+  return 1
+}
+
+# push_command <what is blocked>: when that text is only about pushing the current branch of the session's cwd or
+# opening its PR, and the owner's git rules (lib/git_rules.py) allow the push, the push command; else nothing. The text
+# is held to a short word list, so another branch, a repository, a version, a tag, a secret or `not` gets no offer.
+# simplicity: the session's cwd only, not a task's other code checkouts
+push_command() {
+  local cwd t=()
+  cwd=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""')
+  [ -n "${cwd}" ] && [ -d "${cwd}" ] && [ "${#1}" -le 300 ] || return 0
+  command -v timeout >/dev/null && t=(timeout 5)
+  "${t[@]}" python3 -I -c 'import re, shlex, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import git_rules, grants
+def git(*a):
+    p = subprocess.run(["git", "-C", sys.argv[2], *a], capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else ""
+branch = git("symbolic-ref", "--quiet", "--short", "HEAD")
+remote = (git("config", f"branch.{branch}.pushRemote") or git("config", "remote.pushDefault")
+          or git("config", f"branch.{branch}.remote") or "origin")
+url = git("remote", "get-url", "--push", remote)
+if not (branch and url):
+    sys.exit()
+what = sys.argv[3].lower()
+for name in (f"{remote}/{branch}", branch, remote):
+    what = re.sub(rf"(?<![\w/.-]){re.escape(name.lower())}(?![\w/-]|\.\w)", " ", what)
+if not re.search(r"\bpush(es|ed|ing)?\b|\b(open|creat|rais)(e|ing)?( (a|the))? (prs?|pull requests?)\b", what):
+    sys.exit()
+words = set("""owner owner-only external i we you need needs to be the a an this that my our your of for and or then
+    before is are please can cannot could must should may approval approve permission confirm ok push pushed pushes
+    pushing open opening create creating raise raising pr prs pull request requests branch feature current commits
+    commit changes change work""".split())
+if set(re.findall(r"[^\s,:;.!?()`*_]+", what)) - words:
+    sys.exit()
+ident = grants.repo_identity(url)
+verdict = git_rules.check(ident, "push", branch) if ident else git_rules.strict("push", branch)
+if verdict[0] == "allow":
+    print(f"git push -u {shlex.quote(remote)} {shlex.quote(branch)}")' \
+    "$(dirname "${BASH_SOURCE[0]}")/../lib" "${cwd}" "$1" 2>/dev/null | ascii_lines | head -1
 }
 
 # decide_parks: one "  - <state.md> phase <N>: <question>" line (at most 10) per open decide-class park of the run: a
@@ -422,10 +505,11 @@ decide_parks() {
   done < <(marker_targets) | ascii_lines | head -10
 }
 
-# Typed BLOCKED reasons: SEND_BACK=merge (any run, D7) or strict (a strict run, not an owner-only item). The order is
-# sup_ask.escalation_refused's: the default line's `code-repo merge` item is always a merge; then an owner-only item
-# (the `data-loss:` item or a whole item of the task's `Owner only:` line) lets the stop through; only then is a
-# leading merge word or a PR url a merge. So `Owner only: merge to the release branch` holds that stop.
+# Typed BLOCKED reasons: SEND_BACK=merge (any run, D7), push (no owner item; the git rules allow the push it names), strict (not an
+# owner item) or reply (no `| reply:` part; asked once). The order is sup_ask.escalation_refused's: the default line's
+# `code-repo merge` item is always a merge; then an owner item (lib/grants.py, or a whole item of the task's
+# `Owner only:` line) is accepted; only then is a leading merge word or a PR url a merge. So
+# `Owner only: merge to the release branch` holds that stop.
 SEND_BACK=""
 if [ -n "${DECLARED}" ]; then
   # the kind is the keyword right after `Run:`, not any word of the line
@@ -436,27 +520,36 @@ if [ -n "${DECLARED}" ]; then
   elif [ "${DECL_KIND}" = WAITING ] && [ -n "${CLAUDE_COORDINATOR}" ]; then
     # Claude's Stop payload lists live tasks and scheduled wakeups when the
     # registry is available. The line is accepted when any word on it is a
-    # live id, or when exactly one subagent is in flight (it wakes this
-    # session whatever the line names). An unrelated cron does not.
+    # live id, or when a subagent is in flight (it wakes this session
+    # whatever the line names). An unrelated cron does not.
     if ! jq -e --arg text "${DECL_TEXT}" '
       ([$text | splits("[[:space:]*_`,;:()]+")] | map(select(length > 0))) as $words |
       ([.background_tasks[]? | select(.status == "running" or .status == "pending") | .id | strings]
         + [.session_crons[]? | .id | strings]) as $live |
       any($words[]; . as $w | $live | any(.[]; . == $w)) or
-      ([.background_tasks[]? | select(.type == "subagent" and (.status == "running" or .status == "pending"))] | length == 1)
+      any(.background_tasks[]?; .type == "subagent" and (.status == "running" or .status == "pending"))
       ' <<< "${INPUT}" >/dev/null; then
       SEND_BACK=no_wake
     fi
   elif [ "${DECL_KIND}" = BLOCKED ]; then
     LEAD='^[*_`]*(owner(-only)?[*_`]*:[[:space:]]*)?'
     MERGE_WORD="${LEAD}(code-repo[[:space:]]+)?merge"
+    # what is blocked, without the `| reply:` part
+    WHAT=${DECL_TEXT%%|*}
+    ITEM=$(printf '%s' "${WHAT}" | sed -nE 's/^[*_`]*owner-only[*_`]*:[[:space:]]*//p' | sed -E 's/[*_` ]+$//')
+    PUSH=""
     if printf '%s' "${DECL_TEXT}" | grep -qiE "${LEAD}code-repo[[:space:]]+merge([^a-z]|\$)"; then
       SEND_BACK=merge
     else
       scan_run
-      if [ -n "${STRICT}" ] && owner_only_stop "${DECL_TEXT}"; then
+      # a supervised worker below level decide, or with an unknown level, is not strict: any reason stops it
+      if [ -n "${STRICT}" ] && owner_items_check "${ITEM}"; then
+        # the reply the owner can give, asked for once; a supervised worker's stop goes to the supervisor instead
+        if [ -z "${AGENTS_SUPERVISOR:-}" ] && [ "$(cut -d' ' -f2 "${COUNT_FILE}" 2>/dev/null)" != reply ] \
+          && ! printf '%s' "${DECL_TEXT}" | grep -qiE '\|[[:space:]]*reply:[[:space:]]*[^[:space:]]'; then
+          SEND_BACK=reply
         # at decide or full the run decides its decide-class parks before an owner-only item may stop it
-        if [ -n "${RUN_LEVEL}" ]; then
+        elif [ -n "${RUN_LEVEL}" ]; then
           PARKS=$(decide_parks)
           [ -z "${PARKS}" ] || SEND_BACK=decide_park
         fi
@@ -465,8 +558,9 @@ if [ -n "${DECLARED}" ]; then
         SEND_BACK=merge
       elif printf '%s' "${DECL_TEXT}" | grep -qiE 'https?://[^[:space:]]+/(pull|merge_requests)/[0-9]'; then
         SEND_BACK=merge
-      elif [ -n "${STRICT}" ]; then
-        SEND_BACK=strict
+      else  # no owner item and no merge: a push the rules allow is named, else a strict run sends it back
+        printf '%s' "${WHAT}" | grep -qiE 'push|pull request|(^|[^a-z])prs?([^a-z]|$)' && PUSH=$(push_command "${WHAT}")
+        if [ -n "${PUSH}" ]; then SEND_BACK=push; elif [ -n "${STRICT}" ]; then SEND_BACK=strict; fi
       fi
     fi
     if [ -n "${CODEX_IN_TURN}${CLAUDE_COORDINATOR}" ] && [ -z "${SEND_BACK}" ] && has_active_phase; then
@@ -492,10 +586,12 @@ elif [ -z "${AGENTS_SUPERVISOR:-}" ] && [ -f "${MARKER}.ctx" ] && ends_on_handof
   # context-guard.sh found the context past the budget: the session handed off in state.md; a fresh one resumes
   rm -f "${COUNT_FILE}"
   CTX=$(tr -cd '0-9' < "${MARKER}.ctx" 2>/dev/null | cut -c1-9)
-  IDS=$(awk -F'\t' '$1 == "task" { sub(/\r$/, "", $3); print $3 } $1 == "state" { n = split($2, p, "/"); print p[n - 1] }' \
-    "${MARKER}" 2>/dev/null | tr '\n' ' ' | ascii | sed 's/ *$//' | cut -c1-100)
-  write_status HANDOFF "context full at ${CTX:-?}: run \`/clear\`, then \`/agents-core:execute-plan ${IDS}\`"
-  echo '{}'
+  TARGETS=$(resume_targets)
+  IDS=$(printf '%s\n' "${TARGETS}" | grep -vx '?' | tr '\n' ' ' | ascii | sed 's/ *$//' | cut -c1-200)
+  RESUME="context full at ${CTX:-?}: run \`/clear\`, then \`/agents-core:execute-plan${IDS:+ ${IDS}}\`"
+  printf '%s\n' "${TARGETS}" | grep -qx '?' && RESUME+=" (a plan path with unsafe characters is left out: add it yourself)"
+  write_status HANDOFF "${RESUME}"
+  jq -cn --arg m "Run handoff, ${RESUME}" '{systemMessage: $m}'
   exit 0
 elif supervisor_park_id; then
   rm -f "${COUNT_FILE}"
@@ -519,16 +615,35 @@ elif [ -n "${DECLARED}" ]; then
   fi
 fi
 
-COUNT=$(cat "${COUNT_FILE}" 2>/dev/null | tr -cd '0-9' | cut -c1-3)  # digits only: the file is never evaluated
+# .count: "<refusals in a row>", then "reply" after a request for the reply, or the refusal's key once the cap let it
+# through. The cap ends a streak; the key (the refusal reason, the open list and every guarded state row) keeps the SAME
+# refusal let through, so a session woken again and again does not collect five more each time. Any row change, or an
+# accepted stop (the file is removed), starts a new count.
+state_rows() {
+  local kind a b
+  while IFS=$'\t' read -r kind a b; do
+    [ "${kind}" = task ] && a="${a}/docs/tasks_manager/_runs/${b}/state.md"
+    read_capped "${a}" | grep -E '^\|[[:blank:]]*[0-9]+[a-z]?[[:blank:]]*\|'
+  done < <(marker_targets)
+}
+KEY=$({ printf '%s\n%s\n' "${SEND_BACK}" "${OPEN}"; state_rows; } | cksum | cut -d' ' -f1)
+read -r COUNT GAVE_KEY 2>/dev/null < "${COUNT_FILE}" || true
+COUNT=$(printf '%s' "${COUNT:-}" | tr -cd '0-9' | cut -c1-3)  # digits only: the file is never evaluated
 COUNT=$(( 10#${COUNT:-0} + 1 ))
+# past the cap only the given-up refusal itself stays let through; anything else (no key too) counts again
+if [ "${COUNT}" -gt "$(( MAX_SENT_BACK + 1 ))" ] && [ "${GAVE_KEY:-}" != "${KEY}" ]; then
+  COUNT=1
+fi
 if [ "${COUNT}" -gt "${MAX_SENT_BACK}" ]; then
-  rm -f "${COUNT_FILE}"
+  echo "$(( MAX_SENT_BACK + 1 )) ${KEY}" > "${COUNT_FILE}" 2>/dev/null || rm -f "${COUNT_FILE}"
   write_status GAVE_UP "$(printf '%s' "${MESSAGE}" | tr '\n' ' ')"
   echo "run-guard: sent back ${MAX_SENT_BACK} times in a row; letting this stop through." >&2
   echo '{}'
   exit 0
 fi
-if ! echo "${COUNT}" > "${COUNT_FILE}" 2>/dev/null; then  # no count, no cap: never trap the session
+MARK=""
+[ "${SEND_BACK}" = reply ] && MARK=" reply"
+if ! echo "${COUNT}${MARK}" > "${COUNT_FILE}" 2>/dev/null; then  # no count, no cap: never trap the session
   write_status GAVE_UP "the sent-back count cannot be written"
   echo "run-guard: cannot write ${COUNT_FILE}; letting this stop through." >&2
   echo '{}'
@@ -542,7 +657,7 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
   printf '%s\n' "${OPEN}"
   case "${SEND_BACK}" in
     no_wake)
-      echo "Claude did not report any id on this WAITING line as an in-flight task or scheduled wakeup."
+      echo "Claude did not report any id on this WAITING line as an in-flight task or scheduled wakeup, and no subagent is running."
       echo "Collect completed workers and dispatch the next authorized phase. Wait in-turn when the registry is unavailable." ;;
     decide_park)
       echo "This run is at level decide or full, and these parks are yours to decide (\`Note: parked ... decide:\`):"
@@ -557,13 +672,25 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
       echo "Record it with \`at pr merge <url> --task <ID>\`: it merges only a hub PR or a code PR the owner granted"
       echo "(\`allow merge <ID>\`), and otherwise notes \`Merge pending:\` and notifies the owner. Never merge with gh or git."
       echo "Stack the next work on the PR branch with \`at pr stack <url>\` and continue." ;;
+    push)
+      echo "The git rules allow this push, so it is not the owner's to do. Run:"
+      echo "  ${PUSH}"
+      echo "then open the pull request if the run needs one, and continue." ;;
+    reply)
+      echo "Say what the owner should answer: end on \`Run: BLOCKED owner-only: <item> | reply: <words or command>\`." ;;
     strict)
       if [ -n "${SUP_LEVEL}" ]; then
         echo "This worker's task is at supervisor level ${SUP_LEVEL}: the supervisor decides this, not the owner."
       else
-        echo "This run has an owner grant (an \`### Unattended run\` section or \`at grant\`). Decide this inside"
-        echo "\`Authorised\`/\`Defaults\`, add a \`Decision:\` line, continue. Only an \`Owner only:\` item may stop it."
-      fi ;;
+        echo "Only an owner item stops an armed run. Decide this inside \`Authorised\`/\`Defaults\`,"
+        echo "add a \`Decision:\` line, continue."
+      fi
+      echo "Owner items: ${ITEMS:-unknown}, and each item of the task's \`Owner only:\` line."
+      if printf '%s' "${ITEM:-}" | grep -qiE '^review cap' && ! cap_reached; then
+        echo "A review cap is not the owner's yet: the automatic gate has not been used yet (the run state has no"
+        echo "\`Note: review cap reached:\` line). Open it, or log a \`Ruling:\` line, and continue."
+      fi
+      [ -n "${OWNER_REVIEWS}" ] || echo "A new gate is yours: decide it, log a \`Ruling:\` line and continue." ;;
   esac
   if [ -n "${SUP_LEVEL}" ] && [ -n "${SEND_BACK}" ]; then
     echo "For what you cannot decide, ask the supervisor with \`at sup ask\`, it decides at level ${SUP_LEVEL};"
@@ -586,14 +713,17 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
       echo "  Run: WAITING <the background job or subagent that will report back>   (it must be running now)"
     fi
   fi
+  # the tool owner acts, from lib/grants.py
+  [ -n "${ITEMS}" ] || owner_items_check ""
   if [ "${SUP_LEVEL}" = full ]; then
     echo "  Run: BLOCKED owner-only: data-loss: <path or command>   (only when no open row can proceed without it)"
-    echo "  Run: BLOCKED owner-only: <review cap|new gate|provider login|peer disable|token budget>: <details>   (a tool refused it to every agent)"
-  elif [ -n "${STRICT}" ]; then
+    echo "  Run: BLOCKED owner-only: <tool owner act>: <details>   (a tool refused it to every agent; owner items: ${ITEMS:-unknown})"
+  elif [ -n "${SUP_LEVEL}" ]; then
     echo "  Run: BLOCKED owner-only: <one whole item of the task's Owner only: line>   (only when no open row can proceed without it)"
-    echo "  Run: BLOCKED owner-only: <review cap|new gate|provider login|peer disable|token budget>: <details>   (a tool refused it to every agent)"
+    echo "  Run: BLOCKED owner-only: <tool owner act>: <details>   (a tool refused it to every agent; owner items: ${ITEMS:-unknown})"
   else
-    echo "  Run: BLOCKED <what only the owner can decide>   (only when no open row can proceed without it)"
+    echo "  Run: BLOCKED owner-only: <item> | reply: <words or command>   (only when no open row can proceed without it)"
+    echo "  <item> is <class>: <what>, or a whole item of the task's Owner only: line. Classes: ${ITEMS:-unknown}"
   fi
   echo "The owner can switch the guard off with: at run-guard disarm"
 } >&2
