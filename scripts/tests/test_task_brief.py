@@ -384,6 +384,17 @@ class CodeCheckout(unittest.TestCase):
         finally:
             del os.environ["AGENTS_RUN_GUARD_DIR"]
 
+    def test_run_state_init_records_a_branch_it_can_call_the_runs_own_and_no_other(self):
+        tmp = fresh(git=True); git = lambda *a: subprocess.run(["git", "-C", str(tmp), *a], check=True)
+        git("update-ref", "refs/remotes/origin/shared", "HEAD")
+        def made(branch):
+            p = run(tmp, "run-state", "init", "TST-003", "--branch", branch, "--force"); self.assertEqual(p.returncode, 0, p.stderr)
+            return [ln for ln in (tmp / STATE).read_text().splitlines() if ln.startswith("Created:")]
+        self.assertEqual(made("feat/own"), [f"Created: feat/own {os.path.realpath(tmp / '.git')}"])
+        self.assertEqual(run(tmp, "run-state", "check", "TST-003").returncode, 0)
+        self.assertEqual(run(tmp, "run-state", "set", "TST-003", "--line", "Created: x /y").returncode, 2)
+        self.assertEqual([made(b) for b in ("shared", "main")], [[], []])
+
     def test_run_state_init_refuses_an_option_like_base_and_tree_patch_cannot_write(self):
         tmp = fresh(git=True); victim = tmp / "victim"; victim.write_text("keep\n")
         p = run(tmp, "run-state", "init", "TST-003", "--base", "x", "--branch", "b")

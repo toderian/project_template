@@ -21,6 +21,7 @@ Exit codes: 0 ok, 1 errors, 2 usage.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -223,8 +224,42 @@ def render_state(task: Task, root: Path, args: argparse.Namespace) -> str:
         TABLE_SEP,
     ]
     out += [f"| {p.number} | pending | 0 | — | — | — | 0 | — | — |" for p in task.phases]
-    out += ["", f"Note: initialised by `at task run-state init {task.taskid}`; edited by the orchestrator only.", ""]
+    out += ["", f"Note: initialised by `at task run-state init {task.taskid}`; edited by the orchestrator only."]
+    made = created_line(root, code, args.branch)
+    out += [made, ""] if made else [""]
     return "\n".join(out)
+
+
+def integration_branches(root: Path) -> set[str]:
+    """The `Integration branch` column of .config/repos.project.md."""
+    f, col, found = root / ".config/repos.project.md", None, set()
+    for line in read_lines(f) if f.is_file() else []:
+        cells = [c.strip(" \t`") for c in line.split("|")[1:-1]]
+        if "Integration branch" in cells:
+            col = cells.index("Integration branch")
+        elif col is not None and col < len(cells):
+            found.add(cells[col])
+    return found
+
+
+def created_line(root: Path, code: Path, branch: str) -> str | None:
+    """`Created: <branch> <git common dir>` when the run's branch is its own: not protected, default or integration,
+    and on no remote yet. block-dangerous-git.sh reads this exact line to allow the run's lease push. None on any doubt."""
+    def git(*args: str) -> str | None:
+        p = subprocess.run(["git", "-C", str(code), *args], capture_output=True, text=True, check=False)
+        return p.stdout if p.returncode == 0 else None
+
+    common = git("rev-parse", "--git-common-dir")
+    refs = git("for-each-ref", "--format=%(refname) %(symref)", "refs/remotes")
+    if branch == "unknown" or common is None or refs is None or git("check-ref-format", "--branch", branch) is None:
+        return None
+    protected = [*(git("config", "--get", "agents.protectedBranches") or "").split(), "main", "master", "develop"]
+    if any(fnmatch.fnmatchcase(branch, p) for p in protected) or branch in integration_branches(root):
+        return None
+    for row in refs.splitlines():  # a tracking ref of that name, or a remote's default pointing at it
+        if any(ref.split("/", 3)[3:] == [branch] for ref in row.split()):
+            return None
+    return f"Created: {branch} {os.path.realpath(code / common.strip())}"
 
 
 def git_has_commit(root: Path, sha: str) -> bool | None:
@@ -444,7 +479,7 @@ def check_state(path: Path, task: Task, root: Path, final: bool = False) -> tupl
             except (ImportError, OSError, ValueError) as exc:
                 errors.append(f"{rel}: cannot validate review evidence: {exc}")
     for line in ledger:
-        if not line.startswith(LEDGER_PREFIXES) or (line.startswith("Phase ") and not re.match(r"^Phase \d+:", line)):
+        if not line.startswith((*LEDGER_PREFIXES, "Created:")) or (line.startswith("Phase ") and not re.match(r"^Phase \d+:", line)):
             errors.append(f"{rel}: ledger line must start with `Phase N:`, `Ruling:`, `Decision:`, `Interface:`, `Note:` "
                           f"or a merge line (`PR:`, `Merge pending:`, `Merged:`, `Stack:`, `Verified:`): {line!r}")
     return errors, warnings

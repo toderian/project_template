@@ -98,17 +98,17 @@ Files: `plugins/agents-core/hooks/block-dangerous-git.sh`, `plugins/agents-core/
 - [ ] The merge fence matches `/merge` only as a path segment of a `gh api` or HTTP call; a read-only `gh api`
   inside `$( )` passes.
 - [ ] Grant-module import detection ignores heredoc and quoted prose; a heredoc fed to an interpreter still denies.
-- [ ] Grant reads that still deny (`at grant list`, a pipe to `head`, `tail` or `grep`) pass.
-- [ ] `git reset --hard` and `git clean` pass only when the working tree and the git common directory are both
+- [x] Grant reads that still deny (`at grant list`, a pipe to `head`, `tail` or `grep`) pass.
+- [x] `git reset --hard` and `git clean` pass only when the working tree and the git common directory are both
   under the scratch or temp directory.
-- [ ] `--force-with-lease=<branch>:<full sha>` passes for the armed run's own `branch:` under the existing
+- [x] `--force-with-lease=<branch>:<full sha>` passes for the armed run's own `branch:` under the existing
   run-owned proof: the sha equals the local remote-tracking ref, the refspec targets the checked-out branch, the
   branch is not default, protected or integration, and the run state holds the tool-written line recorded when
   the run created the branch. A reflog entry is not proof. Deny test: a shared branch that existed before the run,
   with its commits fetched and checked out locally, also when the run state names it as `branch:`.
-- [ ] `block-dangerous-bash.sh`: the curl-pipe pattern does not match `\|` inside a quoted grep pattern; `&`
+- [x] `block-dangerous-bash.sh`: the curl-pipe pattern does not match `\|` inside a quoted grep pattern; `&`
   followed by `wait` is not a detached process.
-- [ ] Deny tests: `a=g; b=h; $a$b`; `x=env; $x gh pr merge 1`; a resolved interpreter running guarded work; a
+- [x] Deny tests: `a=g; b=h; $a$b`; `x=env; $x gh pr merge 1`; a resolved interpreter running guarded work; a
   linked worktree in temp; foreign commits under the lease; short sha; no armed run; a branch the run does not
   name; protected branch; bare `--force-with-lease`; `--force`; `-f`; `+refspec`.
 
@@ -248,6 +248,7 @@ Checks: `python3 scripts/build.py --check`; `python3 scripts/tests/test_skill_co
 - Every phase box is ticked, `python3 scripts/build.py --check` and `bash scripts/tests/run-all.sh` pass on the
   integrated branch, and the final review has no blocking finding.
 - The recorded false positives pass the P1 and P2 hooks, and the recorded correct denials still deny.
+  Not met: 4 of 175 git rows and 2 of 11 shell rows pass; the relaxations that an audit broke went back to the base rule (state.md, Ruling: P1).
 - The branch is pushed and its pull request is open.
 
 ## Owner actions

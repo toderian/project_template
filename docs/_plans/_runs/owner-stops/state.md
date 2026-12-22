@@ -9,15 +9,15 @@ branch: feat/owner-stops
 work_mode: task-branch
 autonomy: L3
 current_phase: 1
-updated: 2026-12-22T16:14:15
+updated: 2026-12-22T16:37:22
 ---
 # Run ledger — owner-stops
 
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
-| 1 | implementing | 1 | — | — | — | 0 | — | — |
+| 1 | committed | 3 | PASS | PASS | PASS | 0 | (this commit) | — |
 | 2 | committed | 2 | PASS | PASS | PASS | 0 | 9b17e46 | — |
-| 3 | committed | 2 | PASS | PASS | PASS | 0 | (this commit) | — |
+| 3 | committed | 2 | PASS | PASS | PASS | 0 | 4f4b7bb | — |
 | 4 | committed | 2 | PASS | PASS | PASS | 0 | c5900f9 | — |
 | 5 | committed | 2 | PASS | PASS | PASS | 0 | 394e763 | — |
 | 6 | committed | 2 | PASS | PASS | PASS | 0 | 569a198 | — |
@@ -62,3 +62,8 @@ Note: follow-up: git hook variable resolver in a strict form (one literal assign
 Note: follow-up: pre-existing hook holes found by the P1 round-2 audit: `m=-XPUT; p=merge; gh api -t ';' $m "repos/o/r/pulls/5/$p"` (a quoted `;` splits the call); a heredoc tag with a hyphen (`<<E-F`) is read as `E`, so commands after the body are dropped as heredoc text; `cp -r .git/logs /tmp/backup` is refused in an armed run.
 Decision: test_sup_flow.py stop fixture gains `| reply:` at P3 integration — why: the reviewed P3 change asks once for a missing reply, and the test is about the maintenance worker return — cost if wrong: one line reverted
 Note: follow-up: P3: maintenance_handoff.py does not read `deploy` or `publish` from a recorded `Run: BLOCKED owner-only: … | reply: …` line; context-budget.md still shows a free-form `Run: BLOCKED context budget:` line.
+Note: follow-up: `git push origin feat/x 2>&1 +HEAD:main` passes at the base and after P1 (words after a redirect are not read as refspecs). Round 2 closed it with a deny that also refused a commit message holding `>` followed by a push; the deny was removed at the cap. Fix in a task of its own: read `push` only in git's subcommand position, stop at a real comment, do not start a redirect at a newline or `;`.
+Ruling: P1 reduced tree, security check: one High left in (c) (`a=api; p=pulls; gh $a -X PUT repos/o/r/$p/5/merge` passed because the variable-text rule needed a literal `gh api`). Same ruling as before: those two hunks of (c) go back to the base lines; the `gh api` segment rule and the plain-path rule stay. Two Low findings in (a) narrowed (`bash-static`, `eval … \|`). The final review round's security seat reads the merged hooks.
+Note: follow-up: pre-existing: the git hook matches per line, so `gh pr \<newline>merge 1` and `git \<newline>push origin +HEAD:main` pass; join continuation lines before matching.
+Note: P1 outcome: 4 of 175 recorded git refusals and 2 of 11 shell refusals pass; the plan's replay criterion (fewer false refusals) is met only in that small part. Delivered: the lease push of a run's own branch, grant reads, the scratch-repository form, shell-hook changes, isolated hook Python, new denies. Every relaxation that an audit broke is back at the base rule.
+Note: follow-up: replace the pattern rules of block-dangerous-git.sh with a command parser (tokens, statements, substitutions, continuation lines) so relaxations and the pre-existing holes can be decided on what bash runs; the recorded 171 refusals and the audits' bypass lines are the test set (phase-1/).
