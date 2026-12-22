@@ -1,7 +1,8 @@
-"""`at pr merge | stack | status`: the merge gate of a run (plan owner-grants-and-merge, Phase 2). A hub PR merges
+"""`at pr merge | stack | status | ready`: the merge gate of a run (plan owner-grants-and-merge, Phase 2). A hub PR merges
 with no grant; a code PR needs the owner's merge grant (looked up under the ledger repo) and every gate, else it waits
 as `Merge pending:` (owner notified once) while work stacks on its branch. Fail closed: any gh or git doubt refuses.
-Exit codes: 0 done, 1 error, 2 usage, 3 refused or pending. stdlib only.
+`ready` runs the code repo's `ship` list (schema: lib/check.py); it pushes only where the git rules and the push hook
+allow, and never merges. Exit codes: 0 done, 1 error, 2 usage, 3 refused, pending or a failed step. stdlib only.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -19,13 +21,17 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import check  # lib/check.py: load_config, run (the `ship` list and `at check`)
 import git_rules  # lib/git_rules.py: check
 import grants  # lib/grants.py, next to this file
 import peer  # lib/peer.py: stamp_ok, required, _git_out (reads)
 
 # owner and repo: GitHub's name characters, never `.` or `..` (sup_guard's `pr-url` class is a copy)
 URL = re.compile(r"https://([A-Za-z0-9.-]+)/((?!\.\.?/)[A-Za-z0-9_.-]+/(?!\.\.?/pull/)[A-Za-z0-9_.-]+)/pull/([0-9]+)\Z")
-WAIT_MAX = 3600  # the longest --wait-max, in seconds
+WAIT_MAX = 3600  # the longest --wait-max and status --wait, in seconds
+POLL_MIN = 1  # the shortest status --wait interval, in seconds
+HOOK = Path(__file__).resolve().parents[1] / "hooks" / "block-dangerous-git.sh"
+BUMP_TRAILER = "At-Pr-Ready: bump"  # marks the commit `ready` made, so a rerun before its push does not bump again
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 PR_FIELDS = ("url,number,state,mergeable,isCrossRepository,headRefName,headRefOid,baseRefName,files,changedFiles,"
              "statusCheckRollup,commits,mergeCommit,mergedAt")
@@ -33,18 +39,21 @@ REPO_FIELDS = "viewerDefaultMergeMethod,mergeCommitAllowed,squashMergeAllowed,re
 METHODS = (("MERGE", "--merge", "mergeCommitAllowed"), ("SQUASH", "--squash", "squashMergeAllowed"),
            ("REBASE", "--rebase", "rebaseMergeAllowed"))
 USAGE = ("usage: at pr merge <PR-URL> --task <ID> [--wait-max S] [--no-ask] | stack <PR-URL> --branch NAME --task <ID> "
-         "| stack --rebase|--push NAME --task <ID> | status --task <ID>  [--state FILE]")
+         "| stack --rebase|--push NAME --task <ID> | status --task <ID> [--wait S [--interval S]] "
+         "| ready --task <ID> [--dry-run] [--repo PATH] [--title T] [--body-file F]  [--state FILE]\n"
+         "`ready` is run by a worker, not by the coordinator.")
 
 
 class Fail(Exception):
     """A refusal or error with the reason the owner reads."""
 
 
-def gh(args: list[str], url: str, cwd=None, want_json: bool = True):
-    """gh for the PR at `url`, on its host (GH_HOST); a Fail when gh is missing, fails or returns no JSON object."""
+def gh(args: list[str], url: str | None, cwd=None, want_json: bool = True):
+    """gh for the PR at `url`, on its host (GH_HOST; with no url gh reads the host from the checkout's remote); a Fail
+    when gh is missing, fails or returns no JSON object."""
     try:
         p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60, cwd=cwd,
-                           env={**os.environ, "GH_HOST": URL.match(url).group(1)})
+                           env={**os.environ, "GH_HOST": URL.match(url).group(1)} if url else None)
     except FileNotFoundError:
         raise Fail("gh is not on PATH")
     except (OSError, subprocess.SubprocessError) as e:
@@ -68,6 +77,26 @@ def git_ok(cwd, *args) -> bool:
         return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, timeout=120).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def push_gate(cwd, command: str, session_id: str, agent_id: str = "") -> subprocess.CompletedProcess:
+    """The push hook's answer for `command`, asked as an agent's Bash call meets it. `bash -p` ignores the caller's
+    SHELLOPTS (noexec would exit 0 having checked nothing), startup files and exported functions; the last two are also
+    dropped from the environment the hook's children see."""
+    env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV") and not k.startswith("BASH_FUNC_")}
+    payload = {"cwd": str(cwd), "session_id": session_id, "tool_input": {"command": command},
+               **({"agent_id": agent_id} if agent_id else {})}
+    try:
+        return subprocess.run(["bash", "-p", str(HOOK)], input=json.dumps(payload), capture_output=True, text=True, timeout=120,
+                              env=env)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Fail(f"the push gate did not answer: {e}")
+
+
+def commit_id(pr: dict) -> str:
+    """The merge commit gh names, or `-`: its words reach state.md, which hooks read line by line."""
+    oid = str((pr.get("mergeCommit") or {}).get("oid") or "")
+    return oid if re.fullmatch(r"[0-9a-f]{7,64}", oid) else "-"
 
 
 def now() -> str:
@@ -363,7 +392,7 @@ def after_merge(run: Run, url: str, pr: dict, hub: bool, scope: str, c: Path | N
     """The merge call returned 0: record it and tell the owner first; later steps only report, never refuse."""
     try:
         after = gh(["pr", "view", url, "--json", "state,mergeCommit"], url)
-        sha, state = (after.get("mergeCommit") or {}).get("oid") or "-", after.get("state")
+        sha, state = commit_id(after), after.get("state")
     except Fail as e:
         sha, state = "-", f"unknown ({e})"
     run.append(f"Merged: {url} {sha} {now()}" + ("" if hub else f" grant={scope}"))
@@ -409,25 +438,315 @@ def refuse(run: Run, url: str, seen: dict, gates: list[str]) -> int:
 
 def record_merged(run: Run, url: str, pr: dict) -> int:
     if not run.merged(url):
-        run.append(f"Merged: {url} {(pr.get('mergeCommit') or {}).get('oid') or '-'} {pr.get('mergedAt') or now()}")
+        at = str(pr.get("mergedAt") or "")
+        iso = r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)"
+        run.append(f"Merged: {url} {commit_id(pr)} {at if re.fullmatch(iso, at) else now()}")
     print(f"merged {url}")
     return 0
 
 
-def cmd_status(run: Run) -> int:
-    waiting = 0
-    for url, line in run.pending().items():
+def cmd_status(run: Run, wait: float | None = None, interval: float = 20) -> int:
+    """Without `wait`: one look at the `Merge pending:` PRs. With it: poll those and the `PR:` ones until all are merged
+    or `wait` seconds passed; a closed PR, an unknown state or a gh failure ends the wait at once."""
+    listed = [w[0] for x in run.lines("PR:") if (w := x.split()) and URL.match(w[0])]
+    if wait is not None and not (listed or run.pending() or run.lines("Merged:")):
+        print(f"at pr status: no pull request recorded for {run.task}", file=sys.stderr)
+        return 3
+    deadline = time.monotonic() + (wait or 0)
+    while True:
+        waiting, lines = run.pending(), []
+        if wait is not None:
+            waiting = {**{u: u for u in listed if not run.merged(u)}, **waiting}
+        for url, line in waiting.items():
+            try:
+                pr = view(url)
+            except Fail as e:
+                if wait is not None:
+                    print(f"at pr status: {url}: {e}", file=sys.stderr)
+                    return 3
+                pr = {"state": f"unknown ({e})"}
+            if pr["state"] == "MERGED":
+                record_merged(run, url, pr)
+                continue
+            if wait is None:
+                print(f"pending {line}")
+            elif pr["state"] != "OPEN":
+                what = "closed without a merge" if pr["state"] == "CLOSED" else f"in the unknown state {pr['state']}"
+                print(f"at pr status: {url} is {what}", file=sys.stderr)
+                return 3
+            lines.append(line)
+        sys.stdout.flush()  # a job's log shows each merge as it is seen
+        remaining = deadline - time.monotonic()
+        if wait is None or not lines or remaining <= 0:
+            break
+        time.sleep(min(interval, remaining))
+    for line in lines if wait is not None else []:
+        print(f"pending {line}")
+    print(f"{len(lines)} merge(s) wait for the owner" if lines else "no merge waits")
+    return 3 if lines else 0
+
+
+# ---- ready: the code repo's `ship` list ---------------------------------------------------------
+
+def git_run(repo: Path, *args: str, timeout: int = 600) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=timeout,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Fail(f"git {args[0]} did not run: {e}")
+
+
+def git_must(repo: Path, *args: str) -> str:
+    p = git_run(repo, *args)
+    if p.returncode != 0:
+        lines = (p.stderr.strip() or p.stdout.strip()).splitlines()
+        raise Fail(f"git {args[0]} failed: {(lines or ['no output'])[-1][:300]}")
+    return p.stdout
+
+
+def ship_repo(run: Run, arg: str | None) -> Path:
+    """The checkout `ready` works in: --repo or the current directory when it belongs to one of the run's repos (a
+    worktree counts), else the run's only repo."""
+    repos = {grants.repo_key(c): c for c in run.allowed() if c.is_dir()}
+    top = peer._git_out(Path(arg).expanduser() if arg else Path.cwd(), "rev-parse", "--show-toplevel")
+    if top and grants.repo_key(top) in repos:
+        return Path(top)
+    if not arg and len(repos) == 1:
+        top = peer._git_out(next(iter(repos.values())), "rev-parse", "--show-toplevel")
+        if top:
+            return Path(top)
+    raise Fail(f"{arg or 'the current directory'} is not a checkout of the run's code_repo: or Repos row; name it with --repo")
+
+
+class Ship:
+    """What the steps share: the branch, where it is pushed, its PR base and its open PR."""
+
+    def __init__(self, run: Run, repo: Path, config: dict, title: str | None, body_file: Path | None):
+        self.run, self.repo, self.steps = run, repo, config.get("ship") or []
+        self.title, self.body_file = title, body_file
+        if not self.steps:
+            raise Fail(f"no `ship` list in {repo / check.CONFIG}")
+        self.branch = peer._git_out(repo, "symbolic-ref", "--quiet", "--short", "HEAD") or ""
+        if not plain_branch(self.branch, repo):
+            raise Fail(f"check out a plain branch first (HEAD is {self.branch or 'detached'})")
+        remote = peer._git_out(repo, "config", "--get", f"branch.{self.branch}.remote")
+        self.remote = remote if remote and remote != "." else "origin"
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", self.remote):
+            raise Fail(f"{self.remote!r} is not a plain remote name")
+        # where the branch is pushed never comes from its tracking or push config, only whether `-u` sets one
+        self.tracks = peer._git_out(repo, "config", "--get", f"branch.{self.branch}.merge") or ""
+        if self.tracks and not (self.tracks.startswith("refs/heads/")
+                                and plain_branch(self.tracks.removeprefix("refs/heads/"))):
+            raise Fail(f"{self.branch} tracks {self.tracks}, which is not a branch: git branch --unset-upstream")
+        default = (peer._git_out(repo, "symbolic-ref", "--quiet", "--short", f"refs/remotes/{self.remote}/HEAD")
+                   or "").removeprefix(f"{self.remote}/")
+        spec = next((s for s in self.steps if s["step"] == "pr"), {})
+        stacked = next((w[2] for x in reversed(run.lines("Stack:")) if len(w := x.split()) >= 4 and w[0] == self.branch), None)
+        self.base = spec.get("base") or stacked or default
+        self.pr, self.pr_error = None, None
+        if any(s["step"] in ("merge-base", "pr") for s in self.steps):
+            try:
+                out = gh(["pr", "list", "--head", self.branch, "--state", "open", "--json",
+                          "url,isDraft,baseRefName,isCrossRepository"], None, cwd=repo, want_json=False)
+                found = [p for p in json.loads(out) if p.get("isCrossRepository") is False and URL.match(p.get("url") or "")]
+                self.pr = found[0] if found else None
+            except (Fail, ValueError, TypeError, AttributeError) as e:
+                self.pr_error = f"gh pr list failed: {e}"
+        if self.pr:
+            self.base = self.pr.get("baseRefName") or self.base
+        if self.base and not plain_branch(self.base):
+            raise Fail(f"the PR base {self.base!r} is not a plain branch name")
+        if self.base == self.branch:
+            raise Fail(f"{self.branch} is the PR base itself: work on a branch")
+        if not self.pr and any(s["step"] in ("push", "pr") for s in self.steps):
+            self.refuse_finished_pr()
+
+    def refuse_finished_pr(self) -> None:
+        """With no open PR: a recorded PR of this branch that is closed or merged ends `ready`, before a push recreates
+        the branch or a second PR replaces it. A recorded PR that cannot be read refuses too."""
+        urls = (peer._git_out(self.repo, "remote", "get-url", "--push", "--all", self.remote) or "").splitlines()
+        here = {i for u in urls if (i := grants.repo_identity(u))}
+        finished = None
+        for url in dict.fromkeys(w[0] for x in self.run.lines("PR:") if (w := x.split()) and URL.match(w[0])):
+            if here and grants.repo_identity(url) not in here:
+                continue
+            try:
+                pr = gh(["pr", "view", url, "--json", "state,headRefName"], url)
+            except Fail as e:
+                raise Fail(f"cannot read the state of the recorded {url}: {e}")
+            if pr.get("headRefName") != self.branch:
+                continue
+            if pr.get("state") == "OPEN":
+                return
+            if pr.get("state") in ("CLOSED", "MERGED"):
+                finished = (url, pr["state"])
+        if finished and finished[1] == "CLOSED":
+            raise Fail(f"{finished[0]} is closed: reopen it (gh pr reopen {finished[0]}), or delete its `PR:` line "
+                       f"in {self.run.state} and run again")
+        if finished:
+            raise Fail(f"{finished[0]} is merged: put further work on a new branch")
+
+    def need_base(self) -> str:
+        if self.pr_error:
+            raise Fail(self.pr_error)
+        if not self.base:
+            raise Fail("no PR base known: set `base` on the `pr` step of the `ship` list")
+        return self.base
+
+    def push_args(self) -> list[str]:
+        # only the branch: push config could add tags or submodule pushes the hook was never asked about
+        return ["push", "--no-follow-tags", "--recurse-submodules=no", *([] if self.tracks else ["-u"]), self.remote,
+                f"{self.branch}:refs/heads/{self.branch}"]
+
+    def push_rule(self) -> tuple[str, str]:
+        """The git rules' strictest verdict over the remote's push urls, read the way the push hook reads them."""
+        urls = (peer._git_out(self.repo, "remote", "get-url", "--push", "--all", self.remote) or "").splitlines()
+        if not urls:
+            raise Fail(f"no remote {self.remote} to push to")
+        verdicts = [git_rules.check(i, "push", self.branch) if (i := grants.repo_identity(u)) else
+                    git_rules.strict("push", self.branch) for u in urls]
+        return max(verdicts, key=lambda v: git_rules.VERDICTS.index(v[0]))
+
+    def step_merge_base(self, spec: dict, dry: bool) -> str:
+        base = self.need_base()
+        if dry:
+            return f"would fetch {self.remote}/{base} and merge it into {self.branch}"
+        if git_run(self.repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
+            raise Fail(f"a merge is in progress in {self.repo}: commit or abort it first")
+        git_must(self.repo, "fetch", "-q", self.remote, base)
+        sha = git_must(self.repo, "rev-parse", "FETCH_HEAD").strip()
+        if git_run(self.repo, "merge-base", "--is-ancestor", sha, "HEAD").returncode == 0:
+            return f"{self.branch} already holds {self.remote}/{base}"
         try:
-            pr = view(url)
+            p = git_run(self.repo, "merge", "--no-edit", "-m", f"Merge {self.remote}/{base} into {self.branch}", sha)
+        except Fail:
+            git_run(self.repo, "merge", "--abort")  # a timeout left our merge half done
+            raise
+        if p.returncode != 0:
+            files = git_run(self.repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
+            git_run(self.repo, "merge", "--abort")  # our own merge, started just now; a no-op when none began
+            if files:
+                raise Fail(f"{self.remote}/{base} conflicts in {', '.join(files)}; the merge is aborted, resolve it by hand")
+            raise Fail(f"git merge failed: {((p.stderr.strip() or p.stdout.strip()).splitlines() or ['no output'])[0][:300]}")
+        return f"merged {self.remote}/{base} into {self.branch}"
+
+    def step_bump(self, spec: dict, dry: bool) -> str:
+        done = git_must(self.repo, "log", "--format=%h", f"--grep=^{BUMP_TRAILER}$", "HEAD", "--not",
+                        f"--remotes={self.remote}").split()
+        if done:
+            return f"already done in {done[0]}, not pushed yet"
+        if dry:
+            return f"would run `{spec['run']}` and commit what it changes"
+
+        def untracked() -> set[str]:
+            return set(filter(None, git_must(self.repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0")))
+        def changed() -> set[str]:
+            return set(filter(None, git_must(self.repo, "diff", "--name-only", "--no-renames", "-z", "HEAD").split("\0")))
+        before = untracked()
+
+        def failed(why: str) -> Fail:
+            """The failure, naming what the command left in the tree: the next run would count it as the owner's."""
+            left = [f"{verb} {', '.join(sorted(paths))}" for verb, paths in (("revert", changed()), ("delete",
+                    untracked() - before)) if paths]
+            return Fail(why + (f"; before the next run {' and '.join(left)}" if left else ""))
+        try:
+            p = subprocess.run(["sh", "-c", spec["run"]], cwd=self.repo, capture_output=True, text=True, errors="replace",
+                               stdin=subprocess.DEVNULL,
+                               timeout=spec.get("timeout_minutes", check.COMMAND_TIMEOUT_MIN) * 60)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise failed(f"`{spec['run']}` did not finish: {e}")
+        if p.returncode != 0:
+            last = ((p.stderr.strip() or p.stdout.strip()).splitlines() or ["no output"])[-1][:300]
+            raise failed(f"`{spec['run']}` exited {p.returncode}: {last}")
+        paths = sorted(changed() | (untracked() - before))
+        if not paths:
+            return "no change"
+        secret = [x for x in paths if {".creds", ".venv"} & set(x.split("/"))]
+        if secret:
+            raise failed(f"`{spec['run']}` wrote {', '.join(secret)}, which is never committed")
+        try:
+            git_must(self.repo, "--literal-pathspecs", "add", "-A", "--", *paths)
+            git_must(self.repo, "commit", "-q", "-m", "chore: bump version", "-m", BUMP_TRAILER)
         except Fail as e:
-            pr = {"state": f"unknown ({e})"}
-        if pr["state"] == "MERGED":
-            record_merged(run, url, pr)
+            raise failed(str(e))
+        return f"committed {', '.join(paths)}"
+
+    def step_check(self, spec: dict, dry: bool) -> str:
+        if dry:
+            return "would run `at check`"
+        result = check.run(self.repo)
+        if not result["passed"]:
+            bad = [f"command {c['name']}" for c in result["commands"] if not c["ok"]]
+            bad += [f"{f['flag']} {f['path']}".strip() for f in result["flags"] if not f["accepted"]]
+            raise Fail(f"at check failed ({', '.join(bad)}); run `at check` in {self.repo} for the details")
+        return f"passed for {result['sha'][:9]}"
+
+    def step_push(self, spec: dict, dry: bool) -> str:
+        args = self.push_args()
+        owner = shlex.join(["git", "-C", str(self.repo), *args])
+        if dry:
+            verdict, rule = self.push_rule()
+            return f"would run `{owner}`" if verdict == "allow" else f"would refuse: git rule ({rule}) is {verdict}"
+        # a push from a subprocess is seen by no hook, so ask it here: git rules, push policy, review and check stamps.
+        # The agent_id makes an `ask` rule refuse without parking a question or using up the owner's one-time yes
+        gate = push_gate(self.repo, shlex.join(["git", *args]), session(), "at-pr-ready")
+        if gate.returncode != 0:
+            raise Fail(f"the push gate refused (owner's own command: {owner}): {' '.join(gate.stderr.split())[:700]}")
+        git_must(self.repo, *args)
+        return f"pushed {self.branch} to {self.remote}/{self.branch}"
+
+    def step_pr(self, spec: dict, dry: bool) -> str:
+        draft = spec.get("draft", False)
+        if dry:
+            if self.pr_error:
+                return f"would create or ready a PR ({self.pr_error})"
+            if not self.pr:
+                return f"would create a {'draft ' if draft else ''}PR {self.branch} into {self.need_base()}"
+            return f"would {'mark ready' if self.pr['isDraft'] and not draft else 'keep'} {self.pr['url']}"
+        base = self.need_base()
+        if self.pr:
+            url, done = self.pr["url"], "exists"
+            if self.pr.get("isDraft") and not draft:
+                gh(["pr", "ready", url], url, cwd=self.repo, want_json=False)
+                done = "marked ready"
         else:
-            waiting += 1
-            print(f"pending {line}")
-    print(f"{waiting} merge(s) wait for the owner" if waiting else "no merge waits")
-    return 3 if waiting else 0
+            git_must(self.repo, "fetch", "-q", self.remote, base)
+            subjects = git_must(self.repo, "log", "--reverse", "--no-merges", "--format=%s", "FETCH_HEAD..HEAD").splitlines()
+            if not subjects:
+                raise Fail(f"{self.branch} holds no commit of its own over {self.remote}/{base}")
+            body = ["--body-file", str(self.body_file)] if self.body_file else ["--body", "\n".join(f"- {s}" for s in subjects)]
+            out = gh(["pr", "create", "--base", base, "--head", self.branch, "--title", self.title or subjects[0], *body,
+                      *(["--draft"] if draft else [])], None, cwd=self.repo, want_json=False)
+            url = next((x.strip() for x in reversed(out.splitlines()) if URL.match(x.strip())), None)
+            if not url:
+                raise Fail("gh pr create printed no PR url")
+            self.pr, done = {"url": url, "isDraft": draft}, "created"
+        if not self.run.listed(url):
+            self.run.append(f"PR: {url}")
+        return f"{done} {url}"
+
+
+def cmd_ready(run: Run, repo_arg: str | None, dry: bool, title: str | None, body_arg: str | None) -> int:
+    """Each step of the list in order, one line each; the first that fails ends it with exit 3."""
+    name = "setup"
+    try:
+        repo = ship_repo(run, repo_arg)
+        body_file = Path(body_arg).expanduser().resolve() if body_arg else None
+        if body_file and not body_file.is_file():
+            raise Fail(f"--body-file {body_arg} is not a file")
+        ship = Ship(run, repo, check.load_config(repo), title, body_file)
+        dirty = git_must(repo, "status", "--porcelain", "--untracked-files=no").strip()
+        if dirty and not dry:
+            raise Fail(f"tracked files of {repo} have uncommitted changes; commit them first")
+        for spec in ship.steps:
+            name = spec["step"]
+            print(f"{name}: {getattr(ship, 'step_' + name.replace('-', '_'))(spec, dry)}", flush=True)
+    except (Fail, check.CheckError) as e:
+        print(f"at pr ready: {name}: {' '.join(str(e).split())}")
+        return 3
+    if ship.pr:
+        print(f"PR: {ship.pr['url']}")
+    return 0
 
 
 # ---- stacking (D7) ------------------------------------------------------------------------------
@@ -474,10 +793,7 @@ def cmd_stack(run: Run, url: str | None, branch: str, mode: str) -> int:
     # the destination is pinned to a branch; the push hook accepts exactly this shape
     refspec = [f"--force-with-lease=refs/heads/{branch}:{lease}", "origin", f"{branch}:refs/heads/{branch}"]
     cmd = "git push " + " ".join(refspec)
-    hook = Path(__file__).resolve().parents[1] / "hooks" / "block-dangerous-git.sh"
-    payload = json.dumps({"cwd": str(c), "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
-                          "tool_input": {"command": cmd}})
-    gate = subprocess.run(["bash", str(hook)], input=payload, capture_output=True, text=True, timeout=60)
+    gate = push_gate(c, cmd, os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
     if gate.returncode != 0:
         print(f"the push gate refused `{cmd}`: {gate.stderr.strip()[:300]}")
         return 3
@@ -507,11 +823,12 @@ def rebase_in_temp_worktree(run: Run, c: Path, branch: str, default: str, upstre
 def main(argv: list[str]) -> int:
     opts, pos, i = {}, [], 0
     while i < len(argv):
-        if argv[i] in ("--task", "--state", "--branch", "--rebase", "--push", "--wait-max") and i + 1 < len(argv):
+        if argv[i] in ("--task", "--state", "--branch", "--rebase", "--push", "--wait-max", "--wait", "--interval",
+                       "--repo", "--title", "--body-file") and i + 1 < len(argv):
             opts[argv[i]] = argv[i + 1]
             i += 2
         else:
-            if argv[i] != "--no-ask":
+            if argv[i] not in ("--no-ask", "--dry-run"):
                 pos.append(argv[i])
             i += 1
     try:
@@ -521,11 +838,20 @@ def main(argv: list[str]) -> int:
             raise SystemExit(f"--wait-max is at most {WAIT_MAX} seconds\n{USAGE}")
         if len(pos) == 2 and not URL.match(pos[1]):
             raise SystemExit(f"{pos[1]!r} is not a PR url (https://<host>/<owner>/<repo>/pull/<n>)\n{USAGE}")
+        wait, interval = opts.get("--wait"), None
+        if wait is not None:
+            interval = opts.get("--interval") or os.environ.get("AT_PR_POLL_SECONDS") or "20"
+            if not all(re.fullmatch(r"[0-9]+(\.[0-9]+)?", x) for x in (wait, interval)) or float(wait) > WAIT_MAX \
+                    or float(interval) < POLL_MIN:
+                raise SystemExit(f"--wait is at most {WAIT_MAX} seconds, the interval (--interval, AT_PR_POLL_SECONDS) at "
+                                 f"least {POLL_MIN}\n{USAGE}")
         run = Run(opts["--task"], opts.get("--state"))
+        if pos[0] == "ready" and len(pos) == 1:
+            return cmd_ready(run, opts.get("--repo"), "--dry-run" in argv, opts.get("--title"), opts.get("--body-file"))
         if pos[0] == "merge" and len(pos) == 2:
             return cmd_merge(pos[1], run, float(opts.get("--wait-max", "600")), "--no-ask" not in argv)
         if pos[0] == "status" and len(pos) == 1:
-            return cmd_status(run)
+            return cmd_status(run) if wait is None else cmd_status(run, float(wait), float(interval))
         if pos[0] == "stack" and len(pos) == 2 and "--branch" in opts:
             return cmd_stack(run, pos[1], opts["--branch"], "new")
         if pos[0] == "stack" and len(pos) == 1 and ("--rebase" in opts) != ("--push" in opts):

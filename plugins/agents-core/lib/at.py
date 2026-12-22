@@ -2563,7 +2563,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_grant.set_defaults(func=cmd_grant)
 
     p_pr = sub.add_parser("pr", help="merge <PR-URL> --task ID | stack <PR-URL> --branch NAME --task ID | stack --rebase|--push "
-                                     "NAME --task ID | status --task ID: the merge gate of a run")
+                                     "NAME --task ID | status --task ID [--wait S] | ready --task ID [--dry-run] (run by a worker, "
+                                     "not the coordinator): the pull requests and merge gate of a run",
+                           description="at pr merge | stack | status --task ID [--wait S [--interval S]] | ready --task ID "
+                                       "[--dry-run] [--repo PATH] [--title T] [--body-file F]. `ready` runs the code repo's "
+                                       "`ship` list and is run by a worker, not the coordinator.")
     p_pr.add_argument("rest", nargs=argparse.REMAINDER)
     p_pr.set_defaults(func=cmd_pr)
 

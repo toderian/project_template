@@ -2775,7 +2775,7 @@ case "$1 $2" in
     if [ -f "$GH_DIR/pr-$n.next" ]; then c=$(( $(cat "$GH_DIR/count-$n" 2>/dev/null || echo 0) + 1 )); echo "$c" > "$GH_DIR/count-$n"
       [ "$c" -ge 2 ] && mv "$GH_DIR/pr-$n.next" "$GH_DIR/pr-$n.json"; fi
     if [ -f "$GH_DIR/merged-$n" ]; then [ -f "$GH_DIR/fail-after" ] && { echo "HTTP 502" >&2; exit 1; }
-      echo '{"state":"MERGED","mergeCommit":{"oid":"m3rg3d"}}'; else cat "$GH_DIR/pr-$n.json"; fi ;;
+      echo '{"state":"MERGED","mergeCommit":{"oid":"3e59ed0"}}'; else cat "$GH_DIR/pr-$n.json"; fi ;;
   "pr merge") touch "$GH_DIR/merged-${3##*/}" ;;
   "api -X") ;;
   *) exit 1 ;;
@@ -2814,7 +2814,7 @@ assert_stdout_contains "$PR_OUT" "rc=0" "pr merge: a hub merge exits 0"
 assert_contains "$PR_GH/calls.log" "GH_HOST=github.com pr merge $HUB/1 --squash --match-head-commit $FEAT_SHA" \
   "pr merge: the repo's default method (squash, with merge commits also allowed), on the url's host, pinned to the head"
 assert_contains "$PR_GH/calls.log" "api -X DELETE repos/acme/hub/git/refs/heads/docs-x" "pr merge: the remote branch is deleted"
-assert_contains "$PR_STATE" "Merged: $HUB/1 m3rg3d " "pr merge: Merged: is written to state.md"
+assert_contains "$PR_STATE" "Merged: $HUB/1 3e59ed0 " "pr merge: Merged: is written to state.md"
 : > "$PR_LOG"
 prj 2 url="\"$HUB/2\"" mergeable='"CONFLICTING"'
 PR_OUT="$(pr_at merge "$HUB/2" --task PRT-001)"
@@ -2881,7 +2881,7 @@ git -C "$PRC" remote remove upstream
 # the owner squash-merges the base: --rebase moves next onto the default branch in a temporary worktree
 prg switch -q next; echo c > "$PRC/c.txt"; prg add c.txt; prg commit -qm next; prg push -q origin next; prg switch -q main
 prg merge -q --squash feat >/dev/null; prg commit -qm "feat (squash)"; prg push -q origin main
-prj 7 state='"MERGED"' mergeCommit='{"oid":"5qu45h"}' mergedAt='"2026-12-01T12:00:00Z"'
+prj 7 state='"MERGED"' mergeCommit='{"oid":"5c0a54ed"}' mergedAt='"2026-12-01T12:00:00Z"'
 PR_HEAD_BEFORE="$(git -C "$PRC" rev-parse HEAD) $(git -C "$PRC" symbolic-ref HEAD)"
 PR_OUT="$(pr_at stack --rebase next --task PRT-001)"
 assert_stdout_contains "$PR_OUT" "rebased next onto origin/main" "pr stack --rebase: rebases after a squash merge of the base"
@@ -2900,7 +2900,7 @@ assert_stdout_contains "$(pr_at stack --rebase main --task PRT-001)" "main is no
   "pr stack --rebase: a branch with no Stack: line is refused"
 # the owner merged the pending PR: at pr status writes Merged:
 PR_OUT="$(pr_at status --task PRT-001)"
-assert_contains "$PR_STATE" "Merged: $CODE/7 5qu45h 2026-12-01T12:00:00Z" "pr status: an owner merge writes Merged:"
+assert_contains "$PR_STATE" "Merged: $CODE/7 5c0a54ed 2026-12-01T12:00:00Z" "pr status: an owner merge writes Merged:"
 assert_stdout_lacks "$PR_OUT" "pending $CODE/7" "pr status: the merged PR no longer counts as pending"
 assert_stdout_contains "$PR_OUT" "pending $CODE/6" "pr status: a PR still open is listed"
 assert_stdout_contains "$PR_OUT" "rc=3" "pr status: exit 3 while a merge waits"
@@ -2911,7 +2911,7 @@ mkdir -p "$PRC/.git/agents/peer-reviewed"; touch "$PRC/.git/agents/peer-reviewed
 : > "$PR_LOG"; prj 8
 PR_OUT="$(pr_at merge "$CODE/8" --task PRT-001)"
 assert_stdout_contains "$PR_OUT" "merged $CODE/8 (code, under grant PRT-001)" "pr merge: a code PR with every gate merges under the grant"
-assert_contains "$PR_STATE" "Merged: $CODE/8 m3rg3d " "pr merge: the code merge writes Merged:"
+assert_contains "$PR_STATE" "Merged: $CODE/8 3e59ed0 " "pr merge: the code merge writes Merged:"
 assert_contains "$PR_STATE" " grant=PRT-001" "pr merge: Merged: names the grant"
 assert_contains "$PR_LOG" "merged $CODE/8 under grant PRT-001" "pr merge: a granted code merge notifies the owner"
 # after the merge call returned 0, a failing follow-up still records the merge and notifies
