@@ -2,7 +2,7 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
-## Unreleased
+## 1.38.0 — 2026-12-22
 
 Fewer stops on the owner. Recorded downstream sessions stopped to ask permission for commands the rules already
 allowed, to hand the owner a `! command`, to wait for a merge, or on a question the run could decide. Run
