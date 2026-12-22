@@ -378,6 +378,8 @@ DENY_REPLACEMENTS = {
 # Rules of the other lists the seed carried once and dropped. Adoption only adds, so without this a repo keeps them.
 RETIRED_RULES = {
     "deny": RETIRED_DENY_RULES,
+    # `at pr ready` runs the shell commands of `.agents/checks.json`, which no hook sees: it is not pre-approved.
+    "allow": frozenset({"Bash(at pr ready:*)"}),
     # Seeded 2026-11-10 to 2026-12-03. The push hook and the owner's git rules decide a protected push now; the
     # leftover ask rule made the owner confirm a push they had just asked for.
     # Only a string an earlier seed shipped in this list is removed; anything else may be the owner's own
@@ -474,6 +476,9 @@ def merge_settings_json(dst_path: Path, seed_json: dict) -> str:
         if isinstance(existing_permissions, dict) and isinstance(existing_permissions.get(kind), list):
             rules = existing_permissions[kind]
             replaced = [new for old in rules if old in retired for new in DENY_REPLACEMENTS.get(old, ())]
+            if kind == "allow":
+                for old in dict.fromkeys(rule for rule in rules if rule in retired):
+                    print(f"{dst_path.name}: removed the {kind} rule `{old}`")
             rules[:] = [rule for rule in rules if rule not in retired]
             rules.extend(new for new in dict.fromkeys(replaced) if new not in rules)
             for old, new in DENY_REPLACEMENTS.items():
@@ -748,7 +753,10 @@ CONTRACT_SECTION = "## Autonomy and git"
 CONTRADICTIONS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     r"human[ -]actions?\b.{0,80}\bpush|\bpush.{0,80}\bhuman[ -]actions?\b",
     r"commit locally at L1",
-    r"\bno push(es)? without\b",
+    r"\bdefault autonomy is L1\b",  # the seed line up to 1.37.0; L1 allowed no push
+    r"\bno push(es)?(?=\s*([.;,]|$|without\b|and no\b))",  # "no pushes to main" is a rule of its own
+    r"\bpush(es)? only (when|if|after) (the )?(owner|user|human) (asks|says|approves)",
+    r"\b(all|every) push(es)? (requires?|needs?) .{0,30}\b(approval|permission|confirmation)\b",
     r"\bnever push(es)?(?=\s*([.;]|$|without))",  # "never push to master" is a rule of its own
 ))
 

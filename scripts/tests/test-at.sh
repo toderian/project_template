@@ -3039,8 +3039,8 @@ assert_eq "$(sess "$A merge $CODE/46 --task PRT-001; $A merge $CODE/47 --task PR
 pr_owner rule unset github.com/acme/code merge main >/dev/null
 # the seed allows the gated commands and keeps asking for a raw gh pr merge
 assert_eq "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["permissions"]; print(d["allow"], "Bash(gh pr merge*)" in d["ask"])' \
-  "$REPO/plugins/agents-core/seed/settings.json")" "['Bash(at pr merge:*)', 'Bash(at pr ready:*)', 'Bash(at pr stack:*)', 'Bash(at pr status:*)'] True" \
-  "seed settings allow at pr merge|ready|stack|status and keep the gh pr merge ask rule"
+  "$REPO/plugins/agents-core/seed/settings.json")" "['Bash(at pr merge:*)', 'Bash(at pr stack:*)', 'Bash(at pr status:*)'] True" \
+  "seed settings allow at pr merge|stack|status, not ready (it runs checks.json commands), and keep the gh pr merge ask rule"
 
 # --- supervisor autonomy levels: the tick prompt, the escalation filter, the tick table, ready --pack ------
 # Hub .../lv-hub, profile lp, pack lpk (LVT-001 with its own `Owner only:` line, LVT-002 without). Levels are written
@@ -3240,7 +3240,7 @@ ad_stale() {
 import json, pathlib
 p = pathlib.Path(".claude/settings.json")
 p.write_text(json.dumps({"model": "opus", "permissions": {
-    "allow": ["Bash(at pr merge:*)"],
+    "allow": ["Bash(at pr merge:*)", "Bash(at pr ready:*)"],
     "ask": ["Bash(at pr merge:*)", "Bash(at pr stack:*)", "Bash(git *agents.allowProtectedPush*)", "Bash(mine *)"],
     "deny": ["Bash(git push --force*)", "Bash(mine-deny *)"]}}))
 PY
@@ -3262,6 +3262,8 @@ assert_stdout_contains "$(ad_rules ask)" 'Bash(at pr merge:*)' "at init keeps an
 assert_stdout_lacks "$(ad_rules ask)" 'allowProtectedPush' "at init drops the retired protected-push ask rule"
 assert_stdout_contains "$(ad_rules ask)" "Bash(mine *)" "at init keeps the repository's own ask rule"
 assert_stdout_contains "$(ad_rules allow)" "Bash(at pr merge:*)" "at init keeps the pr allow rule"
+assert_stdout_lacks "$(ad_rules allow)" "Bash(at pr ready:*)" "at init removes the retired pr ready allow rule"
+assert_stdout_contains "$AD_INIT" 'removed the allow rule `Bash(at pr ready:*)`' "at init says it removed the allow rule"
 assert_stdout_contains "$(ad_rules deny)" 'Bash(git push * --force)' "at init replaces the retired force deny"
 assert_stdout_contains "$(ad_rules deny)" 'Bash(mine-deny *)' "at init keeps the repository's own deny"
 assert_stdout_lacks "$(ad_rules deny)" 'Bash(git push --force*)' "at init removes the retired force deny"
@@ -3270,6 +3272,12 @@ assert_stdout_lacks "$(at doctor 2>&1)" "the seed dropped" "at doctor is quiet a
 # the add-on path merges a partial seed: only the replacement can give it the new force denies
 printf '{"permissions":{"deny":["Bash(git push --force*)"]}}\n' > .claude/settings.json
 HOME="$AD_HOME" at addon enable browser >/dev/null 2>&1
+printf '{"permissions":{"allow":["Bash(at pr ready:*)","Bash(mine *)"]}}\n' > "$AD_HOME/addon-settings.json"
+cp .claude/settings.json "$AD_HOME/addon-denied.json"; cp "$AD_HOME/addon-settings.json" .claude/settings.json
+assert_stdout_contains "$(HOME="$AD_HOME" at addon enable browser 2>&1)" 'removed the allow rule `Bash(at pr ready:*)`' \
+  "at addon enable says it removed the allow rule"
+assert_eq "$(ad_rules allow)" "Bash(mine *)" "at addon enable removes the retired pr ready allow rule only"
+cp "$AD_HOME/addon-denied.json" .claude/settings.json
 assert_eq "$(ad_rules deny)" "$(printf '%s\n' 'Bash(git push --force)' 'Bash(git push --force *)' 'Bash(git push * --force)' \
   'Bash(git push * --force *)' 'Bash(git push * -f)' 'Bash(git push * -f *)')" "at addon enable replaces the retired force deny"
 
@@ -3286,6 +3294,19 @@ printf '\n- Never push.\n- Never pushes; ask.\n- Agents never push\n- Next rule.
 assert_eq "$(at doctor 2>&1 | grep -c 'contradicts the seed')" "3" "an unqualified never-push line is one"
 printf '## Autonomy and git\n\n- Own rule.\n' > AGENTS.md
 assert_stdout_contains "$(at doctor 2>&1)" "misses the seed bullet" "bullets are compared without a routing table"
+cp "$AD_HOME/AGENTS.seeded" AGENTS.md
+
+# the previous seed's autonomy line and plain push bans, each inside the section of a freshly seeded contract
+AD_N="$(($(grep -nx '## Autonomy and git' "$AD_HOME/AGENTS.seeded" | cut -d: -f1) + 2))"
+for line in '- Default autonomy is **L1** (local development): inspect, edit, and commit locally; no pushes and no' \
+            '- No pushes.' '- Never push.' '- Push only when the owner asks.' 'All pushes require owner approval.'; do
+  sed "$((AD_N - 1))r /dev/stdin" "$AD_HOME/AGENTS.seeded" <<<"$line" > AGENTS.md
+  assert_stdout_contains "$(at doctor 2>&1)" "AGENTS.md:$AD_N contradicts the seed: $line" "at doctor flags: $line"
+done
+for line in '- Never push to `main`.' '- Never force-push a protected branch.'; do
+  sed "$((AD_N - 1))r /dev/stdin" "$AD_HOME/AGENTS.seeded" <<<"$line" > AGENTS.md
+  assert_stdout_lacks "$(at doctor 2>&1)" "contradicts the seed" "at doctor accepts: $line"
+done
 cp "$AD_HOME/AGENTS.seeded" AGENTS.md
 
 # contract drift: an older, contradicting downstream contract

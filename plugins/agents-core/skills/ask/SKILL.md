@@ -94,8 +94,8 @@ When an answer sets a standing preference ("always", "from now on", the same que
 record it: `at ruling add --class <class> --quote "<the owner's words>" [--task <ID>] <text>`, and commit
 `.agents/rulings.md` with the work. It appends `- <date> [<class>] <text> (from: <task|chat>) — owner: "<quote>"`.
 Classes: `fix-or-defer`, `review-cap`, `implementer`, `branch`, `lab`, `preview`, `speed`, `run-order`, `push`, or
-another `[a-z0-9-]+` slug. A class containing `release`, `deploy`, `data-loss`, `credential` or `merge` is
-refused: those are asked each time.
+another `[a-z0-9-]+` slug. A ruling whose class or text names release, deploy, data loss, credentials or merge
+is refused: those are asked each time.
 
 ## Quality bar
 

@@ -31,7 +31,11 @@ CWD=$(printf '%s' "${INPUT}" | jq -r '.cwd // ""' 2>/dev/null) || exit 0
 [ -d "${CWD}" ] || exit 0
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || exit 0
 T=(); command -v timeout >/dev/null && T=(timeout 5)
-OUT=$(printf '%s' "${PROMPT}" | "${T[@]}" python3 "${HERE}/../lib/grants.py" prompt "${CWD}" "${SESSION}" 2>/dev/null) || exit 0
+# -I: nothing from the environment or the cwd is imported. It also drops the script's directory, which holds the
+# modules grants.py imports, so that one directory is put back.
+RUN='import sys; sys.path[:] = [p for p in sys.path if p]; del sys.argv[0]; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0])
+import runpy; runpy.run_path(sys.argv[0], run_name="__main__")'
+OUT=$(printf '%s' "${PROMPT}" | "${T[@]}" python3 -I -c "${RUN}" "${HERE}/../lib/grants.py" prompt "${CWD}" "${SESSION}" 2>/dev/null) || exit 0
 [ -n "${OUT}" ] || exit 0
 case "${OUT}" in "Parked: "*) jq -cn --arg m "${OUT}" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}}' 2>/dev/null; exit 0 ;; esac
 jq -cn --arg m "${OUT}" '{systemMessage: $m}' 2>/dev/null || exit 0

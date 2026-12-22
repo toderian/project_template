@@ -11,6 +11,8 @@ import json, os, pathlib, sys
 d, a = pathlib.Path(os.environ["GH_DIR"]), sys.argv[1:]
 with (d / "calls.log").open("a") as fh:
     fh.write(" ".join(a) + "\n")
+if (d / "slow").exists():
+    __import__("time").sleep(float((d / "slow").read_text() or 30))
 if (d / "broken").exists():
     sys.exit("HTTP 502")
 if a[:2] == ["pr", "view"]:
@@ -19,6 +21,8 @@ elif a[:2] == ["pr", "list"]:
     f = d / "list.json"
     print(f.read_text() if f.exists() else "[]")
 elif a[:2] == ["pr", "create"]:
+    if (d / "no-create").exists():
+        sys.exit("HTTP 502")
     print("https://github.com/acme/code/pull/9")
 elif a[:2] != ["pr", "ready"]:
     sys.exit("unexpected gh call")
@@ -172,6 +176,47 @@ class Status(Base):
         self.assertEqual(self.wait()[0], 0)
         self.assertRegex(self.lines("Merged:")[0], rf"^Merged: {URL}1 - \d{{4}}-\d\d-\d\dT\S+$")
         self.assertEqual(self.lines("PR:"), [])
+
+    def test_a_slow_gh_is_cut_off_at_the_wait_deadline_and_reads_pending(self):
+        import time
+        self.record(1, 2)
+        (self.gh_dir / "slow").touch()
+        start = time.monotonic()
+        rc, out = self.wait("1")
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("2 merge(s) wait", out)
+
+    def test_a_merge_during_the_last_sleep_is_seen_by_a_final_read(self):
+        import threading
+        self.record(1)
+        self.view(1)
+        timer = threading.Timer(1.5, self.view, (1, "MERGED"))
+        timer.start()
+        self.addCleanup(timer.cancel)
+        rc, out = self.pr("status", "--wait", "3", "--interval", "30")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.lines("Merged:")), 1)
+
+    def test_one_look_gives_a_slow_gh_its_full_time(self):
+        self.record(1)
+        self.view(1, "MERGED")
+        (self.gh_dir / "slow").write_text("1.5")
+        for args in (("--wait", "0"), ()):
+            rc, out = self.pr("status", *args)
+            self.assertEqual(rc, 0, out)
+
+    def test_an_awaiting_merge_line_of_a_recorded_pr_counts_as_pending(self):
+        with self.state.open("a") as fh:
+            fh.write(f"PR: {URL}4\n")
+        with self.task.open("a") as fh:
+            fh.write(f"- Awaiting merge: [#4]({URL}4)\n- Awaiting merge: {URL}8 (never recorded)\n")
+        self.view(4)
+        rc, out = self.pr("status")
+        self.assertEqual(rc, 3, out)
+        self.assertIn(f"pending {URL}4", out)
+        self.assertIn("1 merge(s) wait", out)
+        self.assertNotIn(URL + "8", out)
 
     def test_without_wait_a_gh_failure_and_a_closed_pr_still_only_read_pending(self):
         self.record(1)
@@ -363,6 +408,17 @@ class Ready(Base):
         self.assertEqual(self.ready()[0], 3)
         head = self.git("rev-parse", "HEAD")
         self.git("config", "agents.peerRequired", "false")
+        rc, out = self.ready()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.remote("feat")), (head, head))
+        self.assertEqual((self.repo / "v.txt").read_text(), "x\n")
+
+    def test_a_rerun_after_a_failed_pull_request_does_not_bump_again(self):
+        self.ship([{"step": "bump", "run": "echo x >> v.txt"}, {"step": "check"}, {"step": "push"}, {"step": "pr"}])
+        (self.gh_dir / "no-create").touch()
+        self.assertEqual(self.ready()[0], 3)  # pushed, no PR
+        head = self.remote("feat")
+        (self.gh_dir / "no-create").unlink()
         rc, out = self.ready()
         self.assertEqual(rc, 0, out)
         self.assertEqual((self.git("rev-parse", "HEAD"), self.remote("feat")), (head, head))

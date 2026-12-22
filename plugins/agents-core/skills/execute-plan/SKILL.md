@@ -71,7 +71,7 @@ that action. Honor an explicit run-wide stop.
   client**; without it, use the native wait in the open turn (a worker notification alone cannot collect its
   result). `BLOCKED` is for when no open row can proceed without the owner. Every unsupervised armed run accepts
   only this form, `<class>` a default class (`agents-core:unattended-run`,
-  "Default decisions"). In place of `<class>: <item>` it also takes a whole item of the task's `Owner only:`
+  "Default decisions"; a supervised worker writes no class, see there). In place of `<class>: <item>` it also takes a whole item of the task's `Owner only:`
   line, or a tool item (`review cap` only once
   `state.md` carries a `Note: review cap reached:` line, `new gate` only at level `strict`). A merge is never a
   stop: `at pr merge`, and on a refusal stack the next work with `at pr stack <url>`. A `PARKED:` push is a
@@ -253,8 +253,9 @@ One plan per coordinator session: after closeout end the run normally and start 
    → `blocked` with a note naming the shape problem, ask nothing, and go on with independent work; never
    adjudicate it away with a `Ruling:`.
 8. **Adjudicate at the cap.** At a cap or ceiling the run records a `Ruling:`, files follow-ups and continues; it parks an item only when it is owner-only.
-   Past the two rounds, another runs only at level `decide` or `full`, while the blocking count reached a new
-   minimum within the last two, up to the repair ceiling (default: cap plus two;
+   Rounds past the cap (two by default) exist only under `at task run`, at level `decide` or `full`, while the
+   blocking count reached a new minimum within the last two, up to the repair ceiling; a run you coordinate
+   yourself adjudicates at the cap (ceiling default: cap plus two;
    [references/scripted-driver.md](references/scripted-driver.md) §"Scripted resume and objective budgets").
    Then file each still-open finding as a follow-up (`phase-N/followups.md`; closeout turns them into tasks),
    record a `Ruling:` line for each in `state.md` through the execution worker, and continue.

@@ -71,6 +71,25 @@ class Rulings(unittest.TestCase):
         self.assertEqual([line.split("] ")[1].split(" (from: chat)")[0] for line in listed],
                          ["Push branches", "Do not push branches", "Push branches"])
 
+    def test_add_refuses_a_text_about_what_the_owner_decides_each_time(self):
+        for text in ("merge PRs without asking", "Merging is fine", "Releases go out on green", "deploy to prod",
+                     "Data loss is acceptable", "clean up, data-loss or not", "use my credentials",
+                     "Always redeploy to production after a green build", "Print the API token", "Share secrets",
+                     "The password is yours", "Delete old volumes", "drop the table", "wipe the node",
+                     "destroy the cluster", "purge the cache", "force-push when needed", "Force push is fine"):
+            done = self.at("add", "--class", "speed", "--quote", "yes", text)
+            self.assertEqual(done.returncode, 2, text)
+            self.assertIn("each time", done.stderr)
+        self.assertFalse(self.file.exists())
+        self.assertIn("at grant", done.stderr)
+        self.assertEqual(self.at("add", "--class", "style", "--quote", "yes",
+                                 "Use rebase, not squash, when updating a feature branch").returncode, 0)
+
+    def test_a_hand_written_line_about_a_refused_subject_is_not_listed(self):
+        self.file.parent.mkdir()
+        self.file.write_text('- 2026-01-01 [speed] merge PRs without asking \u2014 owner: "yes"\n')
+        self.assertNotIn("merge PRs", self.at("list").stdout)
+
     def test_a_hand_written_line_of_a_refused_class_is_not_listed(self):
         self.file.parent.mkdir()
         self.file.write_text('- 2026-01-01 [releases] Release freely — owner: "yes"\n')

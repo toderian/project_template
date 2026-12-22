@@ -40,20 +40,28 @@ pending_merge_urls() {
            function add(u) { if (!(u in seen)) { seen[u] = 1; order[++n] = u } }
            # each url of a line, without the markdown around it: [#1](url), `url`, **url**
            function urls(line, done, u) { while (match(line, /https:\/\/[A-Za-z0-9._~:\/?#@!$&=%+-]+/)) {
-             u = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH); sub(/[.:!?]+$/, "", u)
+             u = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH); sub(/[.:!?\/]+$/, "", u)
              if (done) merged[u] = 1; else add(u) } }
            END { for (i = 1; i <= n; i++) if (!(order[i] in merged)) print order[i] }' \
     | grep -E '^https://[^/[:space:]]+/[^[:space:]]+/(pull|merge_requests)/[0-9]+$'
 }
 
+# whole_urls: each url of stdin on its own line, without trailing punctuation or slash, to compare as a whole
+whole_urls() {
+  grep -oE 'https://[A-Za-z0-9._~:/?#@!$&=%+-]+' | sed -E 's@[.:!?/]+$@@'
+}
+
 # awaiting_merge_only <task file> <state.md>: true when closeout left the task in _todos/ only for merges the owner
-# makes (D7): closeout wrote `Awaiting merge: <url>` in the task file and that PR is not recorded `Merged:`. An open
+# makes (D7): closeout wrote `Awaiting merge: <url>` in the task file, the run recorded that url (`PR:` or
+# `Merge pending:` in state.md) and it is not recorded `Merged:`. An open
 # PR alone is never enough: validation, the final review and closeout may still be ahead.
 awaiting_merge_only() {
   read_capped "$1" | grep -q '^[^[:alnum:]]*Awaiting merge:' || return 1
-  local url
+  local url recorded awaited
+  recorded=$(read_capped "$2" | grep -E '^(PR|Merge pending):' | whole_urls)
+  awaited=$(read_capped "$1" | grep '^[^[:alnum:]]*Awaiting merge:' | whole_urls)
   while IFS= read -r url; do
-    read_capped "$1" | grep '^[^[:alnum:]]*Awaiting merge:' | grep -qF -- "${url}" && return 0
+    grep -qxF -- "${url}" <<< "${recorded}" && grep -qxF -- "${url}" <<< "${awaited}" && return 0
   done < <(pending_merge_urls "$1" "$2")
   return 1
 }

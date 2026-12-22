@@ -554,6 +554,16 @@ class Marks(unittest.TestCase):
         tmp, p = self.cap(None); self.assertEqual((p.returncode, rows(tmp)[0]), (4, "parked"), p.stdout + p.stderr)
         # the same finding every round: the blocking set does not shrink, so only the owner can extend
         self.assertIn("Note: parked phase 1: owner-only: phase-1 at its repair cap; blocking 1→1→1;", state(tmp))
+    def test_the_opened_run_state_keeps_the_task_and_repository_autonomy_ceiling(self):
+        registry = ("| Repo | Required | Role | Default branch | Integration branch | Work mode | Autonomy max | Areas | Notes |\n"
+                    "|---|---|---|---|---|---|---|---|---|\n| app | yes | code | main | main | same-branch | L2 | N/A | - |\n")
+        for row, level in (("| Autonomy      | L1                                            |\n", "L1"), ("", "L2")):  # the fixture's own row
+            tmp = repo(); (tmp / ".config").mkdir(exist_ok=True); (tmp / ".config/repos.project.md").write_text(registry)
+            git(tmp, "add", ".config"); git(tmp, "commit", "-qm", "registry")
+            if level != "L1":
+                edit_task(tmp, lambda t: re.sub(r"\| Autonomy +\| L1 +\|\n", row, t))
+            run_ids(tmp, ["TST-003"], "--phase", "1")
+            self.assertIn(f"autonomy: {level}", state(tmp))
     def test_one_run_repairs_past_the_cap_while_the_count_falls_but_never_past_a_lower_max_rounds(self):
         for limit, code, row, rounds in (("3", 0, "committed", 3), ("1", 1, "blocked", 1)):  # the phase cap is 2
             tmp = repo(); guard = tmp.parent / (tmp.name + ".guard"); guard.mkdir(); self.addCleanup(shutil.rmtree, guard)

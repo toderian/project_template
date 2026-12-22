@@ -24,7 +24,6 @@
   "permissions": {
     "allow": [
       "Bash(at pr merge:*)",
-      "Bash(at pr ready:*)",
       "Bash(at pr stack:*)",
       "Bash(at pr status:*)"
     ],

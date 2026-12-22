@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import http.client
 import json
 import math
 import os
@@ -560,7 +561,8 @@ def hold_record(entry: dict, task, reason, ttl: float, restore: bool) -> dict:
 def start_server(res: str, entry: dict, rec: dict) -> int:
     """`serve` in its own process group, recorded in the lease; 3 and no lease when it fails at once."""
     log = lease_dir() / f"{res}.serve.log"
-    argv = ["sh", "-c", entry["serve"] + "\n:"]  # the trailing `:` keeps sh from exec'ing: the command line stays
+    # the trailing `exit` keeps sh from exec'ing (the command line stays) and keeps the command's status
+    argv = ["sh", "-c", entry["serve"] + "\nexit $?"]
     with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as out:
         os.fchmod(out.fileno(), 0o600)
         proc = subprocess.Popen(argv, cwd=entry["root"], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
@@ -571,12 +573,14 @@ def start_server(res: str, entry: dict, rec: dict) -> int:
         print(f"lease take: {res} changed hands before `serve` was recorded; the server is stopped", file=sys.stderr)
         return 3
     try:
-        failed = proc.wait(timeout=0.5) != 0
+        code = proc.wait(timeout=0.5)
     except subprocess.TimeoutExpired:
-        failed = False
-    if failed:
+        code = 0
+    if code:
         swap(res, rec["token"], None)
-        print(f"lease take: `serve` of {res} failed; see {log}", file=sys.stderr)
+        # not signalled: `end_served` needs the running `serve` shell, which has exited; a background child may remain
+        left = f"; processes of group {proc.pid} may still run" if group_alive(proc.pid) else ""
+        print(f"lease take: `serve` of {res} exited {code}; no lease taken, see {log}{left}", file=sys.stderr)
         return 3
     return 0
 
@@ -592,7 +596,7 @@ def healthy(entry: dict) -> str:
         try:
             with urllib.request.urlopen(check, timeout=5):
                 return "ok"
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             return "fail"
     try:
         p = subprocess.run(["sh", "-c", check], cwd=entry["root"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)

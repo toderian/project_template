@@ -20,18 +20,22 @@ allowed, to hand the owner a `! command`, to wait for a merge, or on a question 
 - **`at pr ready` and `at pr status --wait`.** `at pr ready --task <ID> [--dry-run]` runs the repository's `ship`
   list from `.agents/checks.json`: merge the base, bump, `at check`, push, open or un-draft the pull request; it
   never merges. `at pr status --wait S` polls the recorded pull requests (at most one hour) and writes `Merged:`
-  to the run state. The seed settings allow `at pr ready`.
+  to the run state. The seed settings do not allow `at pr ready`: it runs the commands of `.agents/checks.json`,
+  so each harness permission mode decides, and `at init` removes the rule from settings that have it.
 - **Owner rulings.** `at ruling add --class C --quote Q [--task ID] TEXT` and `at ruling list [--class C]` keep the
   owner's standing answers in `.agents/rulings.md` (merged by union). A ruling needs the owner's quoted words and
-  is refused for release, deploy, data loss, credentials and merge. A run reads the rulings before it asks.
+  is refused for release, deploy, data loss, credentials and merge, matched on the ruling's text as well as its
+  class. A run reads the rulings before it asks.
 - **Old settings and contracts are found.** The seed's force-push deny rules no longer match
   `--force-with-lease`; `at init` and `at addon enable` replace the old rule in an existing
   `.claude/settings.json` and say so, and refresh an unedited older `.claude/statusline.sh`. `at doctor` reports,
   and never writes: an `ask` rule for a command the seed allows, an AGENTS.md that forbids what the seed contract
-  allows or lacks one of its autonomy bullets, and an older statusline.
+  allows or lacks one of its autonomy bullets, and an older statusline. With the narrower deny, `--force-with-lease` on a protected branch is refused by the
+  plugin's git hook only.
 - **Review gates after a rebase.** A spent push review gate allows one more peer dispatch when the base has moved
-  (`auto_gates` in `.agents/review-policy.json`, default 1, 0 off, none for a strict run). A refused gate writes
-  `Note: review cap reached: <kind> (<reason>)` and `at peer cap` accepts the spent row. A peer reply without a
+  (`auto_gates` in `.agents/review-policy.json`, default 1, 0 off, none for a strict run). A spent gate that refuses another dispatch writes
+  `Note: review cap reached: <kind> (<reason>)` when the review belongs to a run with a run state, an opened gate
+  of the same kind retires the note (`Note: review cap passed:`), and `at peer cap` accepts the spent row. A peer reply without a
   verdict is forgiven twice per gate row; failures are classed `credits`, `policy`, `login` or `timeout`.
 - **Coordinator fence.** An armed coordinator may read and write its memory directory, read its own run directory
   and this session's task outputs, run `date`, and pipe `at` output to `head`, `tail`, `grep` and `wc`. It may
@@ -51,8 +55,10 @@ allowed, to hand the owner a `! command`, to wait for a merge, or on a question 
   writes into reflogs are refused.
 - **Hooks.** Grant reads (`at grant show`, `check`) pass; `reset` and `clean` pass in a temporary
   repository in one strict form; the shell hook passes `curl … | shasum`, an escaped pipe and
-  `at peer run … & wait`. Every hook's Python runs with `-I`, so a file in the repository cannot replace a module
-  inside a hook, and a matcher failure other than a timeout refuses the stop. Of 175 recorded false refusals of
+  `at peer run … & wait`. The git, coordinator, run-guard, context-guard, owner-grant and supervisor-guard hooks run their
+  own Python with `-I`, so a file in the repository cannot replace a module inside it. Calls through the `at`
+  wrapper do not yet: `resource-lease.sh`, `session-drift.sh`, and the `at` calls of the run-guard and
+  owner-grant hooks. In the run guard a matcher failure other than a timeout refuses the stop. Of 175 recorded false refusals of
   the git hook only 4 are recovered: relaxations for a variable as a command word, merge-like paths and `gh api`
   reads were removed after security audits found a merge bypass in each.
 - **Contract and skills.** The seed contract and the skills `execute-plan`, `unattended-run`, `git-discipline`,

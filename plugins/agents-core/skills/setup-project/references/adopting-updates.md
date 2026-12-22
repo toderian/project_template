@@ -80,8 +80,9 @@ After `at init`, `at doctor` warns for each seed bullet of "Autonomy and git" th
 - **Missing bullets:** insert them without asking; they are additive. Keep the repo's own lines. A bullet that
   would sit beside a stricter local line (the L3 one beside "no pushes") goes into the question below instead.
 - **Contradicting lines:** raise them to the owner once, all in one question, recommending deletion. Change
-  them only on the answer. Doctor matches only a few phrasings, so also read the section for older autonomy
-  wording, such as `Default autonomy is **L1**`, and put it in the same question.
+  them only on the answer. Doctor matches the previous seed's autonomy and push lines and plain push bans
+  ("No pushes", "Never push", "Push only when the owner asks", "All pushes require owner approval"). Other
+  wording passes, so also read the section yourself and put what you find in the same question.
 
 ## 2b. Removed skill ids
 

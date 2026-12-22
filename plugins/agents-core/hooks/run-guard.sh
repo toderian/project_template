@@ -687,8 +687,8 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
       fi
       echo "Owner items: ${ITEMS:-unknown}, and each item of the task's \`Owner only:\` line."
       if printf '%s' "${ITEM:-}" | grep -qiE '^review cap' && ! cap_reached; then
-        echo "A review cap is not the owner's yet: the automatic gate has not been used yet (the run state has no"
-        echo "\`Note: review cap reached:\` line). Open it, or log a \`Ruling:\` line, and continue."
+        echo "A review cap is not the owner's yet: no refused review is recorded (no \`Note: review cap reached:\` line)."
+        echo "Run \`at peer run\` again: it opens the automatic gate or writes that line. Or log a \`Ruling:\` line, and continue."
       fi
       [ -n "${OWNER_REVIEWS}" ] || echo "A new gate is yours: decide it, log a \`Ruling:\` line and continue." ;;
   esac

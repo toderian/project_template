@@ -9,7 +9,7 @@ branch: feat/owner-stops
 work_mode: task-branch
 autonomy: L3
 current_phase: 1
-updated: 2026-12-22T16:50:38
+updated: 2026-12-22T17:43:43
 ---
 # Run ledger — owner-stops
 
@@ -22,7 +22,7 @@ updated: 2026-12-22T16:50:38
 | 5 | committed | 2 | PASS | PASS | PASS | 0 | 394e763 | — |
 | 6 | committed | 2 | PASS | PASS | PASS | 0 | 569a198 | — |
 | 7 | committed | 3 | PASS | PASS | PASS | 0 | 1950266 | — |
-| 8 | committed | 2 | PASS | PASS | n/a | 0 | (this commit) | — |
+| 8 | committed | 2 | PASS | PASS | n/a | 0 | cac66cf | — |
 
 Decision: lanes in worktrees ../project_template-owner-stops-pN on branches feat/owner-stops-pN; lanes do not commit, the execution worker commits each reviewed lane and merges it into feat/owner-stops — why: the main checkout is the live plugin for other sessions — cost if wrong: one extra merge per lane
 Decision: P1 and P2 start before the architecture review returns — why: pattern fixes backed by recorded denials — cost if wrong: one fix round
@@ -67,3 +67,11 @@ Ruling: P1 reduced tree, security check: one High left in (c) (`a=api; p=pulls; 
 Note: follow-up: pre-existing: the git hook matches per line, so `gh pr \<newline>merge 1` and `git \<newline>push origin +HEAD:main` pass; join continuation lines before matching.
 Note: P1 outcome: 4 of 175 recorded git refusals and 2 of 11 shell refusals pass; the plan's replay criterion (fewer false refusals) is met only in that small part. Delivered: the lease push of a run's own branch, grant reads, the scratch-repository form, shell-hook changes, isolated hook Python, new denies. Every relaxation that an audit broke is back at the base rule.
 Note: follow-up: replace the pattern rules of block-dangerous-git.sh with a command parser (tokens, statements, substitutions, continuation lines) so relaxations and the pre-existing holes can be decided on what bash runs; the recorded 171 refusals and the audits' bypass lines are the test set (phase-1/).
+Ruling: final round: the unanchored review passed; the security seat, the prose seat, the peer and the blind validation each failed. One final repair fixed 16 rows (final/findings-1.md); its re-review and the peer re-run left 8 rows plus the doctor criterion for round 2, the last (final/findings-2.md). Rows in the "Ruled, not fixed" tables of both files are follow-ups.
+Ruling: blind validation fault 1 (a hand-written `Created:` line lets the lease push of that branch pass): accepted residual — the lease still requires the remote tip to be this checkout's own last push, and default, integration and protected branches stay refused, so no commit of another author can be overwritten. Follow-up: have `at` sign or keep the created-branch record outside the files an agent writes.
+Note: follow-up: blind validation: a corrupt service-lease file reads as a free lease; a truncated hook payload (`{`) is allowed by block-dangerous-git.sh (jq error, exit 0); a quoted `Run: BLOCKED` line followed by more text ends the turn (as in 1.37.0); the reviewer scratch-directory criterion of P2 needs a live Codex run.
+Note: follow-up: sup_watch.py:836 and two lines of an older CHANGELOG section name a downstream task id and project (in the base, already public).
+Ruling: final repair round 2 re-review: PASS, all nine rows fixed. Cap reached; its remaining findings are follow-ups (final/final-re-review-2.md): the prefix-URL hook test passes without the fix (write a `Merge pending:` line in it); a cap note of one branch is retired when another branch sharing the run state opens a gate; short ruling stems refuse harmless words (dropdown, tokenizer, emergency); the final read of `at pr status --wait` has a 1 s floor; a URL inside the gate text of a `Merge pending:` line counts as recorded.
+Note: peer: codex ran twice on the final gate (FAIL 13, then FAIL 7 on the repair); every finding is fixed or ruled in final/findings-1.md and final/findings-2.md; no review stamp. Push: no stamp: final gate, peer verdict FAIL before the last repair round.
+Final: repair committed in (this commit); unanchored review PASS; repair re-review 2 PASS; validation 36 of 38 criteria (one fixed in the repair, one needs a live Codex run).
+Verified: PASS 2026-12-22T17:43:51+00:00 sha256:daf5220bb1d0f72d40c77ac7adeabee188f77d30b9a624bda5e45475000ef6e8

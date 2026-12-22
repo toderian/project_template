@@ -48,14 +48,20 @@ class Fail(Exception):
     """A refusal or error with the reason the owner reads."""
 
 
-def gh(args: list[str], url: str | None, cwd=None, want_json: bool = True):
+class Timeout(Fail):
+    """A gh call that did not answer in its time."""
+
+
+def gh(args: list[str], url: str | None, cwd=None, want_json: bool = True, timeout: float = 60):
     """gh for the PR at `url`, on its host (GH_HOST; with no url gh reads the host from the checkout's remote); a Fail
     when gh is missing, fails or returns no JSON object."""
     try:
-        p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60, cwd=cwd,
+        p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout, cwd=cwd,
                            env={**os.environ, "GH_HOST": URL.match(url).group(1)} if url else None)
     except FileNotFoundError:
         raise Fail("gh is not on PATH")
+    except subprocess.TimeoutExpired:
+        raise Timeout(f"gh {' '.join(args[:2])} did not answer in {timeout:.0f} s")
     except (OSError, subprocess.SubprocessError) as e:
         raise Fail(f"gh did not run: {e}")
     if p.returncode != 0:
@@ -145,8 +151,9 @@ class Run:
         branch is `-` (gh pr view failed before the branch was known; parse_pending leaves those out of stack hints)."""
         ok = parse_pending(self.state.read_text(errors="replace"))
         merged = {w[0] for x in self.lines("Merged:") if (w := x.split())}
-        return {w[0]: x for x in self.lines("Merge pending:") if (w := x.split()) and (
-            w[0] in ok or (len(w) >= 2 and w[1] == "-" and URL.match(w[0]) and w[0] not in merged))}
+        closed_out = {u: f"{u} - awaiting merge" for u in awaiting(self.state.read_text(errors="replace"), self.task_text)}
+        return {**closed_out, **{w[0]: x for x in self.lines("Merge pending:") if (w := x.split()) and (
+            w[0] in ok or (len(w) >= 2 and w[1] == "-" and URL.match(w[0]) and w[0] not in merged))}}
 
     def listed(self, url: str) -> bool:
         return url in [x.split()[0] for x in self.lines("PR:") if x.split()]
@@ -167,6 +174,17 @@ class Run:
             return False
 
 
+def awaiting(state: str, task_text: str) -> list[str]:
+    """The unmerged PR urls of the task file's `Awaiting merge:` lines (closeout writes them, markdown around the url or
+    not) that the run recorded on a `PR:` line: an unrecorded url counts for nothing."""
+    words = [(x, x.split()) for x in state.splitlines()]
+    listed = {w[1] for x, w in words if x.startswith("PR:") and len(w) > 1}
+    merged = {w[1] for x, w in words if x.startswith("Merged:") and len(w) > 1}
+    named = [u.rstrip(".:!?/") for x in task_text.splitlines() if re.match(r"[\W_]*Awaiting merge:", x)
+             for u in re.findall(r"https://[A-Za-z0-9._~:/?#@!$&=%+-]+", x)]
+    return [u for u in dict.fromkeys(named) if u in listed and u not in merged and URL.match(u)]
+
+
 def parse_pending(text: str) -> dict[str, str]:
     """{url: branch} of the `Merge pending: <url> <branch> <gate>` lines of a state.md text whose url fullmatches URL,
     whose branch is a plain_branch and whose url has no `Merged: <url>` line; any other line is ignored. The one reader
@@ -181,8 +199,8 @@ def parse_pending(text: str) -> dict[str, str]:
     return out
 
 
-def view(url: str) -> dict:
-    pr = gh(["pr", "view", url, "--json", PR_FIELDS], url)
+def view(url: str, timeout: float = 60) -> dict:
+    pr = gh(["pr", "view", url, "--json", PR_FIELDS], url, timeout=timeout)
     for field in ("state", "headRefName", "headRefOid", "baseRefName"):
         if not isinstance(pr.get(field), str):
             raise Fail(f"gh pr view returned no {field}")
@@ -458,9 +476,13 @@ def cmd_status(run: Run, wait: float | None = None, interval: float = 20) -> int
         if wait is not None:
             waiting = {**{u: u for u in listed if not run.merged(u)}, **waiting}
         for url, line in waiting.items():
+            # every round reads every PR, the one at the deadline too; one look (no wait, or 0) has gh's usual time
             try:
-                pr = view(url)
+                pr = view(url, min(60, max(deadline - time.monotonic(), 1)) if wait else 60)
             except Fail as e:
+                if wait and isinstance(e, Timeout) and time.monotonic() >= deadline:
+                    lines.append(line)
+                    continue
                 if wait is not None:
                     print(f"at pr status: {url}: {e}", file=sys.stderr)
                     return 3
@@ -631,10 +653,16 @@ class Ship:
         return f"merged {self.remote}/{base} into {self.branch}"
 
     def step_bump(self, spec: dict, dry: bool) -> str:
-        done = git_must(self.repo, "log", "--format=%h", f"--grep=^{BUMP_TRAILER}$", "HEAD", "--not",
-                        f"--remotes={self.remote}").split()
+        # Until its pull request exists, a bump the base does not hold is this one, pushed or not. With one open, only
+        # an unpushed bump is: later work on the branch bumps again
+        seen, what = f"--remotes={self.remote}", "not pushed yet"
+        base = f"refs/remotes/{self.remote}/{self.base}"
+        if (not self.pr and any(s["step"] == "pr" for s in self.steps)
+                and git_run(self.repo, "rev-parse", "-q", "--verify", base).returncode == 0):
+            seen, what = base, "no pull request yet"
+        done = git_must(self.repo, "log", "--format=%h", f"--grep=^{BUMP_TRAILER}$", "HEAD", "--not", seen).split()
         if done:
-            return f"already done in {done[0]}, not pushed yet"
+            return f"already done in {done[0]}, {what}"
         if dry:
             return f"would run `{spec['run']}` and commit what it changes"
 

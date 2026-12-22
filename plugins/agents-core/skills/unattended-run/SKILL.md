@@ -127,8 +127,8 @@ it, and write it only after they confirm.
 
    `Owner only:` never lists hub PRs: the run merges those. "code-repo merge" there means the agent
    does not merge that PR; it is never a stop: the PR waits as `Merge pending:` and the work stacks
-   on its branch. The owner confirms this line with the section. In a run the run guard lets a turn
-   end only on `Run: BLOCKED owner-only: <class>: <item> | reply: <answer>`, with a default class (step 5), or
+   on its branch. The owner confirms this line with the section. In an unsupervised run the run guard lets a
+   turn end only on `Run: BLOCKED owner-only: <class>: <item> | reply: <answer>`, with a default class (step 5), or
    in place of `<class>: <item>` an item of this line or a tool item. Grants the owner types in
    chat live in the grant store only; do not copy them into the task file.
 
@@ -169,12 +169,13 @@ hold the `Run:` rule by hand.
 | Point of choice | Do |
 |---|---|
 | A finding inside the task's scope | Fix it here. A follow-up is for work outside the scope |
-| Blocking findings at the review cap | Run another round while the blocking count reached a new minimum within the last two, up to the repair ceiling. At a cap or ceiling the run records a `Ruling:`, files follow-ups and continues; it parks an item only when it is owner-only. Stamp a spent push gate with `at peer cap`. Owner-only here: a `[C]` inside an acceptance criterion, an unmet criterion or failed required check. A `[C]` whose acceptance loses data or evidence, inside an acceptance criterion or not, is the owner's. |
+| Blocking findings at the review cap | Under `at task run`, another round runs while the blocking count reached a new minimum within the last two, up to the repair ceiling; a run you coordinate yourself adjudicates at the cap. At a cap or ceiling the run records a `Ruling:`, files follow-ups and continues; it parks an item only when it is owner-only. Stamp a spent push gate with `at peer cap`. Owner-only here: a `[C]` inside an acceptance criterion, an unmet criterion or failed required check. A `[C]` whose acceptance loses data or evidence, inside an acceptance criterion or not, is the owner's. |
 | Which implementer, which branch | The repository's convention |
 | A lab resource or preview declared in `.agents/resources.json` | Hold it with `at lease take <name> --for <TASK-ID>` (add `--ttl <minutes>` for an entry with no `kind`; a worker adds `--serve` to start a declared `serve`); for a `service` or `host` entry that also takes it over from an archived or finished task |
 | Options with a recommendation | Take the recommendation, except for an owner-only item; log a `Decision:` line with the cost if wrong |
 
-Owner-only by default, the classes the run guard accepts as `owner-only: <class>: <what> | reply: <answer>`: `scope` (changing what is built), `acceptance`
+Owner-only by default, the classes the run guard accepts from an unsupervised run as `owner-only: <class>: <what> | reply: <answer>`
+(a supervised worker: see the end of this skill): `scope` (changing what is built), `acceptance`
 (changing or waiving a criterion or required check), `security`, `money` (spend or quota outside the grants),
 `legal` (legal or policy), `data-loss` (anything destructive or losing data or evidence), `release`, `deploy`
 (a deploy or a shared environment not declared as above), `credentials` (real credentials or targets),
@@ -231,13 +232,19 @@ more. An `at sup ask --no-block` never ends the turn: keep working, and when onl
 wait for, end the turn with `WAITING supervisor: <Q-id>`. Never wait in a shell loop that polls the
 inbox: the session then looks busy and nothing wakes it. A required check is never dropped because its
 lease is busy: wait for the grant. Only the owner, or an `Authorised:` line, may waive it.
-An owner-started task reads `decide` unless the owner set a level. A supervised worker stops on
-`Run: BLOCKED owner-only: <class>: <item> | reply: <answer>` (the guard does not require `| reply:` of it). At
-`decide` (`at sup level` prints it) the part before `|` is a
-whole item of the task's `Owner only:` line (without one, of the default line: the classes above and code-repo
-merge), a tool owner act or `data-loss: <path or command>`. At `full` it is a tool owner act or `data-loss:`.
-`new gate` is refused at both, and `review cap` needs the `Note: review cap reached:` line. Ask everything else
-with `at sup ask`: the supervisor decides it at that level.
+An owner-started task reads `decide` unless the owner set a level. The stop line depends on who runs:
+
+- **Unsupervised armed run:** `Run: BLOCKED owner-only: <class>: <item> | reply: <answer>`.
+- **Supervised worker at `decide`** (`at sup level` prints it): `Run: BLOCKED owner-only: <item>[: details]`,
+  where `<item>` is a whole item of the task's `Owner only:` line, with no class prefix. Without that line the
+  items are those of the default line, the class names. A tool owner act and `data-loss: <path or command>` pass
+  too.
+- **Supervised worker at `full`:** only a tool owner act or `data-loss: <path or command>`.
+
+A supervised worker needs no `| reply:`. A code-repo merge is never a stop, in any run. `new gate` is refused at
+`decide` and `full`, and `review cap` needs the `Note: review cap reached:` line. Ask everything else with
+`at sup ask`: the supervisor decides it at that level.
+
 Without a supervisor, a shared resource is taken with `at lease run` and a batch of long jobs gets a
 `Schedule:` line (`agents-core:execute-plan` step 5.9).
 

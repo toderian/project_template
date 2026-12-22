@@ -556,9 +556,9 @@ class GateExtensions(unittest.TestCase):
         self.git("add", name)
         self.git("commit", "-qm", text)
 
-    def gate(self, verdict="FAIL", new_gate=None, out="r.md"):
+    def gate(self, verdict="FAIL", new_gate=None, out="r.md", kind="push"):
         """One dispatch that saves a reply; returns the newest gate row."""
-        args = argparse.Namespace(target=None, new_gate=new_gate, out=str(self.run.parent / "X-001" / out))
+        args = argparse.Namespace(target=None, new_gate=new_gate, gate=kind, out=str(self.run.parent / "X-001" / out))
         with patch("builtins.print"), peer.push_reservation(self.repo, args) as saved:
             saved(None, verdict)
         rows = [json.loads(p.read_text()) for p in (self.repo / ".git/agents/peer-gates").glob("*.json")]
@@ -602,18 +602,101 @@ class GateExtensions(unittest.TestCase):
         self.refused("one automatic dispatch")
         self.assertEqual(self.gate(new_gate="Ruling: again")["reason"], "Ruling: again")
 
-    def test_a_refusal_is_noted_once_only_when_no_auto_gate_is_left(self):
+    def test_every_refusal_of_a_spent_gate_is_noted_once_per_gate_row_with_its_reason(self):
+        (self.run / "state.md").write_text("---\ntask: X-001\n---\n")
+        line = "Note: review cap reached: push ({})".format
+        self.commit("one")
+        self.spend()
+        for _ in range(2):
+            self.refused()
+        self.assertEqual(self.notes(), [line("base not moved")])
+        self.move_base("upstream")
+        self.gate()
+        for _ in range(2):
+            self.refused("one automatic dispatch")
+        self.assertEqual(self.notes(), [line("base not moved").replace("reached", "passed"), line("auto gate used")])
+
+    def test_a_strict_run_and_a_row_without_a_base_are_noted(self):
         (self.run / "state.md").write_text("---\ntask: X-001\n---\n")
         self.commit("one")
         self.spend()
-        self.refused()  # the auto gate is still available: the base has not moved yet
-        self.assertEqual(self.notes(), [])
+        self.move_base("upstream")
+        self.level.return_value = "strict"
+        self.refused()
+        self.assertEqual(self.notes(), ["Note: review cap reached: push (strict run)"])
+        counter = next((self.repo / ".git/agents/peer-gates").glob("*.json"))
+        rows = json.loads(counter.read_text())
+        del rows[-1]["base"], rows[-1]["noted"]  # a row an earlier version recorded
+        counter.write_text(json.dumps(rows))
+        self.refused()
+        self.assertEqual(self.notes()[1:], ["Note: review cap reached: push (no recorded base)"])
+
+    def test_spending_the_push_auto_gate_leaves_the_final_one(self):
+        self.commit("one")
+        self.spend()
         self.move_base("upstream")
         self.gate()
-        self.assertEqual(self.notes(), [])
-        for _ in range(2):
-            self.refused("one automatic dispatch")
-        self.assertEqual(self.notes(), ["Note: review cap reached: push (auto gate used)"])
+        self.commit("two")
+        self.move_base("again")
+        self.refused("one automatic dispatch")
+        self.assertEqual(self.gate(kind="final")["kind"], "final")
+        self.commit("three")
+        self.move_base("third")
+        for kind in ("push", "final"):
+            with self.assertRaises(peer.GateError):
+                self.gate(kind=kind)
+
+    def commit_policy(self, **gates):
+        (self.repo / ".agents").mkdir(exist_ok=True)
+        rules = {name: {"auto_gates": n} for name, n in gates.items()}
+        (self.repo / policy.POLICY).write_text(json.dumps({"version": 1, "gates": rules}))
+        self.git("add", policy.POLICY)
+        self.git("commit", "-qm", "policy")
+
+    def test_auto_gates_off_is_noted_and_each_gate_kind_reads_its_own_count(self):
+        (self.run / "state.md").write_text("---\ntask: X-001\n---\n")
+        self.commit_policy(push=1, final=0)
+        self.spend()
+        self.move_base("upstream")
+        with self.assertRaisesRegex(peer.GateError, "already had 3"):
+            self.gate(kind="final")
+        self.assertEqual(self.notes(), ["Note: review cap reached: final (auto gates off)"])
+        self.assertEqual(self.gate()["kind"], "push")
+
+    def test_a_count_set_once_for_push_covers_the_final_gate(self):
+        (self.run / "state.md").write_text("---\ntask: X-001\n---\n")
+        self.commit_policy(push=0)
+        self.spend()
+        self.move_base("upstream")
+        with self.assertRaises(peer.GateError):
+            self.gate(kind="final")
+        self.assertEqual(self.notes(), ["Note: review cap reached: final (auto gates off)"])
+
+    def test_an_opened_gate_retires_the_cap_notes_of_its_kind_only(self):
+        other = "Note: review cap reached: final (strict run)"
+        (self.run / "state.md").write_text(f"---\ntask: X-001\n---\n{other}\n")
+        self.commit("one")
+        self.spend()
+        self.refused()
+        self.assertIn("Note: review cap reached: push (base not moved)", self.notes())
+        self.move_base("upstream")
+        self.gate()
+        self.assertEqual(self.notes(), [other, "Note: review cap passed: push (base not moved)"])
+
+    def test_the_cap_note_waits_for_the_run_state_lock(self):
+        import fcntl, threading
+        state = self.run / "state.md"
+        state.write_text("---\ntask: X-001\n---\n")
+        args = argparse.Namespace(gate="push", tasks_scripts=LIB.parents[1] / "agents-tasks/skills/task-ledger/scripts")
+        writer = threading.Thread(target=peer._note_cap, args=(args, (self.repo, "X-001"), "strict run"))
+        with state.open("r+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            writer.start()
+            writer.join(0.3)
+            self.assertTrue(writer.is_alive())
+            self.assertEqual(self.notes(), [])
+        writer.join()
+        self.assertEqual(self.notes(), ["Note: review cap reached: push (strict run)"])
 
     def test_a_strict_run_or_a_policy_of_zero_opens_no_gate(self):
         (self.run / "state.md").write_text("---\ntask: X-001\n---\n")
@@ -628,7 +711,6 @@ class GateExtensions(unittest.TestCase):
         self.git("add", policy.POLICY)
         self.git("commit", "-qm", "policy")
         self.refused()
-        self.assertEqual(self.notes(), ["Note: review cap reached: push (auto gates off)"])
         self.assertEqual(policy.resolve(self.repo, gate="push")["auto_gates"], 0)
         (self.repo / policy.POLICY).write_text(json.dumps({"version": 1, "gates": {"push": {"auto_gates": -1}}}))
         self.git("commit", "-qam", "bad")

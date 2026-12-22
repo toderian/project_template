@@ -87,8 +87,9 @@ the two disagree, the stricter one wins.
 - **Moved base:** a spent gate opens one more by itself when the merge base moved forward, the content changed
   and the run (named by the `--out` run folder) is at level `decide` or `full`, never `strict`. It is one
   dispatch with no retry, its brief carries the open findings, and a task gets `auto_gates` of them
-  (`.agents/review-policy.json`, default 1, `0` off). A refusal once they are used or off writes
-  `Note: review cap reached: <push|final> (auto gate used|auto gates off)` to the run state.
+  (`.agents/review-policy.json`, default 1, `0` off). Every refusal of a spent gate writes
+  `Note: review cap reached: <push|final> (<reason>)` to the run state, the reason being `auto gate used`,
+  `auto gates off`, `no recorded base`, `base not moved`, `content unchanged` or `strict run`.
 - **What counts:** a reply saved to `--out` with a verdict, exit 4 included. A gate forgives two saved replies
   without a verdict; the next one counts. A failure is classed `credits`, `policy`, `login` or `timeout`
   (`peer: failure class:` line). A retry will not fix `credits` or `policy`: a required peer or a spent automatic
@@ -123,7 +124,7 @@ the two disagree, the stricter one wins.
   inside an acceptance criterion is not a follow-up, nor is one whose acceptance loses data or evidence, inside
   a criterion or not: stop on
   `Run: BLOCKED owner-only: acceptance: <gate, tip, finding> | reply: <answer>` (`data-loss:` for a
-  loss) so the owner rules on it.
+  loss; a supervised worker writes no class: `agents-core:unattended-run`) so the owner rules on it.
 - **Run state and rulings** may be committed after the stamp. The hook accepts commits that change
   only `docs/tasks_manager/` on top of a stamped commit.
 

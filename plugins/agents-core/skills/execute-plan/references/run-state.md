@@ -168,7 +168,8 @@ A line without `| reply:` is sent back once. A line that names a push or PR the 
 with the push command. At level `decide` or `full` an owner item is also sent back while a `decide:` park is
 open. Anything else is sent back with the accepted form; the five-send-back cap still lets a real stop the line
 misses through. A supervised worker (`AGENTS_SUPERVISOR`) needs no `| reply:`: below level `decide` any reason
-stops it; at `decide` it takes an item of the `Owner only:` line (without one, of the default line with its classes), a
+stops it; at `decide` it takes a whole item of the `Owner only:` line, optionally `: details`, with no class prefix
+(without that line, of the default line, whose items are the class names), a
 tool owner act or `data-loss:`; at `full` only tool owner acts and `data-loss:`. A slow or failing matcher fails open. A task target whose rows are all
 `committed` and whose Execution log has an `Awaiting merge: <url>` line for each unmerged PR is finished. When
 nothing is open the `DONE` notice

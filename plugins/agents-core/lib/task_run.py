@@ -1154,6 +1154,24 @@ class Runner:
     def objective_paths(self):
         return objective_files(self.repo, self.objective_repo, self.task.taskid)
 
+    def autonomy(self) -> str:
+        """L3, lowered by the task's `Autonomy` row and by the `Autonomy max` of its repos in the registry (no `Repos`
+        row: of the only repo)."""
+        # simplicity: repeats task_repo_autonomy_max, which sits inside check_repos_config.sh; share it when that moves
+        import mdtables
+        import sup_workers
+        header, registry = None, {}
+        path = self.repo / ".config/repos.project.md"
+        for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+            cells = mdtables.split_table_row(line) if line.lstrip().startswith("|") else []
+            if cells[:1] == ["Repo"]:
+                header = cells
+            elif header and len(cells) == len(header) and not mdtables.is_separator(cells):
+                registry[cells[0]] = dict(zip(header, cells)).get("Autonomy max", "L3")
+        named = sup_workers._task_repos(self.repo, self.task.taskid, self.task.meta) & set(registry)
+        levels = [registry[slug] for slug in named or (registry if len(registry) == 1 else ())]
+        return min([x for x in (*levels, self.task.meta.get("Autonomy")) if x in ("L0", "L1", "L2", "L3")] or ["L3"])
+
     # -- state
     def open_state(self) -> State:
         path = self.runs / "state.md"
@@ -1170,7 +1188,7 @@ class Runner:
         if not existing:
             ns = argparse.Namespace(runtime=self.harness.name, base=self.head(),
                                     branch=self.git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip(),
-                                    work_mode="same-branch", autonomy="L3")
+                                    work_mode="same-branch", autonomy=self.autonomy())
             text = self.tb.render_state(self.task, self.repo, ns)
             if self.provider_profile:
                 state = State(path, text=text, write=self.write_output)

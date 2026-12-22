@@ -2027,8 +2027,8 @@ XDG_STATE_HOME="${STR_STATE}" python3 -c 'import sys; sys.path.insert(0, sys.arg
 grants.record(sys.argv[2], [("task", "STR-011", None, "strict")], "command", "test")' "${HOOKS_DIR}/../lib" "${STR_REPO}" >/dev/null
 mkdir -p "${STR_REPO}/docs/tasks_manager/_runs/STR-011"
 printf '| 1 | pending |\n' > "${STR_REPO}/docs/tasks_manager/_runs/STR-011/state.md"
-check "typed: a review cap with no review cap reached note is refused, saying the automatic gate is unused" "exit=2 1" \
-  "$(typed_hook sess-lvlstrict 'Run: BLOCKED owner-only: review cap: gate 5 spent | reply: ok' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'the automatic gate has not been used yet' <<< "$o")"; })"
+check "typed: a review cap with no review cap reached note is refused, saying no refused review is recorded" "exit=2 1" \
+  "$(typed_hook sess-lvlstrict 'Run: BLOCKED owner-only: review cap: gate 5 spent | reply: ok' | { o=$(cat); echo "$(tail -1 <<< "$o") $(grep -c 'no refused review is recorded' <<< "$o")"; })"
 printf 'Note: review cap reached: gate 5 spent at abc1234\n' >> "${STR_REPO}/docs/tasks_manager/_runs/STR-011/state.md"
 check "typed: with that note the review cap stop is accepted; at level strict a new gate is the owner's too" "exit=0 exit=0" \
   "$(typed_hook sess-lvlstrict 'Run: BLOCKED owner-only: review cap: gate 5 spent | reply: ok' | tail -1) $(typed_hook sess-lvlstrict 'Run: BLOCKED owner-only: new gate: after the cap | reply: ok' | tail -1)"
@@ -2536,6 +2536,18 @@ printf -- '- Awaiting merge: https://github.com/a/code/pull/12 (closeout done)\n
 note_setup sess-aw; printf 'task\t%s\tSTR-012\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-aw"; : > "${NOTE_LOG}"
 check "guard: closeout's Awaiting merge: ends the run without a Merge pending: line" $'{}\nexit=0 DONE' "$(note_hook sess-aw 'bye') $(status_of sess-aw kind)"
 check "guard: and the DONE notice lists that PR" 1 "$(note_count '^Run finished: STR-012 (1 merge waits for you)$' 1)"
+printf '# STR-012\n\n- Awaiting merge: https://github.com/a/code/pull/99\n' > "${STR_TODOS}/STR-012-F_open.md"
+note_setup sess-aw; printf 'task\t%s\tSTR-012\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-aw"
+check "guard: Awaiting merge: with a PR the run never recorded does not end the run" "exit=2" "$(note_hook sess-aw 'bye' | tail -1)"
+printf '| 1 | committed |\nPR: https://github.com/a/code/pull/1\n' > "${AW_RUN}/state.md"
+printf '# STR-012\n\n- Awaiting merge: https://github.com/a/code/pull/12\n' > "${STR_TODOS}/STR-012-F_open.md"
+note_setup sess-aw; printf 'task\t%s\tSTR-012\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-aw"
+check "guard: a recorded pull/1 does not stand for an awaited pull/12" "exit=2" "$(note_hook sess-aw 'bye' | tail -1)"
+printf '# STR-012\n\n- Awaiting merge: https://github.com/a/code/pull/1.\n' > "${STR_TODOS}/STR-012-F_open.md"
+note_setup sess-aw; printf 'task\t%s\tSTR-012\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-aw"
+check "guard: an awaited url with a trailing dot matches the recorded one" $'{}\nexit=0 DONE' "$(note_hook sess-aw 'bye') $(status_of sess-aw kind)"
+printf '| 1 | committed |\nPR: https://github.com/a/code/pull/12\n' > "${AW_RUN}/state.md"
+printf -- '- Awaiting merge: https://github.com/a/code/pull/12\n' > "${STR_TODOS}/STR-012-F_open.md"
 printf '| Phase | Status |\n|---|---|\n| 1 | pending |\n' > "${AW_RUN}/state.md"
 note_setup sess-aw; printf 'task\t%s\tSTR-012\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-aw"
 check "guard: Awaiting merge: with an uncommitted row does not end the run" "exit=2" "$(note_hook sess-aw 'bye' | tail -1)"
@@ -2598,7 +2610,7 @@ printf '| Phase | Status |\n|---|---|\n| 1 | committed |\n| 2 | pending |\n' > "
 
 # an Awaiting merge: url written as a markdown link or in backticks
 for form in '[#12](https://github.com/a/code/pull/12)' '`https://github.com/a/code/pull/12`' '**https://github.com/a/code/pull/12**'; do
-  printf '| 1 | committed |\n' > "${AW_RUN}/state.md"
+  printf '| 1 | committed |\nPR: https://github.com/a/code/pull/12\n' > "${AW_RUN}/state.md"
   printf '# STR-012\n\n- Awaiting merge: %s\n' "${form}" > "${STR_TODOS}/STR-012-F_open.md"
   note_setup sess-aw; printf 'task\t%s\tSTR-012\n' "${STR_REPO}" > "${AGENTS_RUN_GUARD_DIR}/sess-aw"
   check "guard: Awaiting merge: ${form} ends the run" $'{}\nexit=0 DONE' "$(note_hook sess-aw 'bye') $(status_of sess-aw kind)"

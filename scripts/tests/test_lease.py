@@ -1,5 +1,5 @@
 """`at lease` (plugins/agents-core/lib/lease.py) and the host-wide high-water mark of `at reserve`."""
-import json, os, pathlib, subprocess, sys, tempfile, time, unittest
+import json, os, pathlib, re, socket, subprocess, sys, tempfile, threading, time, unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 AT = str(ROOT / "plugins/agents-core/bin/at")
 RESERVE = ROOT / "plugins/agents-tasks/skills/task-ledger/scripts/reserve_work_item.sh"
@@ -605,9 +605,44 @@ class Service(Base):
         self.assertEqual(self.states(), {"preview": "owed"})
 
     def test_a_failing_serve_leaves_no_lease(self):
-        self.declare(serve="exit 7")
-        self.assertEqual(self.take(self.a, "AUTH-001", "--serve").returncode, 3)
+        self.declare(serve="false")  # not `exit`: that would skip the wrapper's tail
+        r = self.take(self.a, "AUTH-001", "--serve")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+        self.assertIn("exited 1", r.stderr)
         self.assertEqual(self.states(), {})
+
+    def test_a_failing_serve_names_the_group_its_background_child_still_runs_in(self):
+        self.declare(serve="sleep 30 & false")  # nothing signals the sleeper: it ends by itself
+        r = self.take(self.a, "AUTH-001", "--serve")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(self.states(), {})
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+        pgid = int(re.search(r"processes of group (\d+) may still run", r.stderr).group(1))
+        groups = []
+        for stat in pathlib.Path("/proc").glob("[0-9]*/stat"):
+            try:
+                groups.append(int(stat.read_text().rpartition(")")[2].split()[2]))
+            except OSError:
+                pass
+        self.assertIn(pgid, groups)
+
+    def test_a_health_url_that_answers_something_else_than_http_is_unhealthy(self):
+        server = socket.create_server(("127.0.0.1", 0))
+        server.settimeout(30)
+        self.addCleanup(server.close)
+
+        def answer():
+            conn, _ = server.accept()
+            with conn:
+                conn.recv(4096)
+                conn.sendall(b"garbage\r\n")
+
+        threading.Thread(target=answer, daemon=True).start()
+        self.declare(health=f"http://127.0.0.1:{server.getsockname()[1]}/")
+        r = self.at("resources", "--health", env={"no_proxy": "*"}, cwd=self.root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("health fail", r.stdout)
 
     def test_resources_runs_the_health_check_only_with_the_health_flag(self):
         self.declare(url="http://lab.invalid/\x1b[2J", health=f"echo ran >> {self.log}", stop="true", what="box\x1b")

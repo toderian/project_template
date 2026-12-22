@@ -19,17 +19,19 @@ KNOWN_CLASSES = ("fix-or-defer", "review-cap", "implementer", "branch", "lab", "
                  "push")
 # The owner decides these each time: a recorded answer would let a later run authorise itself.
 REFUSED_CLASSES = ("release", "deploy", "data-loss", "credentials", "merge")
-# a class containing one of these is refused too: `releases`, `pr-merge`, `credential`
-REFUSED_STEMS = ("release", "deploy", "data-loss", "dataloss", "credential", "merge")
 NEVER_COVERED = ("Rulings never cover release, deploy, data loss, credentials or merge, and no tool reads a ruling "
                  "as permission.")
+# the same subjects as stems, matched anywhere in the class or the text ("redeploy", "pr-merge", "emergency"):
+# refusing a harmless ruling is cheaper than recording one of these
+REFUSED_RE = re.compile(r"releas|deploy|data[ _-]?loss|delet|drop|wipe|destroy|purge|credential|secret|token|password|"
+                        r"merg|force[ _-]?push", re.IGNORECASE)
 CLASS_RE = re.compile(r"[a-z0-9-]+")
 LINE_RE = re.compile(r'- \d{4}-\d\d-\d\d \[([a-z0-9-]+)\] (.*?)(?: \(from: [^()]*\))? — owner: "(.*)"')
 ORIGIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
-def _refused(cls: str) -> bool:
-    return any(stem in cls for stem in REFUSED_STEMS)
+def _refused(cls: str, text: str) -> bool:
+    return bool(REFUSED_RE.search(cls) or REFUSED_RE.search(text))
 
 
 def read(root: Path) -> list[tuple[str, str, str]]:
@@ -40,7 +42,7 @@ def read(root: Path) -> list[tuple[str, str, str]]:
     found = []
     for line in path.read_text(encoding="utf-8").splitlines():
         match = LINE_RE.fullmatch(line.rstrip())
-        if match and not _refused(match[1]):
+        if match and not _refused(match[1], match[2]):
             found.append((match[1], match[2], line))
     return found
 
@@ -54,9 +56,9 @@ def add(root: Path, cls: str, text: str, quote: str, origin: str) -> int:
     if "— owner:" in text:
         print("at ruling add: TEXT must not contain `— owner:`; the owner's words go in --quote", file=sys.stderr)
         return 2
-    if _refused(cls):
-        print(f"at ruling add: a ruling never covers `{cls}`; the owner decides {', '.join(REFUSED_CLASSES)} "
-              "each time", file=sys.stderr)
+    if _refused(cls, text):
+        print(f"at ruling add: a ruling never covers this class or text; the owner decides {', '.join(REFUSED_CLASSES)} "
+              "each time and can grant such a thing with `at grant`", file=sys.stderr)
         return 2
     if not ORIGIN_RE.fullmatch(origin):
         print("at ruling add: --task is a task ID or run name", file=sys.stderr)

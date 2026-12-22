@@ -290,40 +290,61 @@ def _run_task(out: str | None) -> tuple[Path, str] | None:
     return None
 
 
-def _auto_count(store: Path, history: list, task: str) -> int:
-    """Auto gates already used: the larger of this branch's since its last other gate and this task's on any
-    branch, so neither another `--out` folder nor another branch name buys more."""
+def _auto_count(store: Path, history: list, task: str, kind: str) -> int:
+    """Auto gates of this kind (push, final) already used: the larger of this branch's since its last other gate and
+    this task's on any branch, so neither another `--out` folder nor another branch name buys more."""
+    auto = lambda row: str(row.get("reason", "")).startswith("auto: ")
     here = 0
     for row in reversed(history):
-        if not str(row.get("reason", "")).startswith("auto: "):
+        if not auto(row):
             break
-        here += 1
+        here += row.get("kind", "push") == kind
     everywhere = 0
     for path in store.glob("*.json"):
         with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
-            everywhere += sum(row.get("task") == task and str(row.get("reason", "")).startswith("auto: ")
+            everywhere += sum(row.get("task") == task and row.get("kind", "push") == kind and auto(row)
                               for row in json.loads(path.read_text()))
     return max(here, everywhere)
 
 
-def _auto_limit(repo: Path, base: str, caller_cli: str | None) -> int:
-    """`auto_gates` of the push gate, the stricter of the trusted base and HEAD; an unreadable policy allows none."""
+def _auto_limit(repo: Path, base: str, caller_cli: str | None, kind: str) -> int:
+    """`auto_gates` of this gate kind (unset: the push gate's, so a policy may set it once), the stricter of the trusted
+    base and HEAD; an unreadable policy allows none."""
+    def read(rev: str) -> int:
+        got = review_policy.resolve(repo, code_rev=rev, gate=kind, caller=caller_cli)
+        if not any("auto_gates" in source for source in got["sources"]):
+            got = review_policy.resolve(repo, code_rev=rev, gate="push", caller=caller_cli)
+        return got["auto_gates"]
+
     try:
-        return min(review_policy.resolve(repo, code_rev=rev, gate="push", caller=caller_cli)["auto_gates"]
-                   for rev in (base, "HEAD"))
+        return min(read(rev) for rev in (base, "HEAD"))
     except review_policy.PolicyError:
         return 0
 
 
-def _note_cap(args, found: tuple[Path, str], why: str) -> None:
-    """`Note: review cap reached: <kind> (<why>)` in the run state, once per kind: the run guard reads it."""
-    prefix = f"Note: review cap reached: {getattr(args, 'gate', None) or 'push'} ("
+def _edit_state(args, found: tuple[Path, str], edit) -> bool:
+    """Rewrite the run state with `edit(text)` under the lock `at task run-state set` holds. False when there is none."""
+    lock = contextlib.nullcontext
+    if scripts := getattr(args, "tasks_scripts", None):  # without agents-tasks there is no other writer
+        sys.path.insert(0, str(scripts))
+        from task_state import locked as lock  # noqa: E402  (agents-tasks skill script)
     for folder in RUN_FOLDERS:
         state = found[0] / folder / found[1] / "state.md"
-        with contextlib.suppress(OSError, UnicodeDecodeError):
-            text = state.read_text(encoding="utf-8")
-            if not any(line.startswith(prefix) for line in text.splitlines()):
-                state.write_text(f"{text.rstrip()}\n{prefix}{why})\n", encoding="utf-8")
+        with contextlib.suppress(OSError, UnicodeDecodeError), lock(state):
+            state.write_text(edit(state.read_text(encoding="utf-8")), encoding="utf-8")
+            return True
+    return False
+
+
+def _note_cap(args, found: tuple[Path, str], why: str) -> bool:
+    """Append `Note: review cap reached: <kind> (<why>)` to the run state: the run guard reads it."""
+    line = f"Note: review cap reached: {getattr(args, 'gate', None) or 'push'} ({why})"
+    return _edit_state(args, found, lambda text: f"{text.rstrip()}\n{line}\n")
+
+
+def _retire_cap(args, found: tuple[Path, str], kind: str) -> None:
+    """A gate of this kind opened: its earlier cap notes read `passed`, which the run guard does not accept."""
+    _edit_state(args, found, lambda text: re.sub(rf"(?m)^(Note: review cap )reached(: {kind} \()", r"\1passed\2", text))
 
 
 @contextlib.contextmanager
@@ -340,7 +361,11 @@ def push_reservation(repo: Path, args, fix_cap=GATE_RERUNS):
         except BlockingIOError:
             raise GateError(f"review already in progress for {remote}/{target}; wait for its result") from None
 
+        opened = None  # (run, kind) whose cap notes retire once a new row is on disk
+
         def store() -> None:
+            if opened:
+                _retire_cap(args, *opened)
             with tempfile.NamedTemporaryFile(mode="w", dir=base.parent, delete=False) as handle:
                 json.dump(history, handle)
             Path(handle.name).replace(counter)
@@ -362,17 +387,24 @@ def push_reservation(repo: Path, args, fix_cap=GATE_RERUNS):
             auto, carried = None, []
             now_base = _merge_base(repo)
             found = _run_task(getattr(args, "out", None))
-            single = bool(row.get("single")) and not reason and not merged
-            if not reason and not merged and (single or row.get("runs", 0) >= fix_cap + 1):
-                limit = _auto_limit(repo, now_base or "HEAD", caller(getattr(args, "from_cli", None))) if found else 0
-                used = _auto_count(base.parent, history, found[1]) if found else 0
-                if (not single and used < limit and row.get("content") != content and row.get("base") and now_base
-                        and now_base != row["base"] and _is_ancestor(repo, row["base"], now_base)
-                        and grants.level(*found) in ("decide", "full")):
+            kind = getattr(args, "gate", None) or "push"
+            spent_auto = bool(row.get("single")) and not reason and not merged  # an auto gate holds one dispatch
+            single = spent_auto and row.get("kind", "push") == kind  # ... and the other kind may still open its own
+            if not reason and not merged and (spent_auto or row.get("runs", 0) >= fix_cap + 1):
+                limit = _auto_limit(repo, now_base or "HEAD", caller(getattr(args, "from_cli", None)), kind) if found else 0
+                used = _auto_count(base.parent, history, found[1], kind) if found else 0
+                why = ("auto gate used" if single else "auto gates off" if not limit
+                       else "auto gate used" if used >= limit else "no recorded base" if not row.get("base")
+                       else "base not moved" if not now_base or now_base == row["base"]
+                       or not _is_ancestor(repo, row["base"], now_base)
+                       else "content unchanged" if row.get("content") == content
+                       else "strict run" if grants.level(*found) not in ("decide", "full") else None)
+                if why is None:
                     auto, carried = f"auto: base moved to {now_base[:9]}", row.get("open", [])
                 else:
-                    if found and (single or not limit or used >= limit):
-                        _note_cap(args, found, "auto gate used" if single or limit else "auto gates off")
+                    if found and kind not in row.get("noted", []) and _note_cap(args, found, why):
+                        row["noted"] = [*row.get("noted", []), kind]
+                        store()
                     spent = "used its one automatic dispatch" if single else f"already had {row['runs']} peer runs"
                     raise GateError(f"this push gate {spent}. File each open finding as a follow-up task, then "
                                     "`at peer cap --report <last reply> --followup <ID>...` writes the stamp; new work "
@@ -382,8 +414,9 @@ def push_reservation(repo: Path, args, fix_cap=GATE_RERUNS):
                 row = dict(remote_tip=tip, runs=0, target=f"{remote}/{target}",
                            reason=reason or auto or ("reviewed work merged" if history else "first review"))
                 history.append(row)
+                opened = (found, kind) if found else None
                 if auto:  # recorded now: the dispatch is spent even when nothing comes back
-                    row.update(task=found[1], single=True, open=carried, base=now_base,
+                    row.update(task=found[1], kind=kind, single=True, open=carried, base=now_base,
                                head=previous.get("head"), content=previous.get("content"))
                     store()
                     print(f"peer: new push gate ({auto}), one dispatch")
@@ -789,6 +822,7 @@ def out_refusal(value: str, repo: Path, *near: str | None, own: str = "Peer: ") 
 
 
 def cmd_run(args: argparse.Namespace, repo: Path, core_root: Path, tasks_scripts: Path | None = None) -> int:
+    args.tasks_scripts = tasks_scripts  # for the run-state lock of the cap note
     if why := out_refusal(args.out, repo, args.brief, args.state):
         print(f"at peer run: {why}", file=sys.stderr)
         return 2

@@ -143,9 +143,9 @@ Never ignore an escalation or force the same approach without changes.
 ## Fix loop
 
 When a review returns `FAIL` or blocking findings, the parent runs **two** fix rounds per slice, within the
-resolved gate allowance. At level `decide` or `full` further rounds run one at a time while the blocking count
-reached a new minimum within the last two, up to the repair ceiling (default: cap plus two). Then it
-adjudicates. Consumed rounds survive resume and escalation. Findings of all reviewers and the peer are merged by site (file and line), never by class, each distinct failing
+resolved gate allowance. Rounds past the cap exist only under `at task run`, at level `decide` or `full`, one
+by one, while the blocking count reached a new minimum within the last two, up to the repair ceiling
+(default: cap plus two). A run the parent coordinates itself adjudicates at the cap. Consumed rounds survive resume and escalation. Findings of all reviewers and the peer are merged by site (file and line), never by class, each distinct failing
 input kept, and one round fixes them all. Each round hands the implementer the numbered open-findings list verbatim
 (never a paraphrase, never the whole review; its `Check:` line is scoped to the fix, never the full suite) and is followed by a re-review scoped to those findings
 and the fix diff only. A new finding a re-review raises outside those findings joins the loop only

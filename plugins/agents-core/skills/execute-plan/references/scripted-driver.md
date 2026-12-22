@@ -218,7 +218,7 @@ two; a `repair_ceiling` in the committed review policy wins, and the smallest on
 round past the cap runs only while the blocking count reached a new minimum within the last two rounds.
 
 At level `decide` or `full` (`grants` record; an owner-started run reads `decide`) that round is allowed
-without asking, one at a time: `at task objective reserve` and `at task run` grant it. Otherwise (level
+without asking, one at a time: `at task run` grants it, from the blocking counts it records. Otherwise (level
 `strict`, a count that stopped falling, the ceiling reached) the row is parked and the driver prints the next
 step. A supervisor at level `decide` or `full` may extend within the ceiling; the command prints the
 `Decision:` line it records:

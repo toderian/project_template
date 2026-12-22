@@ -247,9 +247,11 @@ Checks: `python3 scripts/build.py --check`; `python3 scripts/tests/test_skill_co
 
 - Every phase box is ticked, `python3 scripts/build.py --check` and `bash scripts/tests/run-all.sh` pass on the
   integrated branch, and the final review has no blocking finding.
+  Not met in full: three P1 boxes stay unticked, with the replay criterion below; the rest holds.
 - The recorded false positives pass the P1 and P2 hooks, and the recorded correct denials still deny.
   Not met: 4 of 175 git rows and 2 of 11 shell rows pass; the relaxations that an audit broke went back to the base rule (state.md, Ruling: P1).
 - The branch is pushed and its pull request is open.
+  Not yet at this commit: the push and the pull request follow it.
 
 ## Owner actions
 
