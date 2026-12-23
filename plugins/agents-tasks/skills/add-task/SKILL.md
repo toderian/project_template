@@ -47,7 +47,11 @@ default, global, or cross-area work. If no area fits, propose an `Area`, `Prefix
 `Page` row and ask before appending.
 
 If `.config/repos.project.md` exists, infer the relevant repo slugs and fill the optional `Repos` row
-when the scope is clear; omit it otherwise. Fill the optional `Autonomy` row only when the task must
+when the scope is clear; omit it otherwise. A behaviour change reaches every repo that shows or consumes it:
+for each other `Required: yes` repo of the area, search it for the error codes, texts, labels, forms and API
+calls the change touches. Something to change there: add the repo to `Repos` and give its part a phase.
+Nothing: add the row `Unchanged repos` with `<slug>: <what was read, with a path>`. A backend check that needs
+no UI code can still need new UI texts. Fill the optional `Autonomy` row only when the task must
 be stricter than the repo default (never above the repo `Autonomy max`).
 
 ### 4. Shape the task — the core, and only the core

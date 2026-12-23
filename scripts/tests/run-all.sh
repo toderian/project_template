@@ -51,6 +51,7 @@ STEPS=(
   "python3 scripts/tests/test_task_provider_profile.py"
   "python3 scripts/tests/test_oc_glm.py"
   "python3 scripts/tests/test_rulings.py"
+  "python3 scripts/tests/test_repo_reach.py"
   "python3 scripts/tests/test_task_run.py TaskRun"
   "python3 scripts/tests/test_task_run.py ReviewConvergence"
   "python3 scripts/tests/test_task_run.py Marks"

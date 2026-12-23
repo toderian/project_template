@@ -10,6 +10,12 @@ Single repo, on its default branch, no `Repos` row: record `work_mode: default-b
    and the effective autonomy (repo `Autonomy max`, task `Autonomy`, the owner's words, runtime limits) per the
    `agents-core:git-discipline` skill (references/autonomy-levels.md).
 
+3. Account for every required repo of the task's area before the first implementer starts. `at run-guard arm`
+   prints the ones the task does not mention. Dispatch a worker to read what a user of the change sees there
+   (error codes and texts, labels, forms, API calls). A repo with something to change joins `Repos` with its own
+   phase, in this run; the others go in the `Unchanged repos` row with the path that was read. "The API is
+   unchanged" is not evidence about the texts. A later change of behaviour repeats the check.
+
 Branch behavior by `Work mode`: `default-branch` commits on the configured default branch (ask if
 the checkout is elsewhere); `same-branch` stays put; `task-branch` resolves the name automatically
 under the branch policy above; `read-only` stops before writes. In `ask` mode, resolve only an

@@ -431,6 +431,15 @@ def check_state(path: Path, task: Task, root: Path, final: bool = False) -> tupl
         lib = str(os.environ.get("AT_CORE_LIB", Path(__file__).resolve().parents[4] / "agents-core" / "lib"))
         if lib not in sys.path:
             sys.path.insert(0, lib)
+    if final:
+        try:
+            import repo_reach
+        except ImportError as exc:
+            errors.append(f"{rel}: cannot check the sibling repos: {exc}")
+        else:
+            missing = repo_reach.gaps(root, task.path.read_text(encoding="utf-8", errors="replace"))
+            if missing:
+                errors.append(repo_reach.message(task.taskid, missing))
     try:
         checkouts = qualified_checkouts(root, code, task, qualified) if qualified else {}
     except (ImportError, OSError, ValueError) as exc:

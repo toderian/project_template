@@ -1949,6 +1949,27 @@ check "guard: the same question again sends nothing" 1 "$(note_count '^Run ASK' 
 # markup around the question is stripped on both sides
 note_hook sess-n $'Needs you: **push the tag?**\nRun: WAITING reviewer b7' >/dev/null
 check "guard: a different question notifies again" 1 "$(note_count '^Run ASK: GRD-001 push the tag?$' 1)"
+# a question whether to push the work branch or open its PR is the run's own act: sent back, the owner not notified
+note_setup sess-n; : > "${NOTE_LOG}"
+for q in 'should I push the first part and open its PRs now?' \
+  'Should I push both branches and open the 2 PRs against `develop`, edge first?' \
+  'open the UI PR now, before the full tests finish (yes or no)?' \
+  'push `docs/x` and open its PR to `develop`, or tell me "push".' \
+  'push both branches and open PRs to develop, then merge.'; do
+  PRQ=$(note_hook sess-n "Needs you: ${q}"$'\nRun: WAITING implementer a12f')
+  check "guard: a PR question is sent back: ${q}" "exit=2 1" "$(tail -1 <<< "${PRQ}") $(grep -c 'opening its pull request are this run' <<< "${PRQ}")"
+done
+for q in 'approve and merge PR #12 into develop' 'push to main?' 'push hub `master`: yes or no? Also, merge PR #12.' 'push to feat/x' 'should I open the PR to the public upstream?' \
+  'answers to questions 1-9 (9 is the push and PRs)' 'open PR #12 and approve it'; do
+  check "guard: still the owner's: ${q}" $'{}\nexit=0' "$(note_hook sess-n "Needs you: ${q}"$'\nRun: WAITING implementer a12f')"
+done
+check "guard: only the owner's questions were notified" "7 0" "$(note_count '^Run ASK' 7) $(grep -c 'first part\|both branches\|UI PR\|docs/x' "${NOTE_LOG}")"
+mkdir -p "${GUARD_REPO}/docs/tasks_manager/_runs/GRD-001"
+PRQ_STATE="${GUARD_REPO}/docs/tasks_manager/_runs/GRD-001/state.md"; PRQ_OLD=$(cat "${PRQ_STATE}" 2>/dev/null)
+printf -- '---\nautonomy: L1\n---\n' > "${PRQ_STATE}"
+check "guard: a run the owner set below L3 may ask to open the PR" $'{}\nexit=0' \
+  "$(note_hook sess-n $'Needs you: should I open the PR?\nRun: WAITING implementer a12f')"
+if [ -n "${PRQ_OLD}" ]; then printf '%s\n' "${PRQ_OLD}" > "${PRQ_STATE}"; else rm -f "${PRQ_STATE}"; fi
 note_setup sess-n; : > "${NOTE_LOG}"
 check "guard: Codex keeps the turn open while an independent task needs the owner" 2 \
   "$(AGENTS_NOTIFY_CMD="${NOTE_CMD}" codex_stop sess-n $'Needs you: approve fixture?\nRun: WAITING worker')"

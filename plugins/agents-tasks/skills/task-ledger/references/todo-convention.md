@@ -280,6 +280,7 @@ Add a row when it carries a real value; omit it otherwise (never fill `N/A` to s
 | `Source ref` | the task came from somewhere | `I-007`, issue number, PRD path |
 | `Spec refs` | task-local spec/design sections exist (`self`) or the task depends on durable specs; a task that changes behaviour described by a design leaf names that leaf | comma-separated references |
 | `Repos` | `.config/repos.project.md` exists and scope is inferable | repo slugs |
+| `Unchanged repos` | `Repos` leaves out a `Required: yes` repo of the task's area; `at task run-state check --final` fails without it | `<slug>: <what was read there, with a path>`, joined with `;` |
 | `Autonomy` | the task must be stricter than the repo default | `L0`–`L3`, never above the repo max |
 | `Target date` / `Deadline` | the user gave explicit scheduling intent | `YYYY-MM-DD` |
 | `Execution` | the task must run through the full orchestrated pipeline regardless of size (`orchestrated`); its independent phases or children run as parallel lanes (`parallel`); it runs start to end with no one answering, after the readiness check of `agents-core:unattended-run` (`unattended`) | one or more of `orchestrated`, `parallel`, `unattended`, comma-separated |

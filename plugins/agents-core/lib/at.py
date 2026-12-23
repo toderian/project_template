@@ -2221,6 +2221,12 @@ def cmd_run_guard(args: argparse.Namespace) -> int:
             job = "<live task or timer ID> <optional description>"
         waiting = f"the turn ends only on `Run: WAITING {job}` or `Run: BLOCKED owner-only: <item> | reply: <words>` until they are done"
     print(f"run-guard: armed for this session ({len(lines) - len(meta)} target(s)); {waiting}")
+    import repo_reach  # lib/repo_reach.py: a required sibling repo the task does not mention
+    for target in (x.split("\t") for x in lines if x.startswith("task\t")):
+        for path in list((Path(target[1]) / "docs" / "tasks_manager" / "_todos").glob(f"{target[2]}-*.md"))[:1]:
+            missing = repo_reach.gaps(Path(target[1]), path.read_text(encoding="utf-8", errors="replace"))
+            if missing:
+                print("run-guard: " + printable(repo_reach.message(target[2], missing)))
     import peer  # lib/peer.py, next to this file
     peer_note = [t for level, t in peer.doctor_findings(repo_root()) if level != "OK"] or (
         [] if peer.configured(repo_root()) else ["peer checks: not enabled"])

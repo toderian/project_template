@@ -188,6 +188,19 @@ class RunState(unittest.TestCase):
         self.assertEqual(run(tmp, "run-state", "check", "TST-003").returncode, 0)  # exists only in the code repo
         (tmp / STATE).write_text(s.replace(f"code_repo: {code}\n", ""))
         c = run(tmp, "run-state", "check", "TST-003"); self.assertEqual(c.returncode, 1); self.assertIn("does not exist", c.stderr)
+    def test_final_check_needs_every_required_sibling_repo(self):
+        tmp = fresh(git=True); run(tmp, "run-state", "init", "TST-003")
+        task = next((tmp / "docs/tasks_manager/_todos").glob("TST-003*"))
+        area = next(x for x in task.read_text().splitlines() if x.startswith("| Area")).split("|")[2].strip()
+        (tmp / ".config").mkdir(exist_ok=True); (tmp / ".local").mkdir(exist_ok=True)
+        rows = "".join(f"| {r} | yes | x | main | main | ask | {area} | |\n" for r in ("hub", "demo-service", "console"))
+        (tmp / ".config/repos.project.md").write_text("| Repo | Required | Role | Default branch | Integration branch | Work mode | Areas | Notes |\n|---|---|---|---|---|---|---|---|\n" + rows)
+        (tmp / ".local/repos.map").write_text(f"hub: {tmp}\n")
+        self.assertEqual(run(tmp, "run-state", "check", "TST-003").returncode, 0)  # mid-run: arm already said it
+        c = run(tmp, "run-state", "check", "TST-003", "--final")
+        self.assertEqual(c.returncode, 1); self.assertIn("says nothing about console", c.stderr)
+        task.write_text(task.read_text().replace("| Area", "| Unchanged repos | console: read src/texts.json |\n| Area", 1))
+        c = run(tmp, "run-state", "check", "TST-003", "--final"); self.assertEqual(c.returncode, 0, c.stderr)
     def test_final_check_fails_closed_on_a_bad_code_repo(self):
         tmp = fresh(git=True); run(tmp, "run-state", "init", "TST-003", "--code-repo", str(tmp / "no-such-dir"))
         sha = subprocess.run(["git", "-C", str(tmp), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()

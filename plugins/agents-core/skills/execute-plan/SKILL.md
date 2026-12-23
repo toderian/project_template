@@ -358,6 +358,11 @@ report the blocker and keep dependent tasks waiting. Wait in-turn for the closeo
 after its last write (a committed row can make the Stop hook report `DONE` early), then answer the owner from it. The armed gate denies `Write` and `Edit` outside the memory directory.
 On failure, reconcile the writes before retrying.
 
+**Every repo, one report.** "Finalize it" and "open the PRs" cover each repo the change reaches, the UI included
+([references/repo-scope.md](references/repo-scope.md) item 3). Report the work as ready only when every one of those PRs is open, and
+list them together in merge order. If the owner needs one early, name the PRs still missing in the same message.
+Pushing the branches and opening the PRs is never a question at L3.
+
 **Ready for review.** Before the run says a PR is ready, a worker runs `at pr ready --task <ID>` from the
 checkout that holds the run state, with `--repo <code checkout>` in a split run (`agents-core:git-discipline`;
 `--dry-run` shows the steps). With no `ship` list or no run state, it does the ship checklist by hand, then

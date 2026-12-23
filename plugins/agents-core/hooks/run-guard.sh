@@ -26,7 +26,8 @@
 # The DONE notice lists every `Merge pending:` PR of the run's state files with no `Merged:` line.
 #
 # A WAITING stop may carry `Needs you: <question>` just above its Run: line: the owner is notified (kind ASK)
-# once per distinct question, including when Codex must continue waiting inside its turn.
+# once per distinct question, including when Codex must continue waiting inside its turn. A question whether to push
+# a work branch or open its PR is sent back unsent: the run has that authority (pr_question).
 #
 # A supervised worker (AGENTS_SUPERVISOR set) may also end on `Run: HANDOFF` as its last line: it passed its
 # context budget and handed off in state.md; the supervisor's watcher starts a fresh session for the task.
@@ -505,6 +506,23 @@ decide_parks() {
   done < <(marker_targets) | ascii_lines | head -10
 }
 
+# pr_question <question>: true when it asks the owner to push a work branch or open a PR, to allow it, or to say "push".
+# Only the asking position counts, so a list of other questions that mentions a push is left alone. A push to a protected
+# branch, a tag, a release, a force push, a fork or a public repository stays a question, and so does every push of a
+# run whose state file records an autonomy below L3 (the owner lowered it).
+pr_question() {
+  local q kind a b act='(push|open|create|raise)'
+  q=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -d '`*"')
+  printf '%s' "${q}" | grep -qE "^${act} |(^|[^a-z])((should|shall|may|can) (i|we)|ok to|want me to) ${act} |(^|[^a-z])(say|reply|tell me|tell me to) push([^a-z]|\$)" || return 1
+  printf '%s' "${q}" | grep -qE '(^|[^a-z])(prs?|pull requests?|branch(es)?)([^a-z]|$)' || return 1
+  printf '%s' "${q}" | grep -qE '(^|[^a-z])(tags?|release|force|fork|upstream|public|secrets?|credentials?)([^a-z]|$)|push( [a-z]+)?( to)? (origin/)?(main|master|develop)([^a-z]|$)|^open (the )?(pr|pull request) (#|http)' && return 1
+  while IFS=$'\t' read -r kind a b; do
+    [ "${kind}" = task ] && a="${a}/docs/tasks_manager/_runs/${b}/state.md"
+    read_capped "${a}" | grep -qE '^autonomy:[[:space:]]*L[0-2]' && return 1
+  done < <(marker_targets)
+  return 0
+}
+
 # Typed BLOCKED reasons: SEND_BACK=merge (any run, D7), push (no owner item; the git rules allow the push it names), strict (not an
 # owner item) or reply (no `| reply:` part; asked once). The order is sup_ask.escalation_refused's: the default line's
 # `code-repo merge` item is always a merge; then an owner item (lib/grants.py, or a whole item of the task's
@@ -603,6 +621,10 @@ elif [ -n "${DECLARED}" ]; then
   if [ "${DECL_KIND}" = WAITING ] && [ -z "${AGENTS_SUPERVISOR:-}" ]; then
     ASK=$(printf '%s\n' "${MESSAGE}" | D="${DECLARED}" awk '$0 == ENVIRON["D"] { print q; exit } NF { q = $0 }' \
       | sed -nE 's/^[[:space:]>*_`-]*Needs you:[*_`]*[[:space:]]*[*_`]*//p' | ascii | sed -E 's/[*_` ]+$//' | cut -c1-300)
+    if [ -n "${ASK}" ] && pr_question "${ASK}"; then
+      ASK=""
+      [ -n "${SEND_BACK}" ] || SEND_BACK=pr_ask
+    fi
     [ -n "${ASK}" ] && notify_owner ASK "${ASK}"
   fi
   if [ -z "${SEND_BACK}" ]; then
@@ -676,6 +698,11 @@ scan_run  # a strict run is shown the owner-only form (scanned once)
       echo "The git rules allow this push, so it is not the owner's to do. Run:"
       echo "  ${PUSH}"
       echo "then open the pull request if the run needs one, and continue." ;;
+    pr_ask)
+      echo "Pushing the work branch and opening its pull request are this run's to do, in every repository of the task: do not"
+      echo "ask. Have a worker do both once the required checks pass, and drop the \`Needs you:\` line. The push hook decides"
+      echo "each push; only when it answers PARKED write \`Needs you: push to <branch>\`. A required review still comes first."
+      echo "A merge that waits for the owner is named on its own, after the PR is open." ;;
     reply)
       echo "Say what the owner should answer: end on \`Run: BLOCKED owner-only: <item> | reply: <words or command>\`." ;;
     strict)

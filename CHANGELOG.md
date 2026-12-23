@@ -2,6 +2,16 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## Unreleased
+
+- **No half-finished feature.** A task that names a code repository must account for every other required repository
+  of its area: in `Repos`, or in a new `Unchanged repos` row that says what was read there, with a path.
+  `at run-guard arm` prints the missing ones at the start and `at task run-state check --final` fails on them.
+  `agents-core:execute-plan` reports work as ready only when every pull request, the UI's included, is open.
+- **No question about a pull request.** A `Needs you:` line above `Run: WAITING` that asks whether to push the work
+  branch or open its pull request is sent back, and the owner is not notified. Protected branches, merges,
+  releases, public repositories and runs the owner set below L3 may still ask.
+
 ## 1.38.0 — 2026-12-22
 
 Fewer stops on the owner. Recorded downstream sessions stopped to ask permission for commands the rules already
