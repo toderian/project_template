@@ -2,7 +2,7 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
-## Unreleased
+## 1.39.0 — 2026-12-25
 
 - **No half-finished feature.** A task that names a code repository must account for every other required repository
   of its area: in `Repos`, or in a new `Unchanged repos` row that says what was read there, with a path.
