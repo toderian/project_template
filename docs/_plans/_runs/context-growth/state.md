@@ -8,15 +8,15 @@ base_rev: 382ae54
 branch: feat/context-growth
 work_mode: task-branch
 autonomy: L3
-current_phase: 2
-updated: 2026-12-25T00:19:50
+current_phase: 3
+updated: 2026-12-25T06:11:35
 ---
 # Run ledger — context-growth
 
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
 | 1 | committed | 2 | PASS | PASS | PASS | 0 | 0f10f7c | — |
-| 2 | reviewing | 3 | PASS | PASS | PASS | 0 | — | — |
+| 2 | committed | 3 | PASS | PASS | PASS | 0 | f2d749d | — |
 | 3 | reviewing | 2 | PASS | PASS | n/a | 0 | — | — |
 | 4 | reviewing | 2 | PASS | PASS | n/a | 0 | — | — |
 | 5 | reviewing | 2 | PASS | PASS | PASS | 0 | — | — |
@@ -79,3 +79,14 @@ Decision: phase 6 fix 1 checked mechanically in place of a re-review — why: tw
 Decision: each phase commit's pre-commit suite run is its recorded check — why: the gate runs scripts/tests/run-all.sh on the working tree, which then holds exactly that phase; it contains every scoped check — cost if wrong: none
 Decision: the final reviews read a scratch tree built from the phase 1 commit plus the frozen patches of phases 2 to 6, while the phase commits run — why: the reviewed patches fix that tree and five suite runs take about 100 minutes — cost if wrong: the trees differ and the reviews are rerun; the trees are compared after the phase 6 commit
 Decision: final fan-out: one security seat beside the two reviewers and the validator — why: each phase had its own spec and quality review; the hook change is the one security surface — cost if wrong: a cross-area defect is found later
+Decision: no handoff at the coordinator's context budget — why: all six phases are implemented and reviewed, so no phase starts after it; only commits, the final round and closeout remain, and the owner asked for the run to finish without them — cost if wrong: a compaction during the final round; state.md and the run directory hold what a resume needs
+Note: final round on the scratch final tree (final/size.md, Final tree line): final review 1 PASS (1 Minor) → final-review-1.md; security seat PASS (2 Minor) → final-review-security.md; final review 2 (unanchored) FAIL (1 Critical, 3 Minor) → final-review-2.md; validation still running
+Note: phase 3 commit: 3 pre-commit runs failed under load 10 to 36: test_run_watch.py failed one parked-session case in each run; run 3 also failed the test-at.sh case "merge rule: --no-ask neither parks nor takes a yes", which passes alone twice and on the committed tree
+Decision: repair the test_run_watch.py timing cases before more commit runs — why: a parked-session case failed in 3 of 3 suite runs because the watcher had 5 s to start a child — cost if wrong: one test-only commit to revert
+Note: prerequisite run-watch test repair: wait deadline 30 s in place of 5 s, +10/-9, assertions unchanged; each case 20 of 20, and 10 of 10 under nice 19 → prereq-run-watch-test/report.md
+Decision: retry allowance raised to 4 per commit for failures only in cases shown to pass alone on the same tree (test_translation_decision.py, test_sup_flow.py, test_run_watch.py, and the test-at.sh merge-rule case that waits on ps) — why: load from other work on this machine — cost if wrong: extra suite runs
+Note: validation: PASS; A1 to A5 pass, A6 partial (the full suite runs at each commit), A7 left to the closeout term search → validation.md
+Note: final repair 1 (on the scratch final tree): R1 closes the Critical of final review 2 (a dispatch-first reply saved in a linked worktree is now saved under the guard directory), R2 makes the hub PR rule unconditional again, R3 fixes 2 Minor → final/repair-1-report.md; re-review PASS → final/re-review-1.md, final/re-review-1-security.md (1 Low, fixed in follow-up 1)
+Ruling: final review 2 finding 3 (the 170,000 budget against a small model window or autoCompactWindow) — follow-up: a compaction then comes before the handoff and no work is lost
+Ruling: final review 2 finding 4 (an armed run's replies/ folder is committed, so a saved reply can carry raw output) — follow-up: the folder was committed before this run, and each commit of this run passes a leak check
+Decision: the final repair and the closeout records go in one commit — why: one suite run of about 20 minutes less, and the repair is re-reviewed before it — cost if wrong: one commit holds a fix and run records

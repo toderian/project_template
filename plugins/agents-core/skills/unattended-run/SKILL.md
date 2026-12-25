@@ -20,6 +20,9 @@ anything: the run itself goes through the skill step 5 hands off to.
 
 ## Process
 
+Read a step's reference when the step starts, and again after a compaction while you are still in that step: a
+reference does not come back.
+
 ### 1. Resolve what runs
 
 The task or plan file; for a parent task, every open child in the order the parent gives. Read each
@@ -29,18 +32,8 @@ file in full. Done when you can list the tasks and their phases in run order.
 
 Check each line yourself, with a command where one exists. A line you cannot check is a gap.
 
-| Check | Passes when |
-|---|---|
-| Plan | every phase has a checklist, acceptance criteria and checks with exact commands; no `TBD`, open question or undecided option anywhere in the chain |
-| Dependencies | every `Blocked by` is inside the chain and ordered before its dependant, or already done |
-| Decision points | you searched the files for every place that says ask, confirm, approve, decide or "owner", every `Work mode: ask`, every `blocked` / `parked` row of an existing run state; each one is answered now or answered in step 3 |
-| Access | a harmless probe of every external system the checks use succeeds now: remote hosts, APIs, containers, lab locks, credentials, free disk and memory |
-| Permissions | the commands the plan needs run without a permission prompt in this session, and none of them is one the safety hooks block |
-| Autonomy | the effective autonomy level covers every action in the plan; each action above it is listed as owner-only |
-| Shared resources | no other session or job holds what the run needs (a lab, a checkout, a port), or the plan says how to wait for it |
-| Duration | every long step has a timeout and runs in the background with a named way to notice it finished or died |
-| Recovery | the run state is committed per phase, so a session that dies resumes from disk |
-| Notification | `git config agents.notifyCommand` or `AGENTS_NOTIFY_CMD` is set, `at notify "unattended run: test" </dev/null` ran, and the owner confirms the message arrived. Without it a blocked run waits unseen: record that as a named gap |
+The lines are Plan, Dependencies, Decision points, Access, Permissions, Autonomy, Shared resources, Duration,
+Recovery and Notification. What passes each one is in [references/readiness-check.md](references/readiness-check.md).
 
 Done when every line has a result: pass, or a named gap.
 
@@ -58,37 +51,16 @@ down each point where you would have to choose or be allowed:
   delete and recreate, switch modes, hold a lock, spend money or quota; which branches it may commit
   to; what it may do to another session's work; what always waits for the owner.
 
-- **Asked every time, each through `agents-core:ask` with its recommended default:**
-  1. Lane cap for the night, for a plan with independent phases (`at task run --lanes N`). Recommend 2.
-  2. The model refuses, or a safety classifier stops a step. Recommend running that one phase on the
-     other harness (`at task run <TASK-ID> --phase N --harness codex --retry-blocked`), else park it.
-  3. Another session holds a shared resource (a lab, a port). Recommend waiting up to N minutes (name N),
-     then stopping only a process the run itself started (an orphan of an earlier worker of the same
-     pack), else park.
-
-  For a fenced, reviewed run (phases with `Files:` and a review per phase, as in a supervised pack), also:
-
-  4. **Fence overrun:** a phase needs a file outside its `Files:`. Recommend: allowed for named
-     neighbours (the same module, its tests) when the reviewer signs off, recorded in the run notes;
-     park when it reaches another task's fence or another repo.
-  5. **A review rejects a default:** a critical or important finding contradicts a `Defaults:` line.
-     Recommend: take the reviewers' version when it is stricter than the default and inside the fence,
-     and log a `Decision:`; park when it widens scope or is looser.
-  6. **A found defect or an unrelated red check at the end:** recommend capturing it as an inbox idea
-     with the evidence, and closing the task when its own criteria pass and the red check is the same
-     on the base branch; park when the task caused it. A review finding tagged `(adjacent)` or
-     `(pre-existing)` is never this question: it is a follow-up, filed at closeout.
-
-  Each answer is one `Defaults:` line; `at sup ready --pack` warns when one of 3-6 has none.
+- **Standing questions**, each through `agents-core:ask` with its recommended default: three asked every time (the
+  lane cap for a plan with independent phases, a refusal or safety-classifier stop, a shared resource another session
+  holds) and three more for a fenced, reviewed run, meaning phases with `Files:` and a review per phase (fence overrun, a review that rejects a
+  default, a found defect or unrelated red check at the end). Their wording and recommendations are in
+  [references/ask-everything.md](references/ask-everything.md) §"Standing questions".
 
 Then make sure you would build what the owner expects, not only what the text allows:
 
-1. **Play it back.** Per phase, tell the owner in two or three sentences what you will build and what
-   they will see when it is done: the files or screens that change, the behaviour before and after,
-   what you will leave alone. A wrong picture shows here, while it costs one sentence to correct.
-2. **Grill the task** with `agents-core:grilling`: treat the plan as the design tree and question
-   every branch the playback or your walk left open, each question with your recommended answer,
-   until the owner confirms the shared understanding. Authorisation questions go in the same rounds.
+Play each phase back to the owner, then grill the task, until the owner confirms the shared understanding. How:
+[references/ask-everything.md](references/ask-everything.md) §"Playback and grilling".
 
 Look up what you can; only the owner's choices are asked. Stop when a full walk of the plan produces
 no new question and the owner has confirmed the playback.

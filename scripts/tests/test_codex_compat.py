@@ -24,6 +24,13 @@ spec.loader.exec_module(build)
 sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
 import task_run  # noqa: E402
 
+SKILL_CHAR_LIMIT = 18_000  # Claude Code re-attaches only the first 20,000 characters after a compaction
+
+
+def oversize_skills(paths: list[Path]) -> list[tuple[Path, int]]:
+    sizes = ((path, len(path.read_text(encoding="utf-8"))) for path in paths)
+    return [(path, size) for path, size in sizes if size > SKILL_CHAR_LIMIT]
+
 
 class SkillContractTests(unittest.TestCase):
     @classmethod
@@ -46,6 +53,18 @@ class SkillContractTests(unittest.TestCase):
                 self.assertLessEqual(len(path.read_text().splitlines()), 500)
                 plugin = path.parents[2].name
                 self.assertLessEqual(len(f"{plugin}:{name}"), 64)
+
+    def test_no_skill_is_over_the_reattach_limit(self) -> None:
+        over = [f"{path.relative_to(ROOT)}: {size} characters" for path, size in oversize_skills(self.skills)]
+        self.assertEqual(over, [], f"a SKILL.md holds at most {SKILL_CHAR_LIMIT} characters; move detail to references/")
+
+    def test_a_skill_over_18000_characters_is_reported_with_its_size(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            at_limit, over = Path(temp) / "at-limit" / "SKILL.md", Path(temp) / "over" / "SKILL.md"
+            for path, size in ((at_limit, 18_000), (over, 18_001)):
+                path.parent.mkdir()
+                path.write_text("\u00e9" * size, encoding="utf-8")  # two bytes each: characters count, not bytes
+            self.assertEqual(oversize_skills([at_limit, over]), [(over, 18_001)])
 
     def test_explicit_only_skill_inventory(self) -> None:
         disabled = {

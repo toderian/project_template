@@ -139,10 +139,10 @@ Checks: `wc -m plugins/agents-core/skills/execute-plan/SKILL.md` (at most 18,000
 Files: `AGENTS.md`, `scripts/tests/test_codex_compat.py` (it holds the skill rules today), and every `SKILL.md`
 over the limit with its `references/`.
 
-- [ ] `scripts/tests/test_codex_compat.py` fails, naming the file and its size, when a `SKILL.md` under `plugins/`
+- [x] `scripts/tests/test_codex_compat.py` fails, naming the file and its size, when a `SKILL.md` under `plugins/`
   is over 18,000 characters. A case in the test proves it with an oversize skill written to a temporary directory.
-- [ ] `AGENTS.md` §"Writing skills" states the limit and the reason in one bullet.
-- [ ] `agents-core:unattended-run`, `agents-core:subagent-protocol`, `agents-tasks:knowledge-base` and any other
+- [x] `AGENTS.md` §"Writing skills" states the limit and the reason in one bullet.
+- [x] `agents-core:unattended-run`, `agents-core:subagent-protocol`, `agents-tasks:knowledge-base` and any other
   skill over the limit are brought under it the same way as phase 2: material moves to `references/`, section
   headings that other files point at stay, and the report lists each move and deletion.
 
@@ -210,3 +210,4 @@ Checks: `python3 scripts/build.py --check`.
   - size: Total: +474 / −1, 4 files. Code net +299 (3 files). Test net +174 (1 files). Docs net +0 (0 files). Fixture net +0 (0 files). Flagged: none
   - fix 1 size: Total: +88 / −27, 2 files. Code net +24 (1 file). Test net +37 (1 file). Docs net +0. Fixture net +0. Flagged: context_profile.py +24 — a fix round grew the module; the reason claimed in report.md is a quoted-word reader replacing `PREAMBLE` (item 4) and block weighing for images (items 5, 6).
 - 2026-12-25: phase 2: `agents-core:execute-plan` cut from 35,119 to 12,164 characters, step detail moved to four references, run-guard reminder loads the skill only when its text is missing (16,969 characters after the fix rounds). Spec PASS, quality PASS, security PASS after fix 1 and fix 2. Size (fix 2): Total: +27 / −27, 5 files. Code net +0 (1 file). Test net +0 (0 files). Skill and reference text net +0 (4 files). Fixture net +0.
+- 2026-12-25: phase 3: every `SKILL.md` limited to 18,000 characters, checked by `scripts/tests/test_codex_compat.py`; `agents-core:unattended-run`, `agents-core:subagent-protocol` and `agents-tasks:knowledge-base` brought under it by moving text to references. Spec PASS, quality PASS after fix 1. Size: Total: +310 / −184, 13 files. Code net +0 (0 files). Test net +19 (1 files). Skill and reference text net +105 (11 files). Docs net +2 (1 files). Fixture net +0 (0 files).

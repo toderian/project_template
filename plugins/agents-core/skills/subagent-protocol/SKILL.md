@@ -78,25 +78,8 @@ report body it opens or copies, a diff, or a test log (a reply that is the full 
 
 ## Dispatch briefing format
 
-When dispatching a subagent, the parent must construct a self-contained prompt with:
-
-1. **Task description**: what to build or review, in concrete terms
-2. **Acceptance criteria**: testable conditions that define done
-3. **Scope fence**: files and directories the subagent may touch, and those it must not
-4. **Personality**: which role card to follow (e.g. the `builder` personality (subagent-protocol skill, references/personalities/builder.md))
-5. **Context files**: explicit list of files to read — not "read everything"
-6. **Model and effort hint**: suggested model class and reasoning effort (see model selection below)
-7. **Thread limits**: One module or question per thread; a follow-up on the same module goes to the same thread. Write findings to the result file as you go. Past about 150k context, save progress and return `## Status: DONE_WITH_CONCERNS` with the saved path.
-8. **Shared resources**: the lease name of each resource another session may use (a lab container, a shared checkout, the full suite) and the wait the subagent may spend on it: `at lease run <resource> --for <TASK-ID> --ttl <minutes> --wait <minutes> -- <command>`
-
-Do not assume the subagent inherits any context from the parent session. The briefing prompt is the sole data channel.
-
-A brief for an implementer that no command generated also carries one labelled line each for `Scope fence:`,
-`Out of scope:`, `Delete:` (the code, tests and fixtures the change makes obsolete, or `none`), `Size:` (the added
-lines you expect, runtime and tests apart), `Check:` (the targeted test command) and `Report:`. With `agents-tasks`,
-`at task brief --check <file>` lists the lines a brief lacks and exits 1; dispatch after it prints `ok`. The
-`Delete:` and `Size:` lines are what the report's `git diff --stat` is read against: a diff far over `Size:` or a
-superseded module still in the tree is a finding before any review.
+Before writing a dispatch prompt, read [references/dispatch-details.md](references/dispatch-details.md) §"Dispatch
+briefing format", and §"Implementer brief" for a hand-written implementer brief.
 
 ## Long jobs
 
@@ -106,28 +89,19 @@ whole context on every poll, and its context only grows. So the parent coordinat
 - A subagent starts the job detached (`at job run --name N -- <cmd>`; the parent waits with `at job wait N`,
   Bash `timeout: 600000`), with its log path and end line, and returns at once with
   `BLOCKED` and `Blocking on: job <name>, log <path>, done when <line>`.
-- The execution worker arranges one completion notification. The parent waits on that notification and
-  dispatches the same thread, or a fresh one in the cases of `agents-core:dispatch-first`, with a small brief to read the result and take the next step.
-- Split the fix from its proof. When the change takes minutes and its proof takes a long job (a conflict
-  resolution, a one-line fix, a version bump), the brief asks for the change and its targeted tests only,
-  and the subagent returns with the result. The parent reports that result to the owner, then starts the
-  long proof as a job. One brief that orders both keeps a one-minute answer waiting for the whole suite.
-- A step that needs several jobs gets one subagent per job result, not one subagent for the whole
-  step. Brief it with paths, never with the history of earlier steps.
 - The parent waits once (a subagent: the longest timeout the harness allows; a job: `at job wait`, which ends
   itself at 170 s in Claude Code and 540 s elsewhere, so wait again on exit 124) and never polls a running job:
   `agents-core:execute-plan` references/context-budget.md §"Waiting and status reads".
+
+Read [references/long-jobs.md](references/long-jobs.md) before briefing any work that needs a long job, and when a
+job's completion notification arrives.
 
 ## Research dispatch
 
 A question that needs facts from docs, APIs, source code, or the web goes to a background
 `researcher` so the main thread keeps moving (inline: the researcher personality,
-references/personalities/researcher.md). The brief names the question, the primary sources to prefer
-(official docs, source, specs — not write-ups of them), and the report path:
-`docs/resources/_reports/research/<YYYY-MM-DDTHHMMSS+ZZZZ>_<slug>.md` when `docs/resources/` exists,
-otherwise the repo's own convention. The researcher cites every claim and says when a claim has no
-primary source. Its reply is the short answer plus the path; durable conclusions graduate into
-`docs/resources/` through `agents-tasks:distill-knowledge`.
+references/personalities/researcher.md).
+Read [references/research-dispatch.md](references/research-dispatch.md) before researching or briefing, and when the reply arrives.
 
 ## Escalation rules
 
@@ -161,10 +135,8 @@ follow-up: it never enters the fix loop and never fails the gate. `at task run` 
 `phase-N/followups.md` (`final/followups.md` for the final review); a hand-run coordinator keeps the
 same file. Closeout files each one that still holds as a task or an inbox idea.
 
-| Round | Who | Prompt |
-|---|---|---|
-| 1–2 | the same implementer, resumed where the runtime allows; otherwise a fresh dispatch with the findings file | "Address findings 1..n; do not touch anything else." |
-| 3 and later | a fresh implementer on the strongest model class | "A prior implementer attempted this slice twice; you own it now. Findings: …" |
+Before dispatching a fix round, read [references/dispatch-details.md](references/dispatch-details.md) §"Fix rounds": who
+takes it and with which prompt.
 
 At the cap the parent decides each open finding within its grant. The execution worker records a line the
 next reader can audit:
@@ -201,10 +173,11 @@ Review implementation in two stages, in order:
 
 There is no point reviewing code quality if the implementation does not match the specification. If spec compliance fails, send back to the implementer before requesting a quality review.
 
-The brief's `Stage: spec | quality | both` line selects what a `reviewer` runs. A small slice runs
-both stages in one `Stage: both` reviewer (§"Review round"). When the parent owns the merge of
+When the parent owns the merge of
 verdicts, the two stages may run as two parallel read-only reviewers on the same diff; a spec `FAIL`
 still sends the slice back before quality findings are acted on.
+When you set a reviewer brief's `Stage:` line, read [references/dispatch-details.md](references/dispatch-details.md)
+§"Review stages".
 
 ### Review round
 
@@ -233,11 +206,8 @@ More reviewers do not mean more fix rounds: verify each finding, then fix it or 
 ### Skepticism directive for reviewers
 
 The implementer's self-report may be incomplete or optimistic. Verify independently:
-
-- read the actual diff, not the summary
-- check each acceptance criterion against the code
-- look for untested edge cases and silent regressions
-- do not trust "all tests pass" without checking what the tests actually verify
+checks in references/dispatch-details.md §"Skepticism directive for reviewers", read before briefing a reviewer
+or judging its reply.
 
 ## Peer check
 
@@ -260,14 +230,7 @@ never guess it: `at models show` prints every role, `at models resolve <role> [-
 `.agents/model-policy.json`. You, the dispatching session, set both values on each dispatch; a value
 set on the dispatch outranks the role card's default, which is the policy's Claude value for that role.
 
-| Dispatch | Role to resolve |
-|---|---|
-| Exploration, search, a status read | `status` |
-| Implementation | `implementer` (`--variant budget` for a mechanical slice with exact examples, `--variant risky` for a risky one) |
-| Review of one phase, scoped re-review | `reviewer` |
-| A fix round past the cap | `escalation` |
-| Final review | `final-reviewer` |
-| Security review, plan critique | `security-auditor`, `plan-critic` |
+Read references/dispatch-details.md §"Role per dispatch" before choosing a role.
 
 Name the model on every dispatch: `inherit` hands a subagent whatever the parent runs, which may be a
 top-tier model reserved for the orchestrating session.
@@ -282,16 +245,12 @@ conversation or in the task file ("use frontier", "use the strongest model", a m
 `at models resolve <role> --tier frontier`, for the dispatches the owner named. A hard problem alone is not a
 request: raise the effort, then use `escalation`, and say in the report when you think `frontier` would help.
 
-When the plan is specific enough (exact file paths, code snippets, acceptance criteria), cheaper models
-and lower effort execute reliably. Raise effort before raising the model class when a dispatch came
+Raise effort before raising the model class when a dispatch came
 back shallow rather than wrong.
+Before choosing a cheaper model or a lower effort, read references/dispatch-details.md §"Cheaper models and effort".
 
 ## Recursive mitigation
 
-Subagents should NOT load the full skill framework or read the root `AGENTS.md` operating contract. Their task brief is self-contained. This prevents:
-
-- wasted tokens scanning irrelevant skills
-- confused agents that lose focus on their narrow assignment
-- context pollution from loading the full operating contract
+Subagents should NOT load the full skill framework or read the root `AGENTS.md` operating contract. Their task brief is self-contained. Why: references/dispatch-details.md §"Recursive mitigation".
 
 The parent is responsible for including everything the subagent needs in the dispatch prompt.

@@ -150,18 +150,8 @@ values.
 Do not scan `docs/resources/_inbox/` as routine project context. Raw inbox files may be large,
 duplicative, sensitive, or stale. Use `agents-tasks:distill-knowledge` when the task is to process that material.
 
-When `CONTEXT_DOCS_DIR` is configured as a central docs repo, use
-`$CONTEXT_DOCS_DIR/resources/<area>/` as the canonical writable home for shared cross-repo area docs,
-including area summaries, dependency graphs, feature contracts, runbooks, and component contexts. For
-repo-specific external context, use `$CONTEXT_DOCS_DIR/<source-repo>/` as the writable knowledge root
-for that source repo:
-
-- `$CONTEXT_DOCS_DIR/<source-repo>/CONTEXT.md` for the domain glossary
-- `$CONTEXT_DOCS_DIR/<source-repo>/resources/<area>/runbooks/<scenario-slug>.md` for sanitized
-  operational runbooks
-- `$CONTEXT_DOCS_DIR/<source-repo>/resources/<area>/components/<component-slug>/CONTEXT.md` for
-  component contexts
-
+When `CONTEXT_DOCS_DIR` is configured, read [references/external-context.md](references/external-context.md) before you
+read or write knowledge docs: a central docs repo and repo-specific context have different writable homes.
 In-repo docs may still be read as fallback evidence, but routine updates go to the configured canonical
 knowledge root.
 
@@ -182,28 +172,12 @@ research. Non-Markdown files in the seeded folder are ignored by default so larg
 is not committed accidentally; projects can relax that rule in their downstream `.gitignore` if they
 intentionally version raw sources.
 
-When several files belong to one source event, create an inbox batch folder:
+Raw audio, video, archives, and other large or sensitive files stay ignored or external by default unless the
+downstream project intentionally enables versioning, usually with Git LFS.
 
-```text
-docs/resources/_inbox/<YYYY-MM-DD>-<source-slug>/
-```
-
-Use one folder per call, teammate handoff, upload bundle, or research bundle. Add a `README.md`
-manifest using `assets/resource-inbox-batch.template.md`, plus committed Markdown files such as
-`transcript.md`, `notes.md`, or `chat-export.md` when available. Raw audio, video, archives, and other
-large or sensitive files stay ignored or external by default unless the downstream project
-intentionally enables versioning, usually with Git LFS. A batch folder represents a source event, not a
-permanent area folder or task folder; record the related area and task in the manifest instead.
-
-Run `agents-tasks:distill-knowledge` to process raw material. The workflow creates a digest at:
-
-```text
-docs/resources/_digests/<area-or-bucket>/YYYY-MM-DD-<source-slug>.md
-```
-
-Each digest should name the source, distillation date, digest bucket, affected areas, executive
-summary, key facts, decisions and constraints, domain terms, architecture notes, risks, suggested
-knowledge-base updates, and follow-ups. Promote only stable, source-backed facts from the digest into
+Run `agents-tasks:distill-knowledge` to process raw material. Before adding several files of one source event, read
+[references/source-material.md](references/source-material.md) §"Inbox batch folder"; before writing a digest, §"Digest".
+Promote only stable, source-backed facts from the digest into
 canonical docs under `docs/resources/`; keep uncertain or one-off details in the digest.
 
 If the raw source is sensitive, license-restricted, or too large to commit, keep it outside the repo or
@@ -220,16 +194,7 @@ evidence, store it under:
 docs/resources/<area>/attachments/
 ```
 
-Add a nearby Markdown companion file or an attachment index, such as `README.md`, with:
-
-- purpose
-- provenance or source
-- owning area or owner
-- update guidance
-- links to any digest, area summary, contract, component context, or task that depends on it
-
-Keep the binary and its metadata together. If the binary is generated from a workbook or script, point
-the metadata back to the generating workbook and explain how to rebuild it.
+Before adding an attachment, read [references/source-material.md](references/source-material.md) §"Attachment metadata".
 
 ## Area source history
 
@@ -237,16 +202,7 @@ Create `docs/resources/<area>/sources.md` when an area receives teammate input, 
 attachments, or other source material that future agents should be able to trace. Use
 `assets/area-sources.template.md` for the initial file.
 
-Each source row records:
-
-- date
-- source title and type
-- origin or participants
-- why it was added
-- stored location
-- digest link
-- related tasks or canonical docs
-- status (`new`, `distilled`, `attached`, `superseded`, or `archived`)
+Before writing a row, read [references/source-material.md](references/source-material.md) §"Source history rows".
 
 Append or update one row per source batch or durable attachment. Do not use `sources.md` as a dumping
 ground for facts from the source; put extracted facts in digests and promote stable knowledge to the
@@ -276,47 +232,8 @@ committed docs.
 
 ## Component contexts
 
-The component doc path is:
-
-```text
-docs/resources/<area>/components/<component-slug>/CONTEXT.md
-```
-
-When `CONTEXT_DOCS_DIR` is configured as the central docs repo for the area, replace the repo-relative
-prefix with the shared area root:
-
-```text
-$CONTEXT_DOCS_DIR/resources/<area>/components/<component-slug>/CONTEXT.md
-```
-
-When `CONTEXT_DOCS_DIR` is configured only for repo-specific external context, keep the source repo
-namespace:
-
-```text
-$CONTEXT_DOCS_DIR/<source-repo>/resources/<area>/components/<component-slug>/CONTEXT.md
-```
-
-Derive `<component-slug>` from the source path:
-
-1. Lowercase the source path.
-2. Replace path separators and every non-alphanumeric run with `-`.
-3. Collapse duplicate dashes.
-4. Trim leading and trailing dashes.
-
-Examples:
-
-- `src/Auth/sessionStore.ts` -> `src-auth-sessionstore-ts`
-- `packages/billing-api/` -> `packages-billing-api`
-- `web/components/Order.Card.tsx` -> `web-components-order-card-tsx`
-
-The first blockquote in every component context must record the exact source path:
-
-```md
-> Architectural context for <repo>:<source-path>
-```
-
-Use the registered area that clearly owns the component. Cross-area, global, or default components go
-under `docs/resources/global/components/...`.
+Before writing or locating a component context, read
+[references/component-contexts.md](references/component-contexts.md): paths, slug rule, first blockquote, owning area.
 
 ## Runbooks
 

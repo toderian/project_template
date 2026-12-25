@@ -42,6 +42,8 @@ rules below are the repo-specific constraints those two do not decide.
 
 - One `SKILL.md` per skill, ≤ 500 lines. Longer material goes to `references/`,
   templates to `assets/`, executables to `scripts/`.
+- A `SKILL.md` holds at most 18,000 characters: after a compaction Claude Code re-attaches only the
+  first 20,000 of an invoked skill, and `scripts/tests/test_codex_compat.py` fails over the limit.
 - Spec-shaped: what to do, in what order, with what checks — not an essay.
 - `description` is harness-neutral ("Use when …"), ≤ 1,024 characters, and never names a
   specific product UI. It is the only thing the model sees before loading the skill.
