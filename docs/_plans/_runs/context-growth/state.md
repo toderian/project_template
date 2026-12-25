@@ -8,19 +8,19 @@ base_rev: 382ae54
 branch: feat/context-growth
 work_mode: task-branch
 autonomy: L3
-current_phase: 1
+current_phase: 2
 updated: 2026-12-25T00:19:50
 ---
 # Run ledger — context-growth
 
 | Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
 |---|---|---|---|---|---|---|---|---|
-| 1 | reviewing | 2 | PASS | PASS | PASS | 0 | — | — |
+| 1 | committed | 2 | PASS | PASS | PASS | 0 | 0f10f7c | — |
 | 2 | reviewing | 3 | PASS | PASS | PASS | 0 | — | — |
 | 3 | reviewing | 2 | PASS | PASS | n/a | 0 | — | — |
 | 4 | reviewing | 2 | PASS | PASS | n/a | 0 | — | — |
-| 5 | pending | 0 | — | — | — | 0 | — | — |
-| 6 | pending | 0 | — | — | — | 0 | — | — |
+| 5 | reviewing | 2 | PASS | PASS | PASS | 0 | — | — |
+| 6 | reviewing | 2 | PASS | PASS | n/a | 0 | — | — |
 
 Decision: sequential — phases 2 to 6 edit the same skill and hook files; phase 1 shares scripts/tests/run-all.sh with phase 3
 Decision: coordinator budget — 170,000 — why: restart base (65k to 90k) plus two phases of about 45k — cost if wrong: one constant to change
@@ -68,3 +68,14 @@ Decision: phase 4 fix 1 closed by the test run and a mechanical check in place o
 Note: prerequisite seed repair committed: 4286443
 Note: prerequisite lease test review: FAIL (1 Important: the wrapped loop had no limit) → prereq-lease-test/review.md; fix 1 bounds the loop and the calls; re-review → prereq-lease-test/re-review-1.md
 Note: Phase 1 fix 2 re-review: PASS → phase-1/re-review-2-security.md; 1 Medium → phase-1/followups.md
+Note: Phase 5 reviews: spec PASS (1 Important, 2 Minor), quality PASS (1 Important, 3 Minor), security PASS (2 Medium, 1 Low pre-existing) → phase-5/review-spec.md, review-quality.md, review-security.md
+Decision: one phase 5 fix round for the non-blocking Important and Medium items — why: a long reply with no status line could be lost and the new save path lacked two hardening steps — cost if wrong: one fix round and one re-review
+Note: Phase 5 fix 1 opened: 7 items → phase-5/findings-1.md; 4 follow-ups → phase-5/followups.md
+Note: Phase 5 fix 1: code net +5 (plugins/agents-core/hooks/require-subagent-status.sh); test-hooks.sh 1783 passed, 0 failed → phase-5/size-fix-1.md
+Note: Phase 5 fix 1 re-review: PASS, 7 of 7 closed, 0 new → phase-5/re-review-1.md, re-review-1-security.md
+Note: Phase 6 review: PASS (1 Important, 1 Minor, both wording in CHANGELOG.md) → phase-6/review.md; fix 1 → phase-6/check-fix-1.md PASS
+Decision: phase 6 has one combined reviewer and no security review — why: it changes CHANGELOG.md and README.md only — cost if wrong: the final review reads the same lines
+Decision: phase 6 fix 1 checked mechanically in place of a re-review — why: two sentences were reworded, which a text check proves — cost if wrong: the final review reads the same lines
+Decision: each phase commit's pre-commit suite run is its recorded check — why: the gate runs scripts/tests/run-all.sh on the working tree, which then holds exactly that phase; it contains every scoped check — cost if wrong: none
+Decision: the final reviews read a scratch tree built from the phase 1 commit plus the frozen patches of phases 2 to 6, while the phase commits run — why: the reviewed patches fix that tree and five suite runs take about 100 minutes — cost if wrong: the trees differ and the reviews are rerun; the trees are compared after the phase 6 commit
+Decision: final fan-out: one security seat beside the two reviewers and the validator — why: each phase had its own spec and quality review; the hook change is the one security surface — cost if wrong: a cross-area defect is found later

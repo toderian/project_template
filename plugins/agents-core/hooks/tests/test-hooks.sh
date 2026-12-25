@@ -2656,6 +2656,11 @@ printf 'state\t%s\n' "${GUARD_STATE}" > "${AGENTS_RUN_GUARD_DIR}/sess-r"
 remind_out sess-r
 check "remind: an open run exits 0" 0 "${REMIND_RC}"
 case "${REMIND_OUT}" in *"phase 2 (pending)"*"agents-core:execute-plan"*) check "remind: names the first open row and the skill" ok ok ;; *) check "remind: names the first open row and the skill" ok "${REMIND_OUT}" ;; esac
+for want in "Resume agents-core:execute-plan from state.md" "only when its text is not in your context or ends with a truncation marker" \
+    "references/run-to-end.md" "references/start-steps.md" "references/phase-loop.md" "references/final-steps.md"; do
+  case "${REMIND_OUT}" in *"${want}"*) check "remind: says '${want}'" ok ok ;; *) check "remind: says '${want}'" ok "${REMIND_OUT}" ;; esac
+done
+case "${REMIND_OUT}" in *"Load agents-core:execute-plan"*) check "remind: does not ask to load the skill unconditionally" ok "${REMIND_OUT}" ;; *) check "remind: does not ask to load the skill unconditionally" ok ok ;; esac
 remind_out sess-nomarker
 check "remind: no marker is silent" "" "${REMIND_OUT}"
 remind_out sess-armed

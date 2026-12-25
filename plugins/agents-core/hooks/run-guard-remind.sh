@@ -15,5 +15,6 @@ run_guard_done "${MARKER}" && exit 0
 OPEN=$(run_guard_open "${MARKER}" 2>/dev/null)
 [ -n "${OPEN}" ] || exit 0
 printf 'Run guard: this session is executing a run that is not finished. Open:\n%s\n' "${OPEN}"
-echo "Load agents-core:execute-plan and resume from state.md (the first open row above), not from memory."
+echo "Resume agents-core:execute-plan from state.md (the open items above), not from memory."
+echo "Load the skill only when its text is not in your context or ends with a truncation marker. Then read again its references/run-to-end.md and the reference of where the run is: not started, references/start-steps.md; a phase row, references/phase-loop.md (references/start-steps.md while the step 4 review of a large-mode run is not done); every phase committed or a plan receipt missing, references/final-steps.md."
 exit 0

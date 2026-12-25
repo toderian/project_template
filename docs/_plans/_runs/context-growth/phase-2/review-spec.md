@@ -1,0 +1,22 @@
+## Status: DONE_WITH_CONCERNS
+## Verdict: FAIL
+## Findings: 6 (C:0 I:4 M:2)
+1. [I] (diff) plugins/agents-core/skills/execute-plan/SKILL.md:59 — `run-to-end.md` is to be read only "when step 3 arms the run guard"; the after-compaction re-read appears only inside that file. The Process rule (line 75) covers step references only, and the reminder names only the first open row's step reference. So a compaction in step 5 loses the `AskUserQuestion` park/self-rule rule, decision classes, the merge/push "never a stop" rules and "honor an explicit run-wide stop". Add the re-read to the `SKILL.md` pointer. Also cover a run whose guard cannot be armed, which never hits the trigger.
+2. [I] (diff) plugins/agents-core/skills/execute-plan/SKILL.md:130 — "every required reviewer and the peer in one message" drops "where the policy requires it". In small mode the peer joins only at the final review (`review-gates.md:46`), so an agent following the entry runs a peer on every phase.
+3. [I] (diff) plugins/agents-core/skills/execute-plan/SKILL.md:136 — "write a `Ruling:` per open finding" is unconditional. The old rule gives data- or evidence-loss findings to the owner, keeps a required failure blocking, and forbids ruling away a structural-round block. An open data-loss finding at the cap would get the coordinator's `Ruling:`.
+4. [I] (diff) plugins/agents-core/skills/execute-plan/SKILL.md:157 — "else the bounded final repair runs" covers every non-pass. The old rule starts repair only on a failed check, a `(diff)` critical finding or an unmet criterion; an unavailable reviewer or peer consumes no repair.
+5. [M] (diff) plugins/agents-core/hooks/tests/test-hooks.sh:2659 — the "from state.md" case passes with the old reminder ("resume from state.md"); only the other two new cases would fail.
+6. [M] (diff) plugins/agents-core/skills/execute-plan/SKILL.md:102 — "large mode" and "Small mode" are now defined only in `start-steps.md` §0 (and `rungs.md`). After a compaction in step 4, nothing in context maps `mode: risky` or `mode: normal` to them.
+
+## Evidence
+- Item 1 (size, contents): 182 lines. A line-length bound from search counts gives under 17,700 characters; `wc -m` was not run here, and `size.md` says 12,164. Purpose, outcome, stop forms, entries 0-8, sub-steps 1-12, Limits and Quality bar are present. The `AskUserQuestion` part of the owner-question rule moved out (finding 1). Sub-steps 3 and 11 have no separate "Done:" text, but each states its effect.
+- Item 2 (no rule lost): I compared old `SKILL.md` lines 56-394 with the moved blocks in the diff. Apart from the labels and "this form" → "the `owner-only:` form", the text matches and none is missing. Headings and list nesting keep their scope. The changes of meaning are in the new summary entries (findings 2-4). The references state those rules correctly.
+- Item 3 (numbering): steps 0-8 and sub-steps 1-12 are kept; `phase-loop.md` headings 5.2-5.10 and 5.12 match.
+- Item 4 (read pointers): steps 0-8 each name a reference by path, and `SKILL.md:75` gives the start and after-compaction rule once. The gap is the run-to-end reference (finding 1).
+- Item 5 (pointers): the list of 11 pointers resolves by step, sub-step or unchanged reference heading. "SKILL.md step 5/5.6/6" in `review-gates.md:52`, `runtime-claude.md:13,17` and `scripted-driver.md:5` still resolve. No file under `plugins/` quotes a removed `SKILL.md` heading.
+- Item 6 (reminder): `run-guard-remind.sh:18-19` keeps the literal `agents-core:execute-plan`, is harness-neutral, states the three instructions and claims nothing about re-attachment.
+- Item 7 (tests): see finding 5. The implementer says `test-hooks.sh` was not run, so the new cases are unproven. For the execution worker, in the phase 2 worktree: `bash plugins/agents-core/hooks/tests/test-hooks.sh`; expect all three `remind: says '...'` cases to pass with no failures.
+- Also for the worker: `wc -m plugins/agents-core/skills/execute-plan/SKILL.md`; expect at most 18,000.
+- Quality (clarity, duplication, simplicity): no further finding. The split into four references is proportionate, and the entry/reference overlap is what the checklist asks for.
+
+Report: docs/_plans/_runs/context-growth/phase-2/review-spec.md

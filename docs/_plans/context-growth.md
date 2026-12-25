@@ -108,7 +108,7 @@ Files: `plugins/agents-core/skills/execute-plan/SKILL.md`, `plugins/agents-core/
 `plugins/agents-core/hooks/run-guard-remind.sh`, `plugins/agents-core/hooks/tests/test-hooks.sh`, and any file
 whose cross-reference to an execute-plan step moved.
 
-- [ ] `SKILL.md` is at most 18,000 characters (`wc -m`). It keeps: the purpose and who does what; the required
+- [x] `SKILL.md` is at most 18,000 characters (`wc -m`). It keeps: the purpose and who does what; the required
   outcome; the stop forms (`Run:` lines) and the rule for owner questions; one entry per step 0 to 8; the sub-step
   list of step 5 with each sub-step's command and its done test; Limits and the quality bar. The text outside steps
   0 to 4 and 6 to 8 is about 18,000 characters today, so it is cut too: the detail of the step 5 sub-steps (the
@@ -116,19 +116,19 @@ whose cross-reference to an execute-plan step moved.
   re-validation and re-baselining) moves to a new `references/phase-loop.md`, and the long rules of "Run to the
   end" move to a reference of their own. Steps 0 to 4, 6, 7 and 8 move to references the same way. Each moved block
   leaves an entry in `SKILL.md`: what the step is for, the reference to read, and how to tell it is done.
-- [ ] `SKILL.md` says once: read a step's reference when the step starts, and read it again after a compaction
+- [x] `SKILL.md` says once: read a step's reference when the step starts, and read it again after a compaction
   while the run is still in that step. Only `SKILL.md` comes back after a compaction; a reference does not.
-- [ ] Step numbers and section headings stay, so `step 5.6`, `step 7` and every `§"..."` reference from another
+- [x] Step numbers and section headings stay, so `step 5.6`, `step 7` and every `§"..."` reference from another
   file still resolve. Check with a search for `execute-plan` across `plugins/`. The sub-step numbers of step 5
   (5.1 to 5.12) stay too.
-- [ ] No rule is lost. The report lists every block that left `SKILL.md` as `block → file §section`, and every
+- [x] No rule is lost. The report lists every block that left `SKILL.md` as `block → file §section`, and every
   deletion as `deleted: duplicate of <where>`.
-- [ ] `run-guard-remind.sh` is right for both harnesses, because Codex runs the same hook. It names
+- [x] `run-guard-remind.sh` is right for both harnesses, because Codex runs the same hook. It names
   `agents-core:execute-plan` literally (`scripts/tests/live/e2-compaction.sh` searches for it), tells the agent to
   resume from `state.md`, to load the skill only when its text is not in context or ends with a truncation marker,
   and to read again the reference of the step the first open row is in. It makes no claim about what a harness
   re-attaches.
-- [ ] Prose follows `agents-extras:writing-for-agents`; mechanics follow `agents-extras:write-a-skill`.
+- [x] Prose follows `agents-extras:writing-for-agents`; mechanics follow `agents-extras:write-a-skill`.
 
 Checks: `wc -m plugins/agents-core/skills/execute-plan/SKILL.md` (at most 18,000);
 `python3 scripts/tests/test_codex_compat.py`; `bash plugins/agents-core/hooks/tests/test-hooks.sh`;
@@ -209,3 +209,4 @@ Checks: `python3 scripts/build.py --check`.
 - 2026-12-25: phase 1: `at context` added (`plugins/agents-core/lib/context_profile.py`, verb in `at.py`, tests, `run-all.sh` step, coordinator verb list). Spec PASS, quality PASS, security PASS after fix 1 and fix 2; Medium items in `_runs/context-growth/phase-1/followups.md`.
   - size: Total: +474 / −1, 4 files. Code net +299 (3 files). Test net +174 (1 files). Docs net +0 (0 files). Fixture net +0 (0 files). Flagged: none
   - fix 1 size: Total: +88 / −27, 2 files. Code net +24 (1 file). Test net +37 (1 file). Docs net +0. Fixture net +0. Flagged: context_profile.py +24 — a fix round grew the module; the reason claimed in report.md is a quoted-word reader replacing `PREAMBLE` (item 4) and block weighing for images (items 5, 6).
+- 2026-12-25: phase 2: `agents-core:execute-plan` cut from 35,119 to 12,164 characters, step detail moved to four references, run-guard reminder loads the skill only when its text is missing (16,969 characters after the fix rounds). Spec PASS, quality PASS, security PASS after fix 1 and fix 2. Size (fix 2): Total: +27 / −27, 5 files. Code net +0 (1 file). Test net +0 (0 files). Skill and reference text net +0 (4 files). Fixture net +0.
