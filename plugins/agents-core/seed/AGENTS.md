@@ -24,8 +24,7 @@ you can describe in one sentence skips Frame and Critique — never Test.
   exports); for a bug fix, grep the callers and fix the root cause once in the shared code. Then take
   the first option that fully works: nothing (the need is speculative), code this repo already has,
   the standard library or platform, an installed dependency, one clear line, and only then new code.
-- **Test** — run the narrowest checks first, then broader regressions; read the real output instead of
-  trusting a green summary.
+- **Test** — run the narrowest checks first, then broader regressions; read the real output instead of trusting a green summary.
 - **Critique** — attack the weakest assumption and look for a simpler design.
 - **Review** — check clarity, maintainability, and human adoption fit before calling it done.
 
@@ -36,8 +35,7 @@ you can describe in one sentence skips Frame and Critique — never Test.
 - **Minimal and surgical diff** — every changed line traces to the current request; no drive-by
   refactors or reformatting; match the existing style; remove the imports, files, and branches your
   change obsoletes. Report unrelated dead code or bugs you notice, do not fix them unasked.
-- **Evaluation-driven** — define done before large edits, prefer executable checks over confidence,
-  and never weaken or delete a test to get green.
+- **Evaluation-driven** — define done before large edits, prefer executable checks over confidence, and never weaken or delete a test to get green.
 - **Lean tests** — test each behaviour once, at the lowest layer that proves it; fixtures hold inputs and
   expected outputs. Deleting a test that only repeats another is not weakening. New logic with a branch,
   a loop, a parser, money or security gets one test that fails when it breaks; a trivial change gets none.
@@ -144,15 +142,13 @@ Skills carry the detail; this file only routes. Follow the skill that covers the
 
 - `.creds/` — local-only credentials, never committed. Read one only when the task needs it, list
   filenames not contents, never echo or commit a value; name the expected path if one is missing.
-- `.prompts/` — reusable prompts that travel with the repo; review for secrets before committing.
-  Local-only prompts go to `.no-commit/.prompts/`.
+- `.prompts/` — reusable prompts that travel with the repo; review for secrets before committing. Local-only prompts go to `.no-commit/.prompts/`.
 - `.no-commit/` — local scratch: throwaway notes, experiments, raw transcripts. Never committed.
 - `.caveman.json` — local, git-ignored switch for the caveman terse-reply mode (`"off"` when output
   wording is the product); `agents-core:setup-project` has the details.
 - `.local/` — machine bindings: `repos.map`, runbook values, decrypted artifacts. Never committed.
 - `.inbox/` — local drop-zone for files handed to an agent; move anything durable into the repo.
-- `tools/python/` — repo-level Python tooling managed with `uv`, not `pip install`; commit
-  `pyproject.toml`, `uv.lock`, `.python-version`, never a `.venv/`.
+- `tools/python/` — repo-level Python tooling managed with `uv`, not `pip install`; commit `pyproject.toml`, `uv.lock`, `.python-version`, never a `.venv/`.
 - Large, external, generated, encrypted, or reproducible files — register them in `artifacts/README.md`
   and fetch/verify through that registry instead of walking the tree.
 
@@ -194,5 +190,4 @@ A run serves a declared `preview:` (command, URL, resources) under `at lease`, u
 
 ### People and coordination
 
-<!-- TODO-FILL: who to coordinate with for which change, review expectations, and anything that needs
-     a human decision rather than an agent one. -->
+<!-- TODO-FILL: who to coordinate with for which change, review expectations, and anything that needs a human decision rather than an agent one. -->
