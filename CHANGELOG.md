@@ -11,6 +11,26 @@ Notable changes to agents-template. All four plugins share the version of the re
 - **No question about a pull request.** A `Needs you:` line above `Run: WAITING` that asks whether to push the work
   branch or open its pull request is sent back, and the owner is not notified. Protected branches, merges,
   releases, public repositories and runs the owner set below L3 may still ask.
+- **See what filled a session's context.** `at context [--transcript PATH | --session ID] [--segments] [--detail]`
+  reads one Claude Code transcript and prints compactions by trigger, owner prompts per segment, the context after
+  a compaction, the largest sources of growth with their share, and the re-attached skills, marking those cut at
+  20,000 characters. By default it takes the newest transcript of the checkout; with none it exits 3. A new
+  command, with nothing to configure.
+- **`agents-core:execute-plan` fits the per-skill re-attach limit, so a compaction no longer cuts it.** Its `SKILL.md` went from 35,119 to 16,969
+  characters. Step detail is in references, read when the step starts and again after a compaction. The run-guard
+  reminder asks to load the skill only when its text is missing or cut. Step numbers are unchanged. Update the
+  plugin and restart the session.
+- **At most 18,000 characters per `SKILL.md`.** The test suite of this marketplace checks it; skills of a
+  downstream repository are not checked. `agents-core:unattended-run`, `agents-core:subagent-protocol` and
+  `agents-tasks:knowledge-base` moved text to references: the same rules, less context used per re-attach.
+- **A longer coordinator segment.** An armed Claude Code coordinator has a budget of about 170,000 tokens (was
+  110,000), so more work fits before `Run: HANDOFF`. `git config agents.contextBudget` still overrides it. Codex
+  keeps its rule.
+- **Short replies from every agent type.** In armed and dispatch-first sessions, a `SubagentStop` reply over 15
+  lines or about 1,500 characters is saved whole and the subagent is asked once for a short form ending
+  `Saved: <path>`, with the full text under that path. A second long reply is saved before it passes. Dispatch-first
+  sessions had no such cap before; in other sessions nothing changes. A reply with no agent id, or one that cannot
+  be saved, passes whole.
 
 ## 1.38.0 — 2026-12-22
 

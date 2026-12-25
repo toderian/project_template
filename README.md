@@ -88,6 +88,7 @@ at task run-state init AUTH-001       # open the resume map for agents-core:exec
 at task run AUTH-001 --check "make test"   # drive the whole execute-plan loop from a shell
 at task report AUTH-001               # morning report of a run: commits, decisions, parked questions (docs/tasks_manager/_reports/)
 at doctor --usage AUTH-001            # inspect routing and usage for one task without writing a report
+at context                            # what filled a Claude Code session's context: compactions, growth by source, skills
 at task status                        # one line per open run: committed/total, current row, last note, last stop
 at task status --all                  # one line per armed run on this machine, with what needs you and held leases
 at pr ready --task AUTH-001           # the `ship` list of .agents/checks.json: merge base, bump, check, push, PR; never merges

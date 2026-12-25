@@ -8,8 +8,8 @@ base_rev: 382ae54
 branch: feat/context-growth
 work_mode: task-branch
 autonomy: L3
-current_phase: 5
-updated: 2026-12-25T08:38:55
+current_phase: 6
+updated: 2026-12-25T08:48:57
 ---
 # Run ledger — context-growth
 
@@ -19,7 +19,7 @@ updated: 2026-12-25T08:38:55
 | 2 | committed | 3 | PASS | PASS | PASS | 0 | f2d749d | — |
 | 3 | committed | 2 | PASS | PASS | n/a | 0 | 7867ff2 | — |
 | 4 | committed | 2 | PASS | PASS | n/a | 0 | 087d3b3 | — |
-| 5 | reviewing | 2 | PASS | PASS | PASS | 0 | — | — |
+| 5 | committed | 2 | PASS | PASS | PASS | 0 | e363c79 | — |
 | 6 | reviewing | 2 | PASS | PASS | n/a | 0 | — | — |
 
 Decision: sequential — phases 2 to 6 edit the same skill and hook files; phase 1 shares scripts/tests/run-all.sh with phase 3

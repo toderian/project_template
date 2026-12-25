@@ -195,9 +195,9 @@ Checks: `bash plugins/agents-core/hooks/tests/test-hooks.sh`; `python3 scripts/b
 
 Files: `CHANGELOG.md`, `README.md`.
 
-- [ ] `CHANGELOG.md` has the five changes under the unreleased heading, each with what changes for a downstream
+- [x] `CHANGELOG.md` has the five changes under the unreleased heading, each with what changes for a downstream
   repository.
-- [ ] `README.md` lists `at context` where it lists the other `at` commands.
+- [x] `README.md` lists `at context` where it lists the other `at` commands.
 
 Checks: `python3 scripts/build.py --check`.
 
@@ -213,3 +213,4 @@ Checks: `python3 scripts/build.py --check`.
 - 2026-12-25: phase 3: every `SKILL.md` limited to 18,000 characters, checked by `scripts/tests/test_codex_compat.py`; `agents-core:unattended-run`, `agents-core:subagent-protocol` and `agents-tasks:knowledge-base` brought under it by moving text to references. Spec PASS, quality PASS after fix 1. Size: Total: +310 / −184, 13 files. Code net +0 (0 files). Test net +19 (1 files). Skill and reference text net +105 (11 files). Docs net +2 (1 files). Fixture net +0 (0 files).
 - 2026-12-25: phase 4: review FAIL (2 Critical, 2 Minor), fix 1 closed by the hook test run and a mechanical check; `Total: +24 / −19, 6 files` (`_runs/context-growth/phase-4/size-fix-1.md`).
 - 2026-12-25: phase 5: spec, quality and security PASS; fix round 1 re-reviewed PASS; `Total: +41 / −7, 5 files` for the fix (`_runs/context-growth/phase-5/size-fix-1.md`).
+- 2026-12-25: phase 6: review PASS, fix 1 checked mechanically; `Total: +20 / −0, 2 files` (`_runs/context-growth/phase-6/size.md`).
