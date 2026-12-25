@@ -217,7 +217,7 @@ settings only. User profiles, managed settings, launch flags and the running cli
 trigger stay unverified. In Codex 0.173.0, `model_auto_compact_token_limit` declares a trigger
 limit, `model_auto_compact_token_limit_scope` selects which tokens count, and `model_context_window`
 declares model capacity. A positive integer Claude checkout window disables the implicit handoff
-budget for both clients. Set `git config agents.contextBudget <n>` to select an explicit budget.
+budget for both clients, except for an armed Claude coordinator, which keeps its own. Set `git config agents.contextBudget <n>` to select an explicit budget.
 The guard accepts up to 19 decimal digits with an optional leading minus. Zero and negative
 values turn it off. A malformed or oversized explicit value selects the 150000-token fallback.
 

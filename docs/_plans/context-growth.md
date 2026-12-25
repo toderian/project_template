@@ -152,11 +152,11 @@ Checks: `python3 scripts/tests/test_codex_compat.py`; `python3 scripts/build.py 
 
 Files: `plugins/agents-core/lib/context_doctor.py`, its tests, and every file that states the old number.
 
-- [ ] `COORDINATOR_BUDGET = 170000`, with a comment that gives the reason from "Decisions".
-- [ ] Every place that says 110k, 110,000 or 110000 for the coordinator says 170k: skills, references, hook
+- [x] `COORDINATOR_BUDGET = 170000`, with a comment that gives the reason from "Decisions".
+- [x] Every place that says 110k, 110,000 or 110000 for the coordinator says 170k: skills, references, hook
   comments, tests, the seed. `git config agents.contextBudget` still overrides it.
-- [ ] A test shows a coordinator marker under budget at 169,999 and over it at 170,001.
-- [ ] The transcript fixture in `plugins/agents-core/hooks/tests/test-hooks.sh` that stands for a session past the
+- [x] A test shows a coordinator marker under budget at 169,999 and over it at 170,001.
+- [x] The transcript fixture in `plugins/agents-core/hooks/tests/test-hooks.sh` that stands for a session past the
   coordinator budget (120,000 tokens today) is raised above 170,000 in every case that uses it, and a case below
   170,000 shows no refusal, so every case still tests the limit.
 
@@ -211,3 +211,4 @@ Checks: `python3 scripts/build.py --check`.
   - fix 1 size: Total: +88 / −27, 2 files. Code net +24 (1 file). Test net +37 (1 file). Docs net +0. Fixture net +0. Flagged: context_profile.py +24 — a fix round grew the module; the reason claimed in report.md is a quoted-word reader replacing `PREAMBLE` (item 4) and block weighing for images (items 5, 6).
 - 2026-12-25: phase 2: `agents-core:execute-plan` cut from 35,119 to 12,164 characters, step detail moved to four references, run-guard reminder loads the skill only when its text is missing (16,969 characters after the fix rounds). Spec PASS, quality PASS, security PASS after fix 1 and fix 2. Size (fix 2): Total: +27 / −27, 5 files. Code net +0 (1 file). Test net +0 (0 files). Skill and reference text net +0 (4 files). Fixture net +0.
 - 2026-12-25: phase 3: every `SKILL.md` limited to 18,000 characters, checked by `scripts/tests/test_codex_compat.py`; `agents-core:unattended-run`, `agents-core:subagent-protocol` and `agents-tasks:knowledge-base` brought under it by moving text to references. Spec PASS, quality PASS after fix 1. Size: Total: +310 / −184, 13 files. Code net +0 (0 files). Test net +19 (1 files). Skill and reference text net +105 (11 files). Docs net +2 (1 files). Fixture net +0 (0 files).
+- 2026-12-25: phase 4: review FAIL (2 Critical, 2 Minor), fix 1 closed by the hook test run and a mechanical check; `Total: +24 / −19, 6 files` (`_runs/context-growth/phase-4/size-fix-1.md`).

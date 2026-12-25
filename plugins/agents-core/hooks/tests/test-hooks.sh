@@ -2486,9 +2486,10 @@ check "context: without .ctx a Write of a phase brief passes" "rc=0" "$(ctx_writ
 check "context: a hook started by a relative path still runs at run-guard context" "${CTX_TEXT}" \
   "$(cd "${HOOKS_DIR}/.." && CTX_HOOK=hooks/context-guard.sh ctx_note "${WORKDIR}/ctx-big.jsonl" 'git commit -m z')"
 mv "${WORKDIR}/ctx.saved" "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
-# P4: an armed coordinator has a 110k budget that autoCompactWindow does not turn off, checked without a prior commit
+# P4: an armed coordinator has a 170k budget that autoCompactWindow does not turn off, checked without a prior commit
 # before `at task phase start` and before an implementer dispatch that opens a phase
-rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}".ctx; usage_line 120000 > "${WORKDIR}/ctx-110.jsonl"
+rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}".ctx; usage_line 180000 > "${WORKDIR}/ctx-over.jsonl"
+git -C "${WORKDIR}" init -q  # the checkout window is read only inside a git checkout
 mkdir -p "${WORKDIR}/.claude"; echo '{"autoCompactWindow": 300000}' > "${WORKDIR}/.claude/settings.json"
 P4_STATE="${WORKDIR}/p4-state.md"; printf '| Phase | Status |\n|---|---|\n| 1 | committed |\n' > "${P4_STATE}"
 printf 'state\t%s\nmeta\tcoordinator\ton\n' "${P4_STATE}" > "${AGENTS_RUN_GUARD_DIR}/${CS}"
@@ -2496,27 +2497,31 @@ ctx_agent() {
   jq -n --arg s "${CS}" --arg t "$1" --arg d "${WORKDIR}" --arg a "$2" '{session_id: $s, transcript_path: $t, cwd: $d, tool_name: "Agent", tool_input: {subagent_type: $a}}' \
     | GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "${BASH_BIN}" "${CTX_HOOK}" pre 2>&1; echo "rc=$?"
 }
-check "p4 context: a coordinator over 110k is refused at phase start although autoCompactWindow is set" "${CTX_TEXT/200010/120010} rc=2" \
-  "$(ctx_hook pre "${WORKDIR}/ctx-110.jsonl" 'at task phase start GRD-001 2' | tr '\n' ' ' | sed 's/ $//')"
-check "p4 context: that refusal needed no commit and left .ctx" "120010" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" 2>/dev/null)"
+check "p4 context: a coordinator over 170k is refused at phase start although autoCompactWindow is set" "${CTX_TEXT/200010/180010} rc=2" \
+  "$(ctx_hook pre "${WORKDIR}/ctx-over.jsonl" 'at task phase start GRD-001 2' | tr '\n' ' ' | sed 's/ $//')"
+check "p4 context: that refusal needed no commit and left .ctx" "180010" "$(cat "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx" 2>/dev/null)"
 rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
-check "p4 context: a coordinator under 110k starts the phase" "rc=0" "$(ctx_hook pre "${WORKDIR}/ctx-small.jsonl" 'at task phase start GRD-001 2')"
-check "p4 context: an implementer dispatch that opens a phase is refused" "${CTX_TEXT/200010/120010} rc=2" \
-  "$(ctx_agent "${WORKDIR}/ctx-110.jsonl" implementer | tr '\n' ' ' | sed 's/ $//')"
+usage_line 169989 > "${WORKDIR}/ctx-169999.jsonl"; usage_line 169991 > "${WORKDIR}/ctx-170001.jsonl"
+check "p4 context: a coordinator at 169,999 starts the phase" "rc=0" "$(ctx_hook pre "${WORKDIR}/ctx-169999.jsonl" 'at task phase start GRD-001 2')"
+check "p4 context: a coordinator at 170,001 is refused" "${CTX_TEXT/200010/170001} rc=2" \
+  "$(ctx_hook pre "${WORKDIR}/ctx-170001.jsonl" 'at task phase start GRD-001 2' | tr '\n' ' ' | sed 's/ $//')"
 rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
-check "p4 context: a reviewer dispatch is never refused" "rc=0" "$(ctx_agent "${WORKDIR}/ctx-110.jsonl" reviewer)"
+check "p4 context: an implementer dispatch that opens a phase is refused" "${CTX_TEXT/200010/180010} rc=2" \
+  "$(ctx_agent "${WORKDIR}/ctx-over.jsonl" implementer | tr '\n' ' ' | sed 's/ $//')"
+rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
+check "p4 context: a reviewer dispatch is never refused" "rc=0" "$(ctx_agent "${WORKDIR}/ctx-over.jsonl" reviewer)"
 printf '| 2 | fixing |\n' >> "${P4_STATE}"
-check "p4 context: an implementer dispatch inside a phase (row fixing) is not refused" "rc=0" "$(ctx_agent "${WORKDIR}/ctx-110.jsonl" implementer)"
+check "p4 context: an implementer dispatch inside a phase (row fixing) is not refused" "rc=0" "$(ctx_agent "${WORKDIR}/ctx-over.jsonl" implementer)"
 printf 'state\t%s\n' "${P4_STATE}" > "${AGENTS_RUN_GUARD_DIR}/${CS}"
 check "p4 context: without the coordinator line autoCompactWindow still turns the budget off" "rc=0" \
-  "$(ctx_hook pre "${WORKDIR}/ctx-110.jsonl" 'at task phase start GRD-001 2')"
+  "$(ctx_hook pre "${WORKDIR}/ctx-over.jsonl" 'at task phase start GRD-001 2')"
 printf 'state\t%s\nmeta\tcoordinator\ton\n' "${P4_STATE}" > "${AGENTS_RUN_GUARD_DIR}/${CS}"
 check "p4 context: an armed Codex coordinator keeps the pre-P4 rule (window set: no budget)" "rc=0" \
-  "$(jq -n --arg s "${CS}" --arg t "${WORKDIR}/ctx-110.jsonl" --arg d "${WORKDIR}" '{session_id: $s, transcript_path: $t, cwd: $d, tool_input: {command: "at task phase start GRD-001 2"}}' \
+  "$(jq -n --arg s "${CS}" --arg t "${WORKDIR}/ctx-over.jsonl" --arg d "${WORKDIR}" '{session_id: $s, transcript_path: $t, cwd: $d, tool_input: {command: "at task phase start GRD-001 2"}}' \
     | GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "${BASH_BIN}" "${CTX_HOOK}" pre codex 2>&1; echo "rc=$?")"
 check "p4 context: hooks.json wires the PreToolUse Agent matcher to the context guard" "yes" \
   "$(jq -r '[.hooks.PreToolUse[] | select(.matcher == "Agent") | .hooks[].command | contains("context-guard.sh pre")] | any | if . then "yes" else "no" end' "${HOOKS_DIR}/hooks.json")"
-rm -rf "${WORKDIR}/.claude"; printf 'task\t%s\tGRD-001\nmeta\tcwd\t%s\n' "${GUARD_REPO}" "${WORKDIR}" > "${AGENTS_RUN_GUARD_DIR}/${CS}"
+rm -rf "${WORKDIR}/.claude" "${WORKDIR}/.git"; printf 'task\t%s\tGRD-001\nmeta\tcwd\t%s\n' "${GUARD_REPO}" "${WORKDIR}" > "${AGENTS_RUN_GUARD_DIR}/${CS}"
 # the default: past the budget the phase start runs and carries the advice; `git config agents.contextGuard strict` refuses
 unset AT_CONTEXT_GUARD; rm -f "${AGENTS_RUN_GUARD_DIR}/${CS}.ctx"
 check "context: by default a phase start past the budget runs with an advice note" "PreToolUse|context 200010 past the budget (advice, this step runs) rc=0" \

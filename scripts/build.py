@@ -86,7 +86,7 @@ def render_codex_hooks(claude_hooks: dict) -> dict:
     if "PreToolUse" in hooks["hooks"]:  # Codex has no Agent tool, so that matcher never fires there
         hooks["hooks"]["PreToolUse"] = [g for g in hooks["hooks"]["PreToolUse"] if g["hooks"] and g.get("matcher") != "Agent"]
     for group in hooks["hooks"].get("PreToolUse", []) + hooks["hooks"].get("PostToolUse", []):
-        for hook in group["hooks"]:  # the 110k coordinator budget is Claude only: context-guard.sh reads the marker
+        for hook in group["hooks"]:  # the 170k coordinator budget is Claude only: context-guard.sh reads the marker
             if "/hooks/context-guard.sh " in hook.get("command", ""):
                 hook["command"] += " codex"
     for group in hooks["hooks"].get("Stop", []):
