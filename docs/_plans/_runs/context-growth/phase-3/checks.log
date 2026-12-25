@@ -1,0 +1,4 @@
+bash scripts/tests/run-all.sh — execution worker, pre-commit of 7867ff2 (parent f2d749d), working tree held this commit — exit 0
+hook tests: Summary: 1740 passed, 0 failed.
+unittest runs: 51, 1054 tests; FAIL/ERROR lines: 0
+runs used: 1; start: 2026-12-25T08:06:24 load 17.41; end: 2026-12-25T08:17:42 load 10.40

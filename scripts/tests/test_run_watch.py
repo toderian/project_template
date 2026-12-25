@@ -34,9 +34,10 @@ date +%s.%N >> "{calls}.end"
 """
 
 
-def wait_for(pred, seconds=10.0):
-    end = time.time() + seconds
-    while time.time() < end:
+def wait_for(pred, seconds=30.0):
+    """Poll until `pred` holds. The deadline is for a loaded machine: a passing wait returns at once."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
         if pred():
             return True
         time.sleep(0.05)
@@ -69,7 +70,7 @@ class Watch(unittest.TestCase):
     def tearDown(self):
         self.reset()
         for p in self.procs:
-            p.kill(); p.wait()
+            p.kill(); p.wait(timeout=30)
         for pid in self.fake_pids():
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -78,7 +79,7 @@ class Watch(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def fake_pids(self):
-        out = subprocess.run(["pgrep", "-f", str(self.bin / "claude")], capture_output=True, text=True).stdout
+        out = subprocess.run(["pgrep", "-f", str(self.bin / "claude")], capture_output=True, text=True, timeout=30).stdout
         return [int(x) for x in out.split()]
 
     def reset(self):
@@ -94,7 +95,7 @@ class Watch(unittest.TestCase):
     def live(self, name="claude"):
         """A live process whose argv[0] is <dir>/<name>: named claude it is a session, otherwise a reused pid."""
         d = self.tmp / ("live-" + name); d.mkdir(exist_ok=True)
-        (d / name).write_text('#!/bin/bash\nexec -a "$0" sleep 30\n'); (d / name).chmod(0o755)
+        (d / name).write_text('#!/bin/bash\nexec -a "$0" sleep 300\n'); (d / name).chmod(0o755)
         p = subprocess.Popen([str(d / name)]); self.procs.append(p)
         self.assertTrue(wait_for(lambda: pathlib.Path(f"/proc/{p.pid}/cmdline").read_bytes().startswith(str(d).encode())))
         return p
@@ -620,7 +621,7 @@ class Watch(unittest.TestCase):
         self.assertEqual((self.argv(), self.sup_log().count("waiting on supervisor")), ([], 1))
         self.assertEqual(self.record_of(self.SID)["used"], 0)
         (self.guard / f"{self.SID}.status").write_text("kind=GAVE_UP\nmode=acceptEdits\n")  # a new status ends the park
-        self.assertTrue(wait_for(lambda: len(self.argv()) == 1, 5), self.sup_log())  # dead and open: restarted at last
+        self.assertTrue(wait_for(lambda: len(self.argv()) == 1), self.sup_log())  # dead and open: restarted at last
 
     def record_of(self, sid):
         return json.loads((self.guard / f"{sid}.watch.state").read_text())
@@ -628,7 +629,7 @@ class Watch(unittest.TestCase):
     def test_a_parked_session_that_died_gets_one_dead_event_and_a_live_one_the_idle_notice(self):
         self.sup_marker(self.dead_pid(), "kind=WAITING\ntext=supervisor: Q1\nmode=acceptEdits\n")
         self.sup_watch("--idle", "999", FAKE_FINISH="1")
-        self.assertTrue(wait_for(lambda: [e["kind"] for e in self.sup_events()] == ["dead"], 5))
+        self.assertTrue(wait_for(lambda: [e["kind"] for e in self.sup_events()] == ["dead"]))
         time.sleep(0.6)
         self.assertEqual(([e["kind"] for e in self.sup_events()], self.argv()), (["dead"], []))
         self.assertEqual(self.sup_events()[0]["session"], self.SID)
@@ -636,7 +637,7 @@ class Watch(unittest.TestCase):
     def test_a_parked_session_with_a_live_process_gets_the_idle_notice(self):
         self.sup_marker(self.live().pid, "kind=WAITING\ntext=supervisor: Q1\nmode=acceptEdits\n")
         self.sup_watch("--idle", "0")
-        self.assertTrue(wait_for(lambda: any("Run idle" in n for n in self.lines(self.notes)), 5), self.sup_log())
+        self.assertTrue(wait_for(lambda: any("Run idle" in n for n in self.lines(self.notes))), self.sup_log())
         self.assertEqual(self.argv(), [])
 
     def test_only_the_exact_supervisor_prefix_parks(self):
