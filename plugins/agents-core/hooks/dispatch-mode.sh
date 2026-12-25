@@ -20,10 +20,8 @@
 BUDGET=6
 EVENT="${1:-}"
 IFS= read -r -d '' INPUT || true  # read first: an unread payload breaks the writer's pipe
-for v in AGENTS_SUPERVISOR AGENTS_SUP_TASK AGENTS_SUP_TOPIC AGENTS_NO_OWNER_INPUT AT_PEER_DEPTH; do
-  [ -n "${!v:-}" ] && exit 0
-done
-case "${CLAUDE_CODE_ENTRYPOINT:-}" in sdk*) exit 0 ;; esac
+. "${BASH_SOURCE[0]%/*}/lib/dispatch-on.sh" 2>/dev/null || exit 0
+dispatch_owner_session 2>/dev/null || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
 FIELDS=$(printf '%s' "${INPUT}" | jq -r '[
@@ -34,17 +32,11 @@ FIELDS=$(printf '%s' "${INPUT}" | jq -r '[
 IFS=$'\x1f' read -r SESSION SUB TOOL CWD <<< "${FIELDS}"
 [ -n "${SESSION}" ] && [ -z "${SUB}" ] || exit 0
 
-DIR="${AGENTS_DISPATCH_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/dispatch}"
+DIR=$(dispatch_dir)
 GUARD_DIR="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/run-guard}"
 F="${DIR}/${SESSION}"
 
-mode_on() {
-  local s=""
-  [ -f "${F}" ] && s=$(head -c 8 "${F}" 2>/dev/null)
-  case "${s}" in on*) return 0 ;; off*) return 1 ;; esac
-  [ -n "${CWD}" ] && [ -d "${CWD}" ] || return 1
-  [ "$(git -C "${CWD}" config --local --get agents.dispatch 2>/dev/null)" = "first" ]
-}
+mode_on() { dispatch_mode_on "${SESSION}" "${CWD}"; }
 # armed: this session's run-guard marker exists and the run is not DONE (lib/run-open.sh run_guard_done)
 armed() { [ -f "${GUARD_DIR}/${SESSION}" ] && ! grep -qx 'kind=DONE' "${GUARD_DIR}/${SESSION}.status" 2>/dev/null; }
 

@@ -67,10 +67,12 @@ report body it opens or copies, a diff, or a test log (a reply that is the full 
   most 15 lines ending with the status block. This section and "Report format" are the only definition of the
   report contract; prompts and briefs point here.
 - Reply cap: a short reply is at most 15 lines or about 1.5k characters, for every subagent type. It never limits
-  a saved report (a reviewer's report file keeps its own length). In a session with an armed run guard, the
-  `SubagentStop` hook saves a longer reply under `<run dir>/replies/<agent-id>-<n>.md` and sends the subagent back
-  once for status, verdict and `Saved: <path>`; a second long reply passes with a warning. This bullet is the only
-  definition of the cap; cards and briefs point here.
+  a saved report (a reviewer's report file keeps its own length). In a session with an armed run guard or in
+  dispatch-first mode, the `SubagentStop` hook saves a longer reply whole and sends the subagent back once for the
+  short form ending `Saved: <path>` (role types: status, verdict, that line). The second stop passes, a longer reply
+  saved first. A reply that cannot be saved (failed save, no agent id) passes whole
+  ([references/dispatch-details.md](references/dispatch-details.md) §"Over-cap replies": where it is saved). This
+  bullet is the only definition of the cap; cards and briefs point here.
 - The parent passes paths forward (brief, diff package, prior report), not contents. A reviewer reads
   the diff file; it does not receive the implementer's report pasted into its prompt.
 - A run that spans phases records its state in a file the execution worker maintains (see `agents-core:execute-plan`,

@@ -70,3 +70,14 @@ This prevents:
 - check each acceptance criterion against the code
 - look for untested edge cases and silent regressions
 - do not trust "all tests pass" without checking what the tests actually verify
+
+## Over-cap replies
+
+The `SubagentStop` hook writes `<agent-id>-<n>.md`, never over an existing file, into the first that applies:
+
+1. an armed run: `<run dir>/replies/`;
+2. dispatch-first: `.local/threads/` of the checkout of the subagent's cwd, when git ignores the file there. In a
+   separate worktree the file goes away with the worktree;
+3. dispatch-first otherwise: `replies/` in the run-guard state directory.
+
+An agent type without the status block is asked for the answer and counts, not a status line.

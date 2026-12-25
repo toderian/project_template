@@ -54,6 +54,8 @@ On Claude Code a hook counts the main thread's direct work calls (shell, read, s
 turn. The 7th is refused once with a reminder. Repeat the call when the work is under rule 2; otherwise dispatch
 the rest. Later calls in that turn pass. `at` commands are not counted.
 
+While the mode is on, the reply cap of `agents-core:subagent-protocol` holds for every thread, of any agent type.
+
 ## Brief template
 
 A thread starts with nothing but its brief. Pass paths, not file contents.
@@ -67,7 +69,7 @@ Done when: <the check that proves it>
 One module or question per thread. Write findings to the result file as you go. Past about 150k context,
 save progress and return `## Status: DONE_WITH_CONCERNS` with the saved path.
 Return: the answer in at most 3 lines, the evidence, what was not checked, and every open question for the
-owner. Write a result longer than 20 lines to .local/threads/<slug>.md and return its path.
+owner. Write a result longer than 15 lines to .local/threads/<slug>.md and return its path.
 ```
 
 Pick the role and model per `agents-core:subagent-protocol`. For a diagnosis, test run or other shell work that

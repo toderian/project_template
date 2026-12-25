@@ -171,22 +171,22 @@ Files: `plugins/agents-core/hooks/require-subagent-status.sh`, `plugins/agents-c
 First establish from the hook which condition lets a long reply through today (agent type, no armed run, no
 `Report:` path) and state it in the report.
 
-- [ ] The cap and the short form stay as `agents-core:subagent-protocol` defines them.
-- [ ] In a session with an armed run that is not done, and in a session where dispatch-first mode is on (the test
+- [x] The cap and the short form stay as `agents-core:subagent-protocol` defines them.
+- [x] In a session with an armed run that is not done, and in a session where dispatch-first mode is on (the test
   `hooks/dispatch-mode.sh` uses), a reply over the cap from any agent type is saved whole and the subagent is
   asked once for the short form ending `Saved: <path>`. An agent type without the `## Status:` contract is not
   asked for a status line.
-- [ ] The second stop always passes. A session that is neither armed nor in dispatch-first mode, a reply under the
+- [x] The second stop always passes. A session that is neither armed nor in dispatch-first mode, a reply under the
   cap, and a harness that sends no agent id are handled as today.
-- [ ] `agents-core:subagent-protocol` and `agents-core:dispatch-first` say where the cap applies, in one place
+- [x] `agents-core:subagent-protocol` and `agents-core:dispatch-first` say where the cap applies, in one place
   each.
-- [ ] The test for dispatch-first mode is one helper under `hooks/lib/`, used by `dispatch-mode.sh` and
+- [x] The test for dispatch-first mode is one helper under `hooks/lib/`, used by `dispatch-mode.sh` and
   `require-subagent-status.sh`. `dispatch-mode.sh` exits early on any input that carries an agent id, so its own
   test cannot be called as it is.
-- [ ] In a dispatch-first session with no armed run the whole reply is saved in the directory
+- [x] In a dispatch-first session with no armed run the whole reply is saved in the directory
   `agents-core:dispatch-first` already uses for thread files, or, if it has none, in the session's guard directory.
   If the save fails the reply passes whole: a reply is never lost.
-- [ ] A reply that is still over the cap on its second stop is saved whole before it passes, with or without a
+- [x] A reply that is still over the cap on its second stop is saved whole before it passes, with or without a
   status line.
 
 Checks: `bash plugins/agents-core/hooks/tests/test-hooks.sh`; `python3 scripts/build.py --check`.
@@ -212,3 +212,4 @@ Checks: `python3 scripts/build.py --check`.
 - 2026-12-25: phase 2: `agents-core:execute-plan` cut from 35,119 to 12,164 characters, step detail moved to four references, run-guard reminder loads the skill only when its text is missing (16,969 characters after the fix rounds). Spec PASS, quality PASS, security PASS after fix 1 and fix 2. Size (fix 2): Total: +27 / −27, 5 files. Code net +0 (1 file). Test net +0 (0 files). Skill and reference text net +0 (4 files). Fixture net +0.
 - 2026-12-25: phase 3: every `SKILL.md` limited to 18,000 characters, checked by `scripts/tests/test_codex_compat.py`; `agents-core:unattended-run`, `agents-core:subagent-protocol` and `agents-tasks:knowledge-base` brought under it by moving text to references. Spec PASS, quality PASS after fix 1. Size: Total: +310 / −184, 13 files. Code net +0 (0 files). Test net +19 (1 files). Skill and reference text net +105 (11 files). Docs net +2 (1 files). Fixture net +0 (0 files).
 - 2026-12-25: phase 4: review FAIL (2 Critical, 2 Minor), fix 1 closed by the hook test run and a mechanical check; `Total: +24 / −19, 6 files` (`_runs/context-growth/phase-4/size-fix-1.md`).
+- 2026-12-25: phase 5: spec, quality and security PASS; fix round 1 re-reviewed PASS; `Total: +41 / −7, 5 files` for the fix (`_runs/context-growth/phase-5/size-fix-1.md`).

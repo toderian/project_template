@@ -7,8 +7,11 @@
 # Never loops: when the harness reports the subagent was already continued by a stop hook
 # (`stop_hook_active`), or when it cannot show the final message at all, the stop is allowed.
 # A corrected reply on that second stop still gets its report saved, and passes whole.
+# The reply cap (every agent type) holds in armed and dispatch-first sessions; a hook failure never loses a reply.
 
 command -v jq >/dev/null || { echo "hook requires jq; install jq" >&2; exit 2; }
+# a missing or broken helper leaves the cap to armed sessions only
+. "${BASH_SOURCE[0]%/*}/lib/dispatch-on.sh" 2>/dev/null
 
 INPUT=$(cat)
 
@@ -27,7 +30,8 @@ STATUS_RE='^[[:space:]]*(#+[[:space:]]*)?Status:[[:space:]]*(DONE|DONE_WITH_CONC
 # agent id is written, and the subagent is asked (exit 2) for a short form ending `Saved: <path>`; its
 # second stop finds the marker and passes. The marker is written only after a confirmed save.
 GUARD_DIR="${AGENTS_RUN_GUARD_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agents-template/run-guard}"
-AGENT_ID=$(printf '%s' "${INPUT}" | jq -r '.agent_id // ""' | tr -cd 'A-Za-z0-9._-')
+# the id becomes a file name: one with `/` or `..` counts as no id
+AGENT_ID=$(printf '%s' "${INPUT}" | jq -r '.agent_id | strings | select(test("/|\\.\\.") | not)' | tr -cd 'A-Za-z0-9._-')
 SAVED_DIR="${GUARD_DIR}/subagent-saved"
 # Cap: 15 lines or about 1.5k characters, defined in agents-core:subagent-protocol.
 over_cap() { [ "${#MESSAGE}" -gt 1500 ] || [ "$(printf '%s\n' "${MESSAGE}" | wc -l)" -gt 15 ]; }
@@ -49,9 +53,50 @@ armed_states() {
   done < "${GUARD_DIR}/${sid}"
 }
 
+# reply_dir: where an over-cap reply goes; fails when the cap does not apply to this session. The armed run's
+# replies/, else (dispatch-first) .local/threads/ of the cwd's checkout when git ignores the file there, else the
+# guard directory.
+reply_dir() {
+  local run sid cwd top
+  run=$(armed_states | tail -n1 | cut -f2)
+  if [ -n "${run}" ]; then printf '%s\n' "${run%/*}/replies"; return 0; fi
+  command -v dispatch_mode_on >/dev/null 2>&1 || return 1
+  sid=$(printf '%s' "${INPUT}" | jq -r '.session_id | strings')
+  cwd=$(printf '%s' "${INPUT}" | jq -r '.cwd | strings | select(test("\n") | not)')
+  dispatch_mode_on "${sid}" "${cwd}" || return 1
+  if [ -n "${cwd}" ] && top=$(git -C "${cwd}" rev-parse --show-toplevel 2>/dev/null) && [ -n "${top}" ] \
+    && GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= git -C "${top}" -c core.fsmonitor=false check-ignore -q -- ".local/threads/${AGENT_ID}-1.md" 2>/dev/null; then
+    printf '%s\n' "${top}/.local/threads"
+  else
+    # simplicity: nothing prunes these replies; revisit if the guard directory grows large
+    printf '%s\n' "${GUARD_DIR}/replies"
+  fi
+}
+
+# save_reply: the whole reply, byte for byte, into a new <agent-id>-<n>.md; sets OUT. Fails when there is no agent
+# id, the cap does not apply, or nothing could be written.
+save_reply() {
+  local dir n=1
+  [ -n "${AGENT_ID}" ] && dir=$(reply_dir) || return 1
+  # replies hold whatever the subagent saw: private, like the other guard files
+  ( umask 077; mkdir -p "${dir}" ) 2>/dev/null || return 1
+  while ! ( umask 077; set -C; printf '%s' "${INPUT}" | jq -j '.last_assistant_message' > "${dir}/${AGENT_ID}-${n}.md" ) 2>/dev/null; do
+    n=$((n + 1)); [ "${n}" -le 99 ] || return 1
+  done
+  OUT="${dir}/${AGENT_ID}-${n}.md"
+}
+
+# cap_pass: a stop that passes anyway (the second one). A reply over the cap is saved whole first.
+cap_pass() {
+  over_cap || return 0
+  if save_reply; then echo "${CAP_WARN}; saved to ${OUT}" >&2
+  elif [ -n "$(armed_states)" ]; then echo "${CAP_WARN}" >&2
+  fi
+}
+
 if [ -n "${AGENT_ID}" ] && [ -f "${SAVED_DIR}/${AGENT_ID}" ]; then
   rm -f "${SAVED_DIR}/${AGENT_ID}"
-  ! over_cap || [ -z "$(armed_states)" ] || echo "${CAP_WARN}" >&2
+  cap_pass
   echo '{}'
   exit 0
 fi
@@ -66,32 +111,24 @@ armed_roots() {
   done < <(armed_states)
 }
 
-# cap_check: in an armed session, any agent type over the cap has its reply saved under the last armed run
-# directory (replies/<agent-id>-<n>.md) and is refused once (exit 2); a second long reply passes with a warning.
-# Unarmed sessions and ids-less inputs (Codex) pass untouched.
+# cap_check: in an armed or dispatch-first session, any agent type over the cap has its reply saved (reply_dir) and is
+# refused once (exit 2); the second stop passes. Other sessions, ids-less inputs (Codex) and failed saves pass.
 cap_check() {
   over_cap || return 0
-  local dir out n=1
-  dir=$(armed_states | tail -n1 | cut -f2); [ -n "${dir}" ] || return 0
-  if [ "${ACTIVE}" = "true" ]; then echo "${CAP_WARN}" >&2; return 0; fi
-  [ -n "${AGENT_ID}" ] || return 0
-  dir="${dir%/*}/replies"
-  mkdir -p "${dir}" 2>/dev/null || return 0
-  while ! ( set -C; printf '%s' "${INPUT}" | jq -j '.last_assistant_message' > "${dir}/${AGENT_ID}-${n}.md" ) 2>/dev/null; do
-    n=$((n + 1)); [ "${n}" -le 99 ] || return 0
-  done
-  out="${dir}/${AGENT_ID}-${n}.md"
+  if [ "${ACTIVE}" = "true" ]; then cap_pass; return 0; fi
+  save_reply || return 0
   mkdir -p "${SAVED_DIR}" 2>/dev/null && : > "${SAVED_DIR}/${AGENT_ID}" 2>/dev/null || return 0
-  echo "Your reply is over the 15-line cap and is saved to ${out}; do not retype it." >&2
-  echo "Reply again with at most 15 lines: Status, Verdict, Summary, counts, then \`Saved: ${out}\` as the last line." >&2
+  echo "Your reply is over the 15-line cap and is saved to ${OUT}; do not retype it." >&2
+  echo "Reply again with at most 15 lines: ${SHORT_PARTS}, then \`Saved: ${OUT}\` as the last line." >&2
   exit 2
 }
 
 # The status rule is for the role cards (and an unknown type, as before); the cap is for every type.
 TYPE=$(printf '%s' "${INPUT}" | jq -r '.agent_type // ""')
+SHORT_PARTS="Status, Verdict, Summary, counts"
 case "${TYPE#agents-core:}" in
   implementer|execution-worker|reviewer|security-auditor|spec-validator|plan-critic|researcher|"") ;;
-  *) cap_check; echo '{}'; exit 0 ;;
+  *) SHORT_PARTS="the answer, counts"; cap_check; echo '{}'; exit 0 ;;
 esac
 
 if printf '%s\n' "${MESSAGE}" | grep -qE "${STATUS_RE}"; then
@@ -138,6 +175,7 @@ if printf '%s\n' "${MESSAGE}" | grep -qE "${STATUS_RE}"; then
 fi
 
 if [ "${ACTIVE}" = "true" ]; then
+  cap_pass
   echo '{}'
   exit 0
 fi
@@ -148,4 +186,8 @@ echo "Finish with the structured block, last, exactly in this shape:" >&2
 echo '  ## Status: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED' >&2
 echo '  ## Summary: <one line>' >&2
 echo 'plus the role-specific lines from your brief (Verdict, Findings). When the brief names `Report: <path>`, end the block with that line.' >&2
+# a long reply is saved first: the next one may be the block alone
+if over_cap && save_reply; then
+  echo "Your reply is saved to ${OUT}. Unless your brief names \`Report: <path>\`, do not retype it: reply with the block, then \`Saved: ${OUT}\` as the last line." >&2
+fi
 exit 2

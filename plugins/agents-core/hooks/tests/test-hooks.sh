@@ -1280,6 +1280,136 @@ check "cap: an already-continued subagent passes with a warning" "0:1" "${CAP_RC
 cap_hook general-purpose "${CAP_LONG}" cg8 cap-unarmed true >/dev/null
 check "cap: an unarmed already-continued subagent passes silently" "0:0" "${CAP_RC}:$(grep -c . <<<"${CAP_ERR}")"
 
+# Reply cap by session mode: armed or dispatch-first caps every agent type; neither changes nothing.
+MC="${WORKDIR}/mode-cap"; MC_GUARD="${MC}/guard"; MC_DISPATCH="${MC}/dispatch"
+MC_REPO="${MC}/repo"; MC_CFG="${MC}/cfg-repo"; MC_BARE="${MC}/noignore-repo"; MC_PLAIN="${MC}/plain"
+mkdir -p "${MC_GUARD}" "${MC_DISPATCH}" "${MC_PLAIN}" "${MC}/run/docs/tasks_manager/_runs/MC-1"
+for r in "${MC_REPO}" "${MC_CFG}" "${MC_BARE}"; do mkdir -p "${r}"; git -C "${r}" init -q; done
+printf '.local/\n' > "${MC_REPO}/.git/info/exclude"; printf '.local/\n' > "${MC_CFG}/.git/info/exclude"
+git -C "${MC_CFG}" config --local agents.dispatch first
+printf 'on\n' > "${MC_DISPATCH}/mc-on"; printf 'off\n' > "${MC_DISPATCH}/mc-off"; printf 'on\n' > "${MC_DISPATCH}/mc-both"
+: > "${MC}/run/docs/tasks_manager/_runs/MC-1/state.md"
+printf 'task\t%s\tMC-1\n' "${MC}/run" > "${MC_GUARD}/mc-both"
+MC_LONG="$(head -c 2000 /dev/zero | tr '\0' 'm')"
+MC_DONE_LONG=$'## Status: DONE\n'"${MC_LONG}"
+# mc_hook <session> <cwd> <agent_type> <message> <agent_id|""> [stop_hook_active] [env...]: sets MC_RC and MC_ERR
+mc_hook() {
+  local s="$1" c="$2" t="$3" m="$4" i="$5" a="${6:-false}"; shift 5; shift $(($# ? 1 : 0))
+  MC_ERR=$(jq -n --arg s "$s" --arg c "$c" --arg t "$t" --arg m "$m" --arg i "$i" --argjson a "$a" \
+    '{agent_type: $t, last_assistant_message: $m, cwd: $c, session_id: $s, stop_hook_active: $a}
+     + (if $i == "" then {} else {agent_id: $i} end)' \
+    | env -u AGENTS_SUPERVISOR -u AGENTS_SUP_TASK -u AGENTS_SUP_TOPIC -u AGENTS_NO_OWNER_INPUT -u AT_PEER_DEPTH \
+      -u CLAUDE_CODE_ENTRYPOINT AGENTS_DISPATCH_DIR="${MC_DISPATCH}" AGENTS_RUN_GUARD_DIR="${MC_GUARD}" \
+      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" "${BASH_BIN}" "${MC_HOOK:-${STATUS_HOOK}}" 2>&1 >/dev/null; echo "exit=$?")
+  MC_RC="${MC_ERR##*exit=}"; MC_ERR="${MC_ERR%exit=*}"
+}
+mc_same() { cmp -s <(printf '%s' "$1") "$2" && echo same || echo differs; }
+mc_count() { find "${MC}" -name "$1-[0-9]*.md" | wc -l | tr -d ' '; }
+
+mc_hook mc-on "${MC_REPO}" general-purpose "${MC_LONG}" d1
+check "cap mode: dispatch-first by session file saves the whole reply and asks once" "2:same" \
+  "${MC_RC}:$(mc_same "${MC_LONG}" "${MC_REPO}/.local/threads/d1-1.md")"
+check "cap mode: an unlisted type is asked for a short form with no status line" "1:0" \
+  "$(grep -c 'at most 15 lines.*Saved: .*/.local/threads/d1-1.md' <<<"${MC_ERR}"):$(grep -c 'Status' <<<"${MC_ERR}")"
+mc_hook mc-on "${MC_REPO}" implementer "${MC_DONE_LONG}" d2
+check "cap mode: a role type is capped in dispatch-first and asked for its status" "2:1" \
+  "${MC_RC}:$(grep -c 'at most 15 lines: Status' <<<"${MC_ERR}")"
+mc_hook mc-new "${MC_CFG}" general-purpose "${MC_LONG}" d3
+check "cap mode: dispatch-first by the git default caps" "2:same" "${MC_RC}:$(mc_same "${MC_LONG}" "${MC_CFG}/.local/threads/d3-1.md")"
+mc_hook mc-off "${MC_CFG}" general-purpose "${MC_LONG}" u1
+check "cap mode: session file off over the git default is unchanged" "0::0" "${MC_RC}:${MC_ERR}:$(mc_count u1)"
+mc_hook mc-new "${MC_REPO}" general-purpose "${MC_LONG}" u2
+check "cap mode: neither armed nor dispatch-first is unchanged" "0::0" "${MC_RC}:${MC_ERR}:$(mc_count u2)"
+mc_hook mc-new "${MC_REPO}" general-purpose "${MC_LONG}" u2 true
+check "cap mode: neither, second stop is unchanged" "0::0" "${MC_RC}:${MC_ERR}:$(mc_count u2)"
+mc_hook mc-both "${MC_REPO}" general-purpose "${MC_LONG}" b1
+check "cap mode: armed wins over dispatch-first and saves under the run dir" "2:same:no" \
+  "${MC_RC}:$(mc_same "${MC_LONG}" "${MC}/run/docs/tasks_manager/_runs/MC-1/replies/b1-1.md"):$([ -e "${MC_REPO}/.local/threads/b1-1.md" ] && echo yes || echo no)"
+for e in AGENTS_SUPERVISOR=1 AT_PEER_DEPTH=1 CLAUDE_CODE_ENTRYPOINT=sdk-cli; do
+  mc_hook mc-on "${MC_REPO}" general-purpose "${MC_LONG}" u3 false "${e}"
+  check "cap mode: ${e%%=*} with the session file on is unchanged" "0::0" "${MC_RC}:${MC_ERR}:$(mc_count u3)"
+done
+mc_hook mc-on "${MC_REPO}" general-purpose "short" u4
+check "cap mode: a short reply passes and is not saved" "0::0" "${MC_RC}:${MC_ERR}:$(mc_count u4)"
+mc_hook mc-on "${MC_REPO}" general-purpose "${MC_LONG}" ""
+check "cap mode: no agent id passes as before" "0:" "${MC_RC}:${MC_ERR}"
+for bad in '../up' 'a/b' 'x..y'; do
+  mc_hook mc-on "${MC_REPO}" general-purpose "${MC_LONG}" "${bad}"
+  check "cap mode: agent id ${bad} is not used as a file name" "0:" "${MC_RC}:${MC_ERR}"
+done
+check "cap mode: a refused id wrote nothing" "" "$(find "${MC}" -name '*up-*' -o -name '*..*' -o -name 'ab-*')"
+mc_hook mc-on "${MC_BARE}" general-purpose "${MC_LONG}" g1
+check "cap mode: a checkout that does not ignore .local saves in the guard directory" "2:same::" \
+  "${MC_RC}:$(mc_same "${MC_LONG}" "${MC_GUARD}/replies/g1-1.md"):$(git -C "${MC_BARE}" status --porcelain):"
+mc_hook mc-on "${MC_PLAIN}" general-purpose "${MC_LONG}" g2
+check "cap mode: no checkout saves in the guard directory" "2:same" "${MC_RC}:$(mc_same "${MC_LONG}" "${MC_GUARD}/replies/g2-1.md")"
+
+# Second stop: always passes; a reply still over the cap is saved whole first.
+mc_hook mc-on "${MC_REPO}" general-purpose "${MC_LONG}two" d1
+check "cap mode: second stop after a send-back saves and passes" "0:same:1" \
+  "${MC_RC}:$(mc_same "${MC_LONG}two" "${MC_REPO}/.local/threads/d1-2.md"):$(grep -c '^warning: reply is over.*d1-2.md' <<<"${MC_ERR}")"
+mc_hook mc-on "${MC_REPO}" implementer "${MC_DONE_LONG}" s1 true
+check "cap mode: second stop with a status line saves and passes" "0:same" \
+  "${MC_RC}:$(mc_same "${MC_DONE_LONG}" "${MC_REPO}/.local/threads/s1-1.md")"
+mc_hook mc-on "${MC_REPO}" implementer "${MC_LONG}" s2 true
+check "cap mode: second stop with no status line saves and passes" "0:same" \
+  "${MC_RC}:$(mc_same "${MC_LONG}" "${MC_REPO}/.local/threads/s2-1.md")"
+mc_hook mc-both "${MC_REPO}" implementer "${MC_LONG}" s3 true
+check "cap mode: armed second stop with no status line saves and passes" "0:same" \
+  "${MC_RC}:$(mc_same "${MC_LONG}" "${MC}/run/docs/tasks_manager/_runs/MC-1/replies/s3-1.md")"
+
+# Save failure: the reply passes whole.
+mkdir -p "${MC_CFG}/.local"; rm -rf "${MC_CFG}/.local/threads"; printf 'file' > "${MC_CFG}/.local/threads"
+mc_hook mc-new "${MC_CFG}" general-purpose "${MC_LONG}" f1
+check "cap mode: a failed save passes the reply whole" "0::file" "${MC_RC}:${MC_ERR}:$(cat "${MC_CFG}/.local/threads")"
+mc_hook mc-new "${MC_CFG}" general-purpose "${MC_LONG}" f1 true
+check "cap mode: a failed save on the second stop passes" "0:" "${MC_RC}:${MC_ERR}"
+mc_hook mc-new "${MC_CFG}" implementer "${MC_LONG}" f2
+check "cap mode: a failed save leaves the status refusal naming no path" "2:1:0" \
+  "${MC_RC}:$(grep -c 'missing the report block' <<<"${MC_ERR}"):$(grep -c 'Saved' <<<"${MC_ERR}")"
+
+# A long first reply with no status line is saved before it is refused, so a status-only second reply loses nothing.
+for t in implementer ""; do
+  for s in mc-on mc-both; do
+    id="n-${s}-${t:-empty}"; dir="${MC_REPO}/.local/threads"
+    [ "${s}" = mc-on ] || dir="${MC}/run/docs/tasks_manager/_runs/MC-1/replies"
+    mc_hook "${s}" "${MC_REPO}" "${t}" "${MC_LONG}" "${id}"
+    check "cap mode: ${s} ${t:-empty type}, long reply with no status line is saved and the refusal names it" "2:same:1:1" \
+      "${MC_RC}:$(mc_same "${MC_LONG}" "${dir}/${id}-1.md"):$(grep -c "Saved: .*${id}-1.md" <<<"${MC_ERR}"):$(grep -c 'missing the report block' <<<"${MC_ERR}")"
+    mc_hook "${s}" "${MC_REPO}" "${t}" $'## Status: DONE\n## Summary: ok' "${id}" true
+    check "cap mode: ${s} ${t:-empty type}, the status-only second reply passes" "0::1" "${MC_RC}:${MC_ERR}:$(mc_count "${id}")"
+  done
+done
+
+# Saved replies are private: a new file is 0600 and a directory the hook creates is 0700, whatever the caller's umask.
+(umask 022; mc_hook mc-on "${MC_PLAIN}" general-purpose "${MC_LONG}" m1 false AGENTS_RUN_GUARD_DIR="${MC}/fresh-guard")
+check "cap mode: the saved reply and the directory made for it are private" "-rw------- drwx------" \
+  "$(ls -l "${MC}/fresh-guard/replies/m1-1.md" | cut -c1-10) $(ls -ld "${MC}/fresh-guard/replies" | cut -c1-10)"
+
+# An armed run whose rows are all done is still capped.
+mkdir -p "${MC}/done/docs/tasks_manager/_runs/MC-2"
+printf '| Phase | Status |\n|---|---|\n| 1 | committed |\n' > "${MC}/done/docs/tasks_manager/_runs/MC-2/state.md"
+printf 'task\t%s\tMC-2\n' "${MC}/done" > "${MC_GUARD}/mc-done"; printf 'kind=DONE\n' > "${MC_GUARD}/mc-done.status"
+mc_hook mc-done "${MC_REPO}" general-purpose "${MC_LONG}" a1
+check "cap mode: an armed run that is done is still capped" "2:same" \
+  "${MC_RC}:$(mc_same "${MC_LONG}" "${MC}/done/docs/tasks_manager/_runs/MC-2/replies/a1-1.md")"
+
+# A missing or broken helper degrades to the armed-only cap, and dispatch-mode.sh stays silent.
+for h in missing broken; do
+  MC_H="${MC}/hooks-${h}"; mkdir -p "${MC_H}/lib"
+  cp "${STATUS_HOOK}" "${HOOKS_DIR}/dispatch-mode.sh" "${MC_H}/"
+  [ "${h}" = missing ] || printf 'dispatch_mode_on() {\n' > "${MC_H}/lib/dispatch-on.sh"
+  MC_HOOK="${MC_H}/require-subagent-status.sh"
+  mc_hook mc-on "${MC_REPO}" general-purpose "${MC_LONG}" "h1${h}"
+  check "cap mode: ${h} helper, dispatch-first is not capped" "0" "${MC_RC}"
+  mc_hook mc-both "${MC_REPO}" general-purpose "${MC_LONG}" "h2${h}"
+  check "cap mode: ${h} helper, armed is still capped" "2" "${MC_RC}"
+  check "cap mode: ${h} helper, dispatch-mode.sh exits 0 and prints nothing" "exit=0" \
+    "$(printf '{"session_id":"mc-on","cwd":"%s"}' "${MC_REPO}" \
+      | AGENTS_DISPATCH_DIR="${MC_DISPATCH}" "${BASH_BIN}" "${MC_H}/dispatch-mode.sh" session 2>/dev/null; echo "exit=$?")"
+done
+unset MC_HOOK
+
 # ---------------------------------------------------------------------------
 # run-guard.sh
 # ---------------------------------------------------------------------------
