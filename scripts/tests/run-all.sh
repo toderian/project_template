@@ -39,6 +39,7 @@ STEPS=(
   "for p in plugins/*/; do claude plugin validate \"\$p\" >/dev/null || exit 1; done; claude plugin validate . >/dev/null"
   "bash plugins/agents-core/hooks/tests/test-hooks.sh"
   "python3 scripts/tests/test_sync_todo_ledgers.py"
+  "python3 scripts/tests/test_context_profile.py"
   "python3 scripts/tests/test_task_brief.py"
   "python3 scripts/tests/test_task_state.py"
   "python3 scripts/tests/test_task_phase.py"
@@ -112,7 +113,7 @@ can_share_batch() {
     test_sync_todo_ledgers.py|test_task_brief.py|test_review_policy.py|test_review_trace.py|\
     test_sup_land.py|test_sup_ask.py|test_sup_digest.py|test_sup_topics.py|\
     test_task_size.py|test_model_policy.py|test_task_report.py|test_native_usage.py|test_task_usage_distribution.py|\
-    test_task_usage_compaction.py|test_design_tree.py|test_explore.py|test_skill_commands.py) return 0 ;;
+    test_task_usage_compaction.py|test_context_profile.py|test_design_tree.py|test_explore.py|test_skill_commands.py) return 0 ;;
     *) return 1 ;;
   esac
 }

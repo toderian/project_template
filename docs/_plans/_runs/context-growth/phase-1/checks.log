@@ -1,0 +1,4 @@
+python3 scripts/tests/test_context_profile.py — implementer — 11 tests OK
+python3 scripts/build.py --check — implementer — build: ok, exit 0
+bash plugins/agents-core/hooks/tests/test-hooks.sh — implementer — 1733 passed, 0 failed
+bash scripts/tests/run-all.sh — execution worker, pre-commit of 3791a36, working tree held the phase 1 files — exit 0

@@ -10,6 +10,8 @@ Subcommands:
   design       wrapper: `sync` | `check` the design trees under docs/resources/<area>/design/
   explore      wrapper: exploratory-test ledger (`build` | `next` | `record`) and findings (`fingerprint` | `known`)
   task         `brief <TASK_ID> --phase N` | `brief --check FILE` (a hand-written brief) | `run-state init|check|show|set <TASK_ID>` | `log <TASK_ID> TEXT` | `tick <TASK_ID> --phase N|--acceptance` | `phase start|package|verdicts|commit <TASK_ID> N` (one `run` phase, a step per command) | `run <TASK_ID>` (scripted execute-plan) | `size <TASK_ID> --phase N|--final` | `report <TASK_ID>... [--since REV]` | `status [<ID>...]` (open runs, one line each)
+  context      `[--transcript PATH | --session ID] [--segments] [--detail]`: what filled the context of one Claude Code
+               session (default: the newest transcript of this checkout); exit 3 when there is none
   run-guard    `arm [--watch ...] <TASK_ID|state.md>...` | `status` | `disarm` | `watch`: keep this session from ending a
                turn mid-run; `--watch` adds a detached watchdog that restarts the session if its process dies;
                `context --transcript F`: exit 1 (context on stdout) when an armed, unsupervised run is past its budget
@@ -2063,6 +2065,11 @@ def _run_guard_context(marker: Path, rest: list[str], usage: str) -> int:
     return 1
 
 
+def cmd_context(args: argparse.Namespace) -> int:
+    import context_profile  # lib/context_profile.py, next to this file
+    return context_profile.main(args.transcript, args.session, args.segments, args.detail)
+
+
 def cmd_run_guard(args: argparse.Namespace) -> int:
     """Arm, show or drop the Stop-hook marker of this session (hooks/run-guard.sh reads it)."""
     usage = ("usage: at run-guard arm [--coordinator] [--watch [--allow-bypass] [--budget-usd N] [--max-resumes N] [--interval S] "
@@ -2692,6 +2699,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_task = sub.add_parser("task", help="brief <TASK_ID> --phase N | brief --check FILE | wait-check <TASK_FILE> | restore <TASK_ID> | handoff --task ID PATH | run-state init|check|show|set <TASK_ID> | log <TASK_ID> TEXT | tick <TASK_ID> --phase N|--acceptance | phase start|package|verdicts|commit <TASK_ID> N | run <TASK_ID> | size <TASK_ID> --phase N|--final | report <TASK_ID>... [--since REV] | status [<ID>...|--all]")
     p_task.add_argument("rest", nargs=argparse.REMAINDER)
     p_task.set_defaults(func=cmd_task)
+
+    p_context = sub.add_parser("context", help="what filled the context of one Claude Code session: compactions, growth "
+                                               "by source, re-attached skills")
+    which = p_context.add_mutually_exclusive_group()
+    which.add_argument("--transcript", metavar="PATH")
+    which.add_argument("--session", metavar="ID")
+    p_context.add_argument("--segments", action="store_true", help="add one line per segment between compactions")
+    p_context.add_argument("--detail", action="store_true", help="add the Bash command and Read extension tables")
+    p_context.set_defaults(func=cmd_context)
 
     p_guard = sub.add_parser("run-guard", help="arm [--watch ...] <TASK_ID|state.md>... | status | disarm | watch | context: the Stop "
                              "hook keeps this session from ending a turn while the armed run is open")

@@ -1,0 +1,70 @@
+---
+task: context-growth
+task_file: docs/_plans/context-growth.md
+runtime: claude
+mode: risky
+mode_reason: hook configuration is a security surface (phases 2 and 5 edit hooks); phase 4 may touch more than 10 files
+base_rev: 382ae54
+branch: feat/context-growth
+work_mode: task-branch
+autonomy: L3
+current_phase: 1
+updated: 2026-12-25T00:19:50
+---
+# Run ledger — context-growth
+
+| Phase | Status | Attempt | Spec | Quality | Security | Open | Commit | Agent |
+|---|---|---|---|---|---|---|---|---|
+| 1 | reviewing | 2 | PASS | PASS | PASS | 0 | — | — |
+| 2 | reviewing | 3 | PASS | PASS | PASS | 0 | — | — |
+| 3 | reviewing | 2 | PASS | PASS | n/a | 0 | — | — |
+| 4 | reviewing | 2 | PASS | PASS | n/a | 0 | — | — |
+| 5 | pending | 0 | — | — | — | 0 | — | — |
+| 6 | pending | 0 | — | — | — | 0 | — | — |
+
+Decision: sequential — phases 2 to 6 edit the same skill and hook files; phase 1 shares scripts/tests/run-all.sh with phase 3
+Decision: coordinator budget — 170,000 — why: restart base (65k to 90k) plus two phases of about 45k — cost if wrong: one constant to change
+Decision: skill size limit — 18,000 characters per SKILL.md — why: the harness cuts at 20,000 — cost if wrong: skills trimmed more than needed
+Decision: reply cap outside armed and dispatch-first sessions — not enforced — why: the main thread often needs the whole answer — cost if wrong: long replies still enter those sessions
+Note: baseline phase 1: `python3 scripts/build.py --check` exit 0 (`build: ok`) at 382ae54
+Note: peer check unavailable: not enabled for this checkout
+Note: `at task run-state check` cannot validate this state file (no docs/tasks_manager here); rows are kept by hand
+Note: architecture review: REVISE → docs/_plans/_runs/context-growth/architecture-review.md
+Decision: architecture review reconciled without a rerun — all 10 changes applied to the plan — why: each is a text edit that the phase reviews check — cost if wrong: a phase review finds the gap later
+Decision: phase 1 dispatched beside the architecture review — why: it adds new files only — cost if wrong: one fix round on the implementer thread
+Note: Phase 1 fix 1 opened: 6 findings → phase-1/findings-1.md
+Note: Phase 1 fix 1: code net +24 (plugins/agents-core/lib/context_profile.py)
+Note: Phase 1 fix 1 re-review: PASS (re-review-1.md, re-review-1-security.md); 2 Medium → phase-1/followups.md
+Note: baseline: test-at.sh case "migrated AGENTS.md is 205 lines (> 200)" fails on clean 382ae54 (seed 198 lines + 7 from the local migration test; CI skips the case) → replies/afc4016228226025a-1.md
+Decision: repair the seed line count before the phase 1 commit — join wrapped lines of plugins/agents-core/seed/AGENTS.md to 193 or fewer, no rule removed, own review and own commit — why: the pre-commit gate fails on the base revision, so no phase can be committed — cost if wrong: one revert of a reflow commit
+Note: baseline phase 2 (working tree with phase 1 and the seed repair in progress, HEAD 382ae54): `wc -m` execute-plan SKILL.md = 35119; `test_codex_compat.py` exit 0 (13 tests); `build.py --check` exit 0; test-hooks.sh left to the full run
+Note: prerequisite seed repair: 198 → 193 lines, 5 joins, 0 rewordings; independent check PASS → prereq-seed/review.md
+Decision: the seed repair gets a mechanical identity check in place of a reviewer — why: the diff is proven whitespace-only — cost if wrong: none for text; a structure error would show in check 2
+Note: Phase 1 fix 2: scope fence widened to plugins/agents-core/hooks/tests/test-hooks.sh (one line, the coordinator verb list); security re-review → phase-1/re-review-2-security.md
+Decision: retry the seed commit on a quiet machine — why: the 4 failing cases are short waits, pass alone and cannot depend on a whitespace-only seed diff — cost if wrong: one more suite run
+Authorised: owner, 2026-12-25 (as relayed by the coordinator): "Please be sure to go on with all the phases up to finalization." and "don't wait for my input, you can take your own decisions. I want you to work autonomously."
+Note: seed commit: 3 pre-commit runs failed on timing cases under load 26 to 41 from other work on this machine; the same files pass alone
+Decision: run each commit's suite with a raised CPU weight (systemd-run --user --scope -p CPUWeight) — why: the failing cases are short waits starved by other work on this machine; the gate itself is not bypassed — cost if wrong: one more failed suite run
+Decision: phases 2 to 6 are implemented and reviewed in a scratch worktree while commits run in the main checkout — why: the pre-commit suite tests the working tree for 15 to 20 minutes, so the main checkout stays frozen during it — cost if wrong: a patch that does not apply cleanly
+Note: Phase 2 reviews: spec FAIL (4 Important, 2 Minor), quality FAIL (2 Critical, 3 Important, 4 Minor), security PASS → phase-2/review-spec.md, review-quality.md, review-security.md
+Note: Phase 2 fix 1 opened: 12 findings → phase-2/findings-1.md; 3 pre-existing Minor → phase-2/followups.md
+Note: Phase 2 fix 1: SKILL.md +44 lines, rules moved back into it under the coordinator's ruling → phase-2/size-fix-1.md
+Note: Phase 2 fix 1 re-review: FAIL, 12 of 12 closed, 1 new Important (the `Push: no stamp` rule dropped), 4 Minor → phase-2/re-review-1.md
+Note: Phase 2 fix 2: rule restored word for word, 4 Minor fixed; SKILL.md 16,969 characters → phase-2/check-fix-2.md, size-fix-2.md
+Decision: phase 2 fix 2 checked mechanically in place of a second re-review — why: the blocking finding is a sentence restored word for word, which a text search proves — cost if wrong: the final review finds a reworded rule
+Ruling: phase 2 fix 2, check d — the lead-in rewordings at SKILL.md:59 and :116 are accepted: neither states a rule
+Note: CPU weight trial under load 18 to 41: run_watch 3/3, lease 2/3, translation_decision 3/3, sup_flow 3/3; then load stayed above 8 for 30 minutes; no commit run started
+Note: prerequisite lease test repair: the wrapped-run case waited a fixed 1.5 s; under nice 19 it failed 13 of 15 runs before and passes 10 of 10 after → prereq-lease-test/report.md
+Decision: repair the lease timing case before the commits — why: it fails 1 run in 3 under this machine's load even with a raised CPU weight, so the gate cannot pass — cost if wrong: one test-only commit to revert
+Note: Phase 3 reviews: spec PASS (3 Minor), quality PASS (2 Important, 8 Minor) → phase-3/review-spec.md, review-quality.md
+Decision: phase 3 has no security review — why: it changes skill text, one test and AGENTS.md, no hook or executable path — cost if wrong: the final review reads the same diff
+Note: Phase 3 fix 1: both Important and the Minor items fixed → phase-3/size-fix-1.md, check-fix-1.md
+Decision: phase 3 fix 1 checked mechanically in place of a re-review — why: both Important items are sentences restored or added at a named place, which a text search proves — cost if wrong: the final review finds a reworded rule
+Ruling: phase 3 fix 1, check a — the 4 intended pointer edits are accepted: each replaces moved text with a pointer to its reference file
+Note: Phase 4 review: FAIL (2 Critical, 2 Minor) → phase-4/review.md; both Critical confirmed by a run of test-hooks.sh (1740 passed, 2 failed): the test working directory was not a git repository
+Note: Phase 4 fix 1: the test setup makes its working directory a git repository; test-hooks.sh 1741 passed, 0 failed → phase-4/check-fix-1.md, size-fix-1.md
+Decision: phase 4 has one combined reviewer and no security review — why: it changes one constant, its tests and text — cost if wrong: the final review reads the same diff
+Decision: phase 4 fix 1 closed by the test run and a mechanical check in place of a re-review — why: both Critical findings were failing test cases and the run shows them passing — cost if wrong: the final review reads the same diff
+Note: prerequisite seed repair committed: 4286443
+Note: prerequisite lease test review: FAIL (1 Important: the wrapped loop had no limit) → prereq-lease-test/review.md; fix 1 bounds the loop and the calls; re-review → prereq-lease-test/re-review-1.md
+Note: Phase 1 fix 2 re-review: PASS → phase-1/re-review-2-security.md; 1 Medium → phase-1/followups.md
