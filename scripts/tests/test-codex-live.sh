@@ -89,7 +89,7 @@ while IFS= read -r policy; do
 done < <(find "$CACHE_BASE" -path '*/skills/*/agents/openai.yaml' -type f | sort)
 
 ROLE_COUNT="$(find "$CORE_CACHE/codex/agents" -maxdepth 1 -name '*.toml' -type f | wc -l | tr -d ' ')"
-[[ "$ROLE_COUNT" == "7" ]] || fail "installed payload exposes $ROLE_COUNT Codex roles, expected 7"
+[[ "$ROLE_COUNT" == "8" ]] || fail "installed payload exposes $ROLE_COUNT Codex roles, expected 8"
 for role in "$CORE_CACHE"/codex/agents/*.toml; do
   grep -q '^name = "' "$role" || fail "$role has no role name"
   grep -q '^description = "' "$role" || fail "$role has no role description"
@@ -127,8 +127,8 @@ export PATH="$CORE_CACHE/bin:$PATH"
 (
   cd "$PROJECT"
   HOME="$TEST_HOME" at init --all >/dev/null
-  [[ "$(find .codex/agents -maxdepth 1 -name '*.toml' -type f | wc -l | tr -d ' ')" == "7" ]] || \
-    fail "at init did not seed all seven Codex roles"
+  [[ "$(find .codex/agents -maxdepth 1 -name '*.toml' -type f | wc -l | tr -d ' ')" == "8" ]] || \
+    fail "at init did not seed all eight Codex roles"
   [[ "$(HOME="$TEST_HOME" at seed-path)" == "$CORE_CACHE/seed/AGENTS.md" ]] || \
     fail "at seed-path did not resolve the installed Codex cache"
   HOME="$TEST_HOME" at doctor --codex >/dev/null || fail "at doctor --codex failed"
@@ -149,4 +149,4 @@ export PATH="$CORE_CACHE/bin:$PATH"
   HOME="$TEST_HOME" at repos-check >/dev/null || fail "seeded repo registry failed validation"
 )
 
-echo "test-codex-live: ok (Codex $ACTUAL_VERSION, 79 skills, 10 policies, 7 roles)"
+echo "test-codex-live: ok (Codex $ACTUAL_VERSION, 79 skills, 10 policies, 8 roles)"

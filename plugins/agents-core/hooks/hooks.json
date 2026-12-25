@@ -11,6 +11,7 @@
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/resource-lease.sh" },
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/context-guard.sh pre" } ] },
       { "matcher": "Agent", "hooks": [
+        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/spawn-model.sh" },
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/context-guard.sh pre" } ] },
       { "matcher": "Write|Edit|MultiEdit|apply_patch", "hooks": [
         { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/block-write-sensitive.sh" },

@@ -2,6 +2,26 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.40.0 — 2026-12-25
+
+- **Choose the model before the spawn.** `agents-core:subagent-protocol` has a decision order (`references/dispatch-details.md`
+  §"Before you spawn"): no subagent, then a role card, then the cheapest model that fits the work, then how many.
+  Research and shell work now have rows in the role table. A skill that spawns `general-purpose` without a model no
+  longer passes the session's model on.
+  The evidence is in `docs/meta/model-choice-for-subagents.md`.
+- **Shared rules for every repository.** `at bootstrap` and `at update` write the spawn and context rules as a managed
+  block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, so repositories without the seed follow them too. The source
+  is `plugins/agents-core/seed/user-rules.md`; text outside the block is kept.
+- **Sonnet is the default subagent model.** `at init` sets `CLAUDE_CODE_SUBAGENT_MODEL` to `sonnet` in the repository's
+  `.claude/settings.json`; `at bootstrap` and `at update` set it in `~/.claude/settings.json`. A value already there
+  stays, and a model on the call or the agent card wins. In a seeded repository run `at init` and commit the result.
+- **No subagent inherits Fable by accident.** In a session on Fable, a new `PreToolUse` hook refuses a fork, and an
+  Explore, Plan or general-purpose spawn that names no model, which the default above does not cover. A call with
+  `model: fable` passes. The shared rules and `agents-core:subagent-protocol` say what a Fable orchestrator keeps for
+  itself and what it sends to cheaper models.
+- **`agents-core:browser-checker`.** A Sonnet role card with the `chrome-devtools` MCP tools, for rendered and
+  served-build checks. No card had browser tools before, so these checks ran as `general-purpose`.
+
 ## 1.39.0 — 2026-12-25
 
 - **No half-finished feature.** A task that names a code repository must account for every other required repository

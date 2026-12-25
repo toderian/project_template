@@ -23,6 +23,8 @@
                     "variants": {"budget": {"tier": "cheap"}, "risky": {"tier": "strong"},
                                  "cross": {"provider": "codex"}}},
     "execution-worker": {"provider": "claude", "tier": "standard", "effort": "low"},
+    "browser-checker": {"provider": "claude", "tier": "standard", "effort": "medium",
+                        "about": "rendered, served-build and live UI checks"},
     "spec-validator": {"provider": "claude", "tier": "standard", "effort": "medium"},
     "reviewer": {"provider": "claude", "tier": "standard", "effort": "medium",
                  "providers": {"codex": {"tier": "strong"}},

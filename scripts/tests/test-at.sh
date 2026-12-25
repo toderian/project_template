@@ -12,6 +12,7 @@
 set -uo pipefail
 export AGENTS_NOTIFY_CHATS=all  # every chat notifies, unless a test below says otherwise
 unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID CODEX_THREAD_ID AT_TASK_ROLE
+unset CLAUDE_CONFIG_DIR CODEX_HOME  # a test HOME must decide where user-level files go
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 AT_PY="$REPO/plugins/agents-core/lib/at.py"
@@ -204,6 +205,8 @@ p.write_text(json.dumps(d, indent=2) + "\n")'
 at init --all >/dev/null 2>&1
 assert_eq "$(python3 -c 'import json;e=json.load(open(".claude/settings.json"))["env"];print(e.get("FOO"), e.get("GIT_EDITOR"))')" "1 true" \
   "at init adds GIT_EDITOR next to a repo's other env names"
+assert_eq "$(python3 -c 'import json;print(json.load(open(".claude/settings.json"))["env"]["CLAUDE_CODE_SUBAGENT_MODEL"])')" "sonnet" \
+  "at init sets the default subagent model"
 python3 -c 'import json, pathlib
 p = pathlib.Path(".claude/settings.json")
 d = json.loads(p.read_text())
@@ -987,6 +990,7 @@ assert at._install_companions("claude") == "failed"
 # These cases test harness selection; per-record re-pinning has its own test below.
 at.claude_install_records = lambda home: []
 at.setup_notify = lambda: None
+at.install_user_rules = lambda harness: 0  # this block runs with the real HOME; tested below with its own
 
 def run_case(cached, reported, args, source_type=None, caveman_installed=False):
     commands = []
@@ -1224,6 +1228,48 @@ assert_stdout_contains "$REPIN_OUT" "whose checkout is gone: /gone-checkout" "a 
 assert_stdout_lacks "$REPIN_CALLS" "wt-link" "a linked worktree runs nothing"
 assert_stdout_contains "$REPIN_OUT" "at a linked worktree (its main checkout's record applies there): $WT_LINK" \
   "a linked worktree record is reported"
+
+# --- shared rules: a managed block in the user-level instructions files -------
+RULES_HOME="$WORKDIR/rules-home"; mkdir -p "$RULES_HOME/.claude"
+printf 'My own line.\n' > "$RULES_HOME/.claude/CLAUDE.md"
+RULES_OUT="$(HOME="$RULES_HOME" python3 - "$AT_PY" 2>&1 <<'PYRULES'
+import importlib.util, json, pathlib, sys
+spec = importlib.util.spec_from_file_location("at", sys.argv[1])
+at = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(at)
+home = pathlib.Path.home()
+claude, codex = home / ".claude/CLAUDE.md", home / ".codex/AGENTS.md"
+assert at.install_user_rules("claude") == at.install_user_rules("codex") == 0
+text = claude.read_text()
+assert text.startswith("My own line.\n") and "Decide before you spawn" in text
+assert "Decide before you spawn" in codex.read_text()
+assert at.install_user_rules("claude") == 0 and claude.read_text() == text, "a second run changes nothing"
+newer = home / ".claude/plugins/cache/agents-template/agents-core/999.0.0/seed"
+newer.mkdir(parents=True)
+(newer / "user-rules.md").write_text("Newer rules.\n")
+claude.write_text(text + "After the block.\n")
+assert at.install_user_rules("claude") == 0
+text = claude.read_text()
+assert "Newer rules." in text and "Decide before you spawn" not in text, "the newest installed version wins"
+assert text.startswith("My own line.\n") and text.endswith("After the block.\n")
+broken = text.replace(at.USER_RULES_END, "")
+claude.write_text(broken)
+assert at.install_user_rules("claude") == 1 and claude.read_text() == broken, "a broken block is left alone"
+claude.write_text(text)
+settings, name = home / ".claude/settings.json", "CLAUDE_CODE_SUBAGENT_MODEL"
+assert json.loads(settings.read_text()) == {"env": {name: "sonnet"}}, "created when missing"
+own = {"permissions": {"deny": ["Write(./.creds/**)"]}, "env": {"FOO": "1"}}
+settings.write_text(json.dumps(own))
+assert at.install_user_rules("claude") == 0
+own["env"][name] = "sonnet"
+assert json.loads(settings.read_text()) == own, "only the one key is added"
+for kept, failures in (('{"env": {"%s": "haiku"}}' % name, 0), ("{broken", 1), ('{"env": []}', 1), ("[]", 1)):
+    settings.write_text(kept)
+    assert at.install_user_rules("claude") == failures and settings.read_text() == kept, kept
+print("shared-rules-ok")
+PYRULES
+)"
+assert_stdout_contains "$RULES_OUT" "shared-rules-ok" "shared rules are written, refreshed and kept apart from own text: $RULES_OUT"
 
 # --- setup_notify: a detected notifier becomes the global notify command --------
 NOTE_HOME="$WORKDIR/notify-home"; NOTE_BIN="$NOTE_HOME/bin"; mkdir -p "$NOTE_BIN"
@@ -3253,6 +3299,7 @@ cp .claude/settings.json "$AD_HOME/settings.before"; cp AGENTS.md "$AD_HOME/AGEN
 assert_stdout_contains "$(at doctor 2>&1)" "deny: Bash(git push --force*)" "at doctor names the retired force deny"
 assert_eq "$(cmp .claude/settings.json "$AD_HOME/settings.before" && echo same)" "same" "at doctor leaves settings.json alone"
 ad_update >/dev/null; assert_eq "$?" "0" "at update exits 0 with a stubbed harness"
+assert_stdout_contains "$(cat "$AD_HOME/.claude/CLAUDE.md")" "Decide before you spawn" "at update writes the shared rules"
 assert_eq "$(cmp .claude/settings.json "$AD_HOME/settings.before" && cmp AGENTS.md "$AD_HOME/AGENTS.before" && echo same)" "same" \
   "at update edits nothing in a repository"
 AD_INIT="$(at init 2>&1)"

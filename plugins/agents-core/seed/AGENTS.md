@@ -107,13 +107,13 @@ available skills and pick from that instead of guessing another prefix.
 | Stress-test a plan or decision with the user | `agents-core:grilling` (+ `agents-extras:domain-modeling` when the glossary matters) |
 | A judgment call on a large or important plan, a keep-or-cut ruling, or finding triage | `agents-core:colloquium` (opposed seats, two rounds, a judge) |
 | Effort too big for one session, way ahead unclear | `agents-tasks:wayfinder` |
-| Facts needed from docs, APIs, or the web | a `researcher` dispatch per `agents-core:subagent-protocol` |
+| Facts needed from docs, APIs, or the web | a `researcher` dispatch per `agents-core:subagent-protocol`; name the model on every other spawn, a skill's `general-purpose` one included |
 | Auth, input handling, crypto, or AI surfaces | `agents-core:security-review-owasp` |
 | Branch, commit, or push question | `agents-core:git-discipline` |
 | Second opinion from the other agent CLI | `agents-core:subagent-protocol` §"Peer check" (`at peer`, opt-in per checkout) |
 | Owner asks the other CLI to implement while this session supervises | `agents-core:execute-plan` with `implementer:` in `state.md` (`agents-core:subagent-protocol` references/peer-check.md §"Peer implementer") |
 | Keep the main thread free: dispatch work to background threads (`dispatch on`, `at dispatch enable`) | `agents-core:dispatch-first` |
-| Delegating work | `agents-core:subagent-protocol` (agents: `execution-worker`, `implementer`, `reviewer`, `researcher`, `plan-critic`, `security-auditor`, `spec-validator`) |
+| Delegating work | `agents-core:subagent-protocol` (agents: `execution-worker`, `implementer`, `reviewer`, `researcher`, `plan-critic`, `security-auditor`, `spec-validator`, `browser-checker`) |
 | Pausing or handing off | `agents-core:handoff` |
 | Sync saved repository memories between agents | `agents-extras:sync` (explicit invocation; local shared memory) |
 | Capture an idea, add a task, triage, plan horizons, close out | `agents-tasks:capture-idea`, `agents-tasks:add-task`, `agents-tasks:triage-inbox`, `agents-tasks:roadmap`, `agents-tasks:complete-task` |

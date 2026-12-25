@@ -292,7 +292,7 @@ class TaskRun(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "plugins/agents-core/lib"))
         import task_run
         core = ROOT / "plugins/agents-core"
-        writable = {"implementer", "execution-worker", "spec-validator"}
+        writable = {"implementer", "execution-worker", "spec-validator", "browser-checker"}
         cards = {p.stem: tomllib.loads(p.read_text()) for p in (core / "codex/agents").glob("*.toml")}
         self.assertIn("execution-worker", cards)
         for name, card in cards.items():

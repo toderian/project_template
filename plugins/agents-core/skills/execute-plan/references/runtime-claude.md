@@ -1,7 +1,7 @@
 # Runtime: Claude Code
 
 Use this reference when you can dispatch the plugin's named subagents (`execution-worker`, `implementer`, `reviewer`,
-`security-auditor`, `spec-validator`, `plan-critic`) and resume a finished one by its id.
+`security-auditor`, `spec-validator`, `plan-critic`, `browser-checker`) and resume a finished one by its id.
 
 ## Dispatch
 

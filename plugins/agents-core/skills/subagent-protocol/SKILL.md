@@ -232,7 +232,8 @@ never guess it: `at models show` prints every role, `at models resolve <role> [-
 `.agents/model-policy.json`. You, the dispatching session, set both values on each dispatch; a value
 set on the dispatch outranks the role card's default, which is the policy's Claude value for that role.
 
-Read references/dispatch-details.md §"Role per dispatch" before choosing a role.
+Before every spawn, decide by references/dispatch-details.md §"Before you spawn": whether to spawn at all, then the
+role, then the cheapest model that fits the work.
 
 Name the model on every dispatch: `inherit` hands a subagent whatever the parent runs, which may be a
 top-tier model reserved for the orchestrating session.

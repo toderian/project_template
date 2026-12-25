@@ -77,6 +77,8 @@ SKILLS_CLI = "skills@1"
 LOCAL_ONLY_SEED_PATHS = frozenset({".caveman.json"})
 BEGIN_MARKER = "# BEGIN agents-template"
 END_MARKER = "# END agents-template"
+USER_RULES_BEGIN = "<!-- BEGIN agents-template user rules (written by `at update`; edits here are lost) -->"
+USER_RULES_END = "<!-- END agents-template user rules -->"
 MAX_AGENTS_MD_LINES = 200
 # The project-slot form in the seed AGENTS.md. Only this exact opener counts as an
 # unfilled slot, so prose that merely mentions the token does not keep doctor warning.
@@ -340,7 +342,7 @@ def merge_managed_block(dst_path: Path, block_text: str,
             break
     if start is not None and stop is None:
         die(f"{dst_path}: found `{begin}` at line {start + 1} without a matching `{end}`; "
-            "repair or remove the block by hand, then re-run `at init`")
+            "repair or remove the block by hand, then run the command again")
     if start is not None and stop is not None:
         new_text = "".join(lines[:start]) + block + "\n" + "".join(lines[stop + 1:])
     else:
@@ -355,6 +357,64 @@ def merge_managed_block(dst_path: Path, block_text: str,
     dst_path.parent.mkdir(parents=True, exist_ok=True)
     dst_path.write_text(new_text)
     return "merged" if existed else "created"
+
+
+def user_rules_source(home: Path) -> Path:
+    """The shared rules of the newest agents-core: `at update` still runs the code it started with."""
+    root, best = core_root(), _version_key(version())
+    for harness in ("claude", "codex"):
+        for name in cached_plugins_for_harness(harness, home).get("agents-core", []):
+            candidate = home / f".{harness}" / "plugins" / "cache" / MARKETPLACE / "agents-core" / name
+            if _version_key(name) > best and (candidate / "seed" / "user-rules.md").is_file():
+                root, best = candidate, _version_key(name)
+    return root / "seed" / "user-rules.md"
+
+
+def install_user_rules(harness: str, home: Path | None = None) -> int:
+    """Write the shared rules as a managed block in the harness's user-level instructions file.
+
+    Every session of this user loads that file, in repositories without the seed too. Text outside
+    the block is kept. Returns the number of failures, so a broken block does not end the update.
+    """
+    import model_policy  # lib/model_policy.py, next to this file
+
+    home = home or Path.home()
+    target = (_claude_config_dir(home) / "CLAUDE.md" if harness == "claude"
+              else model_policy.codex_home() / "AGENTS.md")
+    try:
+        state = merge_managed_block(target, user_rules_source(home).read_text(), USER_RULES_BEGIN, USER_RULES_END)
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"shared rules: {target}: {exc}", file=sys.stderr)
+        return 1
+    except SystemExit:  # die() has already named the file and the missing marker
+        return 1
+    print(f"shared rules: {state} {target}")
+    return set_subagent_default(home) if harness == "claude" else 0
+
+
+def set_subagent_default(home: Path) -> int:
+    """Give the user-level Claude settings the seed's default subagent model; a value already set stays.
+
+    Only this one key: `merge_settings_json` would also edit the user's own permission rules.
+    Returns the number of failures; a file that cannot be read as settings is left alone.
+    """
+    name = "CLAUDE_CODE_SUBAGENT_MODEL"
+    path = _claude_config_dir(home) / "settings.json"
+    try:
+        model = json.loads((core_root() / "seed" / "settings.json").read_text())["env"][name]
+        raw = path.read_text() if path.exists() else ""
+        data = json.loads(raw) if raw.strip() else {}
+        env = data.setdefault("env", {}) if isinstance(data, dict) else None
+        if not isinstance(env, dict):
+            raise ValueError("the file and its `env` must be JSON objects")
+        if name not in env:
+            env[name] = model
+            path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"default subagent model: {path}: {exc}; fix it by hand, then run the command again", file=sys.stderr)
+        return 1
+    print(f"default subagent model: {env[name]} ({path})")
+    return 0
 
 
 RETIRED_DENY_RULES = frozenset({
@@ -1582,11 +1642,13 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
         for name in names:
             failures += not _run(["claude", "plugin", "install", f"{name}@{MARKETPLACE}"])
         companions["claude"] = _install_companions("claude")
+        failures += install_user_rules("claude")
     if want_codex:
         failures += not _run(["codex", "plugin", "marketplace", "add", source])
         for name in names:
             failures += not _run(["codex", "plugin", "add", f"{name}@{MARKETPLACE}"])
         companions["codex"] = _install_companions("codex")
+        failures += install_user_rules("codex")
 
     resolver = write_resolver(Path.home())
     print(f"wrote {resolver} (make sure ~/.local/bin is on PATH)")
@@ -1792,6 +1854,7 @@ def cmd_update(args: argparse.Namespace) -> int:
             failures += not _run(["claude", "plugin", "marketplace", "update", MARKETPLACE])
             failures += _update_claude_records(names["claude"])
             companions["claude"] = _install_companions("claude")
+            failures += install_user_rules("claude")
     if want_codex:
         if shutil.which("codex") is None or not names["codex"]:
             print("at update: --codex requested, but no Codex agents-template installation was found.",
@@ -1828,6 +1891,7 @@ def cmd_update(args: argparse.Namespace) -> int:
                             print(f"at update: Codex verification failed: {problem}", file=sys.stderr)
                         failures += len(problems)
                         companions["codex"] = _install_companions("codex")
+                        failures += install_user_rules("codex")
 
     setup_notify()
     print()

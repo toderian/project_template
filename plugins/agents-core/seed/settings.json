@@ -19,7 +19,8 @@
   },
   "autoCompactWindow": 300000,
   "env": {
-    "GIT_EDITOR": "true"
+    "GIT_EDITOR": "true",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"
   },
   "permissions": {
     "allow": [

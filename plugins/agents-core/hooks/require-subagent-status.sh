@@ -136,7 +136,7 @@ cap_check() {
 TYPE=$(printf '%s' "${INPUT}" | jq -r '.agent_type // ""')
 SHORT_PARTS="Status, Verdict, Summary, counts"
 case "${TYPE#agents-core:}" in
-  implementer|execution-worker|reviewer|security-auditor|spec-validator|plan-critic|researcher|"") ;;
+  implementer|execution-worker|reviewer|security-auditor|spec-validator|plan-critic|researcher|browser-checker|"") ;;
   *) SHORT_PARTS="the answer, counts"; cap_check; echo '{}'; exit 0 ;;
 esac
 

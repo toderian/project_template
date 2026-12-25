@@ -3575,6 +3575,35 @@ mkdir -p "${RL}/off/.agents"; printf '{"suite": null}\n' > "${RL}/off/.agents/re
 check "resource: a repo list with suite null turns the default off" "rc=0" "$(rl s2 "${RL}/off" 'npm test')"
 
 # ---------------------------------------------------------------------------
+# spawn-model.sh: a subagent never inherits the frontier model by accident
+# ---------------------------------------------------------------------------
+sm() {  # sm <caller model> <subagent_type or -> <model or -> [default subagent model]
+  local rc
+  jq -n --arg c "$1" --arg t "$2" --arg m "$3" '{tool_name: "Agent", model: $c, tool_input: ({prompt: "x"}
+    + (if $t == "-" then {} else {subagent_type: $t} end) + (if $m == "-" then {} else {model: $m} end))}' \
+    | CLAUDE_CODE_SUBAGENT_MODEL="${4:-}" "${HOOKS_DIR}/spawn-model.sh" >/dev/null 2>"${WORKDIR}/sm.err"; rc=$?
+  echo "rc=${rc}"
+}
+F=claude-fable-5-2
+check "spawn: a fork under Fable is refused" "rc=2" "$(sm "$F" fork -)"
+check "spawn: the refusal names a cheaper way" "1" "$(grep -c 'model: sonnet' "${WORKDIR}/sm.err")"
+check "spawn: a model on a fork is ignored by the harness, so it is refused too" "rc=2" "$(sm "$F" fork sonnet sonnet)"
+check "spawn: a fork the owner asked for passes" "rc=0" "$(sm "$F" fork fable)"
+check "spawn: Explore without a model is refused, default or not" "rc=2" "$(sm "$F" Explore - sonnet)"
+check "spawn: Plan without a model is refused" "rc=2" "$(sm "$F" Plan - sonnet)"
+check "spawn: Explore with a model passes" "rc=0" "$(sm "$F" Explore haiku)"
+check "spawn: general-purpose without a model or a default is refused" "rc=2" "$(sm "$F" general-purpose -)"
+check "spawn: so is a call that names no type" "rc=2" "$(sm "$F" - -)"
+check "spawn: and one that says inherit" "rc=2" "$(sm "$F" general-purpose inherit)"
+check "spawn: general-purpose passes when the default model is set" "rc=0" "$(sm "$F" general-purpose - sonnet)"
+check "spawn: an explicit fable passes" "rc=0" "$(sm "$F" general-purpose fable)"
+check "spawn: a role card passes" "rc=0" "$(sm "$F" agents-core:implementer -)"
+check "spawn: another caller model is not touched" "rc=0" "$(sm claude-opus-5-6 fork -)"
+check "spawn: damaged input allows the call" "rc=0" "$(printf 'not json' | "${HOOKS_DIR}/spawn-model.sh" 2>/dev/null; echo "rc=$?")"
+check "spawn: the hook is registered for Agent" "1" \
+  "$(jq '[.hooks.PreToolUse[] | select(.matcher == "Agent") | .hooks[] | select(.command | endswith("/hooks/spawn-model.sh"))] | length' "${HOOKS_DIR}/hooks.json")"
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 echo

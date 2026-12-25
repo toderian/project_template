@@ -50,6 +50,29 @@ with no risk of committing the change. `CAVEMAN_DEFAULT_MODE=off` in the shell o
 tracks caveman's default branch and is refreshed by `at update`; it is optional, so a missing `npx`
 or a failed install is reported but never fails `at bootstrap` or `at update`.
 
+### Shared rules for every repository
+
+`at bootstrap` and `at update` also write a short set of rules to `~/.claude/CLAUDE.md` and
+`~/.codex/AGENTS.md`: choose the model before spawning a subagent, limit how many run, and keep heavy
+reading out of the main conversation. Every session on the machine loads them, so a repository that needs
+no more than that (notes, planning, records) does not need `at init`. Text outside the
+`agents-template user rules` markers is yours and is kept; the text between them is replaced on each run.
+The source is `plugins/agents-core/seed/user-rules.md`. A headless session started without the `user`
+setting source does not load the Claude file.
+
+A subagent spawned without a model runs on the session's model. To make Sonnet the default, `at bootstrap`
+and `at update` add this to `~/.claude/settings.json`, and `at init` adds it to a repository's
+`.claude/settings.json`, so it also holds on a machine that was not updated yet:
+
+```json
+"env": { "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet" }
+```
+
+A value that is already there stays; set your own to change it. A model named in the call or in an agent card
+still wins. This covers Claude Code only; in Codex the written rules decide. It does not reach
+forks or the built-in Explore and Plan agents: in a session on Fable, an `agents-core` hook refuses those unless the call
+names a model (a fork only passes with `model: fable`, since it always runs on the session's model).
+
 ### Optional add-ons
 
 Tools only some repos need are off until a repo switches them on with `at addon enable <name>`.
@@ -238,7 +261,7 @@ Plugins install per machine, so one update covers every repo that uses them:
 
 ```bash
 at update --check             # what is installed, and what version
-at update                     # refresh the marketplace and update the installed plugins
+at update                     # refresh the marketplace, the installed plugins and the shared rules
 at update --claude            # update only the Claude installation
 at update --codex             # update only the Codex installation
 ```
