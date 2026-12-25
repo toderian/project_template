@@ -30,7 +30,8 @@ Notable changes to agents-template. All four plugins share the version of the re
   lines or about 1,500 characters is saved whole and the subagent is asked once for a short form ending
   `Saved: <path>`, with the full text under that path. A second long reply is saved before it passes. Dispatch-first
   sessions had no such cap before; in other sessions nothing changes. A reply with no agent id, or one that cannot
-  be saved, passes whole.
+  be saved, passes whole. In dispatch-first mode a subagent in a linked worktree has its reply saved in the
+  run-guard state directory, so `git worktree remove` does not delete it.
 
 ## 1.38.0 — 2026-12-22
 

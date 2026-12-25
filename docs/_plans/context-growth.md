@@ -43,22 +43,22 @@ template. Measured, main thread only:
 
 ## Acceptance criteria
 
-- [ ] A1. `at context` prints, for a Claude Code transcript: compactions by trigger, owner prompts per segment,
+- [x] A1. `at context` prints, for a Claude Code transcript: compactions by trigger, owner prompts per segment,
   the context right after a compaction, the largest sources of growth with their share, and the re-attached
   skills with any at the 20,000-character cut marked. With no transcript it exits 3 with one line on stderr.
-- [ ] A2. No `SKILL.md` under `plugins/` is over 18,000 characters, and a check that `bash scripts/tests/run-all.sh`
+- [x] A2. No `SKILL.md` under `plugins/` is over 18,000 characters, and a check that `bash scripts/tests/run-all.sh`
   runs fails when one is.
-- [ ] A3. After a compaction the run-guard reminder does not tell the agent to load `agents-core:execute-plan`
+- [x] A3. After a compaction the run-guard reminder does not tell the agent to load `agents-core:execute-plan`
   while its text is in context.
-- [ ] A4. A coordinator-armed Claude run is past its budget at 170,000 tokens, not at 110,000, and every skill,
+- [x] A4. A coordinator-armed Claude run is past its budget at 170,000 tokens, not at 110,000, and every skill,
   reference, hook comment, test and seed line that names the number says the same.
-- [ ] A5. In an armed session and in a dispatch-first session, a subagent reply over the cap from any agent type
+- [x] A5. In an armed session and in a dispatch-first session, a subagent reply over the cap from any agent type
   is saved whole and the subagent is asked once for the short form ending `Saved: <path>`. A reply still over the
   cap on its second stop is saved whole before it passes. Sessions that are neither armed nor dispatch-first are
   handled as today.
-- [ ] A6. `bash scripts/tests/run-all.sh` passes and `python3 scripts/build.py --check` reports nothing to
+- [x] A6. `bash scripts/tests/run-all.sh` passes and `python3 scripts/build.py --check` reports nothing to
   generate.
-- [ ] A7. No committed file breaks the rule at the top of this plan.
+- [x] A7. No committed file breaks the rule at the top of this plan.
   Check: before each commit and in the final round the execution worker searches the diff for the terms the
   coordinator passes in its dispatch prompt (downstream repository names, private tool names, session ids,
   session-specific paths). The terms are never written to a file in this repository.
@@ -214,3 +214,4 @@ Checks: `python3 scripts/build.py --check`.
 - 2026-12-25: phase 4: review FAIL (2 Critical, 2 Minor), fix 1 closed by the hook test run and a mechanical check; `Total: +24 / −19, 6 files` (`_runs/context-growth/phase-4/size-fix-1.md`).
 - 2026-12-25: phase 5: spec, quality and security PASS; fix round 1 re-reviewed PASS; `Total: +41 / −7, 5 files` for the fix (`_runs/context-growth/phase-5/size-fix-1.md`).
 - 2026-12-25: phase 6: review PASS, fix 1 checked mechanically; `Total: +20 / −0, 2 files` (`_runs/context-growth/phase-6/size.md`).
+- 2026-12-25: final round: final review 1 PASS, security seat PASS, validator PASS, final review 2 FAIL with 1 Critical and 3 Minor. Final repair 1 (R1 linked-worktree reply loss, R2 hub PR rule, R3 wording and restart figures) re-reviewed PASS. Findings 3 and 4 of final review 2 filed as follow-ups (`_runs/context-growth/final/followups.md`). A7 search: 134 names and 3 patterns, no real hit in the committed content (`_runs/context-growth/final/a7-check.md`). The closeout commit runs the full test suite as its pre-commit gate.

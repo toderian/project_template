@@ -84,7 +84,7 @@ PR. Wait only when open work needs the merge; a pending merge never holds a clos
 
 Merges at closeout: open the hub PR when the hub branch is not the default one, record it as `PR: <url>` and run
 `at pr merge` on it in the same step (it waits up to 10 min for pending checks); on a refusal fix it and retry
-once, then park it with a `Note:`. List the code PRs still `Merge pending:`
+once, then park it with a `Note:`. Never ask about a hub PR. List the code PRs still `Merge pending:`
 (`at pr status`) in the closeout report and the final notification ("N merges wait for you: <urls>"); write
 `Awaiting merge: <url> …` in the task's Execution log and keep the task in `_todos/` as `in_progress`, so the run
 guard ends the run.

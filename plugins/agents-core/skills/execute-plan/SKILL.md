@@ -88,7 +88,7 @@ across **all** accepted tasks. [references/run-to-end.md](references/run-to-end.
   acceptance, merges and evidence loss stay the owner's and parked. Ask only once nothing unblocked is left.
   When the owner delegated review decisions (step 3 logs their `Ruling:`): At the cap that ruling stands, and a push
   stamp still missing is a closeout line for the owner's push (`Push: no stamp: <gate, reason>`), never a mid-run
-  question; only a `[C]` inside an acceptance criterion stops the run. Never ask about a hub PR.
+  question; only a `[C]` inside an acceptance criterion stops the run.
 
 ## Process
 

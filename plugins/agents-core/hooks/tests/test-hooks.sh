@@ -1343,6 +1343,17 @@ check "cap mode: a checkout that does not ignore .local saves in the guard direc
   "${MC_RC}:$(mc_same "${MC_LONG}" "${MC_GUARD}/replies/g1-1.md"):$(git -C "${MC_BARE}" status --porcelain):"
 mc_hook mc-on "${MC_PLAIN}" general-purpose "${MC_LONG}" g2
 check "cap mode: no checkout saves in the guard directory" "2:same" "${MC_RC}:$(mc_same "${MC_LONG}" "${MC_GUARD}/replies/g2-1.md")"
+MC_WT="${MC}/linked-wt"
+git -C "${MC_REPO}" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -q --allow-empty -m i
+git -C "${MC_REPO}" worktree add -q "${MC_WT}" >/dev/null 2>&1
+mc_hook mc-on "${MC_WT}" general-purpose "${MC_LONG}" w1
+check "cap mode: a linked worktree saves in the guard directory, not in the worktree" "2:same:no" \
+  "${MC_RC}:$(mc_same "${MC_LONG}" "${MC_GUARD}/replies/w1-1.md"):$([ -e "${MC_WT}/.local/threads/w1-1.md" ] && echo yes || echo no)"
+check "cap mode: the refusal in a linked worktree names the guard directory path" "1" \
+  "$(grep -c "Saved: ${MC_GUARD}/replies/w1-1.md" <<<"${MC_ERR}")"
+git -C "${MC_REPO}" worktree remove "${MC_WT}"
+check "cap mode: a linked worktree's saved reply outlives the worktree" "gone:same" \
+  "$([ -d "${MC_WT}" ] && echo there || echo gone):$(mc_same "${MC_LONG}" "${MC_GUARD}/replies/w1-1.md")"
 
 # Second stop: always passes; a reply still over the cap is saved whole first.
 mc_hook mc-on "${MC_REPO}" general-purpose "${MC_LONG}two" d1
@@ -1385,6 +1396,10 @@ done
 (umask 022; mc_hook mc-on "${MC_PLAIN}" general-purpose "${MC_LONG}" m1 false AGENTS_RUN_GUARD_DIR="${MC}/fresh-guard")
 check "cap mode: the saved reply and the directory made for it are private" "-rw------- drwx------" \
   "$(ls -l "${MC}/fresh-guard/replies/m1-1.md" | cut -c1-10) $(ls -ld "${MC}/fresh-guard/replies" | cut -c1-10)"
+
+(umask 022; mc_hook mc-on "${MC_REPO}" general-purpose "${MC_LONG}" m2 false AGENTS_RUN_GUARD_DIR="${MC}/marker-guard")
+check "cap mode: a guard directory made only for the send-back marker is private" "drwx------" \
+  "$(ls -ld "${MC}/marker-guard" | cut -c1-10)"
 
 # An armed run whose rows are all done is still capped.
 mkdir -p "${MC}/done/docs/tasks_manager/_runs/MC-2"

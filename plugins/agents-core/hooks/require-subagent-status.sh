@@ -53,9 +53,17 @@ armed_states() {
   done < "${GUARD_DIR}/${sid}"
 }
 
+# linked_worktree <top>: its git directory differs from the common one; true too when either cannot be resolved.
+linked_worktree() {
+  local own common
+  own=$( { CDPATH= cd -P -- "$1" && cd -P -- "$(git rev-parse --git-dir)" && pwd; } 2>/dev/null ) || return 0
+  common=$( { CDPATH= cd -P -- "$1" && cd -P -- "$(git rev-parse --git-common-dir)" && pwd; } 2>/dev/null ) || return 0
+  [ "${own}" != "${common}" ]
+}
+
 # reply_dir: where an over-cap reply goes; fails when the cap does not apply to this session. The armed run's
 # replies/, else (dispatch-first) .local/threads/ of the cwd's checkout when git ignores the file there, else the
-# guard directory.
+# guard directory. A linked worktree takes the guard directory: `git worktree remove` deletes its ignored files.
 reply_dir() {
   local run sid cwd top
   run=$(armed_states | tail -n1 | cut -f2)
@@ -65,6 +73,7 @@ reply_dir() {
   cwd=$(printf '%s' "${INPUT}" | jq -r '.cwd | strings | select(test("\n") | not)')
   dispatch_mode_on "${sid}" "${cwd}" || return 1
   if [ -n "${cwd}" ] && top=$(git -C "${cwd}" rev-parse --show-toplevel 2>/dev/null) && [ -n "${top}" ] \
+    && ! linked_worktree "${top}" \
     && GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= git -C "${top}" -c core.fsmonitor=false check-ignore -q -- ".local/threads/${AGENT_ID}-1.md" 2>/dev/null; then
     printf '%s\n' "${top}/.local/threads"
   else
@@ -117,7 +126,7 @@ cap_check() {
   over_cap || return 0
   if [ "${ACTIVE}" = "true" ]; then cap_pass; return 0; fi
   save_reply || return 0
-  mkdir -p "${SAVED_DIR}" 2>/dev/null && : > "${SAVED_DIR}/${AGENT_ID}" 2>/dev/null || return 0
+  ( umask 077; mkdir -p "${SAVED_DIR}" && : > "${SAVED_DIR}/${AGENT_ID}" ) 2>/dev/null || return 0
   echo "Your reply is over the 15-line cap and is saved to ${OUT}; do not retype it." >&2
   echo "Reply again with at most 15 lines: ${SHORT_PARTS}, then \`Saved: ${OUT}\` as the last line." >&2
   exit 2
@@ -162,7 +171,7 @@ if printf '%s\n' "${MESSAGE}" | grep -qE "${STATUS_RE}"; then
   esac
   # a corrected reply (second stop) is saved and passes whole; a reply already short is not asked again
   if [ -n "${SAVED}" ] && [ -n "${AGENT_ID}" ] && [ "${ACTIVE}" != "true" ] && [ "${#MESSAGE}" -gt 1200 ] \
-    && mkdir -p "${SAVED_DIR}" 2>/dev/null && : > "${SAVED_DIR}/${AGENT_ID}" 2>/dev/null; then
+    && ( umask 077; mkdir -p "${SAVED_DIR}" && : > "${SAVED_DIR}/${AGENT_ID}" ) 2>/dev/null; then
     find "${SAVED_DIR}" -type f -mtime +1 -delete 2>/dev/null
     echo "Your full report is saved to ${SAVED}; do not retype it." >&2
     echo "Reply again with the short form only, at most 12 lines: the Status, Verdict and Summary lines, counts," >&2

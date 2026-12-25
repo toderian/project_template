@@ -9,7 +9,7 @@ branch: feat/context-growth
 work_mode: task-branch
 autonomy: L3
 current_phase: 6
-updated: 2026-12-25T08:48:57
+updated: 2026-12-25T09:03:16
 ---
 # Run ledger — context-growth
 
@@ -20,7 +20,7 @@ updated: 2026-12-25T08:48:57
 | 3 | committed | 2 | PASS | PASS | n/a | 0 | 7867ff2 | — |
 | 4 | committed | 2 | PASS | PASS | n/a | 0 | 087d3b3 | — |
 | 5 | committed | 2 | PASS | PASS | PASS | 0 | e363c79 | — |
-| 6 | reviewing | 2 | PASS | PASS | n/a | 0 | — | — |
+| 6 | committed | 2 | PASS | PASS | n/a | 0 | 8d9d04c | — |
 
 Decision: sequential — phases 2 to 6 edit the same skill and hook files; phase 1 shares scripts/tests/run-all.sh with phase 3
 Decision: coordinator budget — 170,000 — why: restart base (65k to 90k) plus two phases of about 45k — cost if wrong: one constant to change
@@ -90,3 +90,8 @@ Note: final repair 1 (on the scratch final tree): R1 closes the Critical of fina
 Ruling: final review 2 finding 3 (the 170,000 budget against a small model window or autoCompactWindow) — follow-up: a compaction then comes before the handoff and no work is lost
 Ruling: final review 2 finding 4 (an armed run's replies/ folder is committed, so a saved reply can carry raw output) — follow-up: the folder was committed before this run, and each commit of this run passes a leak check
 Decision: the final repair and the closeout records go in one commit — why: one suite run of about 20 minutes less, and the repair is re-reviewed before it — cost if wrong: one commit holds a fix and run records
+Decision: A6 evidence — the pre-commit hook runs bash scripts/tests/run-all.sh on the final tree and the closeout commit exists only when it passes; no separate suite run before it — why: the same suite on the same tree twice costs 20 minutes and proves nothing more — cost if wrong: none, a failing suite stops the commit
+Decision: plan receipt with --expect-commit — why: the run directory is committed in this repository — cost if wrong: the receipt stays open until the ledger is committed
+Decision: one saved file under replies/ is left out of the commit and moved out of the run directory — why: it is a summary of the coordinator session with owner messages and session paths, which the plan's public-repository rule forbids — cost if wrong: none, it is no evidence of any phase
+Note: the follow-ups are in final/followups.md; nothing was pushed or released
+Verified: PASS 2026-12-25T07:06:43+00:00 sha256:52bd26a9174ebe4633b3c66add438b66952e7c6e6d8c3e6a60d68c0be55be65e committed

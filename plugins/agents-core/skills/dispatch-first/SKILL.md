@@ -75,7 +75,8 @@ owner. Write a result longer than 15 lines to .local/threads/<slug>.md and retur
 Pick the role and model per `agents-core:subagent-protocol`. For a diagnosis, test run or other shell work that
 fits no role card, use `agents-core:execution-worker`; keep the harness's general-purpose agent for work that needs
 web or MCP tools. `.local/` is git-ignored, so results there survive a
-compaction without dirtying the checkout.
+compaction without dirtying the checkout. Removing a linked worktree deletes its `.local/`: give a thread that works
+in one the absolute path of the main checkout's `.local/threads/`.
 
 ## Managing threads
 

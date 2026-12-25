@@ -7,7 +7,7 @@ import stat
 from task_report_inputs import directory
 
 CONTEXT_BUDGET = 150000
-COORDINATOR_BUDGET = 170000  # an armed Claude coordinator: the restart base (65k to 90k) plus two phases (about 45k each)
+COORDINATOR_BUDGET = 170000  # an armed Claude coordinator: the restart base (70k to 88k) plus two phases (about 45k each)
 CLAUDE_FILES = ("settings.local.json", "settings.json")
 WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 DISABLE = ("DISABLE_AUTO_COMPACT", "DISABLE_COMPACT")

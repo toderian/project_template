@@ -76,8 +76,8 @@ This prevents:
 The `SubagentStop` hook writes `<agent-id>-<n>.md`, never over an existing file, into the first that applies:
 
 1. an armed run: `<run dir>/replies/`;
-2. dispatch-first: `.local/threads/` of the checkout of the subagent's cwd, when git ignores the file there. In a
-   separate worktree the file goes away with the worktree;
+2. dispatch-first: `.local/threads/` of the checkout of the subagent's cwd, when git ignores the file there and
+   that checkout is not a linked worktree (removing a worktree would delete the file);
 3. dispatch-first otherwise: `replies/` in the run-guard state directory.
 
 An agent type without the status block is asked for the answer and counts, not a status line.
