@@ -28,7 +28,7 @@ class Base(unittest.TestCase):
         self.env.update(AGENTS_LEASE_DIR=str(self.dir), XDG_STATE_HOME=str(pathlib.Path(self.tmp.name) / "state"))
 
     def at(self, *args, env=None, **kw):
-        return subprocess.run([AT, "lease", *args], env={**self.env, **(env or {})}, capture_output=True, text=True, **kw)
+        return subprocess.run([AT, "lease", *args], env={**self.env, **(env or {})}, capture_output=True, text=True, **{"timeout": 120, **kw})
 
     def child(self):
         p = subprocess.Popen(["sleep", "30"])
@@ -266,15 +266,20 @@ class Lease(Base):
         self.assertIn("stayed locked", g.stderr)
 
     def test_wrapped_run_holds_the_lease_only_while_the_command_runs(self):
-        p = subprocess.Popen([AT, "lease", "run", "suite", "--wait", "1", "--", "sleep", "1.5"], env=self.env)
-        self.addCleanup(lambda: (p.kill(), p.wait()))
-        for _ in range(50):
-            if self.states().get("suite") == "held":
-                break
-            time.sleep(0.1)
+        release = pathlib.Path(self.tmp.name) / "release"
+        # the command lives until the test creates `release`; without it, it fails after 60 s or more (1200 polls),
+        # or when the temporary directory is gone, so a product that blocks the calls below cannot hang the suite
+        wait_for_release = ('i=0; while [ ! -e "$1" ] && [ -d "${1%/*}" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done; '
+                            '[ -e "$1" ]')
+        p = subprocess.Popen([AT, "lease", "run", "suite", "--wait", "1", "--", "sh", "-c", wait_for_release, "sh", str(release)], env=self.env)
+        self.addCleanup(lambda: (release.touch(), p.kill(), p.wait()))
+        end = time.monotonic() + 30
+        while self.states().get("suite") != "held" and p.poll() is None and time.monotonic() < end:
+            time.sleep(0.05)
         self.assertEqual(self.states().get("suite"), "held")
         self.assertEqual(self.at("take", "suite", "--ttl", "5").returncode, 3)
-        p.wait()
+        release.touch()
+        p.wait(timeout=30)
         self.assertEqual(self.states().get("suite"), None)
 
     def test_repo_declaration_replaces_or_disables_the_default_suite(self):
