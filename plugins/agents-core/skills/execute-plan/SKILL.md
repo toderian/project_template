@@ -123,7 +123,8 @@ merges go only through `at pr merge <PR-URL> --task <ID>`, and a refused code PR
 Guard unrelated changes, open the run state and arm the coordinator:
 [references/start-steps.md](references/start-steps.md) §"3. Protect the worktree and open the run". Done:
 `state.md` exists with the base revision, and the run guard is armed or the reason it cannot be is recorded. Unrelated
-dirty changes inside files the phase must edit: stop and ask. Never use destructive cleanup. `at run-guard disarm` is
+dirty changes inside files the phase must edit: run `at sessions` and ask the live sessions first
+(`agents-core:subagent-protocol` references/other-sessions.md); when none claims them, stop and ask the owner. Never use destructive cleanup. `at run-guard disarm` is
 the owner's. Another CLI implements only when the owner asked for it, in their words.
 
 ### 4. Architecture review (large mode only)

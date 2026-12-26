@@ -64,6 +64,10 @@ report the blocker and keep dependent tasks waiting. Wait in-turn for the closeo
 after its last write (a committed row can make the Stop hook report `DONE` early), then answer the owner from it. The armed gate denies `Write` and `Edit` outside the memory directory.
 On failure, reconcile the writes before retrying.
 
+**Other sessions.** Before the run's result merges to the default branch, run `at sessions` again in that repo and
+settle an overlap as at the start (`agents-core:subagent-protocol` references/other-sessions.md); then send the commit
+id to a session that overlapped.
+
 **Every repo, one report.** "Finalize it" and "open the PRs" cover each repo the change reaches, the UI included
 ([repo-scope.md](repo-scope.md) item 3). Report the work as ready only when every one of those PRs is open, and
 list them together in merge order. If the owner needs one early, name the PRs still missing in the same message.

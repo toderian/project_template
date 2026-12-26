@@ -109,7 +109,8 @@ Done when no unit is ready, no lane is running, and every row is `committed` or 
 In the integration checkout, one lane at a time as each finishes (several done together: lowest phase or
 task id first, or the recorded merge order). A lane that finishes before a recorded merge-order predecessor
 waits for that predecessor to merge; a parked predecessor voids the order, so the finished lane merges at once
-and the parked lane resolves the overlap when it resumes:
+and the parked lane resolves the overlap when it resumes. When the integration checkout is on the default branch, run
+`at sessions` before the first merge (`agents-core:subagent-protocol` references/other-sessions.md):
 
 1. `git merge --no-ff <lane branch>`. A merge, not a rebase or squash: the SHAs in the run state stay
    valid.

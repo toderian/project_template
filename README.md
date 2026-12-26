@@ -123,6 +123,7 @@ at lease run full-suite --wait 30 -- make test  # one holder per shared resource
 at check                             # gate before a push of a code checkout: .agents/checks.json commands + flags on added code (unused modules, round-named tests, large fixtures); a pass stamps HEAD
 at check --install-hook              # git pre-push hook in this checkout: every push, yours included, needs that stamp (--uninstall-hook removes it)
 at worktrees [prune [--yes]]         # list this repo's worktrees; prune --yes removes the clean ones whose branch is merged or whose upstream is gone
+at sessions                          # live Claude Code sessions in this repo and its worktrees: status, name, folder, armed run, held leases
 at sup status                        # supervisor: packs, workers, questions, leases (setup: agents-tasks:supervise)
 at notify "title" < body.txt         # run your notify command (git config agents.notifyCommand "<cmd>", or AGENTS_NOTIFY_CMD); the run guard uses it
 at peer enable codex          # opt in, this checkout only: large reviews also ask the other agent CLI

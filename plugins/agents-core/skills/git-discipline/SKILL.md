@@ -78,6 +78,8 @@ When asked to commit:
 - always include a commit body, not only a one-line summary
 - structure the body as What changed / Why / Checks, each a few high-signal lines
 - stage only files that belong to the completed slice; never sweep in unrelated dirty changes
+- a commit or change you cannot explain may be another live session's: run `at sessions` and ask that session before
+  the owner (`agents-core:subagent-protocol` references/other-sessions.md); never revert or stage it
 - run relevant checks first, or state clearly why they could not be run
 
 Example:

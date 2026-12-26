@@ -23,6 +23,7 @@ Subcommands:
                plus flags on what the branch adds (modules only tests import, round-named tests, large fixtures); a pass stamps HEAD.
                `--install-hook` | `--uninstall-hook`: the git pre-push hook that asks for that stamp on every push
   worktrees    `[prune [--yes]]`: this repo's worktrees; `prune --yes` removes the clean ones whose branch is merged or whose upstream is gone
+  sessions     `[--notice]`: the live Claude Code sessions of this repo and its worktrees: status, name, folder, armed run, held leases
   job          `run --name N [--wait] -- CMD` | `wait N` | `list` | `stop N`: named detached jobs; one blocking wait (540 s, exit 124 = wait again)
   wait         `--file F --match RE [--fail RE]`: block until a line of a job log or run-folder file matches
   sup          `worktree|land|ready <TASK_ID>` and the supervisor commands (`at sup --help`): one worktree per task, a squash
@@ -1972,6 +1973,11 @@ def cmd_worktrees(args: argparse.Namespace) -> int:
     return worktrees.main((["prune"] if args.action == "prune" else []) + ["--yes"] * args.yes, Path.cwd())
 
 
+def cmd_sessions(args: argparse.Namespace) -> int:
+    import sessions  # lib/sessions.py, next to this file
+    return sessions.main(["--notice"] * args.notice, Path.cwd(), run_guard_dir())
+
+
 def cmd_job(args: argparse.Namespace) -> int:
     import job  # lib/job.py, next to this file
     return job.main(list(args.rest))
@@ -2797,6 +2803,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_wt.add_argument("action", nargs="?", choices=["prune"])
     p_wt.add_argument("--yes", action="store_true")
     p_wt.set_defaults(func=cmd_worktrees)
+
+    p_ses = sub.add_parser("sessions", help="[--notice]: list the live Claude Code sessions of this repo and its worktrees")
+    p_ses.add_argument("--notice", action="store_true", help="one line when another session is live, else nothing")
+    p_ses.set_defaults(func=cmd_sessions)
 
     p_job = sub.add_parser("job", help="run --name N [--wait] -- CMD | wait N | list | stop N: named detached jobs, one blocking wait")
     p_job.add_argument("rest", nargs=argparse.REMAINDER)

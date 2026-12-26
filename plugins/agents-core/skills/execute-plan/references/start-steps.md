@@ -54,7 +54,9 @@ autonomy as in [repo-scope.md](repo-scope.md). The git rules decide each push at
 
 1. `git status --short`. Unrelated dirty changes outside the phase scope stay untouched (stage with explicit
    pathspecs). Record the base
-   revision (`git rev-parse --short HEAD`) in the execution log.
+   revision (`git rev-parse --short HEAD`) in the execution log. Then `at sessions` in each repo
+   the run changes: when another session is live there, compare the files both will touch and settle an overlap now
+   (`agents-core:subagent-protocol` references/other-sessions.md).
 2. Open the run state (skip on a resumed run), then add `mode:` and `mode_reason:` to its frontmatter (later row updates: `at task run-state set`, not by hand):
 
    ```bash

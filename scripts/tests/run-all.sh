@@ -63,6 +63,7 @@ STEPS=(
   "python3 scripts/tests/test_check.py"
   "python3 scripts/tests/test_pr_flow.py"
   "python3 scripts/tests/test_worktrees.py"
+  "python3 scripts/tests/test_sessions.py"
   "python3 scripts/tests/test_git_rules.py"
   "python3 scripts/tests/test_sup_state.py"
   "python3 scripts/tests/test_sup_event.py"

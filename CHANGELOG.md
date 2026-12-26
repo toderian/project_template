@@ -2,6 +2,15 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## Unreleased
+
+- **Sessions find each other.** `at sessions` lists the live Claude Code sessions of this repository and its
+  worktrees, with status, name, folder, armed run and held leases. A new session gets one line when others are live.
+  `agents-core:execute-plan` and `agents-core:execute-parallel` check it at the start of a run and before a merge to the
+  default branch. `agents-core:subagent-protocol` references/other-sessions.md says when to write to another session,
+  what the message holds, and that it is never the owner's approval. A commit nobody can explain goes to the live
+  session first, then to the owner. One machine only; Codex sessions are not listed.
+
 ## 1.41.0 — 2026-12-27
 
 - **Opus on a routine role needs a reason.** The `spawn-model.sh` hook refuses `model: opus` on an implementer,
