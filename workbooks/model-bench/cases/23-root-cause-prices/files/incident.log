@@ -1,0 +1,12 @@
+# One line per process start or request; `want` was added by hand from the contracts.
+worker-1 start
+worker-1 quote eu 2026-02-10 bolt x1  discount=10  charged=900    want=900    ok
+worker-1 quote eu 2026-02-10 bolt x1  discount=0   charged=900    want=1000   WRONG
+worker-1 quote eu 2026-02-11 bolt x1  discount=10  charged=810    want=900    WRONG
+worker-2 start
+worker-2 quote eu 2026-02-27 nut  x2  discount=0   charged=800    want=800    ok
+worker-2 quote eu 2026-03-02 bolt x1  discount=0   charged=1000   want=1200   WRONG
+worker-3 start
+worker-3 quote us 2026-02-10 bolt x1  discount=0   charged=1500   want=1500   ok
+worker-3 sheet eu 2026-02-10
+worker-3 quote eu 2026-02-10 bolt x10 discount=0   charged=10000  want=9000   WRONG

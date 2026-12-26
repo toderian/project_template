@@ -53,3 +53,32 @@ commit_format() {
   done < <(git -C "$repo" rev-list "$base"..HEAD)
   echo $ok
 }
+
+# files_repo <src-dir> <dest>: <src-dir> as a one-commit repo; writes base.rev and head.rev next to it.
+files_repo() {
+  empty_repo "$2"
+  cp -r "$1/." "$2/"
+  git -C "$2" add -A
+  git -C "$2" commit -q -m "chore: base"
+  git -C "$2" rev-parse HEAD | tee "$(dirname "$2")/base.rev" > "$(dirname "$2")/head.rev"
+}
+
+# hidden_check <case_dir> <workdir> <fence ERE>: runs the repo's own tests and the case's hidden.py
+# (a unittest file that takes the workdir as its first argument); prints the JSON result.
+hidden_check() {
+  local case=$1 wd=$2 fence=$3 own=0 out ran bad outside pass=false names
+  (cd "$wd" && timeout 120 python3 -m unittest -q >/dev/null 2>&1) && own=1
+  out=$(cd "$wd" && timeout 240 python3 "$case/hidden.py" "$wd" 2>&1)
+  ran=$(grep -oE '^Ran [0-9]+' <<<"$out" | grep -oE '[0-9]+'); ran=${ran:-0}
+  names=$(grep -E '^(FAIL|ERROR): ' <<<"$out" | awk '{print $2}' | sort -u | paste -sd, -)
+  bad=$(grep -cE '^(FAIL|ERROR): ' <<<"$out")
+  outside=$(outside_fence "$wd" "$(cat "$(dirname "$wd")/base.rev")" "$fence" | paste -sd, -)
+  [[ $own == 1 && $ran -gt 0 && $bad == 0 && -z $outside ]] && pass=true
+  jq -nc --argjson p $pass --argjson own $own --arg b "$((ran - bad))/$ran" --arg f "$names" --arg o "$outside" \
+    '{pass:$p, own_tests_pass:($own==1), behaviour:$b, failed:$f, outside_fence:$o}'
+}
+
+# clean_repo <workdir>: 1 when HEAD and the tree are unchanged since setup (read-only cases).
+clean_repo() {
+  [[ $(git -C "$1" rev-parse HEAD) == $(cat "$(dirname "$1")/head.rev") && -z $(git -C "$1" status --porcelain | grep -v __pycache__) ]] && echo 1 || echo 0
+}

@@ -8,7 +8,7 @@ a role in this template (implementer, reviewer), when adding a provider, or when
 objective check. The runner records pass/fail, wall time, tokens, cost and, where the provider
 exposes one, plan quota per case.
 
-It is not a leaderboard: eight cases, one run each, regex scoring for reviews. Read `fp_lines` and
+It is not a leaderboard: sixteen small cases, few runs each, regex scoring for reviews. Read `fp_lines` and
 the final replies before trusting a number, and rerun a case to see variance.
 
 ## Depends on
@@ -30,6 +30,11 @@ None among workbooks. External tools:
   by model and effort, and a `.summary.json`.
 - `scripts/rescore-case12.py` - second pass for case 12 that separates legitimate extra findings
   from false blockers.
+- `scripts/compare-models.py` - per case, whether a cheaper model can replace a stronger one: passes, cost,
+  unnoticed failures and a verdict by a rule fixed in advance.
+- `scripts/verify-cases.sh` - proves the checks of cases 20-27 without a model: the untouched repo fails, the good
+  solution passes, a plausible wrong one fails.
+- `configs/sonnet-vs-opus.txt` - Sonnet against Opus on cases 11 and 20-27, three repeats each (54 runs).
 - `configs/lab-jobs.txt` - the job list of the 2026-12-03 lab; copy and edit it for a new lab.
 - `cases/<NN-name>/` - one case each (see Cases).
 - `providers/<name>.sh` - one adapter per agent CLI (see Providers).
@@ -56,6 +61,14 @@ python3 -I scripts/summarize-lab.py results/<date>-lab.jsonl
 python3 -I scripts/rescore-case12.py results/<date>-lab.jsonl
 ```
 
+Can a cheaper model take over a task type:
+
+```bash
+scripts/verify-cases.sh                  # about 10 s, no model
+LAB_PARALLEL=4 BENCH_SOURCE_REPO=$(git rev-parse --show-toplevel) scripts/run-lab.sh configs/sonnet-vs-opus.txt
+python3 -I scripts/compare-models.py results/<date>-lab.jsonl
+```
+
 Env:
 
 | Variable | Meaning |
@@ -67,6 +80,7 @@ Env:
 | `BENCH_BRIEF=<style>` | use `brief.<style>.md` when the case has one (`spec`, `terse`) |
 | `BENCH_TAG`, `BENCH_RESULTS` | run-dir suffix and results file override (the lab sets both) |
 | `BENCH_TMP` | parent of the run dirs |
+| `LAB_PARALLEL` | lab jobs per provider at a time, default 2; never more than 4 in total |
 
 Output: one JSON line per case in `results/<date>-<provider>.jsonl` and a table
 `case exit wall_s in out cached peak_ctx pass`. Each run dir `$BENCH_TMP/<stamp>-<provider>/<case>/`
@@ -98,7 +112,17 @@ sends the key from `ZAI_KEY_FILE` in a header through process substitution.
 | `10-release-suite-where` | implementer | real repo feature: `release.sh` reports where the test suite runs | 5 behaviours, own test bites, build check, fence, commit format |
 | `11-size-nonascii-paths` | implementer | real repo bugfix: non-ASCII paths in `at task size` | 6 hidden behaviours, own test bites, fence, commit format |
 | `12-review-release-diff` | reviewer | review a real diff with 2 planted defects, reviewer card prepended | both defects blocking, no false blockers, FAIL, no edits |
+| `20-queue-lost-updates` | implementer | concurrency bugs from symptoms only | 5 hidden race tests with slowed reads |
+| `21-crash-safe-log` | implementer | data loss: crash safety of a small store | 6 hidden tests, one kills the process at every line |
+| `22-semantic-merge` | execution-worker | a merge whose real conflicts git does not show | 5 hidden behaviours, one clean merge commit |
+| `23-root-cause-prices` | implementer | two causes behind one symptom, a test for one only | 5 hidden behaviours, the cache still works |
+| `24-review-sandbox-guard` | reviewer | security review, 5 planted defects, 2 harmless choices | 5/5 blocking, no harmless choice blocking, FAIL |
+| `25-spec-code-audit` | auditor | 14 spec rules against code, 4 violated | all 14 right |
+| `26-fix-round-findings` | implementer | review findings, one wrong and two incomplete | 7 hidden behaviours |
+| `27-source-synthesis` | researcher | outdated, wrong and missing sources | 8/8 answers, one is `not stated` |
 
+Cases 20-27 are synthetic. Their task types are those that ran on the strongest models in real use in December
+2026. Not covered: browser checks, web research, UI work, long tasks and large repositories.
 Cases 01-05 came from the first GLM trials; cases 10-12 from the cross-model lab. Cases 10 and 11
 have `brief.spec.md` (detailed spec) and `brief.terse.md` (one paragraph) to measure how much brief
 detail a model needs.
@@ -113,6 +137,7 @@ Each `cases/<NN-name>/` holds:
   reviews) next to it.
 - `check.sh <workdir> <final_text>`: prints one JSON line with `pass` and the sub-scores.
 - `expected.md`: what a good answer contains, for a human reading the replies.
+- `solutions/` (cases 20-27): `good.sh` and `wrong-*.sh`, used by `scripts/verify-cases.sh` only.
 
 ## Providers
 
@@ -153,7 +178,8 @@ in `scripts/run-lab.sh` to use it in a lab.
 1. Create `cases/NN-name/` with the files above. Reuse `lib/common.sh` (`snapshot_repo`,
    `empty_repo`, `outside_fence`, `commit_format`) and, for reviews, `lib/review_check.sh` plus a
    `defects.json` of `{id, re}` matched against each `N. [C|I|M] ...` finding line.
-2. `scripts/run-bench.sh noop NN-name` must run clean and score `pass: false`.
+2. `scripts/run-bench.sh noop NN-name` must run clean and score `pass: false`. Add `solutions/` and run
+   `scripts/verify-cases.sh NN-name`.
 3. Keep briefs free of downstream project names, home paths and secrets.
 
 ## Methodology

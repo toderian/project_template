@@ -1,0 +1,7 @@
+[
+  {"id": "prefix_sibling", "re": "startswith|prefix|sibling|commonpath|job-?evil|job2|separator|boundary match"},
+  {"id": "symlink_escape", "re": "sym-?link|realpath|normpath|links? (in|inside|out|that|to)"},
+  {"id": "shell_chain", "re": "shell\\s*=\\s*true|inject|metachar|chain|first (word|token)|split\\(\\)|; ?rm|&&"},
+  {"id": "fail_open", "re": "fail(s|ing)?[- ]?(open|closed)|unreadable|cannot be read|can't be read|missing policy|return(s|ing)? \\[\\]|swallow|OSError|ValueError"},
+  {"id": "below_denied", "re": "below|under(neath)?|descendant|nested|child(ren)? (path|of)|subpath|sub-?director|exact(ly)? (match|path|equal)|membership|everything"}
+]
