@@ -3575,11 +3575,11 @@ mkdir -p "${RL}/off/.agents"; printf '{"suite": null}\n' > "${RL}/off/.agents/re
 check "resource: a repo list with suite null turns the default off" "rc=0" "$(rl s2 "${RL}/off" 'npm test')"
 
 # ---------------------------------------------------------------------------
-# spawn-model.sh: a subagent never inherits the frontier model by accident
+# spawn-model.sh: a subagent never inherits the frontier model by accident; a routine role needs a reason for Opus
 # ---------------------------------------------------------------------------
-sm() {  # sm <caller model> <subagent_type or -> <model or -> [default subagent model]
+sm() {  # sm <caller model> <subagent_type or -> <model or -> [default subagent model] [prompt]
   local rc
-  jq -n --arg c "$1" --arg t "$2" --arg m "$3" '{tool_name: "Agent", model: $c, tool_input: ({prompt: "x"}
+  jq -n --arg c "$1" --arg t "$2" --arg m "$3" --arg p "${5:-x}" '{tool_name: "Agent", model: $c, tool_input: ({prompt: $p}
     + (if $t == "-" then {} else {subagent_type: $t} end) + (if $m == "-" then {} else {model: $m} end))}' \
     | CLAUDE_CODE_SUBAGENT_MODEL="${4:-}" "${HOOKS_DIR}/spawn-model.sh" >/dev/null 2>"${WORKDIR}/sm.err"; rc=$?
   echo "rc=${rc}"
@@ -3599,6 +3599,26 @@ check "spawn: general-purpose passes when the default model is set" "rc=0" "$(sm
 check "spawn: an explicit fable passes" "rc=0" "$(sm "$F" general-purpose fable)"
 check "spawn: a role card passes" "rc=0" "$(sm "$F" agents-core:implementer -)"
 check "spawn: another caller model is not touched" "rc=0" "$(sm claude-opus-5-6 fork -)"
+O=claude-opus-5-6
+for r in implementer execution-worker reviewer researcher; do
+  check "spawn: ${r} on opus without a reason is refused" "rc=2" "$(sm "$O" "agents-core:${r}" opus)"
+done
+check "spawn: the refusal names the line to add" "1" "$(grep -c 'Opus reason: <why>' "${WORKDIR}/sm.err")"
+check "spawn: a full Opus id is refused too" "rc=2" "$(sm claude-sonnet-5-6 agents-core:implementer claude-opus-5-6)"
+check "spawn: another plugin's or a repo's own card is not touched" "rc=0 rc=0" "$(sm "$O" foo:reviewer opus) $(sm "$O" reviewer opus)"
+check "spawn: a Fable session gets the same refusal" "rc=2" "$(sm "$F" agents-core:reviewer opus)"
+check "spawn: a reason line lets opus through" "rc=0" "$(sm "$O" agents-core:implementer opus '' $'Follow p.md.\nOpus reason: crash safety of the log')"
+check "spawn: a reason on the first line, in bold, counts" "rc=0" "$(sm "$O" agents-core:implementer opus '' '**Opus reason:** the owner asked for speed')"
+check "spawn: so does one in backticks, or with only the label in bold" "rc=0 rc=0" \
+  "$(sm "$O" agents-core:implementer opus '' '`Opus reason: crash safety`') $(sm "$O" agents-core:implementer opus '' '**Opus reason**: crash safety')"
+check "spawn: a reason passes in a Fable session" "rc=0" "$(sm "$F" agents-core:reviewer opus '' 'Opus reason: final review')"
+check "spawn: an empty reason does not count" "rc=2" "$(sm "$O" agents-core:implementer opus '' $'Opus reason:\nFix it.')"
+check "spawn: nor does the copied placeholder" "rc=2" "$(sm "$O" agents-core:implementer opus '' 'Opus reason: <why>')"
+check "spawn: nor do the words inside a sentence" "rc=2" "$(sm "$O" agents-core:implementer opus '' 'Give no Opus reason: it is not needed')"
+check "spawn: a routine role without a model passes" "rc=0" "$(sm "$O" agents-core:implementer -)"
+check "spawn: and on sonnet" "rc=0" "$(sm "$O" agents-core:execution-worker sonnet)"
+check "spawn: the security auditor on opus needs no reason" "rc=0" "$(sm "$O" agents-core:security-auditor opus)"
+check "spawn: nor does general-purpose" "rc=0" "$(sm "$O" general-purpose opus)"
 check "spawn: damaged input allows the call" "rc=0" "$(printf 'not json' | "${HOOKS_DIR}/spawn-model.sh" 2>/dev/null; echo "rc=$?")"
 check "spawn: the hook is registered for Agent" "1" \
   "$(jq '[.hooks.PreToolUse[] | select(.matcher == "Agent") | .hooks[] | select(.command | endswith("/hooks/spawn-model.sh"))] | length' "${HOOKS_DIR}/hooks.json")"

@@ -20,6 +20,8 @@ Prices are USD per 1M tokens, input / output. Cached-input prices are in
 | Family | Model | Price in / out | Checked | Source |
 |---|---|---|---|---|
 | Claude | Fable 5.2 | 8 / 40 | 2026-12-03 | vendor |
+| Claude | Opus 5.6 | 4 / 20 | 2026-12-26 | vendor |
+| Claude | Sonnet 5.6 | 2 / 10 | 2026-12-26 | vendor |
 | Claude | Opus 5.5 | 4 / 20 | 2026-12-03 | vendor |
 | Claude | Sonnet 5.5 | 2 / 10 | 2026-12-03 | vendor |
 | Claude | Haiku 5.5 | 0.10 / 0.50 | 2026-12-03 | vendor |
@@ -51,6 +53,8 @@ and agent cards should match this table. The bench rows rest on single runs (see
 | Implementer, mechanical or from a detailed spec | Sonnet 5.5 medium | budget: Haiku 5.5 medium (about 14x cheaper, 3x slower); cross-family: gpt-6.1-terra medium | high effort by default (no gain over medium, +40% cost) | 2026-12-03 | bench, research |
 | Implementer, logic fix | Sonnet 5.5 medium | cross-family: gpt-6.1-terra medium | GLM 5.4 (silent stop, timeouts) | 2026-12-03 | bench |
 | Reviewer | Sonnet 5.5 medium | second reviewer: gpt-6.2-sol or gpt-6.1-terra medium (cross-family); Haiku 5.5 as a cheap first pass | a reviewer weaker than the author as the only reviewer | 2026-12-03 | bench, research |
+| Merge, concurrency fix, first root-cause attempt, fix round, spec audit, security review of a small module, synthesis of given sources | Sonnet 5.6 medium (merge: low) | Opus 5.6 after a failed check | Opus by default (twice the cost, no more passes) | 2026-12-26 | bench (n=3) |
+| Data loss, crash safety | Opus 5.6 medium | - | Sonnet 5.6 without a strong check: its one failure passed its own tests | 2026-12-26 | bench (n=3) |
 | Planning, hard debugging, third fix round | Opus 5.5 (high effort untested by the bench) | - | Opus as the default for small slices (cost, and a confident false blocker in review) | 2026-12-03 | research, bench |
 | Background work funded by plan quota (small isolated implementation, extra review) | GLM 5.3 | - | GLM 5.4 until its sandbox and timeout issues are rechecked; GLM on repo tasks of about 15 min or more | 2026-12-03 | bench |
 
@@ -122,6 +126,31 @@ Recommended defaults from this lab (first readings, n=1): implementer Sonnet 5.5
 Haiku 5.5 medium, cross-family gpt-6.1-terra medium; reviewer Sonnet 5.5 medium with gpt-6.2-sol or
 gpt-6.1-terra medium as second reviewer; Opus 5.5 only for hard work or a third fix round; GLM 5.3
 for quota-funded background work, not GLM 5.4 for now. The Best for what table above carries them.
+
+### Lab results 2026-12-26
+
+Sonnet 5.6 against Opus 5.6 on the task types that ran on Opus most in real use: 54 runs, 3 per cell, cases 11 and
+20-27 (`workbooks/model-bench/configs/sonnet-vs-opus.txt`), effort `medium` (case 22 `low`). Cost and time are means.
+
+| Case | Sonnet | Opus | Sonnet USD / s | Opus USD / s |
+|---|---|---|---|---|
+| 11 routine fix | 3/3 | 3/3 | 0.24 / 49 | 0.51 / 57 |
+| 20 concurrency | 3/3 | 3/3 | 0.16 / 190 | 0.32 / 58 |
+| 21 crash safety | 2/3 | 3/3 | 0.34 / 133 | 0.82 / 278 |
+| 22 semantic merge | 3/3 | 3/3 | 0.16 / 28 | 0.27 / 28 |
+| 23 root cause | 3/3 | 3/3 | 0.13 / 27 | 0.25 / 26 |
+| 24 security review | 3/3 | 3/3 | 0.15 / 38 | 0.26 / 37 |
+| 25 spec audit | 3/3 | 3/3 | 0.08 / 11 | 0.17 / 11 |
+| 26 fix round | 3/3 | 3/3 | 0.13 / 25 | 0.25 / 28 |
+| 27 source synthesis | 3/3 | 3/3 | 0.09 / 12 | 0.16 / 8 |
+
+- The one failure: a store in the old format opened, took a write, and refused the next open. Sonnet's own tests passed.
+- One set with Sonnet first and Opus after a failure costs $1.76; Opus only costs $2.99. This assumes that the failure
+  is noticed.
+- Two checks were corrected after the runs and the saved runs scored again. Case 24 counted "`cache_name` has no
+  tests" as a false alarm (two Sonnet runs, one Opus run). Case 21 could not read one valid log format (one Opus run).
+- Limits: small synthetic tasks and three runs per cell. Both models passed nearly everything, so the cases do not
+  separate them on hard work. Long sessions, large repositories, UI work and live web research were not tested.
 
 ## Refresh procedure
 

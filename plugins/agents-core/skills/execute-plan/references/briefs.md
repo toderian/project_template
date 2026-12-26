@@ -16,7 +16,7 @@ text; without `agents-tasks`, write the same lines by hand from them. Every brie
 | `verdicts` | `findings-R.md`, `prompt-implementer-R.md` | `implementer` (fix round R; a round 3, where the gate allows it (below), on `at models resolve escalation`) | appends a `## Fix round R` section to `report.md` |
 | `package --fix R` | the same names with `-R` appended (`prompt-reviewer-R.md`, `prompt-security-auditor-R.md`) | the same roles (scoped re-review) | `re-review-R.md`, `re-review-R-security.md` |
 
-The dispatch prompt is one line: `Follow <prompt file>.` plus, for a reviewer, the `Report: <path>` line with the path `package` prints. Never paste the task file, prior reports or the conversation into it. Model per role:
+The dispatch prompt is one line: `Follow <prompt file>.` plus, for a reviewer, the `Report: <path>` line with the path `package` prints. A routine role on `opus` also gets the line `Opus reason: <why>` (`agents-core:subagent-protocol`). Never paste the task file, prior reports or the conversation into it. Model per role:
 `at models resolve <role> [--variant V]` (table: [runtime-claude.md](runtime-claude.md) §"Model hints"); never
 `inherit` or "the strongest available". Offensive-security work runs on Claude only:
 `at models resolve offensive-security`.
@@ -30,7 +30,7 @@ hand-written brief passes `at task brief --check <file>` before its dispatch):
 - `Examples: <input -> exact expected output line, one per observable behaviour>`. Give the exact output, not a
   description: in the model lab it decided pass or fail.
 - `Risk: <small | normal | risky>: <the trap: set -e, quoting, a caller that breaks, what must NOT change>`.
-  Resolve the model with `--variant risky` for `risky`, `--variant budget` for a mechanical phase with exact
+  Resolve the model with `--variant risky` only when the trap is data loss or crash safety, `--variant budget` for a mechanical phase with exact
   `Examples:`, `--variant cross` for a cross-family implementer.
 - Every brief carries: One module or question per thread. Write findings to the result file as you go. Past about 150k context, save progress and return `## Status: DONE_WITH_CONCERNS` with the saved path.
 - `Check: <targeted test command> (~N s)`. Never the full suite: it runs once per task, in the final round (a

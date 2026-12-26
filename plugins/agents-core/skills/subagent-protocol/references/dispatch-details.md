@@ -37,7 +37,7 @@ Decide in this order. The first line that fits wins.
 |---|---|---|
 | Read-only or mechanical, scope stated, result cheap to check: find files or symbols, inventory, extract from named pages, triage a log | `haiku`, effort `medium` | At `low` it may skip searches and stop early |
 | Web research, synthesis of several sources, a normal multi-file change | `sonnet`, effort `medium` | Weighs sources and marks what it could not confirm |
-| Ambiguous judgment, root cause, architecture, or an error that is costly and hard to notice | `opus`, effort `medium` or `high` | The only case that repays the price |
+| Ambiguous judgment, architecture, a root cause still unknown after one attempt, or an error that is costly and hard to notice | `opus`, effort `medium` or `high` | The only case that repays the price |
 | `fable` | never by your own choice | Owner request only (`SKILL.md` §"Model selection") |
 
 4. **Count.** One thread per independent question, 3 by default and 5 at most unless the owner asks for more. Put a
@@ -52,12 +52,29 @@ was already there; a `model` on the call or in the card still wins. It does not
 reach forks or the built-in Explore and Plan agents. When the session runs on Fable, the `spawn-model.sh` hook refuses
 those three without a model; a fork always inherits, so use a role card instead.
 
+### Opus on a routine role
+
+`implementer`, `execution-worker`, `reviewer` and `researcher` run on Sonnet. To put one on `opus`, add a line to the
+dispatch prompt: `Opus reason: <why>`. Without it the `spawn-model.sh` hook refuses the call. Valid reasons:
+
+- data loss or crash safety: in the model lab Sonnet's one failure there passed its own tests;
+- a root cause still unknown after one attempt;
+- a check that failed because the worker misunderstood the work: name the check;
+- the model policy puts the dispatch on Opus: the final review (`final-reviewer`), a fix round past the cap
+  (`escalation`), `offensive-security`, or a role the repository raised in `.agents/model-policy.json`;
+- Sonnet's usage limit (`--fallback`);
+- the owner asked for it, for example for speed.
+
+Start merges, concurrency fixes, phase reviews, audits and research on Sonnet: it passed them in the lab at half the
+cost. "Important", "complex" or "large" is not a reason. Do not switch to `general-purpose` to avoid the line.
+The evidence is in `docs/resources/models/model-matrix.md` of the agents-template repository.
+
 ### When you run on the frontier model
 
 The owner picked Fable for the thinking, not for the typing. Keep for yourself: the plan, the decisions, the dispatches
 and the judgment on what comes back. Send drafting, audits, research, browser checks and mechanical edits to `sonnet`
-(or a role card). `opus` needs a reason you can state in the dispatch: a design question, a root cause, a finding that
-two rounds did not settle. Reconciling review notes or running a lab check is not one. Your context is the largest cost:
+(or a role card). `opus` needs a reason you can state in the dispatch: on a role card one from the list above, elsewhere
+also a design question. Reconciling review notes or running a lab check is not one. Your context is the largest cost:
 keep file reading and long command output in the threads, and take back at most 15 lines from each.
 
 ## Role per dispatch
@@ -66,10 +83,10 @@ keep file reading and long command output in the threads, and take back at most 
 |---|---|
 | Exploration, search, a status read | `status` (no card: the read-only Explore agent, with the model named) |
 | Web research, library or doc comparison | `researcher` (its card cannot write files: it returns the report) |
-| Test run, diagnosis, shell work | `execution-worker` |
+| Test run, diagnosis, shell work | `execution-worker`, never for a review or an audit |
 | Rendered page, served build, live UI check | `browser-checker` (needs the `chrome-devtools` MCP tools: `at addon enable browser`) |
-| Implementation | `implementer` (`--variant budget` for a mechanical slice with exact examples, `--variant risky` for a risky one) |
-| Review of one phase, scoped re-review | `reviewer` |
+| Implementation | `implementer` (`--variant budget` for a mechanical slice with exact examples, `--variant risky` when an error could lose data) |
+| Review of one phase, scoped re-review, audit of code or a document against its spec | `reviewer` (it cannot run commands: give it the diff as a file) |
 | A fix round past the cap | `escalation` |
 | Final review | `final-reviewer` |
 | Security review, plan critique | `security-auditor`, `plan-critic` |

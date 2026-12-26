@@ -5,6 +5,7 @@
     "Resolve with `at models resolve <role> [--provider P] [--variant V]`. The agent cards' `model:`/`effort:` must match",
     "the claude resolution of their role (scripts/build.py --check). Defaults come from the 2026-12-03 model lab:",
     "small slices pass on Sonnet medium, high effort bought nothing over medium, Opus is for hard or round-3 work.",
+    "The 2026-12-26 lab: Sonnet matched Opus on 8 of 9 task types at half the cost. `risky` is for data loss or crash safety.",
     "`frontier` sits above `top` and no role names it: it runs only when the owner asks (`at models resolve <role> --tier frontier`)."
   ],
   "tiers": {

@@ -235,6 +235,9 @@ set on the dispatch outranks the role card's default, which is the policy's Clau
 Before every spawn, decide by references/dispatch-details.md §"Before you spawn": whether to spawn at all, then the
 role, then the cheapest model that fits the work.
 
+`opus` on an implementer, execution worker, reviewer or researcher needs a line `Opus reason: <why>` in the prompt; a
+hook refuses the call without it. Valid reasons: references/dispatch-details.md §"Opus on a routine role".
+
 Name the model on every dispatch: `inherit` hands a subagent whatever the parent runs, which may be a
 top-tier model reserved for the orchestrating session.
 

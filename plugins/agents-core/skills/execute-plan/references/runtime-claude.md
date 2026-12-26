@@ -39,9 +39,12 @@ policy's `model:` and `effort:` for their role, whatever model your own session 
 never pick "the strongest available": the orchestrating session may run a top-tier model that is reserved for it.
 The `frontier` tier (`--tier frontier`) runs only on the owner's request, as in `agents-core:subagent-protocol`.
 
+When a role in this table resolves to `opus` and runs on the `implementer` or `reviewer` card, put `Opus reason: <why>`
+in the prompt, for example `Opus reason: final review`; a hook refuses the call without it.
+
 | Dispatch | Role to resolve |
 |---|---|
-| implementer, rounds 1–2 | `implementer` (`--variant budget` for a mechanical phase, `--variant risky` for a risky one) |
+| implementer, rounds 1–2 | `implementer` (`--variant budget` for a mechanical phase, `--variant risky` when an error could lose data) |
 | implementer, round 3 and final fix wave | `escalation` |
 | phase reviewers, scoped re-review | `reviewer` |
 | final reviewers | `final-reviewer` |

@@ -2,6 +2,21 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
+## 1.41.0 — 2026-12-27
+
+- **Opus on a routine role needs a reason.** The `spawn-model.sh` hook refuses `model: opus` on an implementer,
+  execution worker, reviewer or researcher unless the prompt has a line `Opus reason: <why>`, whatever model the session
+  runs on. `agents-core:subagent-protocol` lists the valid reasons: data loss or crash safety, a root cause still unknown
+  after one attempt, a check that failed because the worker misunderstood, a dispatch the model policy puts on Opus
+  (final review, a fix round past the cap), a usage limit, or the owner asked.
+  Plan critics, security auditors and `general-purpose` agents are not affected, nor is `at task run`.
+- **Sonnet first for more work.** Merges, concurrency fixes, phase reviews, audits and research start on Sonnet, and
+  `--variant risky` is for data loss or crash safety. Reviews and audits go to `agents-core:reviewer`, not to the
+  execution worker. The shared user rules say the same; `at update` writes them.
+- **Model lab for these task types.** `workbooks/model-bench` has eight new cases, repeats, `scripts/compare-models.py`
+  and `scripts/verify-cases.sh`. Sonnet 5.6 matched Opus 5.6 on 8 of 9 task types at about half the cost; the results and
+  their limits are in `docs/resources/models/model-matrix.md`.
+
 ## 1.40.0 — 2026-12-25
 
 - **Choose the model before the spawn.** `agents-core:subagent-protocol` has a decision order (`references/dispatch-details.md`

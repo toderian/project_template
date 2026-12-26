@@ -10,7 +10,7 @@ in `plugins/agents-core/seed/user-rules.md`. The roles' models are in `plugins/a
 |---|---|
 | Read-only or mechanical, cheap to check: search, inventory, extraction, a review of a short file | Haiku |
 | Web research, synthesis, a normal change | Sonnet |
-| Ambiguous judgment, root cause, architecture, an error that is costly and hard to notice | Opus |
+| Ambiguous judgment, architecture, a root cause unknown after one attempt, an error that is costly and hard to notice | Opus |
 | Only when the owner asks | Fable |
 
 ## Why the choice must be explicit
@@ -37,6 +37,14 @@ the right figure and said that no page they had opened confirmed it.
 
 Limits: few runs, and the first three tasks were too easy to separate the models. Long coding, architecture and hard
 debugging were not tested, so this says nothing against Opus there.
+
+## Routine roles stay on Sonnet
+
+In the 20 hours after 1.40.0, 89 implementer and execution-worker runs were started with `model: opus`, although their
+cards say Sonnet; they cost $313 at list price. A lab on 2026-12-26 compared both models on those task types: Sonnet
+passed as often as Opus on 8 of 9, at about half the cost
+(`docs/resources/models/model-matrix.md` §"Lab results 2026-12-26"). Opus on these roles therefore needs a reason line,
+which the `spawn-model.sh` hook checks. If fix rounds rise after this change, move that task type back to Opus.
 
 ## Published evidence
 
