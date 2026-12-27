@@ -227,7 +227,8 @@ def cli_plugin_inventory(harness: str) -> dict[str, dict] | None:
                 }
         return out
     if harness == "codex":
-        data = _run_json(["codex", "plugin", "list", "--json"])
+        # Without the filter Codex first downloads its whole remote catalogue, which takes minutes on a cold cache.
+        data = _run_json(["codex", "plugin", "list", "--marketplace", MARKETPLACE, "--json"])
         if not isinstance(data, dict) or not isinstance(data.get("installed"), list):
             return None
         records = data["installed"]

@@ -59,7 +59,7 @@ for plugin in agents-core agents-extras agents-personal agents-tasks; do
   HOME="$TEST_HOME" "$CODEX_BIN" plugin add "$plugin@agents-template" --json >/dev/null
 done
 
-INVENTORY="$(HOME="$TEST_HOME" "$CODEX_BIN" plugin list --json)"
+INVENTORY="$(HOME="$TEST_HOME" "$CODEX_BIN" plugin list --marketplace agents-template --json)"
 for plugin in agents-core agents-extras agents-personal agents-tasks; do
   jq -e --arg plugin "$plugin" --arg version "$VERSION" '
     any(.installed[];

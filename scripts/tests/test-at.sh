@@ -877,6 +877,11 @@ home = pathlib.Path(sys.argv[2])
 at._run_json = lambda cmd: [] if cmd[0] == "claude" else {"installed": []}
 assert at.cli_plugin_inventory("claude") == {}
 assert at.cli_plugin_inventory("codex") == {}
+# An unfiltered Codex query downloads the remote catalogue and outlives the query timeout on a cold cache.
+seen = []
+at._run_json = lambda cmd: seen.append(cmd)
+at.cli_plugin_inventory("codex")
+assert seen[0][seen[0].index("--marketplace") + 1] == "agents-template", seen
 at._run_json = lambda cmd: None
 assert at.cli_plugin_inventory("claude") is None
 assert at.cli_plugin_inventory("codex") is None

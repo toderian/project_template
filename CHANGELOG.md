@@ -2,7 +2,7 @@
 
 Notable changes to agents-template. All four plugins share the version of the repository.
 
-## Unreleased
+## 1.42.0 — 2026-12-27
 
 - **Sessions find each other.** `at sessions` lists the live Claude Code sessions of this repository and its
   worktrees, with status, name, folder, armed run and held leases. A new session gets one line when others are live.
@@ -10,6 +10,9 @@ Notable changes to agents-template. All four plugins share the version of the re
   default branch. `agents-core:subagent-protocol` references/other-sessions.md says when to write to another session,
   what the message holds, and that it is never the owner's approval. A commit nobody can explain goes to the live
   session first, then to the owner. One machine only; Codex sessions are not listed.
+- **`at update` no longer fails on a cold Codex cache.** It asks Codex for this marketplace only. The unfiltered query
+  first downloaded Codex's whole remote catalogue, which took over two minutes against a 15 second limit, so `at update`
+  exited 1 although the plugins were installed.
 
 ## 1.41.0 — 2026-12-27
 
